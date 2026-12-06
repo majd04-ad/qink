@@ -132,12 +132,9 @@ void Stroke::fromXml(QXmlStreamReader &reader)
     }
     QStringView pressures = attributes.value("pressures");
     QStringList pressuresList = pressures.toString().trimmed().split(" ");
-    for (int i = 0; i < pressuresList.length(); ++i) {
-        if (pressuresList.length() == 0) {
-            this->pressures.append(1.0);
-        } else {
-            this->pressures.append(pressuresList.at(i).toDouble());
-        }
+    // A pressure that does not match a point makes the loader refuse the file.
+    for (const QString &pressure : pressuresList) {
+        this->pressures.append(pressure.toDouble());
     }
 }
 

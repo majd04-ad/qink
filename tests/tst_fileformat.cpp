@@ -480,7 +480,7 @@ void TestFileFormat::loadFailsForMissingFile()
 }
 
 // A file QInk could not have written is refused, and the document is left as it was: a file without
-// pages, or with elements outside a page.
+// pages, with elements outside a page, or with a stroke whose pressures do not match its points.
 void TestFileFormat::malformedFilesAreRefused_data()
 {
     QTest::addColumn<bool>("xoj");
@@ -495,6 +495,15 @@ void TestFileFormat::malformedFilesAreRefused_data()
     QTest::newRow("image before a page") << false << QByteArray("<QInk docversion=\"3\"><image></image>" + page + "</QInk>");
     QTest::newRow("background before a page") << false << QByteArray("<QInk docversion=\"3\"><background color=\"#ffffffff\"/>" + page + "</QInk>");
     QTest::newRow("cut off") << false << QByteArray("<QInk docversion=\"3\">" + page + "<page width=\"595\"");
+    // Every point of a stroke has its pressure.
+    QTest::newRow("stroke without pressures")
+        << false
+        << QByteArray(
+               "<QInk docversion=\"3\"><page width=\"595\" height=\"842\"><stroke tool=\"pen\" color=\"#000000ff\" width=\"1\">1 2 3 4</stroke></page></QInk>");
+    QTest::newRow("stroke with too few pressures") << false
+                                                   << QByteArray(
+                                                          "<QInk docversion=\"3\"><page width=\"595\" height=\"842\"><stroke tool=\"pen\" color=\"#000000ff\" "
+                                                          "width=\"1\" pressures=\"1\">1 2 3 4</stroke></page></QInk>");
     QTest::newRow("Xournal: no pages") << true << QByteArray("<xournal></xournal>");
     QTest::newRow("Xournal: stroke before a page") << true
                                                    << QByteArray("<xournal><stroke tool=\"pen\" color=\"black\" width=\"1\">1 2 3 4</stroke></xournal>");
