@@ -224,6 +224,7 @@ private:
     Choices<Widget::Tool> m_toolActions;
     Choices<QColor> m_colorActions;
     Choices<qreal> m_widthActions;
+    QAction *m_pressureAct;
     Choices<QVector<qreal>> m_patternActions;
     Choices<Widget::Cursor> m_cursorActions;
 

@@ -278,6 +278,9 @@ private slots:
     void penDrawsWithPressure();
     void penWithoutPressureDrawsAtFullWidth();
     void pressureSwitchedDuringAStrokeChangesTheNextStroke();
+    void pressureActionSwitchesPressure();
+    void pressureIsRememberedBetweenWindows();
+    void pressureChoiceOutlivesAnotherWindowClosing();
     void penRepaintsAsItMoves();
     void zoomStepsShowAtOnceAndSharpenOnce();
     void zoomKeepsTheMiddleOfTheViewInPlace();
@@ -374,6 +377,48 @@ void TestInput::pressureSwitchedDuringAStrokeChangesTheNextStroke()
     QCOMPARE(w.stroke(0)->pressures.first(), 0.2 * 1.25);
     w.tabletStroke({{100, 200}, {150, 220}}, {0.2, 0.6});
     QCOMPARE(w.stroke(1)->pressures.first(), 1.0);
+}
+
+void TestInput::pressureActionSwitchesPressure()
+{
+    Window w;
+    QAction *pressure = w.window.findChild<QAction *>(QStringLiteral("pressureAction"));
+    QVERIFY(pressure);
+    QVERIFY(pressure->isChecked());
+    pressure->trigger();
+    QVERIFY(!w.canvas->pressureEnabled());
+    QVERIFY(!pressure->isChecked());
+    pressure->trigger(); // back on for the other tests
+    QVERIFY(w.canvas->pressureEnabled());
+}
+
+void TestInput::pressureIsRememberedBetweenWindows()
+{
+    {
+        Window w;
+        w.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger();
+        QVERIFY(w.window.close());
+    }
+    Window again;
+    QVERIFY(!again.canvas->pressureEnabled());
+    QVERIFY(!again.window.findChild<QAction *>(QStringLiteral("pressureAction"))->isChecked());
+    again.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger(); // back on for the other tests
+    QVERIFY(again.window.close());
+}
+
+void TestInput::pressureChoiceOutlivesAnotherWindowClosing()
+{
+    // The choice is kept when made: a window opened before it, closed after it, does not undo it.
+    {
+        Window first;
+        Window second;
+        second.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger();
+        QVERIFY(second.window.close());
+        QVERIFY(first.window.close());
+    }
+    Window again;
+    QVERIFY(!again.canvas->pressureEnabled());
+    again.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger(); // back on for the other tests
 }
 
 void TestInput::penRepaintsAsItMoves()

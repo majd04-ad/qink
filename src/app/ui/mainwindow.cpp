@@ -391,6 +391,18 @@ void MainWindow::createActions()
         m_widthActions.emplace_back(width, action);
     }
 
+    // Pen pressure on or off; the choice is kept as soon as it is made, so that another window
+    // closing later does not undo it.
+    m_pressureAct = new QAction(Icons::themed("draw-brush"), tr("Pressure"), this);
+    m_pressureAct->setObjectName(QStringLiteral("pressureAction"));
+    m_pressureAct->setStatusTip(tr("Pen Pressure"));
+    m_pressureAct->setCheckable(true);
+    m_pressureAct->setChecked(m_mainWidget->pressureEnabled());
+    connect(m_pressureAct, &QAction::triggered, m_mainWidget, [this](bool checked) {
+        m_mainWidget->setPressureEnabled(checked);
+        AppSettings().setValue("pressure", checked);
+    });
+
     const struct {
         Widget::Cursor cursor;
         const char *icon;
@@ -535,6 +547,8 @@ void MainWindow::createMenus()
     for (const auto &[width, action] : m_widthActions) {
         m_penWidthMenu->addAction(action);
     }
+    m_penWidthMenu->addSeparator();
+    m_penWidthMenu->addAction(m_pressureAct);
 
     m_patternMenu = m_toolsMenu->addMenu(tr("Line Pattern"));
     for (const auto &[pattern, action] : m_patternActions) {
@@ -674,6 +688,7 @@ void MainWindow::createToolBars()
             m_toolsToolBar->addAction(actionOf(m_widthActions, preset.width));
         }
     }
+    m_toolsToolBar->addAction(m_pressureAct);
 
     m_toolsToolBar->addSeparator();
 
@@ -1184,6 +1199,10 @@ void MainWindow::showEvent(QShowEvent *event)
     AppSettings settings;
     Widget::Cursor storedValue = static_cast<Widget::Cursor>(settings.value("cursorIcon").toInt());
     m_mainWidget->setPenCursor(storedValue);
+
+    const bool pressure = settings.value("pressure", true).toBool();
+    m_mainWidget->setPressureEnabled(pressure);
+    m_pressureAct->setChecked(pressure);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
