@@ -8,8 +8,9 @@
 #include "core/model/stroke.h"
 
 // Draws a straight line (the ruler), a circle or a rectangle, dragged out from where the pen goes
-// down. The shape shows on the canvas's overlay while it is dragged and becomes a stroke when the
-// pen is lifted. It stays whole on the page it starts on.
+// down. The shape shows on the canvas's overlay while it is dragged, where each move clears the
+// outline it had and draws the one it has, and becomes a stroke when the pen is lifted. It stays
+// whole on the page it starts on.
 class ShapeTool : public CanvasTool
 {
 public:
@@ -30,6 +31,7 @@ public:
 private:
     // The stroke of the shape from where the pen went down to this pen position.
     void updateStroke(QPointF mousePos);
+    // Shows the shape as it is now in place of the outline it had.
     void paintOverlay();
 
     QRectF pageRect() const;

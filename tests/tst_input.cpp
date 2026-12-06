@@ -342,6 +342,7 @@ private slots:
     void highlighterLeavesNothingOfTheLastHighlight();
     void toolsWithAnOverlayGoDownWithoutAPause_data();
     void toolsWithAnOverlayGoDownWithoutAPause();
+    void shapeRepaintsOnlyWhatChangesAsItIsDragged();
     void zoomIsAsQuickWithAToolThatUsesAnOverlay();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
@@ -665,6 +666,30 @@ void TestInput::zoomIsAsQuickWithAToolThatUsesAnOverlay()
     const qint64 pen = zoomTime(Tool::PEN);
     const qint64 highlighter = zoomTime(Tool::HIGHLIGHTER);
     QVERIFY2(highlighter < pen * 3 / 2 + 1000000, qPrintable(QString("with the pen %1 us, the highlighter %2 us").arg(pen / 1000).arg(highlighter / 1000)));
+}
+
+void TestInput::shapeRepaintsOnlyWhatChangesAsItIsDragged()
+{
+    // As a shape is dragged out, the outline it had and the one it has now are painted again, and
+    // the rest of the canvas is not.
+    Window w;
+    w.canvas->setCurrentTool(Tool::RECT);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {400, 400});
+    QCoreApplication::processEvents();
+    QVERIFY(showsInk(w.canvas, {400, 300}));
+
+    PaintRecorder recorder(w.canvas);
+    w.tablet(QEvent::TabletMove, {200, 200});
+    QCoreApplication::processEvents();
+    QVERIFY(recorder.painted.contains(QPoint(400, 300))); // the outline it had
+    QVERIFY(recorder.painted.contains(QPoint(200, 150))); // the one it has
+    QVERIFY(!recorder.painted.contains(QPoint(450, 550)));
+    QVERIFY(!showsInk(w.canvas, {400, 300}));
+    QVERIFY(showsInk(w.canvas, {200, 150}));
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+    QVERIFY(!showsInk(w.canvas, {400, 300}));
+    QVERIFY(showsInk(w.canvas, {200, 150}));
 }
 
 void TestInput::highlighterStartedBetweenPagesDrawsOnThePageItReaches()

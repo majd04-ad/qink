@@ -133,13 +133,24 @@ void ShapeTool::updateStroke(QPointF mousePos)
 
 void ShapeTool::paintOverlay()
 {
-    QPixmap &overlay = m_host.overlay().pixmap();
-    overlay.fill(Qt::transparent);
-    QPainter painter(&overlay);
+    ToolOverlay &overlay = m_host.overlay();
+    const QRectF before = overlay.drawn();
+    overlay.clearDrawn();
+
+    // Around the shape by a whole pen width: more than its round caps and joins reach.
+    const qreal zoom = m_host.zoom();
+    const qreal pad = m_stroke.penWidth * zoom + 2.0;
+    const QRectF outline = QTransform::fromScale(zoom, zoom).mapRect(m_stroke.points.boundingRect()).adjusted(-pad, -pad, pad, pad);
+    QPainter painter(&overlay.pixmap());
+    const QRectF drawn = overlay.clearForPainting(painter, outline);
 #if !(defined(_WIN32) || defined(_WIN64)) // turn off antialiasing on windows to speed up drawing
     painter.setRenderHints(PageRenderer::RenderHints);
 #endif
-    m_stroke.paint(painter, m_host.zoom());
+    m_stroke.paint(painter, zoom);
+    painter.end();
+
+    const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
+    m_host.updateCanvas(before.united(drawn).translated(pageTopLeft).toAlignedRect());
 }
 
 void ShapeTool::move(const ToolEvent &event)
@@ -149,7 +160,6 @@ void ShapeTool::move(const ToolEvent &event)
     }
     updateStroke(event.pos);
     paintOverlay();
-    m_host.updateCanvas();
 }
 
 void ShapeTool::release(const ToolEvent &event)
@@ -174,7 +184,7 @@ void ShapeTool::release(const ToolEvent &event)
         m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), false);
     }
 
-    m_host.overlay().pixmap().fill(Qt::transparent); // for the next tool that shows a gesture on it
+    m_host.overlay().clearDrawn();
     m_host.setCurrentState(CanvasState::IDLE);
     m_host.updateCanvas();
 }
