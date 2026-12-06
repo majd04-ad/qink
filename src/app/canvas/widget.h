@@ -21,6 +21,7 @@
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/erasertool.h"
 #include "app/canvas/tools/handtool.h"
+#include "app/canvas/tools/highlightertool.h"
 #include "app/canvas/tools/pentool.h"
 #include "app/canvas/tools/selecttool.h"
 #include "app/canvas/tools/shapetool.h"
@@ -44,6 +45,7 @@ class Widget : public QWidget, private ToolHost
 public:
     enum class Tool {
         PEN,
+        HIGHLIGHTER,
         RULER,
         CIRCLE,
         RECT,
@@ -316,6 +318,7 @@ private:
     bool m_pressureEnabled = true;
 
     PenTool m_penTool{*this};
+    HighlighterTool m_highlighterTool{*this};
     HandTool m_handTool{*this};
     EraserTool m_eraserTool{*this, EraserTool::Mode::Cut};
     EraserTool m_strokeEraserTool{*this, EraserTool::Mode::WholeStrokes};

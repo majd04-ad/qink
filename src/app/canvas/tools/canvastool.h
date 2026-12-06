@@ -20,6 +20,7 @@ class QPainter;
 enum class CanvasState {
     IDLE,
     DRAWING,
+    HIGHLIGHTING,
     RULING,
     CIRCLING,
     RECTING,

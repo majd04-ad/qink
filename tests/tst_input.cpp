@@ -334,6 +334,10 @@ private slots:
     void pressureActionSwitchesPressure();
     void pressureIsRememberedBetweenWindows();
     void pressureChoiceOutlivesAnotherWindowClosing();
+    void highlighterDrawsSeeThroughStrokesOfOneWidth();
+    void highlighterStaysOnItsPage();
+    void highlighterIsEvenWhereItCrossesItself();
+    void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
     void zoomStepsShowAtOnceAndSharpenOnce();
     void zoomKeepsTheMiddleOfTheViewInPlace();
@@ -483,6 +487,72 @@ void TestInput::pressureChoiceOutlivesAnotherWindowClosing()
     }
     Window again;
     QVERIFY(!again.canvas->pressureEnabled());
+}
+
+void TestInput::highlighterDrawsSeeThroughStrokesOfOneWidth()
+{
+    // The pen's colour, half see-through, six times the pen's width, solid, without pressure.
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    w.tabletStroke({{100, 100}, {150, 120}, {200, 140}}, {0.2, 0.6, 1.0});
+    QCOMPARE(w.elements().size(), size_t(1));
+    const Stroke *stroke = w.stroke(0);
+    QVERIFY(stroke);
+    QCOMPARE(stroke->color.alpha(), 0x7f);
+    QCOMPARE(QColor(stroke->color.red(), stroke->color.green(), stroke->color.blue()), w.canvas->penStyle().color);
+    QCOMPARE(stroke->penWidth, w.canvas->penStyle().width * 6.0);
+    QCOMPARE(stroke->pattern, QInkDoc::solidLinePattern);
+    QCOMPARE(stroke->points.size(), 3);
+    for (const qreal pressure : stroke->pressures) {
+        QCOMPARE(pressure, 1.0);
+    }
+}
+
+void TestInput::highlighterStaysOnItsPage()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    w.tabletStroke({layout.toCanvas(QPointF(500, 100), 0), layout.toCanvas(QPointF(700, 100), 0)}, {1.0, 1.0});
+    QCOMPARE(w.stroke(0)->points.last().x(), w.canvas->editor().document().pages.at(0).width());
+}
+
+void TestInput::highlighterIsEvenWhereItCrossesItself()
+{
+    // While drawing and after: the colour where the stroke crosses itself is the colour elsewhere.
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    const auto at = [&](qreal x, qreal y) {
+        return layout.toCanvas(QPointF(x, y), 0);
+    };
+    const auto colourAt = [&](QPointF pos) {
+        return w.canvas->grab(QRect(pos.toPoint(), QSize(1, 1))).toImage().pixelColor(0, 0);
+    };
+    const QColor paper = colourAt(at(150, 150));
+    w.tablet(QEvent::TabletPress, at(100, 100));
+    for (const QPointF p : {QPointF(200, 200), QPointF(200, 100), QPointF(100, 200)}) {
+        w.tablet(QEvent::TabletMove, at(p.x(), p.y()));
+    }
+    QVERIFY(colourAt(at(125, 125)) != paper);
+    QVERIFY(colourAt(at(125, 125)) != w.canvas->penStyle().color); // see-through
+    QCOMPARE(colourAt(at(150, 150)), colourAt(at(125, 125)));
+    const QColor whileDrawing = colourAt(at(125, 125));
+    w.tablet(QEvent::TabletRelease, at(100, 200), 0.0);
+    QCOMPARE(colourAt(at(150, 150)), colourAt(at(125, 125)));
+    QCOMPARE(colourAt(at(125, 125)), whileDrawing); // the same as drawn once, from the document
+}
+
+void TestInput::zoomWhileHighlightingKeepsTheHighlight()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {200, 100});
+    w.canvas->zoomIn();
+    QCOMPARE(w.elements().size(), size_t(1));
+    w.tablet(QEvent::TabletRelease, {200, 100}, 0.0);
+    QCOMPARE(w.elements().size(), size_t(1)); // no dot after the zoom
 }
 
 void TestInput::penRepaintsAsItMoves()

@@ -544,6 +544,8 @@ CanvasTool *Widget::canvasTool(Tool tool)
     switch (tool) {
     case Tool::PEN:
         return &m_penTool;
+    case Tool::HIGHLIGHTER:
+        return &m_highlighterTool;
     case Tool::RULER:
         return &m_rulerTool;
     case Tool::CIRCLE:
@@ -570,6 +572,7 @@ QCursor Widget::toolCursor(Tool tool) const
 {
     switch (tool) {
     case Tool::PEN:
+    case Tool::HIGHLIGHTER:
     case Tool::RECT: // todo: a rectangle cursor
         return m_penCursor;
     case Tool::RULER:
@@ -1076,6 +1079,7 @@ void Widget::setCurrentState(State newState)
         m_updateDirtyTimer->start();
         break;
     case State::DRAWING:
+    case State::HIGHLIGHTING:
     case State::RULING:
     case State::CIRCLING:
     case State::RECTING:

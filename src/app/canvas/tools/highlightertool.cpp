@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "app/canvas/tools/highlightertool.h"
+#include "core/editing/commands.h"
+#include "core/formats/qinkdoc.h"
+
+#include <QPainter>
+
+#include <algorithm>
+
+HighlighterTool::HighlighterTool(ToolHost &host)
+    : m_host(host)
+{
+}
+
+QPointF HighlighterTool::onPage(QPointF canvasPos) const
+{
+    const QPointF pagePos = m_host.pageLayout().toPage(canvasPos, m_pageNum);
+    const auto &page = m_host.editor().document().pages.at(m_pageNum);
+    return QPointF(std::clamp(pagePos.x(), 0.0, page.width()), std::clamp(pagePos.y(), 0.0, page.height()));
+}
+
+QRect HighlighterTool::canvasRect(QPointF from, QPointF to) const
+{
+    const QInkDoc::PageLayout layout = m_host.pageLayout();
+    const int pad = static_cast<int>(m_stroke.penWidth * m_host.zoom() / 2.0) + 2;
+    const QRect rect(layout.toCanvas(from, m_pageNum).toPoint(), layout.toCanvas(to, m_pageNum).toPoint());
+    return rect.normalized().adjusted(-pad, -pad, pad, pad);
+}
+
+void HighlighterTool::press(const ToolEvent &event)
+{
+    m_host.setCurrentState(CanvasState::HIGHLIGHTING);
+    m_drawing = true;
+    startAt(event);
+}
+
+void HighlighterTool::startAt(const ToolEvent &event)
+{
+    m_startAtNextMove = false;
+    m_pageNum = m_host.pageLayout().pageAt(event.pos.y());
+
+    const PenStyle style = m_host.penStyle();
+    m_stroke = QInkDoc::Stroke();
+    m_stroke.color = style.color;
+    m_stroke.color.setAlpha(HighlighterAlpha);
+    m_stroke.penWidth = style.width * HighlighterWidthFactor;
+    m_stroke.pattern = QInkDoc::solidLinePattern;
+
+    m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
+    addPoint(onPage(event.pos));
+}
+
+void HighlighterTool::addPoint(QPointF pagePos)
+{
+    const QPointF previous = m_stroke.points.isEmpty() ? pagePos : m_stroke.points.last();
+    m_stroke.points.append(pagePos);
+    m_stroke.pressures.append(1.0);
+
+    // Only the region around the new segment changes: there the overlay is cleared and the whole
+    // stroke drawn again, clipped to it.
+    const QRect changed = canvasRect(previous, pagePos);
+    const qreal zoom = m_host.zoom();
+    const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
+    QPainter painter(&m_overlay);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    painter.setClipRect(QRectF(changed).translated(-pageTopLeft));
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(QRectF(changed).translated(-pageTopLeft), Qt::transparent);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    m_stroke.paint(painter, zoom);
+    painter.end();
+
+    m_host.updateCanvas(changed);
+}
+
+void HighlighterTool::move(const ToolEvent &event)
+{
+    if (!m_drawing) {
+        return;
+    }
+    if (m_startAtNextMove) {
+        startAt(event);
+        return;
+    }
+    const QPointF pagePos = onPage(event.pos);
+    if (pagePos != m_stroke.points.last()) {
+        addPoint(pagePos);
+    }
+}
+
+void HighlighterTool::release(const ToolEvent &event)
+{
+    if (!m_drawing) {
+        return;
+    }
+    // After a zoom the pen has drawn nothing yet: lifting it adds no dot.
+    if (!m_startAtNextMove) {
+        move(event);
+        commitStroke();
+    }
+    m_drawing = false;
+    m_startAtNextMove = false;
+    m_overlay = QPixmap();
+    // Back to idle, the canvas draws the region the stroke made dirty from the document.
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.updateCanvas();
+}
+
+void HighlighterTool::aboutToZoom()
+{
+    if (!m_drawing || m_startAtNextMove) {
+        return;
+    }
+    // The overlay is drawn at the old zoom: the stroke so far goes into the document, from which the
+    // zoom draws the pages again. The pen is then over another point of the page.
+    commitStroke();
+    m_overlay = QPixmap();
+    m_startAtNextMove = true;
+}
+
+void HighlighterTool::commitStroke()
+{
+    m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
+}
+
+void HighlighterTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
+{
+    if (m_drawing && !m_startAtNextMove && pageNum == m_pageNum) {
+        painter.drawPixmap(target, m_overlay, source);
+    }
+}
