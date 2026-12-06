@@ -135,8 +135,12 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_zoomSettleTimer, &QTimer::timeout, this, &Widget::settleZoom);
 
     m_scrollArea->setWidget(this);
-    // Two fingers pan (and zoom) the canvas itself: Qt's pan gesture of the scroll area would move
-    // the view a second time.
+    // Touch, and the wheel and touchpad beside the pages, reach the canvas through its viewport,
+    // which is as large as the view: fingers in the margins move and zoom the pages too, and two
+    // fingers with one on a page and one beside it are one pinch. Qt's pan gesture of the scroll
+    // area would move the view a second time.
+    m_scrollArea->viewport()->installEventFilter(this);
+    m_scrollArea->viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
     m_scrollArea->viewport()->ungrabGesture(Qt::PanGesture);
 }
 
@@ -669,14 +673,9 @@ void Widget::mouseDoubleClickEvent(QMouseEvent *event)
 
 void Widget::wheelEvent(QWheelEvent *event)
 {
-    if (!event->modifiers().testFlag(Qt::ControlModifier)) {
-        event->ignore();
-        return;
+    if (!viewEvent(event)) {
+        event->ignore(); // the scroll area's
     }
-    // A notch (120) is one zoom step; a touchpad's or a fine wheel's smaller turns are part of one.
-    const qreal steps = event->angleDelta().y() / 120.0;
-    setZoom(m_zoom * std::pow(ZOOM_STEP, steps), mapTo(m_scrollArea->viewport(), event->position()), true);
-    event->accept();
 }
 
 // Logs a touch event's points: where each is, and how large and how hard, for telling a palm from a
@@ -696,57 +695,53 @@ static void logTouch(const QTouchEvent &event)
 
 bool Widget::event(QEvent *p_event)
 {
-    // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
-    // or going on when the pen comes, does nothing until its fingers lift.
-    const auto penBusy = [this] {
-        return PenProximity::isNear() || m_input.penDown();
-    };
-    if (p_event->type() == QEvent::TouchBegin) {
-        logTouch(*static_cast<QTouchEvent *>(p_event));
-        m_input.touchSeen(*static_cast<QTouchEvent *>(p_event));
-        m_touchIgnored = penBusy();
-        p_event->accept();
+    // The touchpad's gestures over the pages; touch goes to the viewport (see viewEvent).
+    if (p_event->type() == QEvent::NativeGesture && viewEvent(p_event)) {
         return true;
-    } else if (p_event->type() == QEvent::TouchUpdate || p_event->type() == QEvent::TouchEnd || p_event->type() == QEvent::TouchCancel) {
-        const auto &touch = *static_cast<QTouchEvent *>(p_event);
-        logTouch(touch);
-        QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
-        QScrollBar *vertical = m_scrollArea->verticalScrollBar();
-        if (penBusy()) {
-            m_touchIgnored = true;
-        }
-        if (!m_touchIgnored) {
-            if (const auto pinch = m_input.touchPinch(touch)) {
-                // Two fingers zoom around the point between them, which moves the page with them. In
-                // the viewport, which stays where it is while the canvas zooms.
-                QWidget *viewport = m_scrollArea->viewport();
-                const QPointF lastCentre = viewport->mapFromGlobal(pinch->lastCentre);
-                const QPointF centre = viewport->mapFromGlobal(pinch->centre);
-                setZoom(m_zoom * pinch->scale, lastCentre, true);
-                horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
-                vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
-            } else if (const auto delta = m_input.touchScroll(touch)) {
-                horizontal->setValue(horizontal->value() - qRound(delta->x()));
-                vertical->setValue(vertical->value() - qRound(delta->y()));
-            }
-        }
-        m_input.touchSeen(touch);
-        // The fingers lifted: the pages are drawn sharp at once.
-        if (p_event->type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
-            settleZoom();
-        }
+    }
+    return QWidget::event(p_event);
+}
 
-        p_event->accept();
+bool Widget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_scrollArea->viewport() && viewEvent(event)) {
         return true;
-    } else if (p_event->type() == QEvent::NativeGesture) {
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+bool Widget::viewEvent(QEvent *event)
+{
+    QWidget *viewport = m_scrollArea->viewport();
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+    case QEvent::TouchCancel:
+        touchEvent(*static_cast<QTouchEvent *>(event));
+        event->accept();
+        return true;
+    case QEvent::Wheel: {
+        // With Ctrl the wheel zooms around the pointer; without, it is the scroll area's.
+        const auto *wheel = static_cast<QWheelEvent *>(event);
+        if (!wheel->modifiers().testFlag(Qt::ControlModifier)) {
+            return false;
+        }
+        // A notch (120) is one zoom step; a touchpad's or a fine wheel's smaller turns are part of one.
+        const qreal steps = wheel->angleDelta().y() / 120.0;
+        setZoom(m_zoom * std::pow(ZOOM_STEP, steps), viewport->mapFromGlobal(wheel->globalPosition()), true);
+        event->accept();
+        return true;
+    }
+    case QEvent::NativeGesture: {
         // A touchpad pinch zooms around where it is, stretched until the fingers lift. Other
         // touchpad gestures are not the canvas's.
-        const auto *gesture = static_cast<QNativeGestureEvent *>(p_event);
+        const auto *gesture = static_cast<QNativeGestureEvent *>(event);
         switch (gesture->gestureType()) {
         case Qt::BeginNativeGesture:
             break;
         case Qt::ZoomNativeGesture:
-            setZoom(m_zoom * (1.0 + gesture->value()), mapTo(m_scrollArea->viewport(), gesture->position()), true);
+            setZoom(m_zoom * (1.0 + gesture->value()), viewport->mapFromGlobal(gesture->globalPosition()), true);
             break;
         case Qt::EndNativeGesture:
             if (m_zoomSettleTimer.isActive()) {
@@ -754,12 +749,52 @@ bool Widget::event(QEvent *p_event)
             }
             break;
         default:
-            return QWidget::event(p_event);
+            return false;
         }
-        p_event->accept();
+        event->accept();
         return true;
-    } else {
-        return QWidget::event(p_event);
+    }
+    default:
+        return false;
+    }
+}
+
+void Widget::touchEvent(const QTouchEvent &touch)
+{
+    logTouch(touch);
+    // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
+    // or going on when the pen comes, does nothing until its fingers lift.
+    const bool penBusy = PenProximity::isNear() || m_input.penDown();
+    if (touch.type() == QEvent::TouchBegin) {
+        // A finger landing beside others, which Qt can send as a begin of its own, joins their touch.
+        m_touchIgnored = (m_input.touching() && m_touchIgnored) || penBusy;
+        m_input.touchSeen(touch);
+        return;
+    }
+    if (penBusy) {
+        m_touchIgnored = true;
+    }
+    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
+    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
+    if (!m_touchIgnored) {
+        if (const auto pinch = m_input.touchPinch(touch)) {
+            // Two fingers zoom around the point between them, which moves the page with them. In the
+            // viewport, which stays where it is while the canvas zooms.
+            QWidget *viewport = m_scrollArea->viewport();
+            const QPointF lastCentre = viewport->mapFromGlobal(pinch->lastCentre);
+            const QPointF centre = viewport->mapFromGlobal(pinch->centre);
+            setZoom(m_zoom * pinch->scale, lastCentre, true);
+            horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
+            vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
+        } else if (const auto delta = m_input.touchScroll(touch)) {
+            horizontal->setValue(horizontal->value() - qRound(delta->x()));
+            vertical->setValue(vertical->value() - qRound(delta->y()));
+        }
+    }
+    m_input.touchSeen(touch);
+    // The fingers lifted: the pages are drawn sharp at once.
+    if (touch.type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
+        settleZoom();
     }
 }
 

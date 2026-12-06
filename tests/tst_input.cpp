@@ -394,10 +394,16 @@ private slots:
     void pinchDrawsSharpWhenFingersLift();
     void pinchThenOneFingerScrolls();
     void pinchStopsAtTheZoomLimits();
+    void ctrlWheelBesideThePagesZooms();
+    void touchpadPinchBesideThePagesZooms();
+    void pinchBesideThePagesZooms();
+    void pinchAcrossThePageEdgeZooms();
+    void twoFingersScrollBesideThePages();
     void touchIsIgnoredWhileThePenIsNear();
     void touchIsIgnoredWhileThePenIsDown();
     void touchStopsWhenThePenComesNear();
     void touchStartedWhileThePenWasNearStaysIgnored();
+    void fingerJoiningAnIgnoredTouchIsIgnored();
     void textToolEditsTextItTouches();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
@@ -1430,6 +1436,67 @@ void TestInput::pinchStopsAtTheZoomLimits()
     lift(w, screen, {200, 200}, {600, 200});
 }
 
+// At zoom 1 the page (595 wide) lies in the middle of the viewport (984 wide): x below 190 is the
+// grey margin beside it, where the events go to the viewport, not to the canvas.
+
+void TestInput::ctrlWheelBesideThePagesZooms()
+{
+    Window w;
+    w.showPages(3);
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPointF beside(50, 200);
+    QVERIFY(!w.canvas->geometry().contains(beside.toPoint()));
+    QWheelEvent event(beside, viewport->mapToGlobal(beside), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(viewport, &event);
+    QCOMPARE(w.canvas->zoom(), 1.2);
+}
+
+void TestInput::touchpadPinchBesideThePagesZooms()
+{
+    Window w;
+    w.showPages(3);
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPointF beside(50, 200);
+    for (const auto &[type, value] : {std::pair(Qt::BeginNativeGesture, 0.0), std::pair(Qt::ZoomNativeGesture, 0.2), std::pair(Qt::EndNativeGesture, 0.0)}) {
+        QNativeGestureEvent event(type, QPointingDevice::primaryPointingDevice(), 2, beside, beside, viewport->mapToGlobal(beside), value, QPointF());
+        QApplication::sendEvent(viewport, &event);
+    }
+    QCOMPARE(w.canvas->zoom(), 1.2);
+}
+
+void TestInput::pinchBesideThePagesZooms()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    pinch(w, screen, {50, 200}, {150, 200}, {30, 200}, {170, 200});
+    QCOMPARE(w.canvas->zoom(), 1.4);
+    lift(w, screen, {30, 200}, {170, 200});
+}
+
+void TestInput::pinchAcrossThePageEdgeZooms()
+{
+    // One finger beside the page, one on it: still one pinch.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    pinch(w, screen, {150, 200}, {250, 200}, {100, 200}, {300, 200});
+    QCOMPARE(w.canvas->zoom(), 2.0);
+    lift(w, screen, {100, 200}, {300, 200});
+}
+
+void TestInput::twoFingersScrollBesideThePages()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.verticalScrollBar()->setValue(300);
+    pinch(w, screen, {50, 300}, {100, 300}, {50, 200}, {100, 200});
+    lift(w, screen, {50, 200}, {100, 200});
+    QCOMPARE(w.canvas->zoom(), 1.0);
+    QVERIFY(qAbs(w.verticalScrollBar()->value() - 400) <= 1);
+}
+
 void TestInput::touchIsIgnoredWhileThePenIsNear()
 {
     // A palm on the screen while the pen writes neither scrolls nor zooms.
@@ -1519,6 +1586,28 @@ void TestInput::touchStartedWhileThePenWasNearStaysIgnored()
     QTest::touchEvent(viewport, screen).release(0, {300, 300}, viewport);
 
     QCOMPARE(w.verticalScrollBar()->value(), 300);
+}
+
+void TestInput::fingerJoiningAnIgnoredTouchIsIgnored()
+{
+    // A palm put down while writing, then a second finger after the pen has gone, beside the page:
+    // the two do not pinch.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    Window::proximity(true);
+    QTest::touchEvent(viewport, screen).press(0, {250, 200}, viewport);
+    Window::proximity(false);
+    QTest::touchEvent(viewport, screen).move(0, {250, 200}, viewport).press(1, {150, 200}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 200}, viewport).move(1, {100, 200}, viewport);
+    lift(w, screen, {300, 200}, {100, 200});
+
+    QCOMPARE(w.canvas->zoom(), 1.0);
 }
 
 void TestInput::textToolEditsTextItTouches()

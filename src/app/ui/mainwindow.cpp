@@ -80,9 +80,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(m_mainWidget, &Widget::quickmenu, this, &MainWindow::quickmenu);
 
-    m_mainWidget->setAttribute(Qt::WA_AcceptTouchEvents);
-
-    m_scrollArea->viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
+    // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
     m_scrollArea->setAlignment(Qt::AlignHCenter);
 
     loadMyGeometry();

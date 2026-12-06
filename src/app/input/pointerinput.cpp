@@ -89,9 +89,6 @@ std::optional<TouchPinch> PointerInput::touchPinch(const QTouchEvent &event) con
 
 void PointerInput::touchSeen(const QTouchEvent &event)
 {
-    if (event.type() == QEvent::TouchBegin) {
-        m_lastTouch.clear();
-    }
     for (const QEventPoint &point : event.points()) {
         if (point.state() == QEventPoint::State::Released) {
             m_lastTouch.remove(point.id());
@@ -102,6 +99,11 @@ void PointerInput::touchSeen(const QTouchEvent &event)
     if (event.type() == QEvent::TouchEnd || event.type() == QEvent::TouchCancel) {
         m_lastTouch.clear();
     }
+}
+
+bool PointerInput::touching() const
+{
+    return !m_lastTouch.isEmpty();
 }
 
 bool PointerInput::penDown() const

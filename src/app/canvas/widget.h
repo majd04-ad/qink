@@ -210,6 +210,8 @@ protected:
     virtual void mouseDoubleClickEvent(QMouseEvent *event) override;
     // With Ctrl the wheel zooms around the pointer; without, it is left to the scroll area.
     void wheelEvent(QWheelEvent *event) override;
+    // The viewport's touch, wheel and touchpad events, from beside the pages too.
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
     virtual bool event(QEvent *event) override;
 
@@ -243,6 +245,11 @@ private:
     // under it. A preview shows the pages already drawn, stretched, until settleZoom() draws them
     // sharp; zooming while a gesture is under way draws them sharp at once.
     void setZoom(qreal newZoom, QPointF anchor, bool preview);
+    // Zooms or moves the view for touch, the wheel with Ctrl or a touchpad pinch, from the canvas or
+    // its viewport. False for an event that is not the view's, such as the wheel without Ctrl.
+    bool viewEvent(QEvent *event);
+    // One finger moves the view, two zoom and move it, none while the pen is near or down.
+    void touchEvent(const QTouchEvent &touch);
     void settleZoom();
     QPointF middleOfView() const;
 

@@ -62,6 +62,9 @@ public:
     // Notes where the event's fingers are, for the next touch event to be measured from: after the
     // canvas has acted on it, every touch event.
     void touchSeen(const QTouchEvent &event);
+    // Whether fingers are on the screen, as the touch events so far tell. A finger that lands beside
+    // others can come in a touch begin of its own.
+    bool touching() const;
 
     // Whether the pen touches the screen, from its press to its release.
     bool penDown() const;
