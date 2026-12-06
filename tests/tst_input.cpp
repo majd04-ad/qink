@@ -387,6 +387,7 @@ private slots:
     void oneFingerScrolls();
     void twoFingersScroll();
     void ctrlWheelZoomsAroundThePointer();
+    void ctrlWheelZoomsTheWayTheSystemScrolls();
     void wheelWithoutCtrlScrolls();
     void touchpadPinchZoomsAroundIt();
     void pinchApartZoomsIn();
@@ -394,6 +395,7 @@ private slots:
     void pinchDrawsSharpWhenFingersLift();
     void pinchThenOneFingerScrolls();
     void pinchStopsAtTheZoomLimits();
+    void pinchSurvivesAThirdFinger();
     void ctrlWheelBesideThePagesZooms();
     void touchpadPinchBesideThePagesZooms();
     void pinchBesideThePagesZooms();
@@ -404,6 +406,7 @@ private slots:
     void slowPinchKeepsThePageUnderTheFingers();
     void touchIsIgnoredWhileThePenIsNear();
     void touchIsIgnoredWhileThePenIsDown();
+    void pinchIsIgnoredWhileThePenIsDown();
     void touchStopsWhenThePenComesNear();
     void touchStartedWhileThePenWasNearStaysIgnored();
     void fingerJoiningAnIgnoredTouchIsIgnored();
@@ -1304,6 +1307,24 @@ void TestInput::ctrlWheelZoomsAroundThePointer()
     QVERIFY(QLineF(after.toPage(under, after.pageAt(under.y())), pagePos).length() < 1.0);
 }
 
+void TestInput::ctrlWheelZoomsTheWayTheSystemScrolls()
+{
+    // With natural scrolling the system turns the wheel's values round before QInk sees them, and
+    // says so (inverted). QInk zooms by the values as they come, so the zoom turns with the scroll.
+    Window w;
+    w.showPages(3);
+    const QPointF pos(300, 200);
+    const auto turn = [&](int delta, bool inverted) {
+        QWheelEvent event(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, inverted);
+        QApplication::sendEvent(w.canvas, &event);
+    };
+
+    turn(120, true); // the wheel turned towards the user, with natural scrolling
+    QCOMPARE(w.canvas->zoom(), 1.2);
+    turn(-120, true);
+    QCOMPARE(w.canvas->zoom(), 1.0);
+}
+
 void TestInput::wheelWithoutCtrlScrolls()
 {
     // The canvas leaves the wheel to the scroll area around it, which scrolls. Qt passes a wheel
@@ -1434,9 +1455,37 @@ void TestInput::pinchStopsAtTheZoomLimits()
     Window w;
     w.showPages(3);
     QPointingDevice *screen = QTest::createTouchDevice();
+    const QPointF pagePos = pageAtInView(w, QPointF(400, 200)); // between the fingers
     pinch(w, screen, {398, 200}, {402, 200}, {200, 200}, {600, 200});
     QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
+    QVERIFY(QLineF(pageAtInView(w, QPointF(400, 200)), pagePos).length() < 1.0);
     lift(w, screen, {200, 200}, {600, 200});
+}
+
+void TestInput::pinchSurvivesAThirdFinger()
+{
+    // A third finger stops the pinch while it is down: three fingers neither zoom nor scroll. When
+    // it lifts, the two left pinch again from where they are then.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    pinch(w, screen, {350, 200}, {450, 200}, {300, 200}, {500, 200});
+    QCOMPARE(w.canvas->zoom(), 2.0);
+    const int before = w.verticalScrollBar()->value();
+
+    QTest::touchEvent(viewport, screen).move(0, {300, 200}, viewport).move(1, {500, 200}, viewport).press(2, {400, 400}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 250}, viewport).move(1, {500, 250}, viewport).move(2, {400, 450}, viewport);
+    QCOMPARE(w.canvas->zoom(), 2.0);
+    QCOMPARE(w.verticalScrollBar()->value(), before);
+    const QPointF pagePos = pageAtInView(w, QPointF(400, 250)); // between the two that stay
+
+    QTest::touchEvent(viewport, screen).move(0, {300, 250}, viewport).move(1, {500, 250}, viewport).release(2, {400, 450}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {250, 250}, viewport).move(1, {550, 250}, viewport);
+
+    QCOMPARE(w.canvas->zoom(), 3.0);
+    QVERIFY(QLineF(pageAtInView(w, QPointF(400, 250)), pagePos).length() < 1.0);
+    lift(w, screen, {250, 250}, {550, 250});
 }
 
 // At zoom 1 the page (595 wide) lies in the middle of the viewport (984 wide): x below 190 is the
@@ -1608,6 +1657,22 @@ void TestInput::touchIsIgnoredWhileThePenIsDown()
     QTest::touchEvent(viewport, screen).move(0, {300, 200}, viewport);
     QTest::touchEvent(viewport, screen).release(0, {300, 200}, viewport);
 
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
+    w.tablet(QEvent::TabletRelease, {100, 400}, 0.0);
+}
+
+void TestInput::pinchIsIgnoredWhileThePenIsDown()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.verticalScrollBar()->setValue(300);
+    w.tablet(QEvent::TabletPress, {100, 400});
+
+    pinch(w, screen, {350, 200}, {450, 200}, {300, 250}, {500, 250});
+    lift(w, screen, {300, 250}, {500, 250});
+
+    QCOMPARE(w.canvas->zoom(), 1.0);
     QCOMPARE(w.verticalScrollBar()->value(), 300);
     w.tablet(QEvent::TabletRelease, {100, 400}, 0.0);
 }
