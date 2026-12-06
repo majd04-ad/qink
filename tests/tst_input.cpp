@@ -387,6 +387,8 @@ private slots:
     void pressAndHoldSetToNothingDrawsADot();
     void mouseHoldDoesNothing();
     void pressAndHoldCanLendTheHand();
+    void penButtonsMenuShowsTheMapping();
+    void penButtonsMenuSetsAndKeepsTheMapping();
     void mouseIsIgnoredWhileThePenIsNear();
     void mouseIsIgnoredWhileThePenIsDown();
     void mouseDrawsAfterThePenIsLifted();
@@ -1349,6 +1351,78 @@ void TestInput::pressAndHoldCanLendTheHand()
 
     QCOMPARE(w.canvas->currentTool(), Tool::PEN);
     QVERIFY(w.elements().empty());
+}
+
+namespace
+{
+
+// The checked choice in Tools › Pen Buttons › the button's menu.
+QString penButtonChoice(MainWindow &window, const QString &button)
+{
+    auto menu = window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));
+    if (!menu) {
+        return {};
+    }
+    for (QAction *entry : menu->actions()) {
+        if (entry->menu() && entry->text() == button) {
+            for (QAction *choice : entry->menu()->actions()) {
+                if (choice->isChecked()) {
+                    return choice->text();
+                }
+            }
+        }
+    }
+    return {};
+}
+
+QAction *penButtonAction(MainWindow &window, const QString &button, const QString &choice)
+{
+    auto menu = window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));
+    for (QAction *entry : menu ? menu->actions() : QList<QAction *>()) {
+        if (entry->menu() && entry->text() == button) {
+            for (QAction *action : entry->menu()->actions()) {
+                if (action->text() == choice) {
+                    return action;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+}
+
+void TestInput::penButtonsMenuShowsTheMapping()
+{
+    Window w;
+    QCOMPARE(penButtonChoice(w.window, QStringLiteral("Eraser End")), QStringLiteral("Eraser"));
+    QCOMPARE(penButtonChoice(w.window, QStringLiteral("First Side Button")), QStringLiteral("Quick Menu"));
+    QCOMPARE(penButtonChoice(w.window, QStringLiteral("Second Side Button")), QStringLiteral("Hand"));
+    QCOMPARE(penButtonChoice(w.window, QStringLiteral("Press and Hold")), QStringLiteral("Quick Menu"));
+}
+
+void TestInput::penButtonsMenuSetsAndKeepsTheMapping()
+{
+    // A choice is kept as soon as it is made, and is every window's.
+    using PenButtons::Action;
+    using PenButtons::Button;
+    Window w;
+    Window other;
+    const auto handBack = qScopeGuard([&] {
+        AppSettings settings;
+        PenButtons::save(settings, Button::Second, PenButtons::defaultAction(Button::Second));
+    });
+    QAction *undo = penButtonAction(w.window, QStringLiteral("Second Side Button"), QStringLiteral("Undo"));
+    QVERIFY(undo);
+
+    undo->trigger();
+
+    QCOMPARE(w.canvas->buttonAction(Button::Second), Action{Action::Kind::Undo});
+    QCOMPARE(other.canvas->buttonAction(Button::Second), Action{Action::Kind::Undo});
+    QCOMPARE(penButtonChoice(other.window, QStringLiteral("Second Side Button")), QStringLiteral("Undo"));
+    QCOMPARE(PenButtons::load(AppSettings(), Button::Second), Action{Action::Kind::Undo});
+    Window later;
+    QCOMPARE(later.canvas->buttonAction(Button::Second), Action{Action::Kind::Undo});
 }
 
 void TestInput::mouseIsIgnoredWhileThePenIsNear()

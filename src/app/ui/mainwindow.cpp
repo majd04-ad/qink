@@ -50,6 +50,17 @@ QAction *actionOf(const std::vector<std::pair<T, QAction *>> &choices, const T &
     return nullptr;
 }
 
+// The pen buttons as Tools › Pen Buttons names them, in the order of PenButtons::Button.
+const struct {
+    PenButtons::Button button;
+    const char *name;
+} penButtons[] = {
+    {PenButtons::Button::EraserEnd, QT_TRANSLATE_NOOP("MainWindow", "Eraser End")},
+    {PenButtons::Button::First, QT_TRANSLATE_NOOP("MainWindow", "First Side Button")},
+    {PenButtons::Button::Second, QT_TRANSLATE_NOOP("MainWindow", "Second Side Button")},
+    {PenButtons::Button::PressAndHold, QT_TRANSLATE_NOOP("MainWindow", "Press and Hold")},
+};
+
 // Checks the action of the current value, and no other.
 template<typename T>
 void checkCurrent(const std::vector<std::pair<T, QAction *>> &choices, const T &current)
@@ -392,6 +403,33 @@ void MainWindow::createActions()
         m_widthActions.emplace_back(width, action);
     }
 
+    // What each pen button does: lend a tool, or open the quick menu, undo, or nothing. One choice
+    // for every window, kept as soon as it is made, as pressure is.
+    for (const auto &entry : penButtons) {
+        const PenButtons::Button button = entry.button;
+        Choices<PenButtons::Action> &choices = m_penButtonActions.at(static_cast<size_t>(button));
+        for (const auto &[tool, toolAction] : m_toolActions) {
+            choices.emplace_back(PenButtons::Action{PenButtons::Action::Kind::LendTool, tool}, new QAction(toolAction->icon(), toolAction->text(), this));
+        }
+        choices.emplace_back(PenButtons::Action{PenButtons::Action::Kind::QuickMenu}, new QAction(tr("Quick Menu"), this));
+        choices.emplace_back(PenButtons::Action{PenButtons::Action::Kind::Undo}, new QAction(tr("Undo"), this));
+        choices.emplace_back(PenButtons::Action{PenButtons::Action::Kind::Nothing}, new QAction(tr("Nothing"), this));
+        for (const auto &[choice, action] : choices) {
+            action->setCheckable(true);
+            connect(action, &QAction::triggered, m_mainWidget, [button, choice] {
+                AppSettings settings;
+                PenButtons::save(settings, button, choice);
+                const QWidgetList windows = QApplication::topLevelWidgets();
+                for (QWidget *window : windows) {
+                    if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
+                        mainWindow->applyButtonAction(button, choice);
+                    }
+                }
+            });
+        }
+        applyButtonAction(button, PenButtons::load(AppSettings(), button));
+    }
+
     // Pen pressure on or off: one choice for every window, kept as soon as it is made, so that
     // another window closing later does not undo it. A window takes it when it is made.
     m_pressureAct = new QAction(Icons::themed("draw-brush"), tr("Pressure"), this);
@@ -565,6 +603,18 @@ void MainWindow::createMenus()
     m_penIconMenu = m_toolsMenu->addMenu(tr("Pen Cursor"));
     for (const auto &[cursor, action] : m_cursorActions) {
         m_penIconMenu->addAction(action);
+    }
+
+    m_penButtonsMenu = m_toolsMenu->addMenu(tr("Pen Buttons"));
+    m_penButtonsMenu->setObjectName(QStringLiteral("penButtonsMenu"));
+    for (const auto &entry : penButtons) {
+        QMenu *menu = m_penButtonsMenu->addMenu(tr(entry.name));
+        for (const auto &[choice, action] : m_penButtonActions.at(static_cast<size_t>(entry.button))) {
+            if (choice.kind == PenButtons::Action::Kind::QuickMenu) {
+                menu->addSeparator(); // after the tools
+            }
+            menu->addAction(action);
+        }
     }
 
     m_toolsMenu->addAction(m_fontAct);
@@ -1207,6 +1257,12 @@ void MainWindow::showEvent(QShowEvent *event)
     AppSettings settings;
     Widget::Cursor storedValue = static_cast<Widget::Cursor>(settings.value("cursorIcon").toInt());
     m_mainWidget->setPenCursor(storedValue);
+}
+
+void MainWindow::applyButtonAction(PenButtons::Button button, const PenButtons::Action &action)
+{
+    m_mainWidget->setButtonAction(button, action);
+    checkCurrent(m_penButtonActions.at(static_cast<size_t>(button)), action);
 }
 
 void MainWindow::applyPressure(bool enabled)

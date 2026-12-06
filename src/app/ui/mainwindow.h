@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QScrollArea>
 #include <QToolButton>
+#include <array>
 
 #include <utility>
 #include <vector>
@@ -148,6 +149,8 @@ private:
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPressure(bool enabled);
+    // Shows a pen button's choice in this window and uses it for its canvas.
+    void applyButtonAction(PenButtons::Button button, const PenButtons::Action &action);
 
     void createActions();
     void createToolBars();
@@ -230,6 +233,8 @@ private:
     QAction *m_pressureAct;
     Choices<QVector<qreal>> m_patternActions;
     Choices<Widget::Cursor> m_cursorActions;
+    // For each pen button, in the order of PenButtons::Button: a tool to lend, or another action.
+    std::array<Choices<PenButtons::Action>, 4> m_penButtonActions;
 
     QAction *m_helpAct;
     QAction *m_aboutAct;
@@ -259,6 +264,7 @@ private:
     QMenu *m_viewMenu;
     QMenu *m_helpMenu;
     QMenu *m_penIconMenu;
+    QMenu *m_penButtonsMenu;
 
     // for android
     QToolButton *m_mainMenuButton;
