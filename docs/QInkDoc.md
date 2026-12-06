@@ -18,6 +18,7 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 | Icon | Name | Function |
 |:----:|:-----|:---------|
 | <img src="../artwork/toolbar/draw-freehand.svg" width="32" alt="Pen"> | Pen | Draw freehand lines. If you use a Wacom-style pen, lines change their width with respect to pressure, unless Pressure is off (below). |
+| <img src="../artwork/toolbar/draw-highlight.svg" width="32" alt="Highlighter"> | Highlighter | Mark text and drawings with wide, see-through lines in the pen's color, six times as wide as the pen. A line stays even where it crosses itself, and what lies under it stays visible. Pressure does not change its width. Exported to Xournal++, highlights stay highlighter strokes. |
 | <img src="../artwork/toolbar/draw-line.svg" width="32" alt="Ruler"> | Ruler | Draw straight lines. |
 | <img src="../artwork/toolbar/draw-circle.svg" width="32" alt="Circle"> | Circle | Draw circles starting at the center and defining the radius. |
 | <img src="../artwork/toolbar/draw-rectangle.svg" width="32" alt="Rectangle"> | Rectangle | Draw rectangles from one corner to the opposite corner. |
@@ -45,6 +46,7 @@ QInk makes heavy use of keyboard shortcuts; these tables list all of them. On ma
 | Action | Shortcut |
 |:-------|:---------|
 | Pen | <kbd>1</kbd> |
+| Highlighter | <kbd>8</kbd> |
 | Ruler | <kbd>2</kbd> |
 | Circle | <kbd>3</kbd> |
 | Rectangle | <kbd>4</kbd> |

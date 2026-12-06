@@ -369,6 +369,7 @@ void TestIcons::helpShowsTheWindowsIcons()
 
     const std::pair<const char *, QAction *> tools[] = {
         {"draw-freehand", window.toolAction(Widget::Tool::PEN)},
+        {"draw-highlight", window.toolAction(Widget::Tool::HIGHLIGHTER)},
         {"draw-line", window.toolAction(Widget::Tool::RULER)},
         {"draw-circle", window.toolAction(Widget::Tool::CIRCLE)},
         {"draw-rectangle", window.toolAction(Widget::Tool::RECT)},
