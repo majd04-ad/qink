@@ -150,6 +150,8 @@ private Q_SLOTS:
     void importReportsWhatIsLeftOut_data();
     void importReportsWhatIsLeftOut();
     void importReadsUncompressedFiles();
+    void importLeavesOutNumbersThatAreNotFinite();
+    void importReadsOnAfterAnImageItLeavesOut();
     void importRejectsOtherFiles_data();
     void importRejectsOtherFiles();
     void exportWritesXournalFormat();
@@ -413,6 +415,11 @@ void TestXopp::importReportsWhatIsLeftOut_data()
                                   << XoppLoss::Audio;
     QTest::newRow("audio text") << page(layer(R"(<text font="Sans" size="12" x="0" y="0" color="#000000ff" ts="5" fn="rec.ogg">Hi</text>)")) << XoppLoss::Audio;
     QTest::newRow("unreadable image") << page(layer(R"(<image left="0" top="0" right="10" bottom="10">bm90IGFuIGltYWdl</image>)")) << XoppLoss::ImageLeftOut;
+    // An image needs a box with an area to fill, or it could be neither seen nor chosen.
+    const QByteArray picture = pngBase64(twoColorImage());
+    QTest::newRow("image without width") << page(layer(R"(<image left="10" top="0" right="10" bottom="10">)" + picture + "</image>")) << XoppLoss::ImageLeftOut;
+    QTest::newRow("image without height") << page(layer(R"(<image left="0" top="10" right="10" bottom="10">)" + picture + "</image>"))
+                                          << XoppLoss::ImageLeftOut;
 }
 
 void TestXopp::importReportsWhatIsLeftOut()
@@ -439,6 +446,53 @@ void TestXopp::importReadsUncompressedFiles()
     XoppLosses losses;
     QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
     QCOMPARE(doc.pages.at(0).elements().size(), size_t(1));
+}
+
+void TestXopp::importLeavesOutNumbersThatAreNotFinite()
+{
+    // inf and nan read as numbers, but no size, point or width can be endless: they count as
+    // unreadable, as other words do. An unreadable number among a stroke's points is left out, and
+    // an unreadable page size, image corner or text position reads as 0, which leaves a page at
+    // its usual size.
+    QTemporaryDir dir;
+    const QString fileName = writeFile(dir,
+                                       xournal(R"(<page width="inf" height="841">)" + solidWhite
+                                               + layer(R"(<stroke tool="pen" color="#000000ff" width="1">0 0 inf inf 10 10</stroke>)"
+                                                       R"(<stroke tool="pen" color="#000000ff" width="nan">0 0 10 10</stroke>)"
+                                                       R"(<text font="Sans" size="12" x="inf" y="nan" color="#000000ff">Hi</text>)"
+                                                       R"(<image left="nan" top="0" right="10" bottom="10">)"
+                                                       + pngBase64(twoColorImage()) + "</image>")
+                                               + "</page>"));
+
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
+    QCOMPARE(doc.pages.at(0).width(), QInkDoc::Page().width());
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(3));
+    const Stroke *stroke = elementAt<Stroke>(doc, 0, 0);
+    QVERIFY(stroke);
+    QCOMPARE(stroke->points, QPolygonF({QPointF(0, 0), QPointF(10, 10)}));
+    const QInkDoc::Text *text = elementAt<QInkDoc::Text>(doc, 0, 1);
+    QVERIFY(text);
+    QCOMPARE(text->m_transform, QTransform());
+    const QInkDoc::Image *image = elementAt<QInkDoc::Image>(doc, 0, 2);
+    QVERIFY(image);
+    QCOMPARE(image->m_transform.mapRect(QRectF(image->m_image.rect())), QRectF(0, 0, 10, 10));
+}
+
+void TestXopp::importReadsOnAfterAnImageItLeavesOut()
+{
+    // An image left out for its empty box is still read past, so what follows it comes in.
+    QTemporaryDir dir;
+    const QString fileName = writeFile(dir,
+                                       xournal(page(layer(R"(<image left="10" top="0" right="10" bottom="10">)" + pngBase64(twoColorImage()) + "</image>"
+                                                          + R"(<stroke tool="pen" color="#000000ff" width="1">0 0 10 10</stroke>)"))));
+
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(1));
+    QVERIFY(elementAt<Stroke>(doc, 0, 0));
 }
 
 void TestXopp::importRejectsOtherFiles_data()

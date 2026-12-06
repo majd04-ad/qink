@@ -46,9 +46,12 @@ std::optional<QByteArray> readXml(const QString &fileName)
     return content;
 }
 
+// A number from the file; 0 if it cannot be read. inf and nan are not read: no coordinate, width
+// or size can be endless.
 qreal number(QStringView text)
 {
-    return text.toDouble();
+    const qreal value = text.toDouble();
+    return std::isfinite(value) ? value : 0.0;
 }
 
 QList<qreal> numbers(QStringView text)
@@ -58,7 +61,7 @@ QList<qreal> numbers(QStringView text)
     for (QStringView token : text.split(whitespace, Qt::SkipEmptyParts)) {
         bool ok = false;
         const qreal value = token.toDouble(&ok);
-        if (ok) {
+        if (ok && std::isfinite(value)) {
             values.append(value);
         }
     }
@@ -210,8 +213,10 @@ void readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, bool la
     const QXmlStreamAttributes attributes = reader.attributes();
     const QRectF box(QPointF(number(attributes.value(QLatin1String("left"))), number(attributes.value(QLatin1String("top")))),
                      QPointF(number(attributes.value(QLatin1String("right"))), number(attributes.value(QLatin1String("bottom")))));
+    const QByteArray data = QByteArray::fromBase64(reader.readElementText().toLatin1());
     Image image(box.topLeft());
-    if (!image.loadFromData(QByteArray::fromBase64(reader.readElementText().toLatin1()))) {
+    // A box without an area would make an image that can be neither seen nor chosen.
+    if (box.width() == 0 || box.height() == 0 || !image.loadFromData(data)) {
         losses.insert(latex ? XoppLoss::LatexLeftOut : XoppLoss::ImageLeftOut);
         return;
     }
