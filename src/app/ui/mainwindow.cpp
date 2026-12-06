@@ -692,13 +692,18 @@ void MainWindow::createToolBars()
 
     m_toolsToolBar->addSeparator();
 
+    // Like the eraser and select buttons: the icon chooses the line pattern chosen last, the arrow
+    // opens the list. Its actions are not its default action, which would show it checked always.
     m_patternToolButton = new QToolButton();
+    m_patternToolButton->setObjectName(QStringLiteral("patternToolButton"));
     m_patternToolButton->setMenu(m_patternMenu);
     m_patternToolButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    // MenuButtonPopup draws the arrow that shows this button opens a list, like the eraser and
-    // select buttons; a click on the icon opens the list as well.
     m_patternToolButton->setPopupMode(QToolButton::MenuButtonPopup);
-    connect(m_patternToolButton, &QToolButton::clicked, m_patternToolButton, &QToolButton::showMenu);
+    connect(m_patternToolButton, &QToolButton::clicked, this, [this] {
+        if (m_chosenPatternAct) {
+            m_chosenPatternAct->trigger();
+        }
+    });
     m_toolsToolBar->addWidget(m_patternToolButton);
 
     m_toolsToolBar->addSeparator();
@@ -1280,7 +1285,9 @@ void MainWindow::updatePenActions()
     checkCurrent(m_patternActions, pen.pattern);
     checkCurrent(m_cursorActions, m_mainWidget->penCursor());
     if (QAction *patternAction = actionOf(m_patternActions, pen.pattern)) {
+        m_chosenPatternAct = patternAction;
         m_patternToolButton->setIcon(patternAction->icon());
+        m_patternToolButton->setToolTip(patternAction->text());
     }
 
     QPixmap pixmap(16, 16);

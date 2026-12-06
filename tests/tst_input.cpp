@@ -26,6 +26,7 @@
 #include <QStatusBar>
 #include <QTabletEvent>
 #include <QTest>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -90,6 +91,36 @@ bool showsInk(QWidget *canvas, QPointF pos)
         }
     }
     return false;
+}
+
+// Clicks the button at pos, and says whether that opened a menu. A menu waits for its choice
+// before the click returns: a timer that runs while it waits closes it.
+bool clickOpensMenu(QToolButton *button, QPoint pos)
+{
+    bool opened = false;
+    QTimer::singleShot(0, button, [&opened] {
+        if (auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            opened = true;
+            menu->close();
+        }
+    });
+    QTest::mouseClick(button, Qt::LeftButton, {}, pos);
+    QCoreApplication::processEvents(); // where no menu opened, the timer runs here
+    return opened;
+}
+
+// Where a drop-down button's arrow and icon are: the arrow lies right of the icon in a
+// horizontal toolbar, below it in a vertical one.
+QPoint arrowOf(const QToolButton *button, Qt::Orientation orientation)
+{
+    const QRect r = button->rect();
+    return orientation == Qt::Horizontal ? QPoint(r.right() - 2, r.center().y()) : QPoint(r.center().x(), r.bottom() - 2);
+}
+
+QPoint iconOf(const QToolButton *button, Qt::Orientation orientation)
+{
+    const QRect r = button->rect();
+    return orientation == Qt::Horizontal ? QPoint(r.left() + r.height() / 2, r.center().y()) : QPoint(r.center().x(), r.top() + r.width() / 2);
 }
 
 struct Window {
@@ -315,6 +346,7 @@ private slots:
     void penActionsSetThePen();
     void penActionsChangeTheSelection();
     void shortcutsWorkWithoutMenuBarAndToolBars();
+    void patternButtonShowsAndAppliesTheLastPattern();
     void windowHoldsEveryShortcut();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
@@ -1107,6 +1139,30 @@ void TestInput::penActionsChangeTheSelection()
     QCOMPARE(stroke->color, QInkDoc::red);
     QCOMPARE(stroke->penWidth, 2.26);
     QCOMPARE(stroke->pattern, QInkDoc::dashLinePattern);
+}
+
+void TestInput::patternButtonShowsAndAppliesTheLastPattern()
+{
+    // Like the eraser and select buttons, the line pattern button shows the pattern chosen last,
+    // and its icon chooses it.
+    Window w;
+    auto button = w.window.findChild<QToolButton *>(QStringLiteral("patternToolButton"));
+    QVERIFY(button);
+    QAction *dash = nullptr;
+    for (QAction *action : w.window.findChildren<QAction *>()) {
+        if (action->text() == QStringLiteral("dash line")) {
+            dash = action;
+        }
+    }
+    QVERIFY(dash);
+    dash->trigger();
+    QCOMPARE(button->icon().cacheKey(), dash->icon().cacheKey());
+    QCOMPARE(button->toolTip(), dash->text());
+
+    QSignalSpy chosen(dash, &QAction::triggered);
+    QVERIFY(!clickOpensMenu(button, iconOf(button, Qt::Horizontal)));
+    QCOMPARE(chosen.count(), 1);
+    QVERIFY(clickOpensMenu(button, arrowOf(button, Qt::Horizontal)));
 }
 
 void TestInput::shortcutsWorkWithoutMenuBarAndToolBars()
