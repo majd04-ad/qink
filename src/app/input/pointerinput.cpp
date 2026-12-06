@@ -83,8 +83,7 @@ std::optional<TouchPinch> PointerInput::touchPinch(const QTouchEvent &event) con
     const QPointF lastSecond = lastPosition(points.at(1));
     const QPointF first = points.at(0).globalPosition();
     const QPointF second = points.at(1).globalPosition();
-    const qreal lastDistance = QLineF(lastFirst, lastSecond).length();
-    return TouchPinch{(lastFirst + lastSecond) / 2.0, (first + second) / 2.0, lastDistance > 0.0 ? QLineF(first, second).length() / lastDistance : 1.0};
+    return TouchPinch{(lastFirst + lastSecond) / 2.0, (first + second) / 2.0, QLineF(lastFirst, lastSecond).length(), QLineF(first, second).length()};
 }
 
 void PointerInput::touchSeen(const QTouchEvent &event)

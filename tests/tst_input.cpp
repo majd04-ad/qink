@@ -399,6 +399,9 @@ private slots:
     void pinchBesideThePagesZooms();
     void pinchAcrossThePageEdgeZooms();
     void twoFingersScrollBesideThePages();
+    void slowFingerScrollsAllTheWay();
+    void slowTwoFingerDragScrollsAllTheWay();
+    void slowPinchKeepsThePageUnderTheFingers();
     void touchIsIgnoredWhileThePenIsNear();
     void touchIsIgnoredWhileThePenIsDown();
     void touchStopsWhenThePenComesNear();
@@ -1495,6 +1498,77 @@ void TestInput::twoFingersScrollBesideThePages()
     lift(w, screen, {50, 200}, {100, 200});
     QCOMPARE(w.canvas->zoom(), 1.0);
     QVERIFY(qAbs(w.verticalScrollBar()->value() - 400) <= 1);
+}
+
+namespace
+{
+
+// A touch event at positions in the viewport in fractions of a pixel, as touch screens report them,
+// sent to the viewport as the system sends it.
+void sendTouch(Window &w, QPointingDevice *screen, QEvent::Type type, QEventPoint::State state, const QList<std::pair<int, QPointF>> &fingers)
+{
+    QWidget *viewport = w.scrollArea()->viewport();
+    QList<QEventPoint> points;
+    for (const auto &[id, pos] : fingers) {
+        const QPointF global = viewport->mapToGlobal(pos);
+        points.append(QEventPoint(id, state, global, global));
+    }
+    QTouchEvent event(type, screen, Qt::NoModifier, points);
+    QApplication::sendEvent(viewport, &event);
+}
+
+}
+
+void TestInput::slowFingerScrollsAllTheWay()
+{
+    // 250 moves of 0.4 pixels, each less than a pixel the view can move by: it follows them all.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.verticalScrollBar()->setValue(300);
+    sendTouch(w, screen, QEvent::TouchBegin, QEventPoint::State::Pressed, {{0, {300, 300}}});
+    for (int i = 1; i <= 250; ++i) {
+        sendTouch(w, screen, QEvent::TouchUpdate, QEventPoint::State::Updated, {{0, {300, 300 - 0.4 * i}}});
+    }
+    sendTouch(w, screen, QEvent::TouchEnd, QEventPoint::State::Released, {{0, {300, 200}}});
+    QVERIFY2(qAbs(w.verticalScrollBar()->value() - 400) <= 1, qPrintable(QString::number(w.verticalScrollBar()->value())));
+}
+
+void TestInput::slowTwoFingerDragScrollsAllTheWay()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.verticalScrollBar()->setValue(300);
+    sendTouch(w, screen, QEvent::TouchBegin, QEventPoint::State::Pressed, {{0, {300, 300}}, {1, {400, 300}}});
+    for (int i = 1; i <= 250; ++i) {
+        sendTouch(w, screen, QEvent::TouchUpdate, QEventPoint::State::Updated, {{0, {300, 300 - 0.4 * i}}, {1, {400, 300 - 0.4 * i}}});
+    }
+    sendTouch(w, screen, QEvent::TouchEnd, QEventPoint::State::Released, {{0, {300, 200}}, {1, {400, 200}}});
+    QCOMPARE(w.canvas->zoom(), 1.0);
+    QVERIFY2(qAbs(w.verticalScrollBar()->value() - 400) <= 1, qPrintable(QString::number(w.verticalScrollBar()->value())));
+}
+
+void TestInput::slowPinchKeepsThePageUnderTheFingers()
+{
+    // Fingers spreading slowly around a point that stays put: the page point there stays with it.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const QPointF centre(400.5, 200.5);
+    const QPointF pagePos = pageAtInView(w, centre);
+    const auto fingers = [&](qreal half) {
+        return QList<std::pair<int, QPointF>>{{0, centre - QPointF(half, 0)}, {1, centre + QPointF(half, 0)}};
+    };
+    sendTouch(w, screen, QEvent::TouchBegin, QEventPoint::State::Pressed, fingers(50));
+    for (int i = 1; i <= 200; ++i) {
+        sendTouch(w, screen, QEvent::TouchUpdate, QEventPoint::State::Updated, fingers(50 + 0.25 * i));
+    }
+    QCOMPARE(w.canvas->zoom(), 2.0);
+    const QPointF now = pageAtInView(w, centre);
+    QVERIFY2(QLineF(now, pagePos).length() < 1.0,
+             qPrintable(QStringLiteral("(%1, %2) is now (%3, %4)").arg(pagePos.x()).arg(pagePos.y()).arg(now.x()).arg(now.y())));
+    sendTouch(w, screen, QEvent::TouchEnd, QEventPoint::State::Released, fingers(100));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()

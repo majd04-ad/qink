@@ -322,6 +322,17 @@ private:
     // Whether the touch under way is left alone: it began, or went on, while the pen was near or down.
     // Set afresh when a touch begins.
     bool m_touchIgnored = false;
+    // A two-finger pinch under way: the page point that stays under the point between the fingers,
+    // and the zoom and the distance between the fingers it started with.
+    struct PinchStart {
+        size_t pageNum;
+        QPointF pagePos;
+        qreal zoom;
+        qreal distance;
+    };
+    std::optional<PinchStart> m_pinch;
+    // What one finger moved that the view could not follow yet, being less than a pixel.
+    QPointF m_scrollRemainder;
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;

@@ -767,6 +767,10 @@ void Widget::touchEvent(const QTouchEvent &touch)
     const bool penBusy = PenProximity::isNear() || m_input.penDown();
     if (touch.type() == QEvent::TouchBegin) {
         // A finger landing beside others, which Qt can send as a begin of its own, joins their touch.
+        if (!m_input.touching()) {
+            m_pinch.reset();
+            m_scrollRemainder = QPointF();
+        }
         m_touchIgnored = (m_input.touching() && m_touchIgnored) || penBusy;
         m_input.touchSeen(touch);
         return;
@@ -776,19 +780,40 @@ void Widget::touchEvent(const QTouchEvent &touch)
     }
     QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
     QScrollBar *vertical = m_scrollArea->verticalScrollBar();
-    if (!m_touchIgnored) {
-        if (const auto pinch = m_input.touchPinch(touch)) {
-            // Two fingers zoom around the point between them, which moves the page with them. In the
-            // viewport, which stays where it is while the canvas zooms.
-            QWidget *viewport = m_scrollArea->viewport();
-            const QPointF lastCentre = viewport->mapFromGlobal(pinch->lastCentre);
-            const QPointF centre = viewport->mapFromGlobal(pinch->centre);
-            setZoom(m_zoom * pinch->scale, lastCentre, true);
-            horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
-            vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
-        } else if (const auto delta = m_input.touchScroll(touch)) {
-            horizontal->setValue(horizontal->value() - qRound(delta->x()));
-            vertical->setValue(vertical->value() - qRound(delta->y()));
+    const auto pinch = m_touchIgnored ? std::nullopt : m_input.touchPinch(touch);
+    if (pinch) {
+        // Two fingers zoom around the point between them, which moves the page with them. In the
+        // viewport, which stays where it is while the canvas zooms.
+        QWidget *viewport = m_scrollArea->viewport();
+        if (!m_pinch) {
+            // The page point under the fingers as they start to pinch, and the zoom and finger
+            // distance then: each move puts that point back under them, so that nothing a move
+            // rounds off adds up over a pinch.
+            const QPointF canvasPos = mapFrom(viewport, viewport->mapFromGlobal(pinch->lastCentre));
+            const QInkDoc::PageLayout layout = pageLayout();
+            const size_t pageNum = layout.pageAt(canvasPos.y());
+            m_pinch = PinchStart{pageNum, layout.toPage(canvasPos, pageNum), m_zoom, pinch->lastDistance};
+        }
+        const QPointF centre = viewport->mapFromGlobal(pinch->centre);
+        if (m_pinch->distance > 0.0) {
+            setZoom(m_pinch->zoom * pinch->distance / m_pinch->distance, centre, true);
+        }
+        const QPointF canvasPos = pageLayout().toCanvas(m_pinch->pagePos, m_pinch->pageNum);
+        horizontal->setValue(qRound(canvasPos.x() - centre.x()));
+        vertical->setValue(qRound(canvasPos.y() - centre.y()));
+        if (m_pinch->distance <= 0.0) {
+            m_pinch.reset(); // fingers that started as one: the pinch starts at their next move
+        }
+    } else {
+        // Not two fingers, or not now: a pinch that comes next starts afresh from where it is.
+        m_pinch.reset();
+        if (const auto delta = m_touchIgnored ? std::nullopt : m_input.touchScroll(touch)) {
+            // The view follows the finger by whole pixels, and keeps the rest for its next move.
+            const QPointF move = *delta + m_scrollRemainder;
+            const QPoint whole = move.toPoint();
+            m_scrollRemainder = move - QPointF(whole);
+            horizontal->setValue(horizontal->value() - whole.x());
+            vertical->setValue(vertical->value() - whole.y());
         }
     }
     m_input.touchSeen(touch);

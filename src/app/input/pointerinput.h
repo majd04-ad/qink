@@ -32,12 +32,13 @@ struct PointerEvent {
     bool fromTablet;
 };
 
-// Two fingers moving on the screen: where the point between them was and is, on the screen, and how
-// much farther apart they are (above 1) or closer together (below 1) than at the last touch event.
+// Two fingers moving on the screen: where the point between them was at the last touch event and is
+// now, on the screen, and how far apart they were and are.
 struct TouchPinch {
     QPointF lastCentre;
     QPointF centre;
-    qreal scale;
+    qreal lastDistance;
+    qreal distance;
 };
 
 // Turns the canvas's tablet, mouse and touch events into what the canvas acts on. Mouse events are
