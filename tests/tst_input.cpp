@@ -2353,7 +2353,7 @@ void TestInput::fingerTapsOpenAndEndTextInTurn()
     QPointingDevice *screen = QTest::createTouchDevice();
     tap(w, screen, {200, 200});
     QVERIFY(shownEditor(w));
-    tap(w, screen, {200, 200});
+    tap(w, screen, {150, 200}); // beside the text: a tap on it would be the editor's
     QVERIFY(!shownEditor(w));
     tap(w, screen, {200, 200});
     QVERIFY(shownEditor(w));
@@ -2383,15 +2383,19 @@ void TestInput::fingerTapInsideTheTextMovesTheCursor()
     QPlainTextEdit *edit = shownEditor(w);
     QVERIFY(edit);
     QTest::keyClicks(edit, QStringLiteral("Hello world"));
-    QCOMPARE(edit->textCursor().position(), 11);
+    QTest::keyClick(edit, Qt::Key_Home);
+    QCOMPARE(edit->textCursor().position(), 0);
 
-    const QPoint inside(edit->viewport()->contentsRect().left() + 1, edit->viewport()->height() / 2);
+    // At the text's end, away from the tap that opened it: two taps in one place are a double tap,
+    // which selects a word.
+    const QPoint inside(edit->viewport()->contentsRect().right() - 2, edit->viewport()->height() / 2);
     QTest::touchEvent(edit->viewport(), screen).press(0, inside, edit->viewport());
     QTest::touchEvent(edit->viewport(), screen).release(0, inside, edit->viewport());
 
     QVERIFY(shownEditor(w));
     QVERIFY(w.elements().empty());
-    QCOMPARE(edit->textCursor().position(), 0);
+    QVERIFY(!edit->textCursor().hasSelection());
+    QCOMPARE(edit->textCursor().position(), 11);
 }
 
 void TestInput::penInsideTheTextIsTheEditors()
