@@ -66,6 +66,12 @@ public:
     // Whether fingers are on the screen, as the touch events so far tell. A finger that lands beside
     // others can come in a touch begin of its own.
     bool touching() const;
+    // Follows a one-finger touch; at its end, where it was a tap (on the screen): down and up within
+    // TapMilliseconds, moving less than TapDistance logical pixels. Nothing for any other touch, or
+    // one with more fingers at any time. Called before touchSeen() with each touch event.
+    std::optional<QPointF> touchTap(const QTouchEvent &event);
+    static constexpr int TapMilliseconds = 500;
+    static constexpr qreal TapDistance = 8.0;
 
     // Whether the pen touches the screen, from its press to its release.
     bool penDown() const;
@@ -78,6 +84,10 @@ private:
     // Where each finger was at the last touch event, on the screen, by its id. Not Qt's last
     // positions: a release's can be an event behind, which scrolled the view as the finger lifted.
     QHash<int, QPointF> m_lastTouch;
+    // The touch under way may still be a tap: where and when its finger went down.
+    bool m_tapPossible = false;
+    QPointF m_tapStart;
+    quint64 m_tapTime = 0;
 };
 
 #endif // POINTERINPUT_H

@@ -252,6 +252,8 @@ private:
     bool viewEvent(QEvent *event);
     // One finger moves the view, two zoom and move it, none while the pen is near or down.
     void touchEvent(const QTouchEvent &touch);
+    // A finger tap, at a position on the screen, with the Text tool: as a pen's press and lift there.
+    void tapText(QPointF globalPos);
     void settleZoom();
     QPointF middleOfView() const;
 

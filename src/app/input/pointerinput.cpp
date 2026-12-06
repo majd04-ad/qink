@@ -100,6 +100,32 @@ void PointerInput::touchSeen(const QTouchEvent &event)
     }
 }
 
+std::optional<QPointF> PointerInput::touchTap(const QTouchEvent &event)
+{
+    const auto &points = event.points();
+    if (event.type() == QEvent::TouchBegin && !touching()) {
+        m_tapPossible = points.size() == 1;
+        if (m_tapPossible) {
+            m_tapStart = points.at(0).globalPosition();
+            m_tapTime = event.timestamp();
+        }
+        return std::nullopt;
+    }
+    // A second finger, a move too far, or a touch taken away ends the chance of a tap.
+    if (points.size() != 1 || event.type() == QEvent::TouchCancel || event.type() == QEvent::TouchBegin
+        || QLineF(points.at(0).globalPosition(), m_tapStart).length() >= TapDistance) {
+        m_tapPossible = false;
+    }
+    if (event.type() != QEvent::TouchEnd || !m_tapPossible) {
+        return std::nullopt;
+    }
+    m_tapPossible = false;
+    if (event.timestamp() - m_tapTime > TapMilliseconds) {
+        return std::nullopt;
+    }
+    return points.at(0).globalPosition();
+}
+
 bool PointerInput::touching() const
 {
     return !m_lastTouch.isEmpty();

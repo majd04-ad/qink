@@ -437,6 +437,14 @@ private slots:
     void fingerJoiningAnIgnoredTouchIsIgnored();
     void textToolEditsTextItTouches();
     void textEditorTakesKeyboardInput();
+    void fingerTapOpensTextWithTheTextTool();
+    void fingerTapOnTextOpensIt();
+    void fingerTapWithOtherToolsDoesNothing();
+    void fingerDragDoesNotOpenText();
+    void fingerTapWhileEditingEndsTheText();
+    void fingerTapsOpenAndEndTextInTurn();
+    void fingerTapIsIgnoredWhileThePenIsNear();
+    void pointerInputTapIsQuickAndStill();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
     void temporaryEraserShowsOnTheEraserButton();
@@ -2234,6 +2242,149 @@ void TestInput::textEditorTakesKeyboardInput()
     QVERIFY(edit->inputMethodQuery(Qt::ImEnabled).toBool());
     w.canvas->finishEditing();
     QVERIFY(!edit->isVisible());
+}
+
+namespace
+{
+
+// A finger tap at a canvas position, sent as the system sends touch: to the viewport.
+void tap(Window &w, QPointingDevice *screen, QPointF canvasPos)
+{
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPoint at = w.canvas->mapTo(viewport, canvasPos).toPoint();
+    QTest::touchEvent(viewport, screen).press(0, at, viewport);
+    QTest::touchEvent(viewport, screen).release(0, at, viewport);
+}
+
+QPlainTextEdit *shownEditor(Window &w)
+{
+    auto edit = w.canvas->findChild<QPlainTextEdit *>();
+    return edit && edit->isVisible() ? edit : nullptr;
+}
+
+}
+
+void TestInput::fingerTapOpensTextWithTheTextTool()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    tap(w, screen, {200, 200});
+
+    QPlainTextEdit *edit = shownEditor(w);
+    QVERIFY(edit);
+    QVERIFY(qAbs(edit->x() - 200) <= 1);
+}
+
+void TestInput::fingerTapOnTextOpensIt()
+{
+    Window w;
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("Hello");
+    text.m_font.setPointSizeF(20);
+    text.m_transform = QTransform::fromTranslate(100, 100);
+    w.canvas->editor().document().pages.at(0).appendElement(text.clone());
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    tap(w, screen, {110, 110});
+
+    QPlainTextEdit *edit = shownEditor(w);
+    QVERIFY(edit);
+    QCOMPARE(edit->toPlainText(), QStringLiteral("Hello"));
+    QVERIFY(w.elements().empty());
+}
+
+void TestInput::fingerTapWithOtherToolsDoesNothing()
+{
+    Window w;
+    QPointingDevice *screen = QTest::createTouchDevice();
+    tap(w, screen, {200, 200});
+    QVERIFY(w.elements().empty());
+    QVERIFY(!shownEditor(w));
+}
+
+void TestInput::fingerDragDoesNotOpenText()
+{
+    Window w;
+    w.showPages(3);
+    w.canvas->setCurrentTool(Tool::TEXT);
+    w.verticalScrollBar()->setValue(300);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 400), viewport);
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 350), viewport);
+    QTest::touchEvent(viewport, screen).release(0, QPoint(300, 350), viewport);
+
+    QVERIFY(!shownEditor(w));
+    QCOMPARE(w.verticalScrollBar()->value(), 350);
+}
+
+void TestInput::fingerTapWhileEditingEndsTheText()
+{
+    // As the pen: a tap while text is being written puts it on the page; the next tap starts more.
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    tap(w, screen, {200, 200});
+    QPlainTextEdit *edit = shownEditor(w);
+    QVERIFY(edit);
+    QTest::keyClicks(edit, QStringLiteral("Hi"));
+
+    tap(w, screen, {300, 400});
+
+    QVERIFY(!shownEditor(w));
+    QCOMPARE(w.elements().size(), size_t(1));
+}
+
+void TestInput::fingerTapsOpenAndEndTextInTurn()
+{
+    // Quick taps in a row leave nothing stuck: open, end, open.
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    tap(w, screen, {200, 200});
+    QVERIFY(shownEditor(w));
+    tap(w, screen, {200, 200});
+    QVERIFY(!shownEditor(w));
+    tap(w, screen, {200, 200});
+    QVERIFY(shownEditor(w));
+}
+
+void TestInput::fingerTapIsIgnoredWhileThePenIsNear()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    Window::proximity(true);
+    tap(w, screen, {200, 200});
+    QVERIFY(!shownEditor(w));
+}
+
+void TestInput::pointerInputTapIsQuickAndStill()
+{
+    // A tap: one finger, down and up within 500 ms, moving less than 8 pixels.
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const auto tapOf = [&](QPointF to, quint64 after) {
+        PointerInput input;
+        QTouchEvent begin(QEvent::TouchBegin, screen, Qt::NoModifier, {QEventPoint(0, QEventPoint::State::Pressed, {100, 100}, {100, 100})});
+        begin.setTimestamp(1000);
+        input.touchTap(begin);
+        input.touchSeen(begin);
+        QTouchEvent end(QEvent::TouchEnd, screen, Qt::NoModifier, {QEventPoint(0, QEventPoint::State::Released, to, to)});
+        end.setTimestamp(1000 + after);
+        const auto at = input.touchTap(end);
+        input.touchSeen(end);
+        return at;
+    };
+    QCOMPARE(tapOf({103, 102}, 100), std::optional<QPointF>(QPointF(103, 102)));
+    QVERIFY(!tapOf({100, 100}, 600)); // too slow: a finger resting
+    QVERIFY(!tapOf({110, 100}, 100)); // too far: a drag
 }
 
 void TestInput::textToolEditsTextItTouches()

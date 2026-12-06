@@ -866,6 +866,7 @@ void Widget::touchEvent(const QTouchEvent &touch)
     // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
     // or going on when the pen comes, does nothing until its fingers lift.
     const bool penBusy = PenProximity::isNear() || m_input.penDown();
+    const std::optional<QPointF> tap = m_input.touchTap(touch);
     if (touch.type() == QEvent::TouchBegin) {
         // A finger landing beside others, which Qt can send as a begin of its own, joins their touch.
         if (!m_input.touching()) {
@@ -922,6 +923,18 @@ void Widget::touchEvent(const QTouchEvent &touch)
     if (touch.type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
         settleZoom();
     }
+    // A tap writes text with the Text tool; with the others a finger never draws.
+    if (tap && !m_touchIgnored && m_currentTool == Tool::TEXT) {
+        tapText(*tap);
+    }
+}
+
+void Widget::tapText(QPointF globalPos)
+{
+    const QPointF pos = mapFromGlobal(globalPos);
+    const auto pen = QPointingDevice::PointerType::Pen;
+    handlePointer(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false});
+    handlePointer(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false});
 }
 
 void Widget::letGoSelection()
