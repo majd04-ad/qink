@@ -57,6 +57,7 @@ QPoint QuickMenu::anchor() const
 std::vector<std::pair<QToolButton *, Widget::Tool>> QuickMenu::toolButtons() const
 {
     return {{ui->penButton, Widget::Tool::PEN},
+            {ui->highlighterButton, Widget::Tool::HIGHLIGHTER},
             {ui->rulerButton, Widget::Tool::RULER},
             {ui->circleButton, Widget::Tool::CIRCLE},
             {ui->rectButton, Widget::Tool::RECT},

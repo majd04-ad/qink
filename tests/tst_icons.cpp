@@ -290,7 +290,7 @@ void TestIcons::everyQuickMenuIconIsDrawn()
     QuickMenu menu(&window);
     menu.setupSignalsAndSlots(&window);
     const QList<QToolButton *> buttons = menu.findChildren<QToolButton *>();
-    QCOMPARE(buttons.size(), 26);
+    QCOMPARE(buttons.size(), 27);
     for (QToolButton *button : buttons) {
         QVERIFY2(opaquePixels(imageOf(button->icon())) > 0, qPrintable(button->objectName()));
     }
@@ -307,6 +307,7 @@ void TestIcons::quickMenuShowsTheWindowsIcons()
     const MainWindow::QuickMenuActions actions = window.quickMenuActions();
     const std::pair<const char *, QAction *> buttons[] = {
         {"penButton", window.toolAction(Widget::Tool::PEN)},
+        {"highlighterButton", window.toolAction(Widget::Tool::HIGHLIGHTER)},
         {"rulerButton", window.toolAction(Widget::Tool::RULER)},
         {"circleButton", window.toolAction(Widget::Tool::CIRCLE)},
         {"rectButton", window.toolAction(Widget::Tool::RECT)},

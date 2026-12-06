@@ -296,7 +296,7 @@ struct Window {
 
     QString checkedTool()
     {
-        return checked({"Pen", "Ruler", "Circle", "Rectangle", "Text", "Eraser", "Stroke Eraser", "Select", "Rectangular Select", "Hand"});
+        return checked({"Pen", "Highlighter", "Ruler", "Circle", "Rectangle", "Text", "Eraser", "Stroke Eraser", "Select", "Rectangular Select", "Hand"});
     }
 
     // Whether the status bar shows this text in one of its labels.
@@ -370,6 +370,7 @@ private slots:
     void penActionsSetThePen();
     void penActionsChangeTheSelection();
     void shortcutsWorkWithoutMenuBarAndToolBars();
+    void highlighterShortcutIsEight();
     void verticalToolBarsAreAsWideAsHorizontalOnesAreHigh();
     void dropDownButtonsOpenTheirListFromTheArrowOnly_data();
     void dropDownButtonsOpenTheirListFromTheArrowOnly();
@@ -1070,6 +1071,7 @@ void TestInput::toolActionsChooseTheTool()
     // select buttons show the eraser and the select tool chosen last.
     Window w;
     const QList<std::pair<QString, Tool>> tools = {{"Pen", Tool::PEN},
+                                                   {"Highlighter", Tool::HIGHLIGHTER},
                                                    {"Ruler", Tool::RULER},
                                                    {"Circle", Tool::CIRCLE},
                                                    {"Rectangle", Tool::RECT},
@@ -1338,6 +1340,16 @@ void TestInput::dropDownButtonIsUnlitAfterItsListCloses()
     QCOMPARE(part(button, button->rect()), unlit);
 }
 
+void TestInput::highlighterShortcutIsEight()
+{
+    Window w;
+    w.window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&w.window));
+    QTest::keyClick(&w.window, Qt::Key_8);
+    QCOMPARE(w.canvas->currentTool(), Tool::HIGHLIGHTER);
+    QCOMPARE(w.checkedTool(), QStringLiteral("Highlighter"));
+}
+
 void TestInput::shortcutsWorkWithoutMenuBarAndToolBars()
 {
     // Every tool, colour and pen width shortcut works while the menu bar and the toolbars are
@@ -1350,7 +1362,8 @@ void TestInput::shortcutsWorkWithoutMenuBarAndToolBars()
     w.window.activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(&w.window));
 
-    const QStringList toolTexts = {"Pen", "Ruler", "Circle", "Rectangle", "Text", "Eraser", "Stroke Eraser", "Select", "Rectangular Select", "Hand"};
+    const QStringList toolTexts =
+        {"Pen", "Highlighter", "Ruler", "Circle", "Rectangle", "Text", "Eraser", "Stroke Eraser", "Select", "Rectangular Select", "Hand"};
     int shortcuts = 0;
     for (const QString &text : toolTexts + colorTexts + widthTexts) {
         QAction *textAction = w.action(text);
@@ -1363,7 +1376,7 @@ void TestInput::shortcutsWorkWithoutMenuBarAndToolBars()
         QTest::keySequence(&w.window, textAction->shortcut());
         QVERIFY2(triggered.size() == 1, qPrintable(text + QStringLiteral(" (") + textAction->shortcut().toString() + QLatin1Char(')')));
     }
-    QCOMPARE(shortcuts, 18);
+    QCOMPARE(shortcuts, 19);
 }
 
 void TestInput::editActionsFollowTheSelection()
@@ -1490,6 +1503,7 @@ void TestInput::quickMenuChoosesTools()
     // menu. The button of the tool in use is checked.
     Window w;
     const QList<std::tuple<QString, Tool, QString>> tools = {{"penButton", Tool::PEN, "Pen"},
+                                                             {"highlighterButton", Tool::HIGHLIGHTER, "Highlighter"},
                                                              {"rulerButton", Tool::RULER, "Ruler"},
                                                              {"circleButton", Tool::CIRCLE, "Circle"},
                                                              {"rectButton", Tool::RECT, "Rectangle"},
