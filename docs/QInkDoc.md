@@ -37,6 +37,14 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 
 Turn the pen around to erase with its eraser end, and hold the pen's middle button (or the mouse's) to move the document around as with the Hand. Each lends its tool only while it is down: the toolbar and the cursor show the Eraser or the Hand, and when you lift the pen or let go of the button, the tool you had chosen comes back. The pen's other button (or the right mouse button) opens the quick menu where the pen is.
 
+**Touch and zoom**
+
+On a touch screen, drag one finger to move the document. Pinch two fingers apart or together to zoom in or out around the point between them; moving both fingers moves the page with them, so you can zoom and move in one go. Fingers never draw.
+
+While the pen is near the screen or on it, touch does nothing, so the hand that rests on the screen as you write neither moves nor zooms the page. A touch that began then stays ignored until you lift its fingers, and a touch under way stops when the pen comes near.
+
+With a mouse, hold <kbd>Ctrl</kbd> and turn the wheel to zoom around the pointer. On a touchpad, pinch to zoom, if your system passes touchpad gestures on to applications. While you zoom, the pages are stretched; they are drawn sharp as soon as you stop.
+
 ## Keyboard shortcuts
 
 QInk makes heavy use of keyboard shortcuts; these tables list all of them. On macOS, press <kbd>Cmd</kbd> where they say <kbd>Ctrl</kbd>.
@@ -110,6 +118,7 @@ Hold <kbd>Shift</kbd> while erasing to swap the two erasers: the Eraser then rem
 |:-------|:---------|
 | Zoom In | <kbd>Ctrl</kbd>+<kbd>+</kbd> |
 | Zoom Out | <kbd>Ctrl</kbd>+<kbd>-</kbd> |
+| Zoom around the pointer | <kbd>Ctrl</kbd>+mouse wheel |
 | Zoom to fit width | <kbd>Z</kbd> |
 | Zoom to fit height | <kbd>X</kbd> |
 | Page Up | <kbd>Up</kbd> |
