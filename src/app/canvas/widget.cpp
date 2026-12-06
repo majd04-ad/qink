@@ -15,12 +15,14 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
+#include <QInputDevice>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
+#include <QTouchEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -659,14 +661,29 @@ void Widget::mouseDoubleClickEvent(QMouseEvent *event)
     (void)event;
 }
 
+// Logs a touch event's points: where each is, and how large and how hard, for telling a palm from a
+// finger. Only while qink.input's debug messages are on.
+static void logTouch(const QTouchEvent &event)
+{
+    if (!lcInput().isDebugEnabled()) {
+        return;
+    }
+    const bool hasArea = event.device() && event.device()->capabilities().testFlag(QInputDevice::Capability::Area);
+    qCDebug(lcInput) << "Touch" << event.type() << "from" << (event.device() ? event.device()->name() : QString()) << "reports sizes" << hasArea;
+    for (const QEventPoint &point : event.points()) {
+        qCDebug(lcInput) << "Touch point" << point.id() << point.state() << "at" << point.position() << "size" << point.ellipseDiameters() << "pressure"
+                         << point.pressure();
+    }
+}
+
 bool Widget::event(QEvent *p_event)
 {
     if (p_event->type() == QEvent::TouchBegin) {
-        qCDebug(lcInput) << "Touch begin";
+        logTouch(*static_cast<QTouchEvent *>(p_event));
         p_event->accept();
         return true;
     } else if (p_event->type() == QEvent::TouchUpdate || p_event->type() == QEvent::TouchEnd) {
-        qCDebug(lcInput) << "Touch update or end";
+        logTouch(*static_cast<QTouchEvent *>(p_event));
         if (const auto delta = PointerInput::touchScroll(*static_cast<QTouchEvent *>(p_event))) {
             m_scrollArea->horizontalScrollBar()->setValue(m_scrollArea->horizontalScrollBar()->value() - delta->x());
             m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value() - delta->y());
