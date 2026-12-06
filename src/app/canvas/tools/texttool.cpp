@@ -7,6 +7,8 @@
 #include "core/logging.h"
 
 #include <QFontMetrics>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QPlainTextEdit>
 #include <QTransform>
 #include <QWidget>
@@ -30,6 +32,14 @@ TextTool::TextTool(ToolHost &host, QWidget *canvas)
         m_text.m_text = m_edit->toPlainText();
     });
     m_edit->hide();
+    // The on-screen keyboard: a pen tap that also makes QInk's window the active one opens the
+    // editor before the window has the keyboard focus, and the keyboard did not come up then. It is
+    // asked for again once the window is active.
+    QObject::connect(qGuiApp, &QGuiApplication::focusWindowChanged, m_edit, [edit = m_edit](QWindow *window) {
+        if (window && edit->isVisible() && edit->hasFocus()) {
+            QGuiApplication::inputMethod()->show();
+        }
+    });
 }
 
 TextTool::~TextTool()
@@ -92,6 +102,7 @@ void TextTool::startNew(QPointF mousePos)
     m_edit->setPlainText((""));
     m_edit->setFocus();
     m_edit->show();
+    QGuiApplication::inputMethod()->show(); // the on-screen keyboard, where there is one
 }
 
 QFont TextTool::editorFont(const QFont &font) const
@@ -135,6 +146,7 @@ void TextTool::finish()
     }
 
     m_edit->hide();
+    QGuiApplication::inputMethod()->hide();
     m_host.setCurrentState(CanvasState::IDLE);
     m_host.setInputEnabled(true);
 }
@@ -171,4 +183,5 @@ void TextTool::startEditing(QPointF mousePos, size_t index)
     m_edit->setPlainText(m_text.m_text);
     m_edit->setFocus();
     m_edit->show();
+    QGuiApplication::inputMethod()->show(); // the on-screen keyboard, where there is one
 }
