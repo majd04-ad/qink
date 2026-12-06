@@ -12,6 +12,8 @@
 #include <qmath.h>
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 
 ShapeTool::ShapeTool(ToolHost &host, Shape shape)
     : m_host(host)
@@ -73,6 +75,7 @@ void ShapeTool::press(const ToolEvent &event)
 
     m_host.overlay().fit(m_host.renderer(), m_pageNum);
     m_host.overlay().clearDrawn(); // nothing, unless the last shape was never let go
+    m_shown.clear();
     m_drawing = true;
 }
 
@@ -136,23 +139,70 @@ void ShapeTool::paintOverlay()
     ToolOverlay &overlay = m_host.overlay();
     // A zoom meanwhile makes the canvas fit it to the page in the middle of the view.
     overlay.fit(m_host.renderer(), m_pageNum);
-    const QRectF before = overlay.drawn();
-    overlay.clearDrawn();
+    overlay.clearDrawn(); // the outline it had
 
-    // Around the shape by a whole pen width: more than its round caps and joins reach.
     const qreal zoom = m_host.zoom();
-    const qreal pad = m_stroke.penWidth * zoom + 2.0;
-    const QRectF outline = QTransform::fromScale(zoom, zoom).mapRect(m_stroke.points.boundingRect()).adjusted(-pad, -pad, pad, pad);
+    const QList<QRectF> cover = outlineCover(zoom);
+    for (const QRectF &rect : cover) {
+        overlay.markDrawn(rect);
+    }
     QPainter painter(&overlay.pixmap());
-    const QRectF drawn = overlay.clearForPainting(painter, outline);
 #if !(defined(_WIN32) || defined(_WIN64)) // turn off antialiasing on windows to speed up drawing
     painter.setRenderHints(PageRenderer::RenderHints);
 #endif
     m_stroke.paint(painter, zoom);
     painter.end();
 
+    // Repainted: where the outline was, and where it is.
     const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
-    m_host.updateCanvas(before.united(drawn).translated(pageTopLeft).toAlignedRect());
+    for (const QRect &rect : std::as_const(m_shown)) {
+        m_host.updateCanvas(rect);
+    }
+    m_shown.clear();
+    for (const QRectF &rect : cover) {
+        m_shown.append(rect.translated(pageTopLeft).toAlignedRect());
+        m_host.updateCanvas(m_shown.last());
+    }
+}
+
+QList<QRectF> ShapeTool::outlineCover(qreal zoom) const
+{
+    // By a whole pen width: more than its round caps and joins reach.
+    const qreal pad = m_stroke.penWidth * zoom + 2.0;
+    const auto padded = [pad](const QRectF &rect) {
+        return rect.adjusted(-pad, -pad, pad, pad);
+    };
+    // How wide and high at once a rectangle may be before it covers more than the outline: segments
+    // in a row share one while their box stays this thin, and a slanted one longer than this is
+    // covered in pieces.
+    const qreal thin = std::max(2.0 * pad, 32.0);
+    const auto isThin = [thin](const QRectF &rect) {
+        return std::min(rect.width(), rect.height()) <= thin;
+    };
+
+    QList<QRectF> cover;
+    QRectF group(zoom * m_stroke.points.first(), QSizeF(0.0, 0.0));
+    for (qsizetype i = 1; i < m_stroke.points.size(); ++i) {
+        const QPointF from = zoom * m_stroke.points.at(i - 1);
+        const QPointF to = zoom * m_stroke.points.at(i);
+        const QRectF segment = QRectF(from, to).normalized();
+        if (const QRectF joined = group.united(segment); isThin(joined)) {
+            group = joined;
+            continue;
+        }
+        cover.append(padded(group));
+        if (isThin(segment)) {
+            group = segment;
+            continue;
+        }
+        const int pieces = static_cast<int>(std::ceil(std::min(segment.width(), segment.height()) / thin));
+        for (int k = 0; k < pieces; ++k) {
+            cover.append(padded(QRectF(from + (to - from) * k / pieces, from + (to - from) * (k + 1) / pieces).normalized()));
+        }
+        group = QRectF(to, QSizeF(0.0, 0.0));
+    }
+    cover.append(padded(group));
+    return cover;
 }
 
 void ShapeTool::move(const ToolEvent &event)

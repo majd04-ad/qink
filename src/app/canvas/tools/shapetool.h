@@ -9,8 +9,8 @@
 
 // Draws a straight line (the ruler), a circle or a rectangle, dragged out from where the pen goes
 // down. The shape shows on the canvas's overlay while it is dragged, where each move clears the
-// outline it had and draws the one it has, and becomes a stroke when the pen is lifted. It stays
-// whole on the page it starts on.
+// outline it had and draws the one it has, and repaints only along the two, and it becomes a stroke
+// when the pen is lifted. It stays whole on the page it starts on.
 class ShapeTool : public CanvasTool
 {
 public:
@@ -33,6 +33,10 @@ private:
     void updateStroke(QPointF mousePos);
     // Shows the shape as it is now in place of the outline it had.
     void paintOverlay();
+    // Rectangles that cover the shape's outline, in the overlay's coordinates: thin ones, around
+    // segments in a row or pieces of a long slanted one, so that the inside of a shape and the box
+    // around a slanted line are left out, and few, so that repainting them stays quick.
+    QList<QRectF> outlineCover(qreal zoom) const;
 
     QRectF pageRect() const;
     // A position off the page moves to the nearest point on it.
@@ -47,6 +51,8 @@ private:
     size_t m_pageNum = 0;
     QPointF m_firstMousePos;
     QInkDoc::Stroke m_stroke;
+    // Where on the canvas the outline shown lies: repainted when it changes.
+    QList<QRect> m_shown;
 };
 
 #endif // SHAPETOOL_H

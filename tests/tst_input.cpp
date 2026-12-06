@@ -351,6 +351,8 @@ private slots:
     void toolsWithAnOverlayGoDownWithoutAPause();
     void shapeRepaintsOnlyWhatChangesAsItIsDragged();
     void shapeDraggedAcrossAZoomShowsWholeOnItsPage();
+    void shapeLeavesNothingWhereItWas_data();
+    void shapeLeavesNothingWhereItWas();
     void overlayIsReadyWhileAToolThatUsesItIsChosen();
     void emptyOverlayIsQuickToMake();
     void overlayClearsOnlyThePartsDrawnOn();
@@ -836,6 +838,53 @@ void TestInput::emptyOverlayIsQuickToMake()
     }
     QVERIFY2(overlay < filled / 4, qPrintable(QString("an overlay %1 us, a filled pixmap %2 us").arg(overlay / 1000).arg(filled / 1000)));
 }
+void TestInput::shapeLeavesNothingWhereItWas_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::addColumn<QPointF>("large"); // where the pen is dragged first, from (300, 300)
+    QTest::addColumn<QPointF>("small"); // and then
+    QTest::newRow("slanted ruler") << Tool::RULER << QPointF(550, 480) << QPointF(320, 310);
+    QTest::newRow("circle") << Tool::CIRCLE << QPointF(450, 300) << QPointF(320, 300);
+}
+
+void TestInput::shapeLeavesNothingWhereItWas()
+{
+    // Dragged large and then small, a shape leaves not a pixel of its larger outline: what is
+    // cleared and repainted covers all of it, the edges its antialiasing softens too.
+    QFETCH(Tool, tool);
+    QFETCH(QPointF, large);
+    QFETCH(QPointF, small);
+    Window w;
+    w.canvas->setCurrentTool(tool);
+    const QPointF start(300, 300);
+    w.tablet(QEvent::TabletPress, start);
+    w.tablet(QEvent::TabletMove, large);
+    w.tablet(QEvent::TabletMove, small);
+    QCoreApplication::processEvents();
+
+    const QColor paper = w.canvas->editor().document().pages.at(0).backgroundColor();
+    QList<QPointF> outline; // points of the larger outline, away from the smaller one
+    for (int i = 0; i < 36; ++i) {
+        if (tool == Tool::RULER) {
+            outline.append(start + (large - start) * (0.2 + 0.8 * i / 35.0));
+        } else {
+            const qreal angle = i * M_PI / 18.0;
+            outline.append(start + 150.0 * QPointF(std::cos(angle), std::sin(angle)));
+        }
+    }
+    const QImage image = w.canvas->grab().toImage();
+    const qreal dpr = image.devicePixelRatio();
+    for (const QPointF &pos : std::as_const(outline)) {
+        const QRect around = QRectF((pos - QPointF(3, 3)) * dpr, QSizeF(6, 6) * dpr).toAlignedRect();
+        for (int y = around.top(); y <= around.bottom(); ++y) {
+            for (int x = around.left(); x <= around.right(); ++x) {
+                QCOMPARE(image.pixelColor(x, y), paper);
+            }
+        }
+    }
+    w.tablet(QEvent::TabletRelease, small, 0.0);
+}
+
 void TestInput::shapeDraggedAcrossAZoomShowsWholeOnItsPage()
 {
     // A zoom while a shape is dragged on a page wider than the one in the middle of the view: the
@@ -870,7 +919,7 @@ void TestInput::shapeDraggedAcrossAZoomShowsWholeOnItsPage()
 void TestInput::shapeRepaintsOnlyWhatChangesAsItIsDragged()
 {
     // As a shape is dragged out, the outline it had and the one it has now are painted again, and
-    // the rest of the canvas is not.
+    // the rest of the canvas is not, inside them either.
     Window w;
     w.canvas->setCurrentTool(Tool::RECT);
     w.tablet(QEvent::TabletPress, {100, 100});
@@ -884,6 +933,8 @@ void TestInput::shapeRepaintsOnlyWhatChangesAsItIsDragged()
     QVERIFY(recorder.painted.contains(QPoint(400, 300))); // the outline it had
     QVERIFY(recorder.painted.contains(QPoint(200, 150))); // the one it has
     QVERIFY(!recorder.painted.contains(QPoint(450, 550)));
+    QVERIFY(!recorder.painted.contains(QPoint(150, 150))); // inside the outline it has
+    QVERIFY(!recorder.painted.contains(QPoint(300, 300))); // inside the one it had
     QVERIFY(!showsInk(w.canvas, {400, 300}));
     QVERIFY(showsInk(w.canvas, {200, 150}));
     w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);

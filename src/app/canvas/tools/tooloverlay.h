@@ -34,11 +34,11 @@ public:
     // and then drawn over, darker; clears it; clips painter to it; and notes it as drawn on.
     // Returns the grown region.
     QRectF clearForPainting(QPainter &painter, const QRectF &region);
+    // Notes region (in the overlay's coordinates) as drawn on, to be cleared by clearDrawn(), for
+    // painting where nothing is drawn.
+    void markDrawn(const QRectF &region);
     // Clears the parts drawn on since they were last cleared.
     void clearDrawn();
-    // The box around the parts drawn on since they were last cleared, in the overlay's
-    // coordinates; empty when there are none.
-    QRectF drawn() const;
 
     QPixmap &pixmap();
 
@@ -46,15 +46,16 @@ public:
     static constexpr int TileSize = 64;
 
 private:
+    // A region in whole pixels of the overlay, which covers it.
+    QRect toDevice(const QRectF &region) const;
     // Notes the squares a rectangle in pixels of the overlay reaches into as drawn on.
-    void markDrawn(const QRect &device);
+    void markTiles(const QRect &device);
 
     QPixmap m_pixmap;
     int m_columns = 0; // of squares, across the overlay
     int m_rows = 0;
     std::vector<bool> m_tileDrawn; // by row, then column
     std::vector<int> m_drawnTiles; // their numbers, each once
-    QRectF m_drawn;
 };
 
 #endif // TOOLOVERLAY_H

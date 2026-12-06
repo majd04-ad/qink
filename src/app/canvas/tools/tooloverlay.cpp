@@ -31,10 +31,20 @@ void ToolOverlay::drop()
     m_rows = 0;
     m_tileDrawn.clear();
     m_drawnTiles.clear();
-    m_drawn = QRectF();
 }
 
-void ToolOverlay::markDrawn(const QRect &device)
+QRect ToolOverlay::toDevice(const QRectF &region) const
+{
+    const qreal dpr = m_pixmap.devicePixelRatio();
+    return QRectF(region.topLeft() * dpr, region.size() * dpr).toAlignedRect();
+}
+
+void ToolOverlay::markDrawn(const QRectF &region)
+{
+    markTiles(toDevice(region));
+}
+
+void ToolOverlay::markTiles(const QRect &device)
 {
     const QRect onOverlay = device & QRect(0, 0, m_columns * TileSize, m_rows * TileSize);
     if (onOverlay.isEmpty()) {
@@ -55,10 +65,9 @@ QRectF ToolOverlay::clearForPainting(QPainter &painter, const QRectF &region)
 {
     // At a display scale such as 125% a logical pixel's edge falls inside a device pixel.
     const qreal dpr = m_pixmap.devicePixelRatio();
-    const QRect device = QRectF(region.topLeft() * dpr, region.size() * dpr).toAlignedRect();
+    const QRect device = toDevice(region);
     const QRectF aligned(QPointF(device.topLeft()) / dpr, QSizeF(device.size()) / dpr);
-    markDrawn(device);
-    m_drawn |= aligned;
+    markTiles(device);
     painter.setClipRect(aligned);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
     painter.fillRect(aligned, Qt::transparent); // without antialiasing: every pixel cleared whole
@@ -93,12 +102,6 @@ void ToolOverlay::clearDrawn()
         m_tileDrawn[static_cast<size_t>(tile)] = false;
     }
     m_drawnTiles.clear();
-    m_drawn = QRectF();
-}
-
-QRectF ToolOverlay::drawn() const
-{
-    return m_drawn;
 }
 
 QPixmap &ToolOverlay::pixmap()
