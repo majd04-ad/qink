@@ -5,6 +5,7 @@
 // project's earlier name) and of upstream MrWriter there. Test mode puts every settings file in a qttest folder, never the real ones.
 
 #include "app/appsettings.h"
+#include "app/input/penbuttons.h"
 
 #include <QDir>
 #include <QFile>
@@ -39,6 +40,10 @@ private Q_SLOTS:
     void migrationKeepsExistingSettings();
     void migrationWithoutUpstreamSettings();
     void migrationMovesMrWriterSettings();
+    void penButtonActionsRoundTrip();
+    void penButtonsDefaultToTodaysBehaviour();
+    void unknownPenButtonSettingFallsBackToDefault();
+    void penButtonsAreSaved();
 
 private:
     void removeAll();
@@ -152,6 +157,67 @@ void TestSettings::migrationMovesMrWriterSettings()
     QVERIFY(!QFileInfo::exists(oldFile.path()));
 }
 
-QTEST_GUILESS_MAIN(TestSettings)
+void TestSettings::penButtonActionsRoundTrip()
+{
+    using PenButtons::Action;
+    QList<Action> actions{Action{Action::Kind::QuickMenu}, Action{Action::Kind::Undo}, Action{Action::Kind::Nothing}};
+    for (const Tool tool : {Tool::PEN,
+                            Tool::HIGHLIGHTER,
+                            Tool::RULER,
+                            Tool::CIRCLE,
+                            Tool::RECT,
+                            Tool::TEXT,
+                            Tool::ERASER,
+                            Tool::STROKE_ERASER,
+                            Tool::SELECT,
+                            Tool::RECT_SELECT,
+                            Tool::HAND}) {
+        actions.append(Action{Action::Kind::LendTool, tool});
+    }
+    for (const Action &action : actions) {
+        const QString text = PenButtons::toText(action);
+        QVERIFY2(PenButtons::fromText(text) == action, qPrintable(text));
+    }
+}
 
+void TestSettings::penButtonsDefaultToTodaysBehaviour()
+{
+    using PenButtons::Action;
+    using PenButtons::Button;
+    AppSettings settings;
+    QCOMPARE(PenButtons::load(settings, Button::EraserEnd), (Action{Action::Kind::LendTool, Tool::ERASER}));
+    QCOMPARE(PenButtons::load(settings, Button::First), Action{Action::Kind::QuickMenu});
+    QCOMPARE(PenButtons::load(settings, Button::Second), (Action{Action::Kind::LendTool, Tool::HAND}));
+    QCOMPARE(PenButtons::load(settings, Button::PressAndHold), Action{Action::Kind::QuickMenu});
+}
+
+void TestSettings::unknownPenButtonSettingFallsBackToDefault()
+{
+    // A settings file written by a later QInk, with a tool or an action this one does not know.
+    using PenButtons::Action;
+    using PenButtons::Button;
+    AppSettings settings;
+    for (const QString &text : {QStringLiteral("tool:laser"), QStringLiteral("dance")}) {
+        settings.setValue(PenButtons::settingsKey(Button::First), text);
+        QCOMPARE(PenButtons::load(settings, Button::First), Action{Action::Kind::QuickMenu});
+    }
+}
+
+void TestSettings::penButtonsAreSaved()
+{
+    using PenButtons::Action;
+    using PenButtons::Button;
+    const Action select{Action::Kind::LendTool, Tool::SELECT};
+    {
+        AppSettings settings;
+        PenButtons::save(settings, Button::Second, select);
+        PenButtons::save(settings, Button::PressAndHold, Action{Action::Kind::Nothing});
+    }
+    AppSettings settings;
+    QCOMPARE(PenButtons::load(settings, Button::Second), select);
+    QCOMPARE(PenButtons::load(settings, Button::PressAndHold), Action{Action::Kind::Nothing});
+    QCOMPARE(settings.value(QStringLiteral("penButtons/second")).toString(), QStringLiteral("tool:select"));
+}
+
+QTEST_GUILESS_MAIN(TestSettings)
 #include "tst_settings.moc"
