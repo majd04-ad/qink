@@ -77,6 +77,20 @@ protected:
     }
 };
 
+// Whether the canvas shows ink, not paper, at a canvas position.
+bool showsInk(QWidget *canvas, QPointF pos)
+{
+    const QImage image = canvas->grab(QRect(pos.toPoint() - QPoint(1, 1), QSize(3, 3))).toImage();
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            if (image.pixelColor(x, y).lightness() < 128) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 struct Window {
     MainWindow window;
     Widget *canvas;
@@ -89,6 +103,33 @@ struct Window {
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         canvas->zoomTo(1.0); // canvas positions are page 0's positions
         canvas->setCurrentTool(Tool::PEN);
+    }
+
+    QScrollArea *scrollArea()
+    {
+        return window.findChild<QScrollArea *>();
+    }
+
+    // A document of blank pages in place of the window's one.
+    void showPages(int count)
+    {
+        QInkDoc::Document document;
+        document.pages.clear();
+        for (int i = 0; i < count; ++i) {
+            document.pages.push_back(QInkDoc::Page());
+        }
+        canvas->setDocument(document);
+        canvas->zoomTo(1.0);
+        QCoreApplication::processEvents();
+    }
+
+    // The page position in the middle of the view.
+    QPointF middleOfView()
+    {
+        QWidget *viewport = scrollArea()->viewport();
+        const QPointF canvasPos = canvas->mapFrom(viewport, viewport->rect().center());
+        const QInkDoc::PageLayout layout = canvas->pageLayout();
+        return layout.toPage(canvasPos, layout.pageAt(canvasPos.y()));
     }
 
     const auto &elements(size_t pageNum = 0)
@@ -236,6 +277,11 @@ private slots:
     void initTestCase();
     void penDrawsWithPressure();
     void penRepaintsAsItMoves();
+    void zoomStepsShowAtOnceAndSharpenOnce();
+    void zoomKeepsTheMiddleOfTheViewInPlace();
+    void zoomShowsPagesComingIntoViewAsPaper();
+    void zoomWhileDrawingKeepsTheInk();
+    void penRightAfterAZoomStepDrawsWhereItTouches();
     void mouseDrawsAtFullPressure();
     void eraserEndErasesAndGivesThePenBack();
     void sideButtonOpensQuickMenu();
@@ -317,6 +363,96 @@ void TestInput::penRepaintsAsItMoves()
 
     QVERIFY(recorder.painted.contains(QPoint(125, 110)));
     w.tablet(QEvent::TabletRelease, {150, 120}, 0.0);
+}
+
+void TestInput::zoomStepsShowAtOnceAndSharpenOnce()
+{
+    // A zoom step shows at once, from the pages already drawn; the pages are drawn sharp at the
+    // new zoom once, after the steps stop, not at every step.
+    Window w;
+    QSignalSpy settled(w.canvas, &Widget::zoomSettled);
+    w.canvas->zoomIn();
+    w.canvas->zoomIn();
+    w.canvas->zoomIn();
+    QCOMPARE(w.canvas->zoom(), 1.2 * 1.2 * 1.2);
+    QCOMPARE(settled.count(), 0);
+    QTRY_COMPARE(settled.count(), 1);
+    QTest::qWait(300);
+    QCOMPARE(settled.count(), 1);
+}
+
+void TestInput::zoomKeepsTheMiddleOfTheViewInPlace()
+{
+    // Zooming in and out keeps what is in the middle of the view there.
+    Window w;
+    w.showPages(3);
+    w.scrollArea()->verticalScrollBar()->setValue(100);
+    const QPointF middle = w.middleOfView();
+    for (const auto zoom : {&Widget::zoomIn, &Widget::zoomIn, &Widget::zoomOut}) {
+        (w.canvas->*zoom)();
+        const QPointF after = w.middleOfView();
+        QVERIFY2(QLineF(after, middle).length() < 1.0,
+                 qPrintable(QStringLiteral("(%1, %2) moved to (%3, %4)").arg(middle.x()).arg(middle.y()).arg(after.x()).arg(after.y())));
+    }
+}
+
+void TestInput::zoomShowsPagesComingIntoViewAsPaper()
+{
+    // Zooming out brings pages into view before they are drawn: they show as blank paper, not as
+    // a hole, until they are drawn.
+    Window w;
+    w.showPages(4);
+    w.canvas->zoomOut();
+    w.canvas->zoomOut();
+    w.canvas->zoomOut();
+    const QPointF onPage1 = w.canvas->pageLayout().toCanvas(QPointF(300, 20), 1);
+    QWidget *viewport = w.scrollArea()->viewport();
+    QVERIFY(viewport->rect().contains(viewport->mapFrom(w.canvas, onPage1.toPoint())));
+    const QImage image = w.canvas->grab(QRect(onPage1.toPoint(), QSize(1, 1))).toImage();
+    QCOMPARE(image.pixelColor(0, 0), w.canvas->editor().document().pages.at(1).backgroundColor());
+}
+
+void TestInput::zoomWhileDrawingKeepsTheInk()
+{
+    // Zooming while the pen is down keeps what it drew: the stroke so far is kept, and the pen
+    // goes on with a new stroke from where it is on the zoomed page.
+    Window w;
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {150, 120});
+    w.tablet(QEvent::TabletMove, {200, 140});
+    w.canvas->zoomIn();
+    QCOMPARE(w.elements().size(), size_t(1));
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    QVERIFY(showsInk(w.canvas, layout.toCanvas(QPointF(150, 120), 0)));
+
+    const QPointF from = layout.toCanvas(QPointF(300, 300), 0);
+    const QPointF to = layout.toCanvas(QPointF(350, 300), 0);
+    w.tablet(QEvent::TabletMove, from);
+    w.tablet(QEvent::TabletMove, to);
+    w.tablet(QEvent::TabletRelease, to, 0.0);
+    QCOMPARE(w.elements().size(), size_t(2));
+    QCOMPARE(w.stroke(0)->points.last(), QPointF(200, 140));
+    QCOMPARE(w.stroke(1)->points.first(), QPointF(300, 300));
+    QCOMPARE(w.stroke(1)->points.last(), QPointF(350, 300));
+    QVERIFY(showsInk(w.canvas, layout.toCanvas(QPointF(325, 300), 0)));
+}
+
+void TestInput::penRightAfterAZoomStepDrawsWhereItTouches()
+{
+    // The pen put down while a zoom step is not drawn sharp yet draws where it touches, on the
+    // page at its new size.
+    Window w;
+    w.canvas->zoomIn();
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    w.tablet(QEvent::TabletPress, layout.toCanvas(QPointF(100, 100), 0));
+    w.tablet(QEvent::TabletMove, layout.toCanvas(QPointF(200, 100), 0));
+    QVERIFY(showsInk(w.canvas, layout.toCanvas(QPointF(150, 100), 0)));
+    const QPointF nearRightEdge = layout.toCanvas(QPointF(590, 100), 0);
+    QCOMPARE(w.canvas->grab(QRect(nearRightEdge.toPoint(), QSize(1, 1))).toImage().pixelColor(0, 0),
+             w.canvas->editor().document().pages.at(0).backgroundColor());
+    w.tablet(QEvent::TabletRelease, layout.toCanvas(QPointF(200, 100), 0), 0.0);
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points.first(), QPointF(100, 100));
 }
 
 void TestInput::mouseDrawsAtFullPressure()

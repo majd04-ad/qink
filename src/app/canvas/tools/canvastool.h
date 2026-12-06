@@ -100,6 +100,12 @@ public:
         Q_UNUSED(target)
         Q_UNUSED(source)
     }
+
+    // The canvas is about to zoom while the tool's gesture is under way: what the pen is over
+    // changes, and the pages are drawn again from the document.
+    virtual void aboutToZoom()
+    {
+    }
 };
 
 #endif // CANVASTOOL_H

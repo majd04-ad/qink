@@ -25,12 +25,18 @@ QRectF PenTool::pageRect(size_t pageNum) const
 
 void PenTool::press(const ToolEvent &event)
 {
+    m_host.setCurrentState(CanvasState::DRAWING);
+    m_drawing = true;
+    startAt(event);
+}
+
+void PenTool::startAt(const ToolEvent &event)
+{
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     const size_t pageNum = layout.pageAt(event.pos.y());
     const QPointF pagePos = layout.toPage(event.pos, pageNum);
 
-    m_host.setCurrentState(CanvasState::DRAWING);
-    m_drawing = true;
+    m_startAtNextMove = false;
     m_pageNum = pageNum;
     m_finishedStrokes.clear();
     m_penOnPage = pageRect(m_pageNum).contains(pagePos);
@@ -93,6 +99,10 @@ void PenTool::move(const ToolEvent &event)
     if (!m_drawing) {
         return;
     }
+    if (m_startAtNextMove) {
+        startAt(event);
+        return;
+    }
     const QPointF mousePos = event.pos;
     const qreal pressure = event.pressure;
 
@@ -152,8 +162,32 @@ void PenTool::release(const ToolEvent &event)
         return;
     }
 
-    move(event);
+    // After a zoom the pen has drawn nothing yet: lifting it adds no dot.
+    if (!m_startAtNextMove) {
+        move(event);
+    }
     m_drawing = false;
+    m_startAtNextMove = false;
+    commitStroke();
+
+    m_host.setCurrentState(CanvasState::IDLE);
+
+    m_host.updateCanvas();
+}
+
+void PenTool::aboutToZoom()
+{
+    if (!m_drawing) {
+        return;
+    }
+    // The stroke drawn so far is only in the page's buffer, which the zoom draws again from the
+    // document: it goes into the document first. The pen is then over another point of the page.
+    commitStroke();
+    m_startAtNextMove = true;
+}
+
+void PenTool::commitStroke()
+{
     if (m_penOnPage) {
         finishStrokePart();
     }
@@ -170,8 +204,4 @@ void PenTool::release(const ToolEvent &event)
         undoStack.endMacro();
     }
     m_finishedStrokes.clear();
-
-    m_host.setCurrentState(CanvasState::IDLE);
-
-    m_host.updateCanvas();
 }

@@ -22,6 +22,7 @@
 #include <QScrollBar>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -122,6 +123,11 @@ Widget::Widget(QScrollArea *scrollArea)
     m_updateDirtyTimer = new QTimer(this);
     connect(m_updateDirtyTimer, &QTimer::timeout, this, &Widget::updateAllDirtyBuffers);
     m_updateDirtyTimer->setInterval(15);
+
+    // Long enough for the next of a quick run of zoom steps, such as a held Ctrl and +, to come in.
+    m_zoomSettleTimer.setSingleShot(true);
+    m_zoomSettleTimer.setInterval(150);
+    connect(&m_zoomSettleTimer, &QTimer::timeout, this, &Widget::settleZoom);
 
     m_scrollArea->setWidget(this);
 }
@@ -232,11 +238,18 @@ bool Widget::pageVisible(size_t buffNum) const
 
 void Widget::updateAllPageBuffers(bool force)
 {
+    if (m_zoomSettleTimer.isActive()) {
+        return; // zoom steps show stretched pages: they are drawn once the zoom settles
+    }
     m_renderer.renderVisible(renderSettings(), firstVisiblePage(), lastVisiblePage(), force);
 }
 
 void Widget::updateAllDirtyBuffers()
 {
+    // Dirty regions are drawn into buffers of the canvas's zoom.
+    if (m_zoomSettleTimer.isActive()) {
+        settleZoom();
+    }
     m_renderer.renderDirty(renderSettings());
     update();
 }
@@ -389,18 +402,24 @@ void Widget::paintEvent(QPaintEvent *event)
         return;
     }
 
+    const qreal dpr = devicePixelRatio();
     for (size_t i = 0; i < buffers.size(); ++i) {
-        QRectF rectSource;
-        rectSource.setTopLeft(QPointF(0.0, 0.0));
-        rectSource.setWidth(buffers.at(i).width());
-        rectSource.setHeight(buffers.at(i).height());
+        const QPixmap &buffer = buffers.at(i);
+        const QInkDoc::Page &page = m_editor.document().pages.at(i);
+        const QRectF rectSource(0.0, 0.0, buffer.width(), buffer.height());
+        const QRectF rectTarget(0.0, 0.0, page.pixelWidth(m_zoom, dpr) / dpr, page.pixelHeight(m_zoom, dpr) / dpr);
 
-        QRectF rectTarget;
-        rectTarget.setTopLeft(QPointF(0.0, 0.0));
-        rectTarget.setWidth(buffers.at(i).width() / devicePixelRatio());
-        rectTarget.setHeight(buffers.at(i).height() / devicePixelRatio());
-
-        painter.drawPixmap(rectTarget, buffers.at(i), rectSource);
+        if (buffer.width() == 0 || buffer.height() == 0) {
+            // Not drawn yet, as a page coming into view during zoom steps: blank paper until it is.
+            painter.fillRect(rectTarget, page.backgroundColor());
+        } else if (rectSource.size() != rectTarget.size() * dpr) {
+            // Drawn at another zoom, during zoom steps: stretched until it is drawn sharp.
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            painter.drawPixmap(rectTarget, buffer, rectSource);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        } else {
+            painter.drawPixmap(rectTarget, buffer, rectSource);
+        }
 
         if (m_gestureTool) {
             m_gestureTool->paintOverPage(painter, i, rectTarget, rectSource);
@@ -412,7 +431,6 @@ void Widget::paintEvent(QPaintEvent *event)
             m_editor.selection().paint(painter, m_zoom);
         }
 
-        auto &page = m_editor.document().pages.at(i);
         int pixelHeight = page.pixelHeight(m_zoom, 1);
         painter.translate(QPointF(0.0, pixelHeight + QInkDoc::PageLayout::PageGap));
     }
@@ -469,6 +487,10 @@ void Widget::handlePointer(const PointerEvent &event)
 
 void Widget::startGesture(const PointerEvent &event, const ToolEvent &toolEvent)
 {
+    // Tools draw straight onto the buffers, which must be of the canvas's zoom.
+    if (m_zoomSettleTimer.isActive()) {
+        settleZoom();
+    }
     // The eraser end and the pen's middle button lend a tool for as long as they are down.
     std::optional<Tool> lent;
     if (event.pointerType == QPointingDevice::PointerType::Eraser) {
@@ -683,68 +705,81 @@ void Widget::newFile()
 
 void Widget::zoomIn()
 {
-    qreal newZoom = m_zoom * ZOOM_STEP;
-
-    zoomTo(newZoom);
+    setZoom(m_zoom * ZOOM_STEP, middleOfView(), true);
 }
 
 void Widget::zoomOut()
 {
-    qreal newZoom = m_zoom / ZOOM_STEP;
-
-    zoomTo(newZoom);
+    setZoom(m_zoom / ZOOM_STEP, middleOfView(), true);
 }
 
-/**
- * @brief Widget::zoomTo
- * @param newZoom
- * @todo Should probably zoom to the center of the current view.
- */
 void Widget::zoomTo(qreal newZoom)
 {
-    if (newZoom > MAX_ZOOM) {
-        newZoom = MAX_ZOOM;
-    }
-    if (newZoom < MIN_ZOOM) {
-        newZoom = MIN_ZOOM;
-    }
+    setZoom(newZoom, middleOfView(), false);
+}
+
+QPointF Widget::middleOfView() const
+{
+    return QRectF(m_scrollArea->viewport()->rect()).center();
+}
+
+void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
+{
+    newZoom = std::clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
     if (newZoom == m_zoom) {
+        if (!preview && m_zoomSettleTimer.isActive()) {
+            settleZoom();
+        }
         return;
     }
+    // Tools draw straight onto the buffers, at the canvas's zoom: while one is at work, the pages
+    // are drawn sharp at once.
+    if (m_gestureTool) {
+        m_gestureTool->aboutToZoom();
+        preview = false;
+    }
 
+    // The page position under the anchor, to put back under it. A new document has no zoom yet,
+    // and nothing in view to keep in place.
+    const bool anchored = m_zoom > 0;
+    size_t pageNum = 0;
+    QPointF pagePos;
+    if (anchored) {
+        const QPointF canvasAnchor = mapFrom(m_scrollArea->viewport(), anchor);
+        const QInkDoc::PageLayout before = pageLayout();
+        pageNum = before.pageAt(canvasAnchor.y());
+        pagePos = before.toPage(canvasAnchor, pageNum);
+    }
+
+    // Started first, so that scrolling below does not draw the pages at every step.
+    if (preview) {
+        m_zoomSettleTimer.start();
+    } else {
+        m_zoomSettleTimer.stop();
+    }
     m_zoom = newZoom;
-
-    int prevHMax = m_scrollArea->horizontalScrollBar()->maximum();
-    int prevVMax = m_scrollArea->verticalScrollBar()->maximum();
-
-    int prevH = m_scrollArea->horizontalScrollBar()->value();
-    int prevV = m_scrollArea->verticalScrollBar()->value();
-
-    updateAllPageBuffers();
     m_editor.selection().updateBuffer(m_zoom);
-    setGeometry(getWidgetGeometry());
+    resize(getWidgetGeometry().size()); // the scroll area places it
 
-    int newHMax = m_scrollArea->horizontalScrollBar()->maximum();
-    int newVMax = m_scrollArea->verticalScrollBar()->maximum();
-
-    int newH, newV;
-
-    if (prevHMax != 0) {
-        newH = static_cast<int>(double(prevH) / prevHMax * newHMax);
-    } else {
-        newH = newHMax / 2;
-    }
-    if (prevVMax != 0) {
-        newV = static_cast<int>(double(prevV) / prevVMax * newVMax);
-    } else {
-        newV = newVMax / 2;
+    if (anchored) {
+        const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
+        m_scrollArea->horizontalScrollBar()->setValue(qRound(moved.x() - anchor.x()));
+        m_scrollArea->verticalScrollBar()->setValue(qRound(moved.y() - anchor.y()));
     }
 
-    m_scrollArea->horizontalScrollBar()->setValue(newH);
-    m_scrollArea->verticalScrollBar()->setValue(newV);
+    if (preview) {
+        update();
+    } else {
+        settleZoom();
+    }
+}
 
+void Widget::settleZoom()
+{
+    m_zoomSettleTimer.stop();
     updateAllPageBuffers();
     update();
+    emit zoomSettled();
 }
 
 void Widget::zoomFitWidth()

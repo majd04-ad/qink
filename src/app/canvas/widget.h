@@ -117,8 +117,11 @@ public:
 
     void newFile();
 
+    // A zoom step around the middle of the view. It shows at once, from the pages already drawn,
+    // which are drawn sharp at the new zoom once the steps stop.
     void zoomIn();
     void zoomOut();
+    // Zooms around the middle of the view, and draws the pages sharp at once.
     void zoomTo(qreal newZoom);
     qreal zoom() const override;
     void zoomFitWidth();
@@ -179,6 +182,8 @@ signals:
     void penChanged();
     // The state changed, such as from drawing to idle, or to having a selection.
     void stateChanged();
+    // The pages in view are drawn sharp at the zoom, once zooming has stopped.
+    void zoomSettled();
     // Something was copied or cut into the clipboard, which all windows share.
     void clipboardChanged();
     void statusTextChanged(const QString &text);
@@ -222,6 +227,13 @@ private:
     // it until the gesture ends, and then the chosen tool again.
     void lendTool(Tool tool);
     void stopLendingTool();
+
+    // Zooms so that the page position under anchor, a position in the scroll area's view, stays
+    // under it. A preview shows the pages already drawn, stretched, until settleZoom() draws them
+    // sharp; zooming while a gesture is under way draws them sharp at once.
+    void setZoom(qreal newZoom, QPointF anchor, bool preview);
+    void settleZoom();
+    QPointF middleOfView() const;
 
     bool pageVisible(size_t buffNum) const;
     size_t firstVisiblePage() const;
@@ -268,6 +280,8 @@ private:
     QString m_statusText;
 
     QTimer *m_updateDirtyTimer;
+    // Running while zoom steps show stretched pages: when it fires, they are drawn sharp.
+    QTimer m_zoomSettleTimer;
 
     bool m_inputEnabled = true;
 
