@@ -447,6 +447,10 @@ private slots:
     void pointerInputTapIsQuickAndStill();
     void fingerTapInsideTheTextMovesTheCursor();
     void penInsideTheTextIsTheEditors();
+    void fingerTapThatScrollsOpensTextWhereItLifts();
+    void pinchLiftedOneFingerAtATimeIsNoTap();
+    void secondFingerOnItsOwnIsNoTap();
+    void fingerTapBegunWhileThePenWasNearStaysIgnored();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
     void temporaryEraserShowsOnTheEraserButton();
@@ -2418,6 +2422,85 @@ void TestInput::penInsideTheTextIsTheEditors()
     w.tablet(QEvent::TabletRelease, {400, 500}, 0.0);
     QVERIFY(!shownEditor(w));
     QCOMPARE(w.elements().size(), size_t(1));
+}
+
+void TestInput::fingerTapThatScrollsOpensTextWhereItLifts()
+{
+    // A tap that moved a few pixels scrolled the view by as much: the text opens under the finger.
+    Window w;
+    w.showPages(3);
+    w.canvas->setCurrentTool(Tool::TEXT);
+    w.verticalScrollBar()->setValue(300);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 200), viewport);
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 195), viewport);
+    QTest::touchEvent(viewport, screen).release(0, QPoint(300, 195), viewport);
+
+    QCOMPARE(w.verticalScrollBar()->value(), 305);
+    QPlainTextEdit *edit = shownEditor(w);
+    QVERIFY(edit);
+
+    // The same place tapped still, in a view scrolled as far.
+    Window still;
+    still.showPages(3);
+    still.canvas->setCurrentTool(Tool::TEXT);
+    still.verticalScrollBar()->setValue(305);
+    QWidget *stillViewport = still.scrollArea()->viewport();
+    QTest::touchEvent(stillViewport, screen).press(0, QPoint(300, 195), stillViewport);
+    QTest::touchEvent(stillViewport, screen).release(0, QPoint(300, 195), stillViewport);
+    QPlainTextEdit *stillEdit = shownEditor(still);
+    QVERIFY(stillEdit);
+    QCOMPARE(edit->pos(), stillEdit->pos());
+}
+
+void TestInput::pinchLiftedOneFingerAtATimeIsNoTap()
+{
+    Window w;
+    w.showPages(3);
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    // One finger lands first, as a hand does, and the other joins it.
+    QTest::touchEvent(viewport, screen).press(0, {350, 300}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {350, 300}, viewport).press(1, {450, 300}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {348, 300}, viewport).move(1, {452, 300}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {348, 300}, viewport).release(1, {452, 300}, viewport);
+    QTest::touchEvent(viewport, screen).release(0, {348, 300}, viewport);
+
+    QVERIFY(!shownEditor(w));
+}
+
+void TestInput::secondFingerOnItsOwnIsNoTap()
+{
+    // Qt can send a finger landing beside another as a touch of its own: the two are no tap, even
+    // when the second lands too close to the first for the distance to tell.
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    sendTouch(w, screen, QEvent::TouchBegin, QEventPoint::State::Pressed, {{0, {300, 300}}});
+    sendTouch(w, screen, QEvent::TouchBegin, QEventPoint::State::Pressed, {{1, {305, 300}}});
+    sendTouch(w, screen, QEvent::TouchEnd, QEventPoint::State::Released, {{0, {300, 300}}});
+    sendTouch(w, screen, QEvent::TouchEnd, QEventPoint::State::Released, {{1, {305, 300}}});
+    QVERIFY(!shownEditor(w));
+}
+
+void TestInput::fingerTapBegunWhileThePenWasNearStaysIgnored()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    Window::proximity(true);
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 300), viewport);
+    Window::proximity(false);
+    QTest::touchEvent(viewport, screen).release(0, QPoint(300, 300), viewport);
+    QVERIFY(!shownEditor(w));
 }
 
 void TestInput::pointerInputTapIsQuickAndStill()
