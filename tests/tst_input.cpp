@@ -8,6 +8,7 @@
 #include "app/appsettings.h"
 #include "app/canvas/widget.h"
 #include "app/input/pointerinput.h"
+#include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
 #include "core/model/stroke.h"
@@ -121,6 +122,25 @@ QPoint iconOf(const QToolButton *button, Qt::Orientation orientation)
 {
     const QRect r = button->rect();
     return orientation == Qt::Horizontal ? QPoint(r.left() + r.height() / 2, r.center().y()) : QPoint(r.center().x(), r.top() + r.width() / 2);
+}
+
+// Moves the pointer over a widget, as the window system does, and gives a style's hover animation
+// time to end.
+void hoverOver(QWidget *widget, QPoint pos)
+{
+    QHoverEvent enter(QEvent::HoverEnter, pos, widget->mapToGlobal(pos), QPointF(-1, -1));
+    QCoreApplication::sendEvent(widget, &enter);
+    QHoverEvent move(QEvent::HoverMove, pos, widget->mapToGlobal(pos), pos);
+    QCoreApplication::sendEvent(widget, &move);
+    QTest::qWait(250);
+}
+
+// The part of a widget's picture in rect, in the widget's coordinates.
+QImage part(QWidget *widget, QRect rect)
+{
+    const QImage image = widget->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    return image.copy(QRectF(QRectF(rect).topLeft() * scale, QRectF(rect).size() * scale).toRect());
 }
 
 struct Window {
@@ -350,6 +370,8 @@ private slots:
     void dropDownButtonsOpenTheirListFromTheArrowOnly_data();
     void dropDownButtonsOpenTheirListFromTheArrowOnly();
     void patternButtonShowsAndAppliesTheLastPattern();
+    void dropDownButtonLightsOnlyThePartUnderThePointer();
+    void dropDownButtonIsUnlitAfterItsListCloses();
     void windowHoldsEveryShortcut();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
@@ -1216,6 +1238,34 @@ void TestInput::patternButtonShowsAndAppliesTheLastPattern()
     QVERIFY(!clickOpensMenu(button, iconOf(button, Qt::Horizontal)));
     QCOMPARE(chosen.count(), 1);
     QVERIFY(clickOpensMenu(button, arrowOf(button, Qt::Horizontal)));
+}
+
+void TestInput::dropDownButtonLightsOnlyThePartUnderThePointer()
+{
+    Window w;
+    auto button = w.window.findChild<DropDownButton *>(QStringLiteral("selectToolButton"));
+    QVERIFY(button);
+    const QImage icon = part(button, button->iconRect());
+    const QImage arrow = part(button, button->arrowRect());
+    hoverOver(button, arrowOf(button, Qt::Horizontal));
+    QVERIFY(part(button, button->arrowRect()) != arrow);
+    QCOMPARE(part(button, button->iconRect()), icon);
+}
+
+void TestInput::dropDownButtonIsUnlitAfterItsListCloses()
+{
+    // Its list takes the pointer: the button is not told when the pointer leaves it.
+    Window w;
+    auto button = w.window.findChild<DropDownButton *>(QStringLiteral("selectToolButton"));
+    QVERIFY(button);
+    const QImage unlit = part(button, button->rect());
+    hoverOver(button, arrowOf(button, Qt::Horizontal));
+    QVERIFY(clickOpensMenu(button, arrowOf(button, Qt::Horizontal)));
+    // The test platform leaves the window inactive when a popup closes, which some styles show.
+    w.window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&w.window));
+    QTest::qWait(250);
+    QCOMPARE(part(button, button->rect()), unlit);
 }
 
 void TestInput::shortcutsWorkWithoutMenuBarAndToolBars()

@@ -124,7 +124,10 @@ void DropDownButton::mousePressEvent(QMouseEvent *event)
         update();
         showMenu();
         if (self) {
+            // The list took the pointer, so no hover event says where it is now: unlit until the
+            // pointer moves over the button again.
             m_listOpen = false;
+            m_hovered = Part::None;
             update();
         }
         return;
@@ -140,6 +143,7 @@ void DropDownButton::paintEvent(QPaintEvent *)
     initStyleOption(&option);
     option.features &= ~(QStyleOptionToolButton::MenuButtonPopup | QStyleOptionToolButton::HasMenu | QStyleOptionToolButton::PopupDelay);
     option.subControls = QStyle::SC_ToolButton;
+    option.activeSubControls = QStyle::SC_None; // not QToolButton's own idea of the part under the pointer
     option.state &= ~(QStyle::State_MouseOver | QStyle::State_Sunken | QStyle::State_Raised);
 
     // Each part is drawn as a button of its own: lit up while the pointer is on it, pressed while
@@ -171,6 +175,8 @@ void DropDownButton::paintEvent(QPaintEvent *)
     } else {
         arrow.state |= QStyle::State_Raised;
     }
-    painter.drawComplexControl(QStyle::CC_ToolButton, arrow);
-    painter.drawPrimitive(QStyle::PE_IndicatorArrowDown, arrow);
+    // Without the widget: styles such as Breeze keep one hover animation per widget, which the
+    // icon's state drives as on every other toolbar button; the arrow's would light the icon too.
+    style()->drawComplexControl(QStyle::CC_ToolButton, &arrow, &painter, nullptr);
+    style()->drawPrimitive(QStyle::PE_IndicatorArrowDown, &arrow, &painter, nullptr);
 }
