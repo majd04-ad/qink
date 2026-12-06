@@ -134,6 +134,8 @@ void ShapeTool::updateStroke(QPointF mousePos)
 void ShapeTool::paintOverlay()
 {
     ToolOverlay &overlay = m_host.overlay();
+    // A zoom meanwhile makes the canvas fit it to the page in the middle of the view.
+    overlay.fit(m_host.renderer(), m_pageNum);
     const QRectF before = overlay.drawn();
     overlay.clearDrawn();
 

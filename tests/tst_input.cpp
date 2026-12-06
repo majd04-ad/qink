@@ -349,6 +349,7 @@ private slots:
     void toolsWithAnOverlayGoDownWithoutAPause_data();
     void toolsWithAnOverlayGoDownWithoutAPause();
     void shapeRepaintsOnlyWhatChangesAsItIsDragged();
+    void shapeDraggedAcrossAZoomShowsWholeOnItsPage();
     void overlayIsReadyWhileAToolThatUsesItIsChosen();
     void emptyOverlayIsQuickToMake();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
@@ -800,6 +801,37 @@ void TestInput::emptyOverlayIsQuickToMake()
     }
     QVERIFY2(overlay < filled / 4, qPrintable(QString("an overlay %1 us, a filled pixmap %2 us").arg(overlay / 1000).arg(filled / 1000)));
 }
+void TestInput::shapeDraggedAcrossAZoomShowsWholeOnItsPage()
+{
+    // A zoom while a shape is dragged on a page wider than the one in the middle of the view: the
+    // shape still shows whole, where it reaches past the narrower page's width too.
+    Window w;
+    QInkDoc::Document document;
+    document.pages.clear();
+    QInkDoc::Page narrow;
+    narrow.setWidth(300);
+    narrow.setHeight(400);
+    QInkDoc::Page wide;
+    wide.setWidth(900);
+    wide.setHeight(900);
+    document.pages.push_back(narrow);
+    document.pages.push_back(wide);
+    w.canvas->setDocument(document);
+    w.canvas->zoomTo(1.0);
+    QCoreApplication::processEvents();
+    w.canvas->setCurrentTool(Tool::RECT);
+
+    w.tablet(QEvent::TabletPress, w.canvas->pageLayout().toCanvas(QPointF(100.0, 50.0), 1));
+    w.tablet(QEvent::TabletMove, w.canvas->pageLayout().toCanvas(QPointF(600.0, 100.0), 1));
+    w.canvas->zoomTo(1.25);
+    QCOMPARE(w.canvas->currentPage(), size_t(0));
+    const QPointF corner = w.canvas->pageLayout().toCanvas(QPointF(600.0, 100.0), 1);
+    w.tablet(QEvent::TabletMove, corner);
+    QCoreApplication::processEvents();
+    QVERIFY(showsInk(w.canvas, corner));
+    w.tablet(QEvent::TabletRelease, corner, 0.0);
+}
+
 void TestInput::shapeRepaintsOnlyWhatChangesAsItIsDragged()
 {
     // As a shape is dragged out, the outline it had and the one it has now are painted again, and
