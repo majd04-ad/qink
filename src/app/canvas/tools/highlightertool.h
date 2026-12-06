@@ -21,7 +21,9 @@ constexpr int HighlighterAlpha = 0x7f;
 // stays on the page it starts on: positions off it move to its nearest edge. Put down off the pages,
 // as between two, it draws nothing until it moves onto one, as the pen does. While it is drawn the
 // stroke shows on an overlay, drawn whole as one line so that it is not darker where it crosses
-// itself; each move redraws and shows only the part around the newest segment.
+// itself; each move redraws and shows only the part around the newest segment. The overlay is kept
+// for the next stroke, cleared where this one drew: making a page-sized one at every press took up
+// to 23 ms at 400% on a 200% display, a pause before the stroke shows.
 class HighlighterTool : public CanvasTool
 {
 public:
@@ -38,8 +40,11 @@ private:
     void startAt(const ToolEvent &event);
     // The page a canvas position lies on, if it lies on one.
     std::optional<size_t> pageUnder(QPointF canvasPos) const;
-    // Makes pageNum the stroke's page, with an empty overlay.
+    // Makes pageNum the stroke's page, with an empty overlay: the last one when it is of the page's
+    // size and display scale, otherwise a new one.
     void choosePage(size_t pageNum);
+    // Clears the part of the overlay the stroke drew on.
+    void clearDrawn();
     // The page position of a canvas position, moved onto the stroke's page.
     QPointF onPage(QPointF canvasPos) const;
     // Adds a point and shows the part of the stroke around the segment that ends there.
@@ -62,6 +67,8 @@ private:
     QPointF m_previousPos;
     QInkDoc::Stroke m_stroke;
     QPixmap m_overlay;
+    // The part of the overlay the stroke drew on, in its coordinates and whole pixels of it.
+    QRectF m_drawn;
 };
 
 #endif // HIGHLIGHTERTOOL_H

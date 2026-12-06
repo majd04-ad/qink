@@ -338,6 +338,7 @@ private slots:
     void highlighterStaysOnItsPage();
     void highlighterIsEvenWhereItCrossesItself();
     void highlighterLooksWhileDrawnAsAfterwards();
+    void highlighterLeavesNothingOfTheLastHighlight();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
@@ -568,6 +569,28 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
     const QImage whileDrawing = w.canvas->grab(area).toImage();
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
     QCOMPARE(w.canvas->grab(area).toImage(), whileDrawing);
+}
+
+void TestInput::highlighterLeavesNothingOfTheLastHighlight()
+{
+    // A highlight being drawn shows only itself: nothing of one drawn before and undone.
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    const auto at = [&](qreal x, qreal y) {
+        return layout.toCanvas(QPointF(x, y), 0);
+    };
+    const QRect area = QRectF(at(80, 80), at(320, 220)).toAlignedRect();
+    const QImage paper = w.canvas->grab(area).toImage();
+    w.tabletStroke({at(100, 100), at(300, 200)}, {1.0, 1.0});
+    w.canvas->undo();
+    QCOMPARE(w.elements().size(), size_t(0));
+    QCOMPARE(w.canvas->grab(area).toImage(), paper);
+
+    w.tablet(QEvent::TabletPress, at(100, 300));
+    w.tablet(QEvent::TabletMove, at(300, 300));
+    QCOMPARE(w.canvas->grab(area).toImage(), paper);
+    w.tablet(QEvent::TabletRelease, at(300, 300), 0.0);
 }
 
 void TestInput::highlighterStartedBetweenPagesDrawsOnThePageItReaches()

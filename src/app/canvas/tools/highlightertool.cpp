@@ -52,14 +52,30 @@ void HighlighterTool::choosePage(size_t pageNum)
 {
     m_pageNum = pageNum;
     m_pageChosen = true;
-    m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
+    const QPixmap &buffer = m_host.renderer().buffers().at(m_pageNum);
+    if (m_overlay.size() != buffer.size() || m_overlay.devicePixelRatio() != buffer.devicePixelRatio()) {
+        m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
+        m_drawn = QRectF();
+    }
+}
+
+void HighlighterTool::clearDrawn()
+{
+    if (m_drawn.isEmpty()) {
+        return;
+    }
+    QPainter painter(&m_overlay);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(m_drawn, Qt::transparent); // without antialiasing: every pixel cleared whole
+    painter.end();
+    m_drawn = QRectF();
 }
 
 void HighlighterTool::startAt(const ToolEvent &event)
 {
     m_startAtNextMove = false;
     m_pageChosen = false;
-    m_overlay = QPixmap();
+    clearDrawn(); // nothing, unless the last stroke was never lifted
     m_previousPos = event.pos;
 
     const PenStyle style = m_host.penStyle();
@@ -93,6 +109,7 @@ void HighlighterTool::addPoint(QPointF pagePos)
     const QRectF logical = QRectF(changed).translated(-pageTopLeft);
     const QRect device = QRectF(logical.topLeft() * dpr, logical.size() * dpr).toAlignedRect();
     const QRectF region(QPointF(device.topLeft()) / dpr, QSizeF(device.size()) / dpr);
+    m_drawn |= region;
     QPainter painter(&m_overlay);
     painter.setClipRect(region);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
@@ -173,7 +190,7 @@ void HighlighterTool::release(const ToolEvent &event)
     }
     m_drawing = false;
     m_startAtNextMove = false;
-    m_overlay = QPixmap();
+    clearDrawn();
     // Back to idle, the canvas draws the region the stroke made dirty from the document.
     m_host.setCurrentState(CanvasState::IDLE);
     m_host.updateCanvas();
@@ -189,7 +206,9 @@ void HighlighterTool::aboutToZoom()
     if (m_pageChosen) {
         commitStroke();
     }
+    // The overlay is of the old zoom's size: the next stroke gets a new one.
     m_overlay = QPixmap();
+    m_drawn = QRectF();
     m_startAtNextMove = true;
 }
 
