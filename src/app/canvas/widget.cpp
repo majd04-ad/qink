@@ -366,10 +366,6 @@ QRect Widget::getWidgetGeometry() const
 
 void Widget::paintEvent(QPaintEvent *event)
 {
-    QPalette p(palette());
-    setAutoFillBackground(true);
-    setPalette(p);
-
     QPainter painter(this);
     const std::vector<QPixmap> &buffers = m_renderer.buffers();
 
