@@ -100,12 +100,13 @@ public:
     void setPenColor(const QColor &color);
     void setPenWidth(qreal width);
     void setPenPattern(const QVector<qreal> &pattern);
+    void setPenFont(const QFont &font);
 
     // Whether the pen's pressure sets the width of what it draws (on by default). Off, every
     // tablet point has the mouse's pressure, 1: the pen's own width. Strokes drawn stay as they are.
     void setPressureEnabled(bool enabled);
     bool pressureEnabled() const;
-    void setPenFont(const QFont &font);
+
     // The cursor of the pen (and the rectangle) tool.
     Cursor penCursor() const;
     void setPenCursor(Cursor cursor);
