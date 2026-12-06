@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/widget.h"
+#include "app/input/penproximity.h"
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
 #include "core/logging.h"
@@ -695,9 +696,15 @@ static void logTouch(const QTouchEvent &event)
 
 bool Widget::event(QEvent *p_event)
 {
+    // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
+    // or going on when the pen comes, does nothing until its fingers lift.
+    const auto penBusy = [this] {
+        return PenProximity::isNear() || m_input.penDown();
+    };
     if (p_event->type() == QEvent::TouchBegin) {
         logTouch(*static_cast<QTouchEvent *>(p_event));
         m_input.touchSeen(*static_cast<QTouchEvent *>(p_event));
+        m_touchIgnored = penBusy();
         p_event->accept();
         return true;
     } else if (p_event->type() == QEvent::TouchUpdate || p_event->type() == QEvent::TouchEnd || p_event->type() == QEvent::TouchCancel) {
@@ -705,18 +712,23 @@ bool Widget::event(QEvent *p_event)
         logTouch(touch);
         QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
         QScrollBar *vertical = m_scrollArea->verticalScrollBar();
-        if (const auto pinch = m_input.touchPinch(touch)) {
-            // Two fingers zoom around the point between them, which moves the page with them. In the
-            // viewport, which stays where it is while the canvas zooms.
-            QWidget *viewport = m_scrollArea->viewport();
-            const QPointF lastCentre = viewport->mapFromGlobal(pinch->lastCentre);
-            const QPointF centre = viewport->mapFromGlobal(pinch->centre);
-            setZoom(m_zoom * pinch->scale, lastCentre, true);
-            horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
-            vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
-        } else if (const auto delta = m_input.touchScroll(touch)) {
-            horizontal->setValue(horizontal->value() - qRound(delta->x()));
-            vertical->setValue(vertical->value() - qRound(delta->y()));
+        if (penBusy()) {
+            m_touchIgnored = true;
+        }
+        if (!m_touchIgnored) {
+            if (const auto pinch = m_input.touchPinch(touch)) {
+                // Two fingers zoom around the point between them, which moves the page with them. In
+                // the viewport, which stays where it is while the canvas zooms.
+                QWidget *viewport = m_scrollArea->viewport();
+                const QPointF lastCentre = viewport->mapFromGlobal(pinch->lastCentre);
+                const QPointF centre = viewport->mapFromGlobal(pinch->centre);
+                setZoom(m_zoom * pinch->scale, lastCentre, true);
+                horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
+                vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
+            } else if (const auto delta = m_input.touchScroll(touch)) {
+                horizontal->setValue(horizontal->value() - qRound(delta->x()));
+                vertical->setValue(vertical->value() - qRound(delta->y()));
+            }
         }
         m_input.touchSeen(touch);
         // The fingers lifted: the pages are drawn sharp at once.

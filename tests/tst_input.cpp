@@ -394,6 +394,10 @@ private slots:
     void pinchDrawsSharpWhenFingersLift();
     void pinchThenOneFingerScrolls();
     void pinchStopsAtTheZoomLimits();
+    void touchIsIgnoredWhileThePenIsNear();
+    void touchIsIgnoredWhileThePenIsDown();
+    void touchStopsWhenThePenComesNear();
+    void touchStartedWhileThePenWasNearStaysIgnored();
     void textToolEditsTextItTouches();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
@@ -1424,6 +1428,97 @@ void TestInput::pinchStopsAtTheZoomLimits()
     pinch(w, screen, {398, 200}, {402, 200}, {200, 200}, {600, 200});
     QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
     lift(w, screen, {200, 200}, {600, 200});
+}
+
+void TestInput::touchIsIgnoredWhileThePenIsNear()
+{
+    // A palm on the screen while the pen writes neither scrolls nor zooms.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    w.verticalScrollBar()->setValue(300);
+    Window::proximity(true);
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    QTest::touchEvent(viewport, screen).press(0, {300, 300}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 200}, viewport);
+    QTest::touchEvent(viewport, screen).release(0, {300, 200}, viewport);
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
+
+    pinch(w, screen, {350, 200}, {450, 200}, {300, 200}, {500, 200});
+    lift(w, screen, {300, 200}, {500, 200});
+    QCOMPARE(w.canvas->zoom(), 1.0);
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
+}
+
+void TestInput::touchIsIgnoredWhileThePenIsDown()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    w.verticalScrollBar()->setValue(300);
+    w.tablet(QEvent::TabletPress, {100, 400});
+
+    QTest::touchEvent(viewport, screen).press(0, {300, 300}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 200}, viewport);
+    QTest::touchEvent(viewport, screen).release(0, {300, 200}, viewport);
+
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
+    w.tablet(QEvent::TabletRelease, {100, 400}, 0.0);
+}
+
+void TestInput::touchStopsWhenThePenComesNear()
+{
+    // A scroll under way stops when the pen comes near, and stays stopped until the fingers lift:
+    // the next touch scrolls again.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    w.verticalScrollBar()->setValue(300);
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    QTest::touchEvent(viewport, screen).press(0, {300, 400}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 350}, viewport);
+    QCOMPARE(w.verticalScrollBar()->value(), 350);
+    Window::proximity(true);
+    QTest::touchEvent(viewport, screen).move(0, {300, 300}, viewport);
+    Window::proximity(false);
+    QTest::touchEvent(viewport, screen).move(0, {300, 250}, viewport);
+    QTest::touchEvent(viewport, screen).release(0, {300, 250}, viewport);
+    QCOMPARE(w.verticalScrollBar()->value(), 350);
+
+    QTest::touchEvent(viewport, screen).press(0, {300, 400}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 350}, viewport);
+    QTest::touchEvent(viewport, screen).release(0, {300, 350}, viewport);
+    QCOMPARE(w.verticalScrollBar()->value(), 400);
+}
+
+void TestInput::touchStartedWhileThePenWasNearStaysIgnored()
+{
+    // A palm put down while writing does not scroll once the pen is lifted away.
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    w.verticalScrollBar()->setValue(300);
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    Window::proximity(true);
+    QTest::touchEvent(viewport, screen).press(0, {300, 400}, viewport);
+    Window::proximity(false);
+    QTest::touchEvent(viewport, screen).move(0, {300, 300}, viewport);
+    QTest::touchEvent(viewport, screen).release(0, {300, 300}, viewport);
+
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
 }
 
 void TestInput::textToolEditsTextItTouches()

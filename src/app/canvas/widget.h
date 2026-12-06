@@ -312,6 +312,9 @@ private:
     State m_currentState;
 
     PointerInput m_input;
+    // Whether the touch under way is left alone: it began, or went on, while the pen was near or down.
+    // Set afresh when a touch begins.
+    bool m_touchIgnored = false;
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;
