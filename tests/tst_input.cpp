@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QPaintEvent>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointingDevice>
 #include <QScopeGuard>
@@ -352,6 +353,7 @@ private slots:
     void shapeDraggedAcrossAZoomShowsWholeOnItsPage();
     void overlayIsReadyWhileAToolThatUsesItIsChosen();
     void emptyOverlayIsQuickToMake();
+    void overlayClearsOnlyThePartsDrawnOn();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
@@ -774,6 +776,39 @@ void TestInput::overlayIsReadyWhileAToolThatUsesItIsChosen()
 
     w.canvas->setCurrentTool(Tool::PEN);
     QVERIFY(overlay.pixmap().isNull());
+}
+
+void TestInput::overlayClearsOnlyThePartsDrawnOn()
+{
+    // Clearing what a gesture drew clears around the parts it drew on, not the box around them: a
+    // long diagonal highlight would clear most of the page when the pen is lifted.
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    ToolOverlay &overlay = w.canvas->m_overlay;
+    QPixmap &pixmap = overlay.pixmap();
+    const qreal dpr = pixmap.devicePixelRatio();
+    const auto colorAt = [&](QPointF pos) {
+        return pixmap.toImage().pixelColor((pos * dpr).toPoint());
+    };
+    {
+        QPainter painter(&pixmap);
+        painter.fillRect(QRectF(400, 100, 10, 10), Qt::red); // in the box, not drawn by a gesture
+    }
+    {
+        QPainter painter(&pixmap);
+        overlay.clearForPainting(painter, QRectF(100, 100, 20, 20));
+        painter.fillRect(QRectF(100, 100, 20, 20), Qt::blue);
+    }
+    {
+        QPainter painter(&pixmap);
+        overlay.clearForPainting(painter, QRectF(500, 500, 20, 20));
+        painter.fillRect(QRectF(500, 500, 20, 20), Qt::blue);
+    }
+    QCOMPARE(colorAt({110, 110}), QColor(Qt::blue));
+    overlay.clearDrawn();
+    QCOMPARE(colorAt({110, 110}).alpha(), 0);
+    QCOMPARE(colorAt({510, 510}).alpha(), 0);
+    QCOMPARE(colorAt({405, 105}), QColor(Qt::red));
 }
 
 void TestInput::emptyOverlayIsQuickToMake()

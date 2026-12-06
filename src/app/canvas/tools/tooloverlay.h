@@ -9,6 +9,8 @@
 #include <QPixmap>
 #include <QRectF>
 
+#include <vector>
+
 class QPainter;
 
 // A see-through layer over a page, on which a tool shows its gesture while it is under way, such as
@@ -16,7 +18,8 @@ class QPainter;
 // display scale, so that the tool paints on it in page coordinates. Making one can still take up to
 // about 2 ms (see PageRenderer::emptyOverlay), and drawing on a new one takes memory from the system
 // as it goes, so the canvas keeps one ready while a tool that uses it is chosen, and a gesture
-// clears only the parts it drew on.
+// clears only the parts it drew on: the overlay's squares of TileSize pixels it reached into,
+// noted as it draws at a cost that does not grow with what it drew before.
 class ToolOverlay
 {
 public:
@@ -33,14 +36,24 @@ public:
     QRectF clearForPainting(QPainter &painter, const QRectF &region);
     // Clears the parts drawn on since they were last cleared.
     void clearDrawn();
-    // The parts drawn on since they were last cleared, as one rectangle in the overlay's
+    // The box around the parts drawn on since they were last cleared, in the overlay's
     // coordinates; empty when there are none.
     QRectF drawn() const;
 
     QPixmap &pixmap();
 
+    // The side of the squares in which drawn parts are noted, in pixels of the overlay.
+    static constexpr int TileSize = 64;
+
 private:
+    // Notes the squares a rectangle in pixels of the overlay reaches into as drawn on.
+    void markDrawn(const QRect &device);
+
     QPixmap m_pixmap;
+    int m_columns = 0; // of squares, across the overlay
+    int m_rows = 0;
+    std::vector<bool> m_tileDrawn; // by row, then column
+    std::vector<int> m_drawnTiles; // their numbers, each once
     QRectF m_drawn;
 };
 
