@@ -335,6 +335,8 @@ private slots:
     void pressureActionSwitchesPressure();
     void pressureIsRememberedBetweenWindows();
     void pressureChoiceOutlivesAnotherWindowClosing();
+    void pressureSwitchedInOneWindowIsSwitchedInEvery();
+    void showingAWindowAgainKeepsItsPressure();
     void highlighterDrawsSeeThroughStrokesOfOneWidth();
     void highlighterStaysOnItsPage();
     void highlighterIsEvenWhereItCrossesItself();
@@ -498,6 +500,34 @@ void TestInput::pressureChoiceOutlivesAnotherWindowClosing()
     }
     Window again;
     QVERIFY(!again.canvas->pressureEnabled());
+}
+
+void TestInput::pressureSwitchedInOneWindowIsSwitchedInEvery()
+{
+    // Pressure is one choice for the whole application, as the setting it is kept in.
+    Window first;
+    Window second;
+    second.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger();
+    QVERIFY(!first.canvas->pressureEnabled());
+    QVERIFY(!first.window.findChild<QAction *>(QStringLiteral("pressureAction"))->isChecked());
+    second.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger();
+    QVERIFY(first.canvas->pressureEnabled());
+    QVERIFY(first.window.findChild<QAction *>(QStringLiteral("pressureAction"))->isChecked());
+}
+
+void TestInput::showingAWindowAgainKeepsItsPressure()
+{
+    // A window takes the saved choice when it is made, not each time it is shown: the setting may
+    // have been saved since by another QInk.
+    Window w;
+    QAction *pressure = w.window.findChild<QAction *>(QStringLiteral("pressureAction"));
+    pressure->trigger();
+    AppSettings().setValue(QStringLiteral("pressure"), true);
+    w.window.hide();
+    w.window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.window));
+    QVERIFY(!w.canvas->pressureEnabled());
+    QVERIFY(!pressure->isChecked());
 }
 
 void TestInput::highlighterDrawsSeeThroughStrokesOfOneWidth()

@@ -146,6 +146,8 @@ private:
     // file it does not show.
     void showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses);
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
+    // Shows the pressure choice in this window and uses it for its pen.
+    void applyPressure(bool enabled);
 
     void createActions();
     void createToolBars();

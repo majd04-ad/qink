@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <QAction>
+#include <QApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -393,16 +394,21 @@ void MainWindow::createActions()
         m_widthActions.emplace_back(width, action);
     }
 
-    // Pen pressure on or off; the choice is kept as soon as it is made, so that another window
-    // closing later does not undo it.
+    // Pen pressure on or off: one choice for every window, kept as soon as it is made, so that
+    // another window closing later does not undo it. A window takes it when it is made.
     m_pressureAct = new QAction(Icons::themed("draw-brush"), tr("Pressure"), this);
     m_pressureAct->setObjectName(QStringLiteral("pressureAction"));
     m_pressureAct->setStatusTip(tr("Pen Pressure"));
     m_pressureAct->setCheckable(true);
-    m_pressureAct->setChecked(m_mainWidget->pressureEnabled());
-    connect(m_pressureAct, &QAction::triggered, m_mainWidget, [this](bool checked) {
-        m_mainWidget->setPressureEnabled(checked);
+    applyPressure(AppSettings().value("pressure", true).toBool());
+    connect(m_pressureAct, &QAction::triggered, m_mainWidget, [](bool checked) {
         AppSettings().setValue("pressure", checked);
+        const QWidgetList windows = QApplication::topLevelWidgets();
+        for (QWidget *window : windows) {
+            if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
+                mainWindow->applyPressure(checked);
+            }
+        }
     });
 
     const struct {
@@ -1203,10 +1209,12 @@ void MainWindow::showEvent(QShowEvent *event)
     AppSettings settings;
     Widget::Cursor storedValue = static_cast<Widget::Cursor>(settings.value("cursorIcon").toInt());
     m_mainWidget->setPenCursor(storedValue);
+}
 
-    const bool pressure = settings.value("pressure", true).toBool();
-    m_mainWidget->setPressureEnabled(pressure);
-    m_pressureAct->setChecked(pressure);
+void MainWindow::applyPressure(bool enabled)
+{
+    m_mainWidget->setPressureEnabled(enabled);
+    m_pressureAct->setChecked(enabled);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
