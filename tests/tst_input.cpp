@@ -345,6 +345,7 @@ private slots:
     void highlighterTooShortToSeeIsADot();
     void pageRemovedWhileDrawingEndsTheStrokeFirst_data();
     void pageRemovedWhileDrawingEndsTheStrokeFirst();
+    void shapeLetGoOnAPageOutOfViewGoesOntoIt();
     void toolsWithAnOverlayGoDownWithoutAPause_data();
     void toolsWithAnOverlayGoDownWithoutAPause();
     void shapeRepaintsOnlyWhatChangesAsItIsDragged();
@@ -642,6 +643,25 @@ void TestInput::pageRemovedWhileDrawingEndsTheStrokeFirst()
     w.canvas->undo();
     QCOMPARE(w.canvas->editor().document().pages.size(), size_t(2));
     QCOMPARE(w.elements(1).size(), size_t(1));
+}
+
+void TestInput::shapeLetGoOnAPageOutOfViewGoesOntoIt()
+{
+    // A shape whose page has been scrolled out of view while it was dragged goes onto the page
+    // when the pen is lifted, which shows it when it comes into view; nothing is painted meanwhile
+    // on the page's buffer, which is empty while the page is out of view.
+    QTest::failOnWarning(QRegularExpression(QStringLiteral("QPainter")));
+    Window w;
+    w.showPages(3);
+    w.canvas->setCurrentTool(Tool::RECT);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {200, 200});
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    w.scrollArea()->verticalScrollBar()->setValue(qRound(layout.toCanvas(QPointF(0.0, 0.0), 2).y()));
+    QCoreApplication::processEvents();
+    QVERIFY(w.canvas->renderer().buffers().at(0).isNull());
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+    QCOMPARE(w.elements(0).size(), size_t(1));
 }
 
 void TestInput::highlighterTooShortToSeeIsADot()

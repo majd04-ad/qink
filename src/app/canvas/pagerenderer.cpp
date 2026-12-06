@@ -111,6 +111,9 @@ void PageRenderer::renderDirty(const Settings &settings)
 
 void PageRenderer::paintStroke(size_t pageNum, QInkDoc::Stroke &stroke, qreal zoom, bool last)
 {
+    if (m_buffers.at(pageNum).isNull()) {
+        return; // out of view: rendered whole, with the stroke, when it comes into view
+    }
     QPainter painter;
     painter.begin(&m_buffers[pageNum]);
 #if !(defined(_WIN32) || defined(_WIN64)) // turn off antialiasing on windows to speed up drawing
