@@ -1040,17 +1040,18 @@ void MainWindow::updatePageActions()
 void MainWindow::quickmenu(QPointF pos)
 {
     m_mainWidget->disableInput();
-    // A popup of this window (an xdg_popup on Wayland), centered on the pen. Its position is
-    // given relative to the canvas, which Wayland compositors can place exactly, unlike the
-    // global cursor position.
+    // A popup of this window (an xdg_popup on Wayland), with its Pen button under the pen. Its
+    // position is given relative to the canvas, which Wayland compositors can place exactly,
+    // unlike the global cursor position.
     auto quickMenu = new QuickMenu(this);
     quickMenu->setupSignalsAndSlots(this);
     quickMenu->setAttribute(Qt::WA_DeleteOnClose);
-    // Lay it out now, as showing it would, so that it is centered at its final size: the style can
+    // Lay it out now, as showing it would, so that it is placed at its final size: the style can
     // make it larger than designed (on Windows it is).
     quickMenu->ensurePolished();
     quickMenu->layout()->activate();
-    quickMenu->move(m_mainWidget->mapToGlobal(pos.toPoint()) - QPoint(quickMenu->width() / 2, quickMenu->height() / 2));
+    // Its contents, not its frame (popups have none, but a platform could add one).
+    quickMenu->setGeometry(QRect(m_mainWidget->mapToGlobal(pos.toPoint()) - quickMenu->anchor(), quickMenu->size()));
     quickMenu->show();
 }
 

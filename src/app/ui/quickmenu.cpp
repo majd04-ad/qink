@@ -49,6 +49,11 @@ void QuickMenu::showActions(const MainWindow &mainWindow)
     }
 }
 
+QPoint QuickMenu::anchor() const
+{
+    return ui->penButton->mapTo(this, QRectF(ui->penButton->rect()).center().toPoint());
+}
+
 std::vector<std::pair<QToolButton *, Widget::Tool>> QuickMenu::toolButtons() const
 {
     return {{ui->penButton, Widget::Tool::PEN},

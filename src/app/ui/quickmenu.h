@@ -31,6 +31,10 @@ public:
     // are enabled while the actions are; without a window only the colour buttons show anything.
     void setupSignalsAndSlots(MainWindow *mainWindow);
 
+    // Where the pen is when the menu opens, in the menu's coordinates: the middle of the Pen
+    // button. Valid once the menu is laid out.
+    QPoint anchor() const;
+
 private:
     void showActions(const MainWindow &mainWindow);
     // The tool and colour buttons and the tools and colours they choose.
