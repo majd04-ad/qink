@@ -1062,7 +1062,7 @@ void TestInput::zoomShowsPagesComingIntoViewAsPaper()
     w.canvas->zoomOut();
     const QPointF onPage1 = w.canvas->pageLayout().toCanvas(QPointF(300, 20), 1);
     QWidget *viewport = w.scrollArea()->viewport();
-    QVERIFY(viewport->rect().contains(viewport->mapFrom(w.canvas, onPage1.toPoint())));
+    QVERIFY(viewport->rect().contains(w.canvas->mapTo(viewport, onPage1.toPoint())));
     const QImage image = w.canvas->grab(QRect(onPage1.toPoint(), QSize(1, 1))).toImage();
     QCOMPARE(image.pixelColor(0, 0), w.canvas->editor().document().pages.at(1).backgroundColor());
 }
