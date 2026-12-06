@@ -37,6 +37,9 @@ private:
     QPointF onPage(QPointF canvasPos) const;
     // Adds a point and shows the part of the stroke around the segment that ends there.
     void addPoint(QPointF pagePos);
+    // Paints the segments of the stroke that reach into region (in the overlay's coordinates), as
+    // one path: stroking the whole stroke at every move would take longer the longer it gets.
+    void paintNear(QPainter &painter, const QRectF &region) const;
     // Adds the stroke to the document as one undo step.
     void commitStroke();
     // The canvas region around the segment between two page positions, wide enough for the stroke.
