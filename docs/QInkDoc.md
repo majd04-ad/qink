@@ -35,7 +35,28 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 
 **Pen buttons**
 
-Turn the pen around to erase with its eraser end, and hold the pen's middle button (or the mouse's) to move the document around as with the Hand. Each lends its tool only while it is down: the toolbar and the cursor show the Eraser or the Hand, and when you lift the pen or let go of the button, the tool you had chosen comes back. The pen's other button (or the right mouse button) opens the quick menu where the pen is.
+Out of the box, the pen's buttons work like this:
+
+- Turn the pen around to erase with its eraser end.
+- Press the first side button to open the quick menu where the pen is.
+- Hold the second side button to move the document around as with the Hand.
+- Hold the pen tip still on the page for a moment, without drawing, to open the quick menu there. The little the pen drew while you held it disappears.
+
+A button that lends a tool lends it only while it is down. The toolbar and the cursor show the tool, and when you lift the pen or let go of the button, the tool you had chosen comes back.
+
+To change what they do, open <b>Tools › Pen Buttons</b>. It has an entry for each of the eraser end, the first side button, the second side button and Press and Hold. Each can:
+
+- lend any tool while it is held;
+- open the quick menu;
+- undo the last change;
+- do nothing.
+
+Your choices apply to every QInk window, and QInk remembers them.
+
+- **Which side button is which:** the first side button is the one that opens the quick menu before you change anything. Your system's tablet settings, such as Plasma's, can swap or remap the buttons before QInk sees them.
+- **The mouse:** the right mouse button does what the first side button does, and the middle button what the second does.
+- **Press and Hold:** set it to *Nothing* if you pause with the pen on the page while you think. A pen that only writes, as on many 2-in-1 laptops, reaches the quick menu this way.
+- **Pens with fewer buttons:** if your pen lacks some of the buttons, their entries simply do nothing.
 
 **Touch and zoom**
 
