@@ -151,6 +151,11 @@ void TextTool::finish()
     m_host.setInputEnabled(true);
 }
 
+bool TextTool::editorContains(QPointF canvasPos) const
+{
+    return m_edit->isVisible() && QRectF(m_edit->geometry()).contains(canvasPos);
+}
+
 void TextTool::startEditing(QPointF mousePos, size_t index)
 {
     m_host.setInputEnabled(false);

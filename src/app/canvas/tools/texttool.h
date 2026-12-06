@@ -28,6 +28,9 @@ public:
 
     // Ends editing: the text goes on the page, unless it is empty.
     void finish();
+    // Whether a canvas position lies on the editor while it is open: the pen and fingers there are
+    // the editor's, to put the cursor or select text.
+    bool editorContains(QPointF canvasPos) const;
 
 private:
     void startNew(QPointF mousePos);

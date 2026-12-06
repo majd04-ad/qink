@@ -251,7 +251,8 @@ private:
     // its viewport. False for an event that is not the view's, such as the wheel without Ctrl.
     bool viewEvent(QEvent *event);
     // One finger moves the view, two zoom and move it, none while the pen is near or down.
-    void touchEvent(const QTouchEvent &touch);
+    // Whether the canvas took the touch: not one that begins on the text being written.
+    bool touchEvent(const QTouchEvent &touch);
     // A finger tap, at a position on the screen, with the Text tool: as a pen's press and lift there.
     void tapText(QPointF globalPos);
     void settleZoom();
@@ -351,6 +352,8 @@ private:
     CanvasTool *m_gestureTool = nullptr;
     Qt::MouseButton m_gestureButton = Qt::NoButton;
     bool m_gestureFromTablet = false;
+    // The pen went down on the text being written: until it lifts, it is the editor's.
+    bool m_tabletToEditor = false;
     // The side button held with the pen in the air that lends the tool, for the tip to use until
     // the button is let go.
     Qt::MouseButton m_lendingButton = Qt::NoButton;

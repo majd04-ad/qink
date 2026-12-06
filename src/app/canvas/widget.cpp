@@ -740,6 +740,18 @@ void Widget::stopLendingTool()
 
 void Widget::tabletEvent(QTabletEvent *event)
 {
+    // The pen on the text being written is the editor's, until it lifts: left unhandled, the system
+    // clicks the editor there, which puts the cursor or selects text. Elsewhere its lift ends the text.
+    if (event->type() == QEvent::TabletPress && m_currentState == State::TEXTING && m_textTool.editorContains(event->position())) {
+        m_tabletToEditor = true;
+    }
+    if (m_tabletToEditor) {
+        if (event->type() == QEvent::TabletRelease) {
+            m_tabletToEditor = false;
+        }
+        event->ignore();
+        return;
+    }
     event->accept();
     if (const auto pointerEvent = m_input.fromTablet(*event)) {
         handlePointer(*pointerEvent);
@@ -819,7 +831,9 @@ bool Widget::viewEvent(QEvent *event)
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd:
     case QEvent::TouchCancel:
-        touchEvent(*static_cast<QTouchEvent *>(event));
+        if (!touchEvent(*static_cast<QTouchEvent *>(event))) {
+            return false; // the editor's: the system clicks it
+        }
         event->accept();
         return true;
     case QEvent::Wheel: {
@@ -860,8 +874,14 @@ bool Widget::viewEvent(QEvent *event)
     }
 }
 
-void Widget::touchEvent(const QTouchEvent &touch)
+bool Widget::touchEvent(const QTouchEvent &touch)
 {
+    // A finger landing on the text being written is the editor's, as the pen is: the system clicks
+    // it there. Qt sends the rest of that touch to no one else.
+    if (touch.type() == QEvent::TouchBegin && !m_input.touching() && m_currentState == State::TEXTING && touch.points().size() == 1
+        && m_textTool.editorContains(mapFromGlobal(touch.points().at(0).globalPosition()))) {
+        return false;
+    }
     logTouch(touch);
     // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
     // or going on when the pen comes, does nothing until its fingers lift.
@@ -875,7 +895,7 @@ void Widget::touchEvent(const QTouchEvent &touch)
         }
         m_touchIgnored = (m_input.touching() && m_touchIgnored) || penBusy;
         m_input.touchSeen(touch);
-        return;
+        return true;
     }
     if (penBusy) {
         m_touchIgnored = true;
@@ -927,6 +947,7 @@ void Widget::touchEvent(const QTouchEvent &touch)
     if (tap && !m_touchIgnored && m_currentTool == Tool::TEXT) {
         tapText(*tap);
     }
+    return true;
 }
 
 void Widget::tapText(QPointF globalPos)

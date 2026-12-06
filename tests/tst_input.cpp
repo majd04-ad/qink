@@ -445,6 +445,8 @@ private slots:
     void fingerTapsOpenAndEndTextInTurn();
     void fingerTapIsIgnoredWhileThePenIsNear();
     void pointerInputTapIsQuickAndStill();
+    void fingerTapInsideTheTextMovesTheCursor();
+    void penInsideTheTextIsTheEditors();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
     void temporaryEraserShowsOnTheEraserButton();
@@ -2364,6 +2366,58 @@ void TestInput::fingerTapIsIgnoredWhileThePenIsNear()
     Window::proximity(true);
     tap(w, screen, {200, 200});
     QVERIFY(!shownEditor(w));
+}
+
+void TestInput::fingerTapInsideTheTextMovesTheCursor()
+{
+    // Tapping into the text being written puts the cursor there, as in any text field; it does not
+    // end the text.
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    tap(w, screen, {200, 200});
+    QPlainTextEdit *edit = shownEditor(w);
+    QVERIFY(edit);
+    QTest::keyClicks(edit, QStringLiteral("Hello world"));
+    QCOMPARE(edit->textCursor().position(), 11);
+
+    const QPoint inside(edit->viewport()->contentsRect().left() + 1, edit->viewport()->height() / 2);
+    QTest::touchEvent(edit->viewport(), screen).press(0, inside, edit->viewport());
+    QTest::touchEvent(edit->viewport(), screen).release(0, inside, edit->viewport());
+
+    QVERIFY(shownEditor(w));
+    QVERIFY(w.elements().empty());
+    QCOMPARE(edit->textCursor().position(), 0);
+}
+
+void TestInput::penInsideTheTextIsTheEditors()
+{
+    // The pen on the text being written is left to the editor (the system then clicks it there, which
+    // moves the cursor); the canvas does not end the text. Outside it, the pen's lift ends it.
+    Window w;
+    w.canvas->setCurrentTool(Tool::TEXT);
+    w.tablet(QEvent::TabletPress, {200, 200}, 1.0);
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+    QPlainTextEdit *edit = shownEditor(w);
+    QVERIFY(edit);
+    QTest::keyClicks(edit, QStringLiteral("Hello"));
+
+    const QPointF inside = QRectF(edit->geometry()).center();
+    for (const QEvent::Type type : {QEvent::TabletPress, QEvent::TabletMove, QEvent::TabletRelease}) {
+        const Qt::MouseButton button = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
+        const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton;
+        QTabletEvent
+            event(type, stylus(QPointingDevice::PointerType::Pen), inside, w.canvas->mapToGlobal(inside), 1.0, 0, 0, 0, 0, 0, Qt::NoModifier, button, buttons);
+        QApplication::sendEvent(w.canvas, &event);
+        QVERIFY2(!event.isAccepted(), "left to the editor");
+    }
+    QVERIFY(shownEditor(w));
+    QVERIFY(w.elements().empty());
+
+    w.tablet(QEvent::TabletPress, {400, 500}, 1.0);
+    w.tablet(QEvent::TabletRelease, {400, 500}, 0.0);
+    QVERIFY(!shownEditor(w));
+    QCOMPARE(w.elements().size(), size_t(1));
 }
 
 void TestInput::pointerInputTapIsQuickAndStill()
