@@ -192,6 +192,7 @@ void HighlighterTool::aboutToZoom()
 
 void HighlighterTool::commitStroke()
 {
+    m_stroke.finalize(); // as the pen's: too short to see, it is a dot
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
 }
 

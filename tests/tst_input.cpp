@@ -340,6 +340,7 @@ private slots:
     void highlighterIsEvenWhereItCrossesItself();
     void highlighterLooksWhileDrawnAsAfterwards();
     void highlighterLeavesNothingOfTheLastHighlight();
+    void highlighterTooShortToSeeIsADot();
     void toolsWithAnOverlayGoDownWithoutAPause_data();
     void toolsWithAnOverlayGoDownWithoutAPause();
     void shapeRepaintsOnlyWhatChangesAsItIsDragged();
@@ -575,6 +576,17 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
     const QImage whileDrawing = w.canvas->grab(area).toImage();
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
     QCOMPARE(w.canvas->grab(area).toImage(), whileDrawing);
+}
+
+void TestInput::highlighterTooShortToSeeIsADot()
+{
+    // As with the pen: a stroke shorter than a page unit is kept as a dot, one point.
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    w.tabletStroke({{100.0, 100.0}, {100.3, 100.2}, {100.5, 100.4}}, {1.0, 1.0, 1.0});
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points.size(), 1);
+    QCOMPARE(w.stroke(0)->pressures.size(), 1);
 }
 
 void TestInput::highlighterLeavesNothingOfTheLastHighlight()
