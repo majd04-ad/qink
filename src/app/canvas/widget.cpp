@@ -23,6 +23,7 @@
 #include <QScrollBar>
 #include <QTimer>
 #include <QTouchEvent>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -659,6 +660,18 @@ void Widget::mouseReleaseEvent(QMouseEvent *event)
 void Widget::mouseDoubleClickEvent(QMouseEvent *event)
 {
     (void)event;
+}
+
+void Widget::wheelEvent(QWheelEvent *event)
+{
+    if (!event->modifiers().testFlag(Qt::ControlModifier)) {
+        event->ignore();
+        return;
+    }
+    // A notch (120) is one zoom step; a touchpad's or a fine wheel's smaller turns are part of one.
+    const qreal steps = event->angleDelta().y() / 120.0;
+    setZoom(m_zoom * std::pow(ZOOM_STEP, steps), mapTo(m_scrollArea->viewport(), event->position()), true);
+    event->accept();
 }
 
 // Logs a touch event's points: where each is, and how large and how hard, for telling a palm from a

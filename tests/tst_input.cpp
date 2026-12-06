@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QWheelEvent>
 
 #include <memory>
 
@@ -143,6 +144,13 @@ QImage part(QWidget *widget, QRect rect)
     const QImage image = widget->grab().toImage();
     const qreal scale = image.devicePixelRatio();
     return image.copy(QRectF(QRectF(rect).topLeft() * scale, QRectF(rect).size() * scale).toRect());
+}
+
+// A turn of the mouse wheel over the canvas at a canvas position, by notches (down is negative).
+void wheel(Widget *canvas, QPointF pos, int notches, Qt::KeyboardModifiers modifiers)
+{
+    QWheelEvent event(pos, canvas->mapToGlobal(pos), QPoint(), QPoint(0, 120 * notches), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(canvas, &event);
 }
 
 struct Window {
@@ -376,6 +384,8 @@ private slots:
     void pointerInputLeavesOutTheMouseWhileThePenIsNear();
     void oneFingerScrolls();
     void twoFingersScroll();
+    void ctrlWheelZoomsAroundThePointer();
+    void wheelWithoutCtrlScrolls();
     void textToolEditsTextItTouches();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
@@ -1255,6 +1265,37 @@ void TestInput::twoFingersScroll()
 #ifndef Q_OS_MACOS
     QVERIFY(w.verticalScrollBar()->value() > 500);
 #endif
+}
+
+void TestInput::ctrlWheelZoomsAroundThePointer()
+{
+    Window w;
+    w.showPages(3);
+    const QPointF pointer(300, 200); // on the canvas
+    const QInkDoc::PageLayout before = w.canvas->pageLayout();
+    const QPointF pagePos = before.toPage(pointer, before.pageAt(pointer.y()));
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPointF inView = w.canvas->mapTo(viewport, pointer);
+
+    wheel(w.canvas, pointer, 1, Qt::ControlModifier);
+
+    QCOMPARE(w.canvas->zoom(), 1.2);
+    const QPointF under = w.canvas->mapFrom(viewport, inView);
+    const QInkDoc::PageLayout after = w.canvas->pageLayout();
+    QVERIFY(QLineF(after.toPage(under, after.pageAt(under.y())), pagePos).length() < 1.0);
+}
+
+void TestInput::wheelWithoutCtrlScrolls()
+{
+    // The canvas leaves the wheel to the scroll area around it, which scrolls. Qt passes a wheel
+    // event on only when it comes from the system, so a test can only see the canvas let it go.
+    Window w;
+    w.showPages(3);
+    QWheelEvent
+        event(QPointF(300, 200), w.canvas->mapToGlobal(QPointF(300, 200)), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &event);
+    QVERIFY(!event.isAccepted());
+    QCOMPARE(w.canvas->zoom(), 1.0);
 }
 
 void TestInput::textToolEditsTextItTouches()
