@@ -7,6 +7,7 @@
 
 #include "app/appsettings.h"
 #include "app/canvas/widget.h"
+#include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
@@ -377,6 +378,10 @@ private slots:
     void eraserEndErasesAndGivesThePenBack();
     void sideButtonOpensQuickMenu();
     void middleButtonScrolls();
+    void penButtonCanUndo();
+    void penButtonCanDoNothing();
+    void penButtonCanOpenTheQuickMenu();
+    void mouseButtonsFollowThePenButtons();
     void mouseIsIgnoredWhileThePenIsNear();
     void mouseIsIgnoredWhileThePenIsDown();
     void mouseDrawsAfterThePenIsLifted();
@@ -1202,6 +1207,64 @@ void TestInput::middleButtonScrolls()
     QVERIFY(w.elements().empty());
 }
 
+void TestInput::penButtonCanUndo()
+{
+    Window w;
+    w.tabletStroke({{100, 100}, {200, 100}}, {1.0, 1.0});
+    QCOMPARE(w.elements().size(), size_t(1));
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::Undo});
+
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.5, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+
+    QVERIFY(w.elements().empty());
+    QCOMPARE(w.canvas->editor().undoStack().index(), 0);
+}
+
+void TestInput::penButtonCanDoNothing()
+{
+    // Set to nothing, the eraser end neither erases nor draws.
+    Window w;
+    w.tabletStroke({{100, 100}, {200, 100}}, {1.0, 1.0});
+    w.canvas->setButtonAction(PenButtons::Button::EraserEnd, {PenButtons::Action::Kind::Nothing});
+
+    w.tabletStroke({{100, 100}, {150, 100}, {200, 100}}, {1.0, 1.0, 1.0}, QPointingDevice::PointerType::Eraser);
+
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.canvas->editor().undoStack().count(), 1);
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::penButtonCanOpenTheQuickMenu()
+{
+    Window w;
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::QuickMenu});
+
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.5, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+
+    QCOMPARE(quickMenu.size(), 1);
+    QVERIFY(w.elements().empty());
+    auto menu = w.window.findChild<QuickMenu *>();
+    QVERIFY(menu);
+    menu->close();
+}
+
+void TestInput::mouseButtonsFollowThePenButtons()
+{
+    // The mouse's right button does what the pen's first side button does.
+    Window w;
+    w.mouseStroke({{100, 100}, {200, 100}});
+    QCOMPARE(w.elements().size(), size_t(1));
+    w.canvas->setButtonAction(PenButtons::Button::First, {PenButtons::Action::Kind::Undo});
+
+    w.mouse(QEvent::MouseButtonPress, {300, 300}, Qt::RightButton);
+    w.mouse(QEvent::MouseButtonRelease, {300, 300}, Qt::RightButton);
+
+    QVERIFY(w.elements().empty());
+}
+
 void TestInput::mouseIsIgnoredWhileThePenIsNear()
 {
     // While the pen hovers near the screen, mouse events (which a hand on a touch screen can
@@ -1775,29 +1838,49 @@ void TestInput::temporaryToolsShowAndGiveTheToolBack_data()
     QTest::addColumn<Tool>("chosen");
     QTest::addColumn<QPointingDevice::PointerType>("end");
     QTest::addColumn<Qt::MouseButton>("button");
+    QTest::addColumn<int>("mapped"); // the button whose mapping is set to lend the tool, or -1: default
     QTest::addColumn<Tool>("temporary");
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<Qt::CursorShape>("cursor");
 
     const auto pen = QPointingDevice::PointerType::Pen;
     const auto eraser = QPointingDevice::PointerType::Eraser;
-    QTest::newRow("eraser end, pen") << Tool::PEN << eraser << Qt::LeftButton << Tool::ERASER;
-    QTest::newRow("eraser end, text") << Tool::TEXT << eraser << Qt::LeftButton << Tool::ERASER;
-    QTest::newRow("eraser end, select") << Tool::SELECT << eraser << Qt::LeftButton << Tool::ERASER;
-    QTest::newRow("eraser end, stroke eraser") << Tool::STROKE_ERASER << eraser << Qt::LeftButton << Tool::ERASER;
-    QTest::newRow("middle button, pen") << Tool::PEN << pen << Qt::MiddleButton << Tool::HAND;
-    QTest::newRow("middle button, text") << Tool::TEXT << pen << Qt::MiddleButton << Tool::HAND;
-    QTest::newRow("middle button, rectangular select") << Tool::RECT_SELECT << pen << Qt::MiddleButton << Tool::HAND;
+    const auto bitmap = Qt::BitmapCursor; // the eraser's image
+    const QString eraserName = QStringLiteral("Eraser");
+    const QString hand = QStringLiteral("Hand");
+    const int byDefault = -1;
+    QTest::newRow("eraser end, pen") << Tool::PEN << eraser << Qt::LeftButton << byDefault << Tool::ERASER << eraserName << bitmap;
+    QTest::newRow("eraser end, text") << Tool::TEXT << eraser << Qt::LeftButton << byDefault << Tool::ERASER << eraserName << bitmap;
+    QTest::newRow("eraser end, select") << Tool::SELECT << eraser << Qt::LeftButton << byDefault << Tool::ERASER << eraserName << bitmap;
+    QTest::newRow("eraser end, stroke eraser") << Tool::STROKE_ERASER << eraser << Qt::LeftButton << byDefault << Tool::ERASER << eraserName << bitmap;
+    QTest::newRow("middle button, pen") << Tool::PEN << pen << Qt::MiddleButton << byDefault << Tool::HAND << hand << Qt::OpenHandCursor;
+    QTest::newRow("middle button, text") << Tool::TEXT << pen << Qt::MiddleButton << byDefault << Tool::HAND << hand << Qt::OpenHandCursor;
+    QTest::newRow("middle button, rectangular select") << Tool::RECT_SELECT << pen << Qt::MiddleButton << byDefault << Tool::HAND << hand << Qt::OpenHandCursor;
+    QTest::newRow("eraser end mapped to select") << Tool::PEN << eraser << Qt::LeftButton << static_cast<int>(PenButtons::Button::EraserEnd) << Tool::SELECT
+                                                 << QStringLiteral("Select") << Qt::CrossCursor;
+    QTest::newRow("second button mapped to rectangular select") << Tool::PEN << pen << Qt::MiddleButton << static_cast<int>(PenButtons::Button::Second)
+                                                                << Tool::RECT_SELECT << QStringLiteral("Rectangular Select") << Qt::CrossCursor;
+    QTest::newRow("first button mapped to eraser") << Tool::PEN << pen << Qt::RightButton << static_cast<int>(PenButtons::Button::First) << Tool::ERASER
+                                                   << eraserName << bitmap;
 }
 
 void TestInput::temporaryToolsShowAndGiveTheToolBack()
 {
-    // The eraser end and the pen's middle button lend a tool for as long as they are down: the
-    // toolbar and the cursor show it, and lifting gives back the tool chosen before, whichever it is.
+    // The eraser end and the pen's buttons lend a tool for as long as they are down (by default the
+    // eraser end the eraser and the middle button the hand): the toolbar and the cursor show it, and
+    // lifting gives back the tool chosen before, whichever it is.
     QFETCH(Tool, chosen);
     QFETCH(QPointingDevice::PointerType, end);
     QFETCH(Qt::MouseButton, button);
+    QFETCH(int, mapped);
     QFETCH(Tool, temporary);
+    QFETCH(QString, name);
+    QFETCH(Qt::CursorShape, cursor);
 
     Window w;
+    if (mapped >= 0) {
+        w.canvas->setButtonAction(static_cast<PenButtons::Button>(mapped), {PenButtons::Action::Kind::LendTool, temporary});
+    }
     w.canvas->setCurrentTool(chosen);
     w.window.updateGUI();
     const QString chosenName = w.checkedTool();
@@ -1806,12 +1889,8 @@ void TestInput::temporaryToolsShowAndGiveTheToolBack()
 
     w.tablet(QEvent::TabletPress, {300, 300}, 1.0, end, button);
     QCOMPARE(w.canvas->currentTool(), temporary);
-    QCOMPARE(w.checkedTool(), temporary == Tool::ERASER ? QStringLiteral("Eraser") : QStringLiteral("Hand"));
-    if (temporary == Tool::HAND) {
-        QCOMPARE(w.canvas->cursor().shape(), Qt::OpenHandCursor);
-    } else {
-        QCOMPARE(w.canvas->cursor().shape(), Qt::BitmapCursor); // the eraser's image
-    }
+    QCOMPARE(w.checkedTool(), name);
+    QCOMPARE(w.canvas->cursor().shape(), cursor);
     w.tablet(QEvent::TabletMove, {300, 320}, 1.0, end, button);
     w.tablet(QEvent::TabletRelease, {300, 320}, 0.0, end, button);
 

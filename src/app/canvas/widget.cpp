@@ -511,31 +511,52 @@ void Widget::handlePointer(const PointerEvent &event)
         return;
     }
 
-    if (event.button == Qt::RightButton && event.phase != Phase::Move) {
-        disableInput();
-        emit quickmenu(event.pos);
-        return;
-    }
     if (event.phase == Phase::Press) {
-        m_gestureButton = event.button;
-        startGesture(event, toolEvent);
+        handlePress(event, toolEvent);
     }
 }
 
-void Widget::startGesture(const PointerEvent &event, const ToolEvent &toolEvent)
+void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
+{
+    // The eraser end and the side buttons (the mouse's right and middle buttons too) do what they
+    // are mapped to; the pen tip and the mouse's left button use the current tool.
+    std::optional<PenButtons::Button> button;
+    if (event.pointerType == QPointingDevice::PointerType::Eraser) {
+        button = PenButtons::Button::EraserEnd;
+    } else if (event.pointerType != QPointingDevice::PointerType::Pen) {
+        return;
+    } else if (event.button == Qt::RightButton) {
+        button = PenButtons::Button::First;
+    } else if (event.button == Qt::MiddleButton) {
+        button = PenButtons::Button::Second;
+    }
+    std::optional<Tool> lent;
+    if (button) {
+        const PenButtons::Action action = buttonAction(*button);
+        switch (action.kind) {
+        case PenButtons::Action::Kind::LendTool:
+            lent = action.tool;
+            break;
+        case PenButtons::Action::Kind::QuickMenu:
+            disableInput();
+            emit quickmenu(event.pos);
+            return;
+        case PenButtons::Action::Kind::Undo:
+            undo();
+            return;
+        case PenButtons::Action::Kind::Nothing:
+            return;
+        }
+    }
+    m_gestureButton = event.button;
+    startGesture(toolEvent, lent);
+}
+
+void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
 {
     // Tools draw straight onto the buffers, which must be of the canvas's zoom.
     if (m_zoomSettleTimer.isActive()) {
         settleZoom();
-    }
-    // The eraser end and the pen's middle button lend a tool for as long as they are down.
-    std::optional<Tool> lent;
-    if (event.pointerType == QPointingDevice::PointerType::Eraser) {
-        lent = Tool::ERASER;
-    } else if (event.pointerType == QPointingDevice::PointerType::Pen && event.button == Qt::MiddleButton) {
-        lent = Tool::HAND;
-    } else if (event.pointerType != QPointingDevice::PointerType::Pen) {
-        return;
     }
     const Tool tool = lent.value_or(m_currentTool);
 
@@ -1205,6 +1226,16 @@ void Widget::toTheBack()
     if (m_currentState == State::SELECTED) {
         m_editor.sendSelectionToBack();
     }
+}
+
+void Widget::setButtonAction(PenButtons::Button button, const PenButtons::Action &action)
+{
+    m_buttonActions.at(static_cast<size_t>(button)) = action;
+}
+
+PenButtons::Action Widget::buttonAction(PenButtons::Button button) const
+{
+    return m_buttonActions.at(static_cast<size_t>(button));
 }
 
 void Widget::undo()

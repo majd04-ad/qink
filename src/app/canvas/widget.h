@@ -15,6 +15,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include <array>
 #include <optional>
 
 #include "app/canvas/pagerenderer.h"
@@ -26,6 +27,7 @@
 #include "app/canvas/tools/selecttool.h"
 #include "app/canvas/tools/shapetool.h"
 #include "app/canvas/tools/texttool.h"
+#include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
 #include "core/editing/editor.h"
 #include "core/formats/qinkdoc.h"
@@ -148,6 +150,11 @@ public slots:
     void undo();
     void redo();
 
+    // What the eraser end, the side buttons and a press and hold do. The mouse's right and middle
+    // buttons follow the first and second side buttons.
+    void setButtonAction(PenButtons::Button button, const PenButtons::Action &action);
+    PenButtons::Action buttonAction(PenButtons::Button button) const;
+
     void selectAll();
     void copy();
     void paste();
@@ -218,13 +225,15 @@ protected:
 private:
     // What the pen, its eraser end or the mouse does on the canvas: the current tool's work.
     void handlePointer(const PointerEvent &event);
-    // A press with no gesture going on: picks the tool for the gesture and presses it.
-    void startGesture(const PointerEvent &event, const ToolEvent &toolEvent);
+    // A press with no gesture going on: does what its button is mapped to, or starts a gesture.
+    void handlePress(const PointerEvent &event, const ToolEvent &toolEvent);
+    // Starts a gesture with the tool lent, or else the current tool, and presses it.
+    void startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent);
     // Ends the gesture under way, if any, where the pen was last seen.
     void endGesture();
     CanvasTool *canvasTool(Tool tool);
     QCursor toolCursor(Tool tool) const;
-    // The eraser end or the pen's middle button lends a tool: the canvas and the main window show
+    // A pen button lends a tool: the canvas and the main window show
     // it until the gesture ends, and then the chosen tool again.
     void lendTool(Tool tool);
     void stopLendingTool();
@@ -324,6 +333,10 @@ private:
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;
+    std::array<PenButtons::Action, 4> m_buttonActions{PenButtons::defaultAction(PenButtons::Button::EraserEnd),
+                                                      PenButtons::defaultAction(PenButtons::Button::First),
+                                                      PenButtons::defaultAction(PenButtons::Button::Second),
+                                                      PenButtons::defaultAction(PenButtons::Button::PressAndHold)};
     // The tool the gesture going on (pen down to pen up) goes to.
     CanvasTool *m_gestureTool = nullptr;
     Qt::MouseButton m_gestureButton = Qt::NoButton;
