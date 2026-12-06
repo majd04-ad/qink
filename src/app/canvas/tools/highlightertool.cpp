@@ -37,10 +37,30 @@ void HighlighterTool::press(const ToolEvent &event)
     startAt(event);
 }
 
+std::optional<size_t> HighlighterTool::pageUnder(QPointF canvasPos) const
+{
+    const QInkDoc::PageLayout layout = m_host.pageLayout();
+    const size_t pageNum = layout.pageAt(canvasPos.y());
+    const auto &page = m_host.editor().document().pages.at(pageNum);
+    if (QRectF(0.0, 0.0, page.width(), page.height()).contains(layout.toPage(canvasPos, pageNum))) {
+        return pageNum;
+    }
+    return std::nullopt;
+}
+
+void HighlighterTool::choosePage(size_t pageNum)
+{
+    m_pageNum = pageNum;
+    m_pageChosen = true;
+    m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
+}
+
 void HighlighterTool::startAt(const ToolEvent &event)
 {
     m_startAtNextMove = false;
-    m_pageNum = m_host.pageLayout().pageAt(event.pos.y());
+    m_pageChosen = false;
+    m_overlay = QPixmap();
+    m_previousPos = event.pos;
 
     const PenStyle style = m_host.penStyle();
     m_stroke = QInkDoc::Stroke();
@@ -49,8 +69,10 @@ void HighlighterTool::startAt(const ToolEvent &event)
     m_stroke.penWidth = style.width * HighlighterWidthFactor;
     m_stroke.pattern = QInkDoc::solidLinePattern;
 
-    m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
-    addPoint(onPage(event.pos));
+    if (const auto pageNum = pageUnder(event.pos)) {
+        choosePage(*pageNum);
+        addPoint(onPage(event.pos));
+    }
 }
 
 void HighlighterTool::addPoint(QPointF pagePos)
@@ -120,6 +142,17 @@ void HighlighterTool::move(const ToolEvent &event)
         startAt(event);
         return;
     }
+    if (!m_pageChosen) {
+        const auto pageNum = pageUnder(event.pos);
+        if (!pageNum) {
+            m_previousPos = event.pos;
+            return;
+        }
+        // It starts where the pen came onto the page: its previous position, moved onto it.
+        choosePage(*pageNum);
+        addPoint(onPage(m_previousPos));
+    }
+    m_previousPos = event.pos;
     const QPointF pagePos = onPage(event.pos);
     if (pagePos != m_stroke.points.last()) {
         addPoint(pagePos);
@@ -134,7 +167,9 @@ void HighlighterTool::release(const ToolEvent &event)
     // After a zoom the pen has drawn nothing yet: lifting it adds no dot.
     if (!m_startAtNextMove) {
         move(event);
-        commitStroke();
+        if (m_pageChosen) {
+            commitStroke();
+        }
     }
     m_drawing = false;
     m_startAtNextMove = false;
@@ -151,7 +186,9 @@ void HighlighterTool::aboutToZoom()
     }
     // The overlay is drawn at the old zoom: the stroke so far goes into the document, from which the
     // zoom draws the pages again. The pen is then over another point of the page.
-    commitStroke();
+    if (m_pageChosen) {
+        commitStroke();
+    }
     m_overlay = QPixmap();
     m_startAtNextMove = true;
 }
@@ -163,7 +200,7 @@ void HighlighterTool::commitStroke()
 
 void HighlighterTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
 {
-    if (m_drawing && !m_startAtNextMove && pageNum == m_pageNum) {
+    if (m_drawing && !m_startAtNextMove && m_pageChosen && pageNum == m_pageNum) {
         painter.drawPixmap(target, m_overlay, source);
     }
 }

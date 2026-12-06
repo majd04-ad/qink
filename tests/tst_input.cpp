@@ -338,6 +338,7 @@ private slots:
     void highlighterStaysOnItsPage();
     void highlighterIsEvenWhereItCrossesItself();
     void highlighterLooksWhileDrawnAsAfterwards();
+    void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
     void zoomStepsShowAtOnceAndSharpenOnce();
@@ -567,6 +568,29 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
     const QImage whileDrawing = w.canvas->grab(area).toImage();
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
     QCOMPARE(w.canvas->grab(area).toImage(), whileDrawing);
+}
+
+void TestInput::highlighterStartedBetweenPagesDrawsOnThePageItReaches()
+{
+    // As with the pen: put down between two pages, it draws nothing until it moves onto one, which
+    // the highlight is then on. A tap there leaves nothing.
+    Window w;
+    w.showPages(2);
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    const QPointF gap = layout.toCanvas(QPointF(100, w.canvas->editor().document().pages.at(0).height()), 0) + QPointF(0, QInkDoc::PageLayout::PageGap / 2.0);
+    QCOMPARE(layout.pageAt(gap.y()), size_t(0));
+    w.tabletStroke({gap, gap}, {1.0, 1.0});
+    QCOMPARE(w.elements(0).size(), size_t(0));
+    QCOMPARE(w.elements(1).size(), size_t(0));
+
+    w.tabletStroke({gap, layout.toCanvas(QPointF(100, 30), 1), layout.toCanvas(QPointF(200, 30), 1)}, {1.0, 1.0, 1.0});
+    QCOMPARE(w.elements(0).size(), size_t(0));
+    QCOMPARE(w.elements(1).size(), size_t(1));
+    const auto stroke = dynamic_cast<const Stroke *>(w.elements(1).at(0).get());
+    QVERIFY(stroke);
+    QCOMPARE(stroke->points.first(), QPointF(100, 0)); // where it came onto the page
+    QCOMPARE(stroke->points.last(), QPointF(200, 30));
 }
 
 void TestInput::zoomWhileHighlightingKeepsTheHighlight()

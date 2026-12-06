@@ -9,6 +9,8 @@
 
 #include <QPixmap>
 
+#include <optional>
+
 // How much wider than the pen a highlighter stroke is: Medium (1.41) gives 8.46, about Xournal++'s
 // default highlighter width.
 constexpr qreal HighlighterWidthFactor = 6.0;
@@ -16,7 +18,8 @@ constexpr qreal HighlighterWidthFactor = 6.0;
 constexpr int HighlighterAlpha = 0x7f;
 
 // Draws wide, see-through strokes in the pen's colour, of one width, without pressure. A stroke
-// stays on the page it starts on: positions off it move to its nearest edge. While it is drawn the
+// stays on the page it starts on: positions off it move to its nearest edge. Put down off the pages,
+// as between two, it draws nothing until it moves onto one, as the pen does. While it is drawn the
 // stroke shows on an overlay, drawn whole as one line so that it is not darker where it crosses
 // itself; each move redraws and shows only the part around the newest segment.
 class HighlighterTool : public CanvasTool
@@ -33,6 +36,10 @@ public:
 
 private:
     void startAt(const ToolEvent &event);
+    // The page a canvas position lies on, if it lies on one.
+    std::optional<size_t> pageUnder(QPointF canvasPos) const;
+    // Makes pageNum the stroke's page, with an empty overlay.
+    void choosePage(size_t pageNum);
     // The page position of a canvas position, moved onto the stroke's page.
     QPointF onPage(QPointF canvasPos) const;
     // Adds a point and shows the part of the stroke around the segment that ends there.
@@ -50,6 +57,9 @@ private:
     // After a zoom, the pen's next position starts a new stroke.
     bool m_startAtNextMove = false;
     size_t m_pageNum = 0;
+    // Whether the stroke has a page: not while the pen, put down off the pages, has not reached one.
+    bool m_pageChosen = false;
+    QPointF m_previousPos;
     QInkDoc::Stroke m_stroke;
     QPixmap m_overlay;
 };
