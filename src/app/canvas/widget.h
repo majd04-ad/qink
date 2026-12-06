@@ -233,6 +233,9 @@ private:
     void endGesture();
     // The pen tip was held still: the gesture is dropped, and Press and Hold's action done.
     void pressAndHold();
+    // The pen left the screen: a gesture of its still under way ends where it was last seen, as
+    // the release of a button held while it left never comes.
+    void penLeft();
     CanvasTool *canvasTool(Tool tool);
     QCursor toolCursor(Tool tool) const;
     // A pen button lends a tool: the canvas and the main window show
@@ -345,6 +348,7 @@ private:
     // The tool the gesture going on (pen down to pen up) goes to.
     CanvasTool *m_gestureTool = nullptr;
     Qt::MouseButton m_gestureButton = Qt::NoButton;
+    bool m_gestureFromTablet = false;
     ToolEvent m_lastToolEvent;
 
     bool m_showGrid;

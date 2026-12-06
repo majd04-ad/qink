@@ -14,9 +14,14 @@ class PenProximity : public QObject
     Q_OBJECT
 
 public:
-    // Starts watching the application's events, the first time; later calls do nothing.
-    static void watch();
+    // Starts watching the application's events, the first time; later calls do nothing. Returns
+    // the watcher, which tells when the pen leaves.
+    static PenProximity *watch();
     static bool isNear();
+
+Q_SIGNALS:
+    // The pen went out of reach of the screen: no button of it can be released after this.
+    void left();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

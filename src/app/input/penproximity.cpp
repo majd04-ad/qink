@@ -7,13 +7,14 @@
 #include <QCoreApplication>
 #include <QEvent>
 
-void PenProximity::watch()
+PenProximity *PenProximity::watch()
 {
     static PenProximity *watcher = nullptr;
     if (!watcher) {
         watcher = new PenProximity(qApp); // deleted along with the application object
         qApp->installEventFilter(watcher);
     }
+    return watcher;
 }
 
 bool PenProximity::isNear()
@@ -29,6 +30,7 @@ bool PenProximity::eventFilter(QObject *watched, QEvent *event)
     } else if (event->type() == QEvent::TabletLeaveProximity) {
         s_near = false;
         qCDebug(lcInput) << "Tablet pen left proximity";
+        emit left();
     }
     return QObject::eventFilter(watched, event);
 }

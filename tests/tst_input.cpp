@@ -389,6 +389,8 @@ private slots:
     void pressAndHoldCanLendTheHand();
     void pressAndHoldWithTheHighlighterOpensTheQuickMenu();
     void zoomWhileHoldingIsNoHold();
+    void penGestureEndsWhenThePenLeaves();
+    void mouseStrokeOutlivesThePenLeaving();
     void holdingStillBeforeDraggingKeepsTheGesture_data();
     void holdingStillBeforeDraggingKeepsTheGesture();
     void holdOnASelectionThenDragMovesIt();
@@ -1372,6 +1374,44 @@ void TestInput::pressAndHoldWithTheHighlighterOpensTheQuickMenu()
     auto menu = w.window.findChild<QuickMenu *>();
     QVERIFY(menu);
     menu->close();
+}
+
+void TestInput::penGestureEndsWhenThePenLeaves()
+{
+    // A side button lending the lasso, pressed with the pen in the air: the pen leaves the screen
+    // with the button down, and its release never comes. The lasso ends where the pen left.
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::SELECT});
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    Window::proximity(true);
+    const QList<QPointF> loop{{80, 180}, {220, 180}, {220, 220}, {80, 220}, {80, 182}};
+    w.tablet(QEvent::TabletPress, loop.first(), 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    for (const QPointF &pos : loop) {
+        w.tablet(QEvent::TabletMove, pos, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    }
+    QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
+
+    Window::proximity(false);
+
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QCOMPARE(w.canvas->editor().selection().elements().size(), size_t(1));
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::mouseStrokeOutlivesThePenLeaving()
+{
+    Window w;
+    w.mouse(QEvent::MouseButtonPress, {100, 100});
+    w.mouse(QEvent::MouseMove, {150, 100});
+    Window::proximity(false); // a pen elsewhere, leaving: not the mouse's gesture
+    w.mouse(QEvent::MouseMove, {200, 100});
+    w.mouse(QEvent::MouseButtonRelease, {200, 100});
+
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points.last(), QPointF(200, 100));
 }
 
 void TestInput::zoomWhileHoldingIsNoHold()

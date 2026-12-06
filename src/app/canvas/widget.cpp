@@ -136,6 +136,7 @@ Widget::Widget(QScrollArea *scrollArea)
     m_holdTimer.setSingleShot(true);
     m_holdTimer.setInterval(600);
     connect(&m_holdTimer, &QTimer::timeout, this, &Widget::pressAndHold);
+    connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
 
     m_scrollArea->setWidget(this);
     // Touch, and the wheel and touchpad beside the pages, reach the canvas through its viewport,
@@ -556,6 +557,7 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
         }
     }
     m_gestureButton = event.button;
+    m_gestureFromTablet = event.fromTablet;
     startGesture(toolEvent, lent);
     // Press and hold is the pen tip's (not the eraser end's, the side buttons' or the mouse's), and
     // the writing tools': there a still pen would only leave a dot, while with the other tools,
@@ -601,6 +603,13 @@ void Widget::endGesture()
     if (m_gestureTool) {
         std::exchange(m_gestureTool, nullptr)->release(m_lastToolEvent);
         stopLendingTool();
+    }
+}
+
+void Widget::penLeft()
+{
+    if (m_gestureTool && m_gestureFromTablet) {
+        endGesture();
     }
 }
 
