@@ -290,7 +290,7 @@ void TestIcons::everyQuickMenuIconIsDrawn()
     QuickMenu menu(&window);
     menu.setupSignalsAndSlots(&window);
     const QList<QToolButton *> buttons = menu.findChildren<QToolButton *>();
-    QCOMPARE(buttons.size(), 25);
+    QCOMPARE(buttons.size(), 26);
     for (QToolButton *button : buttons) {
         QVERIFY2(opaquePixels(imageOf(button->icon())) > 0, qPrintable(button->objectName()));
     }
@@ -325,6 +325,7 @@ void TestIcons::quickMenuShowsTheWindowsIcons()
         {"showGridButton", actions.showGrid},
         {"snapToGridButton", actions.snapToGrid},
         {"fullscreenButton", actions.fullscreen},
+        {"pressureButton", actions.pressure},
     };
     for (const auto &[name, action] : buttons) {
         auto button = menu.findChild<QToolButton *>(QString::fromLatin1(name));

@@ -317,6 +317,7 @@ private slots:
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
     void quickMenuChoosesTools();
+    void quickMenuSwitchesPressure();
     void quickMenuChoosesColors();
 };
 
@@ -1218,6 +1219,34 @@ void TestInput::windowHoldsEveryShortcut()
         }
     }
     QCOMPARE(notHeld, QStringList());
+}
+
+void TestInput::quickMenuSwitchesPressure()
+{
+    // The quick menu's Pressure button shows and switches the window's Pressure action, and leaves
+    // the menu open, as the grid buttons do.
+    Window w;
+    QuickMenu *menu = w.openQuickMenu();
+    QVERIFY(menu);
+    auto button = menu->findChild<QToolButton *>(QStringLiteral("pressureButton"));
+    QVERIFY(button);
+    QVERIFY(button->isChecked());
+    button->click();
+    QVERIFY(!w.canvas->pressureEnabled());
+    QVERIFY(!w.window.findChild<QAction *>(QStringLiteral("pressureAction"))->isChecked());
+    QVERIFY(!button->isChecked());
+    QVERIFY(menu->isVisible());
+    menu->close();
+    QTRY_VERIFY(!w.window.findChild<QuickMenu *>());
+
+    menu = w.openQuickMenu();
+    QVERIFY(menu);
+    button = menu->findChild<QToolButton *>(QStringLiteral("pressureButton"));
+    QVERIFY(!button->isChecked());
+    button->click(); // back on for the other tests
+    QVERIFY(w.canvas->pressureEnabled());
+    QVERIFY(button->isChecked());
+    menu->close();
 }
 
 void TestInput::quickMenuChoosesTools()

@@ -53,6 +53,7 @@ public:
         QAction *showGrid;
         QAction *snapToGrid;
         QAction *fullscreen;
+        QAction *pressure;
     };
     QuickMenuActions quickMenuActions() const;
 

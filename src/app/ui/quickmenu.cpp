@@ -40,7 +40,8 @@ void QuickMenu::showActions(const MainWindow &mainWindow)
                                                                  {ui->deleteButton, actions.deleteSelection},
                                                                  {ui->showGridButton, actions.showGrid},
                                                                  {ui->snapToGridButton, actions.snapToGrid},
-                                                                 {ui->fullscreenButton, actions.fullscreen}};
+                                                                 {ui->fullscreenButton, actions.fullscreen},
+                                                                 {ui->pressureButton, actions.pressure}};
     for (const auto &[button, action] : actionButtons) {
         button->setIcon(action->icon());
         button->setEnabled(action->isEnabled());
@@ -114,6 +115,12 @@ void QuickMenu::setupSignalsAndSlots(MainWindow *mainWindow)
         // grid buttons
         connect(ui->showGridButton, &QAbstractButton::clicked, mainWindow, &MainWindow::showGrid);
         connect(ui->snapToGridButton, &QAbstractButton::clicked, mainWindow, &MainWindow::snapToGrid);
+
+        // pen pressure: the button switches the window's action and shows its state
+        QAction *pressure = mainWindow->quickMenuActions().pressure;
+        connect(ui->pressureButton, &QAbstractButton::clicked, pressure, &QAction::trigger);
+        connect(pressure, &QAction::toggled, ui->pressureButton, &QAbstractButton::setChecked);
+        ui->pressureButton->setChecked(pressure->isChecked());
 
         // other buttons
         connect(ui->fullscreenButton, &QAbstractButton::clicked, mainWindow, &MainWindow::fullscreen);
