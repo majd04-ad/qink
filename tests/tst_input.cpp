@@ -211,9 +211,10 @@ struct Window {
                 QPointF pos,
                 qreal pressure = 1.0,
                 QPointingDevice::PointerType end = QPointingDevice::PointerType::Pen,
-                Qt::MouseButton button = Qt::LeftButton)
+                Qt::MouseButton button = Qt::LeftButton,
+                Qt::MouseButtons held = Qt::NoButton) // other buttons down all along, such as a side button
     {
-        const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::NoButton : Qt::MouseButtons(button);
+        const Qt::MouseButtons buttons = (type == QEvent::TabletRelease ? Qt::MouseButtons() : Qt::MouseButtons(button)) | held;
         const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : button;
         QTabletEvent event(type, stylus(end), pos, canvas->mapToGlobal(pos), pressure, 0, 0, 0, 0, 0, Qt::NoModifier, changed, buttons);
         QApplication::sendEvent(canvas, &event);
@@ -389,7 +390,10 @@ private slots:
     void pressAndHoldCanLendTheHand();
     void pressAndHoldWithTheHighlighterOpensTheQuickMenu();
     void zoomWhileHoldingIsNoHold();
+    void sideButtonInTheAirLendsTheToolToTheTip();
+    void sideButtonLetGoWhileDrawingLendsUntilTheTipLifts();
     void penGestureEndsWhenThePenLeaves();
+    void sideButtonInTheAirThenLeavingGivesTheToolBack();
     void mouseStrokeOutlivesThePenLeaving();
     void holdingStillBeforeDraggingKeepsTheGesture_data();
     void holdingStillBeforeDraggingKeepsTheGesture();
@@ -1376,28 +1380,99 @@ void TestInput::pressAndHoldWithTheHighlighterOpensTheQuickMenu()
     menu->close();
 }
 
+namespace
+{
+
+// A loop around a stroke from (100, 200) to (200, 200).
+const QList<QPointF> loopAround{{80, 180}, {220, 180}, {220, 220}, {80, 220}, {80, 182}};
+
+}
+
+void TestInput::sideButtonInTheAirLendsTheToolToTheTip()
+{
+    // The side button, pressed with the pen in the air, picks the tool; the tip draws with it, and
+    // letting go of the button gives the tool back.
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::SELECT});
+    const auto pen = QPointingDevice::PointerType::Pen;
+    const auto side = Qt::MiddleButton;
+
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, side);
+    w.tablet(QEvent::TabletMove, {320, 300}, 0.0, pen, side);
+    QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
+    QCOMPARE(w.checkedTool(), QStringLiteral("Select"));
+    QCOMPARE(w.canvas->currentState(), Widget::State::IDLE); // nothing drawn in the air
+
+    w.tablet(QEvent::TabletPress, loopAround.first(), 1.0, pen, Qt::LeftButton, side);
+    for (const QPointF &pos : loopAround) {
+        w.tablet(QEvent::TabletMove, pos, 1.0, pen, Qt::LeftButton, side);
+    }
+    w.tablet(QEvent::TabletRelease, loopAround.last(), 0.0, pen, Qt::LeftButton, side);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED); // as soon as the tip lifts
+    QCOMPARE(w.canvas->editor().selection().elements().size(), size_t(1));
+    QCOMPARE(w.canvas->currentTool(), Tool::SELECT); // the button is still down
+
+    w.tablet(QEvent::TabletRelease, {100, 300}, 0.0, pen, side);
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::sideButtonLetGoWhileDrawingLendsUntilTheTipLifts()
+{
+    Window w;
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::RULER});
+    const auto pen = QPointingDevice::PointerType::Pen;
+    const auto side = Qt::MiddleButton;
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, side);
+    w.tablet(QEvent::TabletPress, {100, 100}, 1.0, pen, Qt::LeftButton, side);
+    w.tablet(QEvent::TabletMove, {150, 100}, 1.0, pen, Qt::LeftButton, side);
+
+    w.tablet(QEvent::TabletRelease, {150, 100}, 1.0, pen, side, Qt::LeftButton); // the button, not the tip
+    QCOMPARE(w.canvas->currentTool(), Tool::RULER);
+    w.tablet(QEvent::TabletMove, {200, 100}, 1.0, pen, Qt::LeftButton);
+    w.tablet(QEvent::TabletRelease, {200, 100}, 0.0, pen, Qt::LeftButton);
+
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+    QCOMPARE(w.elements().size(), size_t(1)); // one ruler line
+}
+
 void TestInput::penGestureEndsWhenThePenLeaves()
 {
-    // A side button lending the lasso, pressed with the pen in the air: the pen leaves the screen
-    // with the button down, and its release never comes. The lasso ends where the pen left.
+    // The tip draws a lasso lent by a side button, and the pen leaves the screen with the button
+    // down: the releases never come. The lasso ends where the pen left, and the tool comes back.
     Window w;
     w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
     w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::SELECT});
     const auto penAway = qScopeGuard([] {
         Window::proximity(false);
     });
+    const auto pen = QPointingDevice::PointerType::Pen;
+    const auto side = Qt::MiddleButton;
     Window::proximity(true);
-    const QList<QPointF> loop{{80, 180}, {220, 180}, {220, 220}, {80, 220}, {80, 182}};
-    w.tablet(QEvent::TabletPress, loop.first(), 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
-    for (const QPointF &pos : loop) {
-        w.tablet(QEvent::TabletMove, pos, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, side);
+    w.tablet(QEvent::TabletPress, loopAround.first(), 1.0, pen, Qt::LeftButton, side);
+    for (const QPointF &pos : loopAround) {
+        w.tablet(QEvent::TabletMove, pos, 1.0, pen, Qt::LeftButton, side);
     }
-    QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
 
     Window::proximity(false);
 
     QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
     QCOMPARE(w.canvas->editor().selection().elements().size(), size_t(1));
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::sideButtonInTheAirThenLeavingGivesTheToolBack()
+{
+    Window w;
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::SELECT});
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    Window::proximity(true);
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
+    Window::proximity(false);
     QCOMPARE(w.canvas->currentTool(), Tool::PEN);
 }
 

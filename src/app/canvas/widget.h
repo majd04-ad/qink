@@ -349,6 +349,9 @@ private:
     CanvasTool *m_gestureTool = nullptr;
     Qt::MouseButton m_gestureButton = Qt::NoButton;
     bool m_gestureFromTablet = false;
+    // The side button held with the pen in the air that lends the tool, for the tip to use until
+    // the button is let go.
+    Qt::MouseButton m_lendingButton = Qt::NoButton;
     ToolEvent m_lastToolEvent;
 
     bool m_showGrid;

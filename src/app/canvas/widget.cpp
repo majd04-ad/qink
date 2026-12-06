@@ -506,6 +506,15 @@ void Widget::handlePointer(const PointerEvent &event)
         endGesture();
     }
     m_lastToolEvent = toolEvent;
+    // The side button lending the tool let go: the tool goes back, once the tip's gesture, if any,
+    // has ended.
+    if (event.phase == Phase::Release && event.button != Qt::NoButton && event.button == m_lendingButton) {
+        m_lendingButton = Qt::NoButton;
+        if (!m_gestureTool) {
+            stopLendingTool();
+        }
+        return;
+    }
     if (m_gestureTool) {
         if (event.phase == Phase::Move) {
             // A pen tip that moves more than a hand's tremor is writing, not being held.
@@ -543,6 +552,13 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
         const PenButtons::Action action = buttonAction(*button);
         switch (action.kind) {
         case PenButtons::Action::Kind::LendTool:
+            // A side button pressed with the pen in the air picks the tool, and the tip draws with
+            // it. Pressed with the tip on the screen, as some drivers report it, it draws at once.
+            if (event.fromTablet && event.pressure <= 0.0 && *button != PenButtons::Button::EraserEnd) {
+                m_lendingButton = event.button;
+                lendTool(action.tool);
+                return;
+            }
             lent = action.tool;
             break;
         case PenButtons::Action::Kind::QuickMenu:
@@ -554,6 +570,14 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
             return;
         case PenButtons::Action::Kind::Nothing:
             return;
+        }
+    }
+    if (!button && m_lendingButton != Qt::NoButton) {
+        if (event.buttons.testFlag(m_lendingButton)) {
+            lent = m_lentTool; // the tip, with the side button held
+        } else {
+            m_lendingButton = Qt::NoButton; // its release was lost
+            stopLendingTool();
         }
     }
     m_gestureButton = event.button;
@@ -608,8 +632,12 @@ void Widget::endGesture()
 
 void Widget::penLeft()
 {
+    const bool lending = m_lendingButton != Qt::NoButton;
+    m_lendingButton = Qt::NoButton;
     if (m_gestureTool && m_gestureFromTablet) {
         endGesture();
+    } else if (lending && !m_gestureTool) {
+        stopLendingTool();
     }
 }
 
@@ -702,7 +730,8 @@ void Widget::lendTool(Tool tool)
 
 void Widget::stopLendingTool()
 {
-    if (m_lentTool) {
+    // While a side button held in the air lends the tool, it stays lent.
+    if (m_lentTool && m_lendingButton == Qt::NoButton) {
         m_lentTool.reset();
         setCursor(toolCursor(m_currentTool));
         emit toolChanged();
