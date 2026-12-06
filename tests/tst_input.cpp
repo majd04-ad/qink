@@ -387,6 +387,10 @@ private slots:
     void pressAndHoldSetToNothingDrawsADot();
     void mouseHoldDoesNothing();
     void pressAndHoldCanLendTheHand();
+    void pressAndHoldWithTheHighlighterOpensTheQuickMenu();
+    void holdingStillBeforeDraggingKeepsTheGesture_data();
+    void holdingStillBeforeDraggingKeepsTheGesture();
+    void holdOnASelectionThenDragMovesIt();
     void penButtonsMenuShowsTheMapping();
     void penButtonsMenuSetsAndKeepsTheMapping();
     void mouseIsIgnoredWhileThePenIsNear();
@@ -1351,6 +1355,75 @@ void TestInput::pressAndHoldCanLendTheHand()
 
     QCOMPARE(w.canvas->currentTool(), Tool::PEN);
     QVERIFY(w.elements().empty());
+}
+
+void TestInput::pressAndHoldWithTheHighlighterOpensTheQuickMenu()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 1);
+    QVERIFY(w.elements().empty());
+    auto menu = w.window.findChild<QuickMenu *>();
+    QVERIFY(menu);
+    menu->close();
+}
+
+void TestInput::holdingStillBeforeDraggingKeepsTheGesture_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::addColumn<size_t>("elements"); // after the drag
+
+    QTest::newRow("ruler") << Tool::RULER << size_t(1);
+    QTest::newRow("circle") << Tool::CIRCLE << size_t(1);
+    QTest::newRow("rectangle") << Tool::RECT << size_t(1);
+    QTest::newRow("select") << Tool::SELECT << size_t(0);
+    QTest::newRow("rectangular select") << Tool::RECT_SELECT << size_t(0);
+    QTest::newRow("hand") << Tool::HAND << size_t(0);
+    QTest::newRow("eraser") << Tool::ERASER << size_t(0);
+    QTest::newRow("text") << Tool::TEXT << size_t(0);
+}
+
+void TestInput::holdingStillBeforeDraggingKeepsTheGesture()
+{
+    // Press and hold is the writing tools': with the others, pausing to aim before dragging is part
+    // of the gesture, which goes on.
+    QFETCH(Tool, tool);
+    QFETCH(size_t, elements);
+    Window w;
+    w.canvas->setCurrentTool(tool);
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+
+    w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletMove, {400, 350}, 1.0);
+    w.tablet(QEvent::TabletRelease, {400, 350}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.elements().size(), elements);
+}
+
+void TestInput::holdOnASelectionThenDragMovesIt()
+{
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->selectAll();
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    const int steps = w.canvas->editor().undoStack().count();
+
+    w.tablet(QEvent::TabletPress, {150, 200}, 1.0);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletMove, {150, 250}, 1.0);
+    w.tablet(QEvent::TabletRelease, {150, 250}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QCOMPARE(w.canvas->editor().undoStack().count(), steps + 1); // moved
 }
 
 namespace

@@ -25,7 +25,6 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
-    void cancel(const ToolEvent &event) override;
     void paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const override;
     bool usesOverlay() const override;
 

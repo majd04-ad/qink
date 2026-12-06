@@ -557,8 +557,11 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
     }
     m_gestureButton = event.button;
     startGesture(toolEvent, lent);
-    // Press and hold is the pen tip's: not the eraser end's, the side buttons' or the mouse's.
-    if (m_gestureTool && event.fromTablet && !button && event.button == Qt::LeftButton
+    // Press and hold is the pen tip's (not the eraser end's, the side buttons' or the mouse's), and
+    // the writing tools': there a still pen would only leave a dot, while with the other tools,
+    // such as a selection being moved or a shape, a pause to aim is part of the gesture.
+    const bool writing = m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool;
+    if (writing && event.fromTablet && !button && event.button == Qt::LeftButton
         && buttonAction(PenButtons::Button::PressAndHold).kind != PenButtons::Action::Kind::Nothing) {
         m_holdPos = event.pos;
         m_holdTimer.start();

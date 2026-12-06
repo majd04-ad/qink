@@ -47,11 +47,6 @@ void TextTool::move(const ToolEvent &event)
     Q_UNUSED(event)
 }
 
-void TextTool::cancel(const ToolEvent &event)
-{
-    Q_UNUSED(event)
-}
-
 void TextTool::release(const ToolEvent &event)
 {
     const QInkDoc::PageLayout layout = m_host.pageLayout();
