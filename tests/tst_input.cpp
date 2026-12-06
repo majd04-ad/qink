@@ -427,6 +427,8 @@ private slots:
     void slowFingerScrollsAllTheWay();
     void slowTwoFingerDragScrollsAllTheWay();
     void slowPinchKeepsThePageUnderTheFingers();
+    void pinchLeavesALetGoSelectionAlone();
+    void shownSelectionIsDrawnSharpWhenTheZoomSettles();
     void touchIsIgnoredWhileThePenIsNear();
     void touchIsIgnoredWhileThePenIsDown();
     void pinchIsIgnoredWhileThePenIsDown();
@@ -2045,6 +2047,43 @@ void TestInput::slowPinchKeepsThePageUnderTheFingers()
     QVERIFY2(QLineF(now, pagePos).length() < 1.0,
              qPrintable(QStringLiteral("(%1, %2) is now (%3, %4)").arg(pagePos.x()).arg(pagePos.y()).arg(now.x()).arg(now.y())));
     sendTouch(w, screen, QEvent::TouchEnd, QEventPoint::State::Released, fingers(100));
+}
+
+void TestInput::pinchLeavesALetGoSelectionAlone()
+{
+    // A selection let go is not drawn again for each zoom step: its picture, at twice the zoom, is
+    // as large as its page, and making it made a pinch close up slower with every step.
+    Window w;
+    w.showPages(3);
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->selectAll();
+    w.canvas->letGoSelection();
+    const QSize before = w.canvas->editor().selection().buffer().size();
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    pinch(w, screen, {350, 300}, {450, 300}, {300, 300}, {500, 300});
+    QCOMPARE(w.canvas->editor().selection().buffer().size(), before);
+    lift(w, screen, {300, 300}, {500, 300});
+    QCOMPARE(w.canvas->editor().selection().buffer().size(), before);
+}
+
+void TestInput::shownSelectionIsDrawnSharpWhenTheZoomSettles()
+{
+    // While the fingers move, a selection shown is stretched with the pages; when they lift, it is
+    // drawn again at the new zoom.
+    Window w;
+    w.showPages(3);
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->selectAll();
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    const QSize before = w.canvas->editor().selection().buffer().size();
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    pinch(w, screen, {350, 300}, {450, 300}, {300, 300}, {500, 300});
+    QCOMPARE(w.canvas->zoom(), 2.0);
+    QCOMPARE(w.canvas->editor().selection().buffer().size(), before);
+    lift(w, screen, {300, 300}, {500, 300});
+    QVERIFY(qAbs(w.canvas->editor().selection().buffer().width() - 2 * before.width()) <= 1);
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()

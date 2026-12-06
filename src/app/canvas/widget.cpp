@@ -1035,7 +1035,6 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
         m_zoomSettleTimer.stop();
     }
     m_zoom = newZoom;
-    m_editor.selection().updateBuffer(m_zoom);
     resize(getWidgetGeometry().size()); // the scroll area places it
 
     if (anchored) {
@@ -1054,6 +1053,12 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 void Widget::settleZoom()
 {
     m_zoomSettleTimer.stop();
+    // A selection shown is drawn again at the new zoom; until then it is stretched with the pages.
+    // Its picture is large, so it is not made for each zoom step, nor for a selection let go.
+    if (m_currentState == State::SELECTED || m_currentState == State::MOVING_SELECTION || m_currentState == State::RESIZING_SELECTION
+        || m_currentState == State::ROTATING_SELECTION) {
+        m_editor.selection().updateBuffer(m_zoom);
+    }
     updateAllPageBuffers();
     readyOverlay(); // of the new zoom's size
     update();
