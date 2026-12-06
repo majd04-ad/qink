@@ -337,6 +337,7 @@ private slots:
     void highlighterDrawsSeeThroughStrokesOfOneWidth();
     void highlighterStaysOnItsPage();
     void highlighterIsEvenWhereItCrossesItself();
+    void highlighterLooksWhileDrawnAsAfterwards();
     void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
     void zoomStepsShowAtOnceAndSharpenOnce();
@@ -542,6 +543,30 @@ void TestInput::highlighterIsEvenWhereItCrossesItself()
     w.tablet(QEvent::TabletRelease, at(100, 200), 0.0);
     QCOMPARE(colourAt(at(150, 150)), colourAt(at(125, 125)));
     QCOMPARE(colourAt(at(125, 125)), whileDrawing); // the same as drawn once, from the document
+}
+
+void TestInput::highlighterLooksWhileDrawnAsAfterwards()
+{
+    // Every pixel of a highlight being drawn, as many small moves that turn back over themselves,
+    // is the pixel the document draws once the pen is lifted: no seams where the moves meet, at any
+    // display scale (ctest runs these tests at 125% too).
+    Window w;
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    const auto at = [&](qreal x, qreal y) {
+        return layout.toCanvas(QPointF(x, y), 0);
+    };
+    const auto scribble = [&](int i) {
+        return at(100 + 60 * std::sin(i / 9.0) + i * 0.4, 150 + 50 * std::sin(i / 13.0));
+    };
+    w.tablet(QEvent::TabletPress, scribble(0));
+    for (int i = 1; i <= 240; ++i) {
+        w.tablet(QEvent::TabletMove, scribble(i));
+    }
+    const QRect area = QRectF(at(40, 80), at(260, 220)).toAlignedRect();
+    const QImage whileDrawing = w.canvas->grab(area).toImage();
+    w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
+    QCOMPARE(w.canvas->grab(area).toImage(), whileDrawing);
 }
 
 void TestInput::zoomWhileHighlightingKeepsTheHighlight()

@@ -64,13 +64,19 @@ void HighlighterTool::addPoint(QPointF pagePos)
     const QRect changed = canvasRect(previous, pagePos);
     const qreal zoom = m_host.zoom();
     const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
-    const QRectF region = QRectF(changed).translated(-pageTopLeft);
+    // The region in whole pixels of the overlay: at a display scale such as 125% a logical pixel's
+    // edge falls inside a device pixel, which would be cleared only in part and then drawn over,
+    // darker at every region's edge.
+    const qreal dpr = m_overlay.devicePixelRatio();
+    const QRectF logical = QRectF(changed).translated(-pageTopLeft);
+    const QRect device = QRectF(logical.topLeft() * dpr, logical.size() * dpr).toAlignedRect();
+    const QRectF region(QPointF(device.topLeft()) / dpr, QSizeF(device.size()) / dpr);
     QPainter painter(&m_overlay);
-    painter.setRenderHints(PageRenderer::RenderHints);
     painter.setClipRect(region);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(region, Qt::transparent);
+    painter.fillRect(region, Qt::transparent); // without antialiasing: every pixel cleared whole
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    painter.setRenderHints(PageRenderer::RenderHints);
     if (m_stroke.points.size() == 1) {
         m_stroke.paint(painter, zoom); // a dot
     } else {
