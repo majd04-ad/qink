@@ -146,8 +146,13 @@ QPixmap PageRenderer::emptyOverlay(size_t pageNum) const
                 std::free(data);
             },
             pixels);
-        overlay = QPixmap::fromImage(std::move(image));
-    } else {
+        if (image.isNull()) {
+            std::free(pixels); // an image not made does not free them
+        } else {
+            overlay = QPixmap::fromImage(std::move(image));
+        }
+    }
+    if (overlay.isNull()) {
         overlay = QPixmap(size);
         overlay.fill(Qt::transparent);
     }
