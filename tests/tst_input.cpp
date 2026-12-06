@@ -343,7 +343,8 @@ private slots:
     void toolsWithAnOverlayGoDownWithoutAPause_data();
     void toolsWithAnOverlayGoDownWithoutAPause();
     void shapeRepaintsOnlyWhatChangesAsItIsDragged();
-    void zoomIsAsQuickWithAToolThatUsesAnOverlay();
+    void overlayIsReadyWhileAToolThatUsesItIsChosen();
+    void emptyOverlayIsQuickToMake();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
@@ -646,28 +647,61 @@ void TestInput::toolsWithAnOverlayGoDownWithoutAPause()
     QVERIFY2(press < making / 4, qPrintable(QString("pen-down %1 us, making an overlay %2 us").arg(press / 1000).arg(making / 1000)));
 }
 
-void TestInput::zoomIsAsQuickWithAToolThatUsesAnOverlay()
+void TestInput::overlayIsReadyWhileAToolThatUsesItIsChosen()
 {
-    // A zoom makes the chosen tool's overlay ready at the new zoom's size, which does not make the
-    // zoom slower. The fastest of a few zooms to 400% with each tool chosen.
+    // The overlay the highlighter and the shape tools show their gestures on is made when one of
+    // them is chosen and when a zoom settles, of the size of the page's buffer, so that the pen
+    // does not wait for it when it goes down. These tools share it, a pen-down keeps it, and it is
+    // let go when another tool is chosen.
     Window w;
-    const auto zoomTime = [&](Tool tool) {
-        w.canvas->setCurrentTool(tool);
-        qint64 fastest = std::numeric_limits<qint64>::max();
-        for (int i = 0; i < 4; ++i) {
-            w.canvas->zoomTo(1.0);
-            QElapsedTimer timer;
-            timer.start();
-            w.canvas->zoomTo(4.0);
-            fastest = std::min(fastest, timer.nsecsElapsed());
-        }
-        return fastest;
+    ToolOverlay &overlay = w.canvas->m_overlay;
+    const auto fitsPage = [&] {
+        const QPixmap &buffer = w.canvas->m_renderer.buffers().at(w.canvas->currentPage());
+        return !overlay.pixmap().isNull() && overlay.pixmap().size() == buffer.size() && overlay.pixmap().devicePixelRatio() == buffer.devicePixelRatio();
     };
-    const qint64 pen = zoomTime(Tool::PEN);
-    const qint64 highlighter = zoomTime(Tool::HIGHLIGHTER);
-    QVERIFY2(highlighter < pen * 3 / 2 + 1000000, qPrintable(QString("with the pen %1 us, the highlighter %2 us").arg(pen / 1000).arg(highlighter / 1000)));
+    QVERIFY(overlay.pixmap().isNull());
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    QVERIFY(fitsPage());
+    w.canvas->zoomTo(2.0);
+    QVERIFY(fitsPage());
+
+    const qint64 made = overlay.pixmap().cacheKey();
+    w.canvas->setCurrentTool(Tool::RECT);
+    QCOMPARE(overlay.pixmap().cacheKey(), made);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    QCOMPARE(overlay.pixmap().cacheKey(), made);
+    w.tablet(QEvent::TabletMove, {200, 200});
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+
+    w.canvas->setCurrentTool(Tool::PEN);
+    QVERIFY(overlay.pixmap().isNull());
 }
 
+void TestInput::emptyOverlayIsQuickToMake()
+{
+    // An overlay is made at every zoom while such a tool is chosen: far quicker than a pixmap of
+    // its size made transparent pixel by pixel. The fastest of a few of each, at 400%.
+    Window w;
+    w.canvas->zoomTo(4.0);
+    const PageRenderer &renderer = w.canvas->m_renderer;
+    qint64 overlay = std::numeric_limits<qint64>::max();
+    qint64 filled = std::numeric_limits<qint64>::max();
+    for (int i = 0; i < 5; ++i) {
+        QElapsedTimer timer;
+        timer.start();
+        {
+            const QPixmap made = renderer.emptyOverlay(0);
+            overlay = std::min(overlay, timer.nsecsElapsed());
+        }
+        timer.restart();
+        {
+            QPixmap made(renderer.buffers().at(0).size());
+            made.fill(Qt::transparent);
+            filled = std::min(filled, timer.nsecsElapsed());
+        }
+    }
+    QVERIFY2(overlay < filled / 4, qPrintable(QString("an overlay %1 us, a filled pixmap %2 us").arg(overlay / 1000).arg(filled / 1000)));
+}
 void TestInput::shapeRepaintsOnlyWhatChangesAsItIsDragged()
 {
     // As a shape is dragged out, the outline it had and the one it has now are painted again, and

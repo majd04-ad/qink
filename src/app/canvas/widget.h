@@ -250,15 +250,16 @@ private:
     // ToolHost
     PageRenderer &renderer() override;
     ToolOverlay &overlay() override;
-    // Makes the overlay ready ahead of the pen going down while the chosen tool uses one, and lets
-    // go of it otherwise.
-    void readyOverlay();
     void updateCanvas() override;
     void updateCanvas(const QRect &rect) override;
     void renderDirtyPages() override;
     void scrollBy(QPoint delta) override;
     void setStatusText(const QString &text) override;
     void setInputEnabled(bool enabled) override;
+
+    // Makes the overlay ready ahead of the pen going down while the chosen tool uses one, and lets
+    // go of it otherwise.
+    void readyOverlay();
 
     void scrollDocumentToPageNum(size_t pageNum);
     // Pastes copies of elements in the middle of the view, as the selection.
@@ -276,6 +277,8 @@ private slots:
     | PRIVATE MEMBERS
     ------------------------------------------------------------------------------*/
 private:
+    friend class TestInput; // which checks that the overlay is ready, and quick to make
+
     QInkDoc::Editor m_editor;
     PageRenderer m_renderer; // renders m_editor's document: declared after it
 
