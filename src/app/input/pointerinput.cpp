@@ -58,30 +58,50 @@ std::optional<PointerEvent> PointerInput::fromMouse(const QMouseEvent &event)
     return PointerEvent{phase, event.position(), 1.0, event.button(), event.buttons(), QPointingDevice::PointerType::Pen, false};
 }
 
-std::optional<QPoint> PointerInput::touchScroll(const QTouchEvent &event)
+QPointF PointerInput::lastPosition(const QEventPoint &point) const
+{
+    // A finger new since the last event has not moved.
+    return m_lastTouch.value(point.id(), point.globalPosition());
+}
+
+std::optional<QPointF> PointerInput::touchScroll(const QTouchEvent &event) const
 {
     const auto &points = event.points();
     if (points.size() != 1) {
         return std::nullopt;
     }
-    const QPointF pos = points.at(0).position();
-    const QPointF lastPos = points.at(0).lastPosition();
-    return QPoint(static_cast<int>(pos.x() - lastPos.x()), static_cast<int>(pos.y() - lastPos.y()));
+    return points.at(0).globalPosition() - lastPosition(points.at(0));
 }
 
-std::optional<TouchPinch> PointerInput::touchPinch(const QTouchEvent &event)
+std::optional<TouchPinch> PointerInput::touchPinch(const QTouchEvent &event) const
 {
     const auto &points = event.points();
     if (points.size() != 2 || !(event.touchPointStates() & QEventPoint::State::Updated) || (event.touchPointStates() & QEventPoint::State::Released)) {
         return std::nullopt;
     }
-    const QEventPoint &first = points.at(0);
-    const QEventPoint &second = points.at(1);
-    const qreal lastDistance = QLineF(first.lastPosition(), second.lastPosition()).length();
-    const qreal distance = QLineF(first.position(), second.position()).length();
-    return TouchPinch{(first.lastPosition() + second.lastPosition()) / 2.0,
-                      (first.position() + second.position()) / 2.0,
-                      lastDistance > 0.0 ? distance / lastDistance : 1.0};
+    const QPointF lastFirst = lastPosition(points.at(0));
+    const QPointF lastSecond = lastPosition(points.at(1));
+    const QPointF first = points.at(0).globalPosition();
+    const QPointF second = points.at(1).globalPosition();
+    const qreal lastDistance = QLineF(lastFirst, lastSecond).length();
+    return TouchPinch{(lastFirst + lastSecond) / 2.0, (first + second) / 2.0, lastDistance > 0.0 ? QLineF(first, second).length() / lastDistance : 1.0};
+}
+
+void PointerInput::touchSeen(const QTouchEvent &event)
+{
+    if (event.type() == QEvent::TouchBegin) {
+        m_lastTouch.clear();
+    }
+    for (const QEventPoint &point : event.points()) {
+        if (point.state() == QEventPoint::State::Released) {
+            m_lastTouch.remove(point.id());
+        } else {
+            m_lastTouch.insert(point.id(), point.globalPosition());
+        }
+    }
+    if (event.type() == QEvent::TouchEnd || event.type() == QEvent::TouchCancel) {
+        m_lastTouch.clear();
+    }
 }
 
 bool PointerInput::penDown() const

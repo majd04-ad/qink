@@ -688,8 +688,8 @@ static void logTouch(const QTouchEvent &event)
     const bool hasArea = event.device() && event.device()->capabilities().testFlag(QInputDevice::Capability::Area);
     qCDebug(lcInput) << "Touch" << event.type() << "from" << (event.device() ? event.device()->name() : QString()) << "reports sizes" << hasArea;
     for (const QEventPoint &point : event.points()) {
-        qCDebug(lcInput) << "Touch point" << point.id() << point.state() << "at" << point.position() << "size" << point.ellipseDiameters() << "pressure"
-                         << point.pressure();
+        qCDebug(lcInput) << "Touch point" << point.id() << point.state() << "at" << point.position() << "from" << point.lastPosition() << "size"
+                         << point.ellipseDiameters() << "pressure" << point.pressure();
     }
 }
 
@@ -697,6 +697,7 @@ bool Widget::event(QEvent *p_event)
 {
     if (p_event->type() == QEvent::TouchBegin) {
         logTouch(*static_cast<QTouchEvent *>(p_event));
+        m_input.touchSeen(*static_cast<QTouchEvent *>(p_event));
         p_event->accept();
         return true;
     } else if (p_event->type() == QEvent::TouchUpdate || p_event->type() == QEvent::TouchEnd || p_event->type() == QEvent::TouchCancel) {
@@ -704,19 +705,20 @@ bool Widget::event(QEvent *p_event)
         logTouch(touch);
         QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
         QScrollBar *vertical = m_scrollArea->verticalScrollBar();
-        if (const auto pinch = PointerInput::touchPinch(touch)) {
+        if (const auto pinch = m_input.touchPinch(touch)) {
             // Two fingers zoom around the point between them, which moves the page with them. In the
             // viewport, which stays where it is while the canvas zooms.
             QWidget *viewport = m_scrollArea->viewport();
-            const QPointF lastCentre = mapTo(viewport, pinch->lastCentre);
-            const QPointF centre = mapTo(viewport, pinch->centre);
+            const QPointF lastCentre = viewport->mapFromGlobal(pinch->lastCentre);
+            const QPointF centre = viewport->mapFromGlobal(pinch->centre);
             setZoom(m_zoom * pinch->scale, lastCentre, true);
             horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
             vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
-        } else if (const auto delta = PointerInput::touchScroll(touch)) {
-            horizontal->setValue(horizontal->value() - delta->x());
-            vertical->setValue(vertical->value() - delta->y());
+        } else if (const auto delta = m_input.touchScroll(touch)) {
+            horizontal->setValue(horizontal->value() - qRound(delta->x()));
+            vertical->setValue(vertical->value() - qRound(delta->y()));
         }
+        m_input.touchSeen(touch);
         // The fingers lifted: the pages are drawn sharp at once.
         if (p_event->type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
             settleZoom();

@@ -1243,15 +1243,16 @@ void TestInput::oneFingerScrolls()
     w.canvas->pageAddEnd();
     w.canvas->pageAddEnd();
     w.verticalScrollBar()->setValue(500);
-    // Touches at the left of the canvas, which is on the test screen (400 pixels wide at 200%).
+    // In the viewport, which stays where it is while the canvas in it moves, and on the test screen.
     QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
 
-    QTest::touchEvent(w.canvas, screen).press(0, QPoint(100, 700), w.canvas);
-    QTest::touchEvent(w.canvas, screen).move(0, QPoint(100, 650), w.canvas);
-    QTest::touchEvent(w.canvas, screen).move(0, QPoint(100, 600), w.canvas);
-    QTest::touchEvent(w.canvas, screen).release(0, QPoint(100, 600), w.canvas);
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 300), viewport);
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 250), viewport);
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 200), viewport);
+    QTest::touchEvent(viewport, screen).release(0, QPoint(300, 200), viewport);
 
-    QVERIFY(w.verticalScrollBar()->value() > 500);
+    QVERIFY(qAbs(w.verticalScrollBar()->value() - 600) <= 1); // as far as the finger
     QVERIFY(w.elements().empty());
 }
 
@@ -1670,9 +1671,10 @@ void TestInput::pointerInputPinchesOnlyWithTwoFingers()
         }
         return list;
     };
-    QVERIFY(!PointerInput::touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(1))));
-    QVERIFY(PointerInput::touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(2))));
-    QVERIFY(!PointerInput::touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(3))));
+    const PointerInput input;
+    QVERIFY(!input.touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(1))));
+    QVERIFY(input.touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(2))));
+    QVERIFY(!input.touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(3))));
 }
 
 void TestInput::toolActionsChooseTheTool()

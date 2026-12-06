@@ -4,6 +4,7 @@
 #ifndef POINTERINPUT_H
 #define POINTERINPUT_H
 
+#include <QHash>
 #include <QMouseEvent>
 #include <QPoint>
 #include <QPointF>
@@ -31,10 +32,10 @@ struct PointerEvent {
     bool fromTablet;
 };
 
-// Two fingers moving on the screen: where the point between them was and is, and how much farther
-// apart they are (above 1) or closer together (below 1) than at the last touch event.
+// Two fingers moving on the screen: where the point between them was and is, on the screen, and how
+// much farther apart they are (above 1) or closer together (below 1) than at the last touch event.
 struct TouchPinch {
-    QPointF lastCentre; // in the event's widget
+    QPointF lastCentre;
     QPointF centre;
     qreal scale;
 };
@@ -52,17 +53,27 @@ public:
     std::optional<PointerEvent> fromTablet(const QTabletEvent &event);
     // A press, move or release, unless the pen is near or down.
     std::optional<PointerEvent> fromMouse(const QMouseEvent &event);
-    // How far one finger moved, to scroll the view by; nothing for more fingers.
-    static std::optional<QPoint> touchScroll(const QTouchEvent &event);
+    // How far one finger moved on the screen since the last touch event, to scroll the view by;
+    // nothing for more fingers.
+    std::optional<QPointF> touchScroll(const QTouchEvent &event) const;
     // Exactly two touch points, at least one of them moved, none lifted: their pinch. Nothing for
     // other counts.
-    static std::optional<TouchPinch> touchPinch(const QTouchEvent &event);
+    std::optional<TouchPinch> touchPinch(const QTouchEvent &event) const;
+    // Notes where the event's fingers are, for the next touch event to be measured from: after the
+    // canvas has acted on it, every touch event.
+    void touchSeen(const QTouchEvent &event);
 
     // Whether the pen touches the screen, from its press to its release.
     bool penDown() const;
 
 private:
+    // Where a touch point was at the last touch event.
+    QPointF lastPosition(const QEventPoint &point) const;
+
     bool m_penDown = false;
+    // Where each finger was at the last touch event, on the screen, by its id. Not Qt's last
+    // positions: a release's can be an event behind, which scrolled the view as the finger lifted.
+    QHash<int, QPointF> m_lastTouch;
 };
 
 #endif // POINTERINPUT_H
