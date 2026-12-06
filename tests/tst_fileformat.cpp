@@ -148,6 +148,7 @@ private Q_SLOTS:
     void gzipRoundTrip();
     void gzipKeepsEmptyDataEmpty();
     void gzipRejectsInvalidData();
+    void gzipStopsAtTheSizeLimit();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -713,6 +714,18 @@ void TestFileFormat::gzipKeepsEmptyDataEmpty()
 {
     QVERIFY(QInkDoc::gzipCompress(QByteArray()).isEmpty());
     QCOMPARE(QInkDoc::gzipDecompress(QByteArray()), std::optional<QByteArray>(QByteArray()));
+}
+
+void TestFileFormat::gzipStopsAtTheSizeLimit()
+{
+    // A small file that would unpack to more than the limit is refused, so a file made to unpack to
+    // gigabytes cannot exhaust the memory. The limit itself still unpacks.
+    const QByteArray input(100 * 1024, 'x');
+    const QByteArray compressed = QInkDoc::gzipCompress(input);
+    QVERIFY(compressed.size() < 1024);
+    QVERIFY(!QInkDoc::gzipDecompress(compressed, input.size() - 1));
+    QCOMPARE(QInkDoc::gzipDecompress(compressed, input.size()).value_or(QByteArray()), input);
+    QVERIFY(QInkDoc::MaxDecompressedSize >= qsizetype(1024) * 1024 * 1024);
 }
 
 void TestFileFormat::gzipRejectsInvalidData()

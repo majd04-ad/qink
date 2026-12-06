@@ -69,7 +69,7 @@ QByteArray gzipCompress(const QByteArray &data)
     return result == Z_STREAM_END ? compressed : QByteArray();
 }
 
-std::optional<QByteArray> gzipDecompress(const QByteArray &data)
+std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize)
 {
     if (data.isEmpty()) {
         return QByteArray();
@@ -87,18 +87,24 @@ std::optional<QByteArray> gzipDecompress(const QByteArray &data)
 
     // The decompressed size is unknown, so decompress a chunk at a time until the stream ends.
     // Any other result is an error: corrupt data, or Z_BUF_ERROR when the input ends early.
+    // Going past maxSize ends it too, before a few bytes can fill the memory.
     QByteArray decompressed;
     std::array<char, ChunkSize> chunk;
     int result = Z_OK;
+    bool tooLarge = false;
     while (result == Z_OK) {
         stream.next_out = reinterpret_cast<Bytef *>(chunk.data());
         stream.avail_out = uInt(chunk.size());
         result = inflate(&stream, Z_NO_FLUSH);
         decompressed.append(chunk.data(), qsizetype(chunk.size() - stream.avail_out));
+        if (decompressed.size() > maxSize) {
+            tooLarge = true;
+            break;
+        }
     }
     inflateEnd(&stream);
 
-    if (result != Z_STREAM_END) {
+    if (tooLarge || result != Z_STREAM_END) {
         return std::nullopt;
     }
     return decompressed;
