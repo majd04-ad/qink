@@ -22,7 +22,7 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 | <img src="../artwork/toolbar/draw-line.svg" width="32" alt="Ruler"> | Ruler | Draw straight lines. |
 | <img src="../artwork/toolbar/draw-circle.svg" width="32" alt="Circle"> | Circle | Draw circles starting at the center and defining the radius. |
 | <img src="../artwork/toolbar/draw-rectangle.svg" width="32" alt="Rectangle"> | Rectangle | Draw rectangles from one corner to the opposite corner. |
-| <img src="../artwork/toolbar/draw-text.svg" width="32" alt="Text"> | Text | Write text: click on the page to start, and click outside the text to finish. Click on existing text to change it. Choose the font with <b>Tools › Select Font</b>. |
+| <img src="../artwork/toolbar/draw-text.svg" width="32" alt="Text"> | Text | Write text: click or tap on the page to start, with the pen, the mouse or a finger, and click or tap outside the text to finish. Click or tap on existing text to change it. On a touch screen the on-screen keyboard comes up while you write, and goes away when you finish. Choose the font with <b>Tools › Select Font</b>. |
 | <img src="../artwork/toolbar/draw-eraser.svg" width="32" alt="Eraser"> | Eraser | Erase the parts of strokes it touches. Hold the <kbd>Shift</kbd> key to erase whole strokes. |
 | <img src="../artwork/toolbar/draw-eraser-delete-objects.svg" width="32" alt="Stroke Eraser"> | Stroke Eraser | Erase every stroke it touches as a whole. Hold the <kbd>Shift</kbd> key to erase only the parts it touches. |
 | <img src="../artwork/toolbar/edit-select-lasso.svg" width="32" alt="Select"> | Select | Draw a loop around what you want to select. Drawn clockwise, it selects everything it touches; drawn counterclockwise, only what lies wholly inside it. Selected strokes, text and images can be moved, resized, rotated, copied, cut, and deleted. |
@@ -60,7 +60,7 @@ Your choices apply to every QInk window, and QInk remembers them.
 
 **Touch and zoom**
 
-On a touch screen, drag one finger to move the document. Pinch two fingers apart or together to zoom in or out around the point between them; moving both fingers moves the page with them, so you can zoom and move in one go. Fingers never draw.
+On a touch screen, drag one finger to move the document. Pinch two fingers apart or together to zoom in or out around the point between them; moving both fingers moves the page with them, so you can zoom and move in one go. Fingers never draw; with the Text tool, a tap of one finger starts or ends text, as the pen does.
 
 While the pen is near the screen or on it, touch does nothing, so the hand that rests on the screen as you write neither moves nor zooms the page. A touch that began then stays ignored until you lift its fingers, and a touch under way stops when the pen comes near.
 
