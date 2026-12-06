@@ -18,6 +18,7 @@
 #include <QInputDevice>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QPixmap>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -702,6 +703,26 @@ bool Widget::event(QEvent *p_event)
             m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value() - delta->y());
         }
 
+        p_event->accept();
+        return true;
+    } else if (p_event->type() == QEvent::NativeGesture) {
+        // A touchpad pinch zooms around where it is, stretched until the fingers lift. Other
+        // touchpad gestures are not the canvas's.
+        const auto *gesture = static_cast<QNativeGestureEvent *>(p_event);
+        switch (gesture->gestureType()) {
+        case Qt::BeginNativeGesture:
+            break;
+        case Qt::ZoomNativeGesture:
+            setZoom(m_zoom * (1.0 + gesture->value()), mapTo(m_scrollArea->viewport(), gesture->position()), true);
+            break;
+        case Qt::EndNativeGesture:
+            if (m_zoomSettleTimer.isActive()) {
+                settleZoom();
+            }
+            break;
+        default:
+            return QWidget::event(p_event);
+        }
         p_event->accept();
         return true;
     } else {

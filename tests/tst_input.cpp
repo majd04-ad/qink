@@ -17,6 +17,7 @@
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QMenuBar>
+#include <QNativeGestureEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -386,6 +387,7 @@ private slots:
     void twoFingersScroll();
     void ctrlWheelZoomsAroundThePointer();
     void wheelWithoutCtrlScrolls();
+    void touchpadPinchZoomsAroundIt();
     void textToolEditsTextItTouches();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
@@ -1296,6 +1298,34 @@ void TestInput::wheelWithoutCtrlScrolls()
     QApplication::sendEvent(w.canvas, &event);
     QVERIFY(!event.isAccepted());
     QCOMPARE(w.canvas->zoom(), 1.0);
+}
+
+void TestInput::touchpadPinchZoomsAroundIt()
+{
+    Window w;
+    w.showPages(3);
+    const QPointF pos(300, 200); // on the canvas
+    const QInkDoc::PageLayout before = w.canvas->pageLayout();
+    const QPointF pagePos = before.toPage(pos, before.pageAt(pos.y()));
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPointF inView = w.canvas->mapTo(viewport, pos);
+    QSignalSpy settled(w.canvas, &Widget::zoomSettled);
+    const QPointingDevice *touchpad = QPointingDevice::primaryPointingDevice();
+    const auto gesture = [&](Qt::NativeGestureType type, qreal value) {
+        QNativeGestureEvent event(type, touchpad, 2, pos, pos, w.canvas->mapToGlobal(pos), value, QPointF());
+        QApplication::sendEvent(w.canvas, &event);
+    };
+
+    gesture(Qt::BeginNativeGesture, 0.0);
+    gesture(Qt::ZoomNativeGesture, 0.2);
+    QCOMPARE(w.canvas->zoom(), 1.2);
+    QCOMPARE(settled.count(), 0); // stretched while the fingers move
+    gesture(Qt::EndNativeGesture, 0.0);
+
+    QCOMPARE(settled.count(), 1); // sharp as soon as they lift
+    const QPointF under = w.canvas->mapFrom(viewport, inView);
+    const QInkDoc::PageLayout after = w.canvas->pageLayout();
+    QVERIFY(QLineF(after.toPage(under, after.pageAt(under.y())), pagePos).length() < 1.0);
 }
 
 void TestInput::textToolEditsTextItTouches()
