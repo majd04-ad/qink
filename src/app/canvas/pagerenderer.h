@@ -55,7 +55,9 @@ public:
 
     // Paints a stroke being drawn straight onto a page's buffer.
     void paintStroke(size_t pageNum, QInkDoc::Stroke &stroke, qreal zoom, bool last);
-    // A transparent overlay the size of a page's buffer, for shapes being drawn on it.
+    // A transparent overlay the size of a page's buffer, at its display scale, for gestures being
+    // shown on it. Quick to make even when the page is large, and it takes memory only where it is
+    // drawn on.
     QPixmap emptyOverlay(size_t pageNum) const;
 
 private:

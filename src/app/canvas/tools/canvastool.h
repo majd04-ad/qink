@@ -5,6 +5,7 @@
 #define CANVASTOOL_H
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/tools/tooloverlay.h"
 #include "core/editing/editor.h"
 #include "core/view/pagelayout.h"
 
@@ -56,6 +57,9 @@ public:
     virtual qreal zoom() const = 0;
     virtual PageRenderer &renderer() = 0;
     virtual PageRenderer::Settings renderSettings() const = 0;
+    // The overlay tools that use one show their gestures on. The canvas keeps it ready while such a
+    // tool is chosen; a tool fits it to its page when the pen goes down, as that page may differ.
+    virtual ToolOverlay &overlay() = 0;
     virtual PenStyle penStyle() const = 0;
     virtual bool snappingToGrid() const = 0;
     // A page position moved to the nearest point of the grid: corners and middles of its squares.
@@ -100,6 +104,12 @@ public:
         Q_UNUSED(pageNum)
         Q_UNUSED(target)
         Q_UNUSED(source)
+    }
+
+    // Whether the tool shows its gestures on the canvas's overlay (ToolHost::overlay()).
+    virtual bool usesOverlay() const
+    {
+        return false;
     }
 
     // The canvas is about to zoom while the tool's gesture is under way: what the pen is over

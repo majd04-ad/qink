@@ -71,8 +71,14 @@ void ShapeTool::press(const ToolEvent &event)
         break;
     }
 
-    m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
+    m_host.overlay().fit(m_host.renderer(), m_pageNum);
+    m_host.overlay().clearDrawn(); // nothing, unless the last shape was never let go
     m_drawing = true;
+}
+
+bool ShapeTool::usesOverlay() const
+{
+    return true;
 }
 
 void ShapeTool::updateStroke(QPointF mousePos)
@@ -127,13 +133,12 @@ void ShapeTool::updateStroke(QPointF mousePos)
 
 void ShapeTool::paintOverlay()
 {
-    QPainter painter;
-    painter.begin(&m_overlay);
+    QPixmap &overlay = m_host.overlay().pixmap();
+    overlay.fill(Qt::transparent);
+    QPainter painter(&overlay);
 #if !(defined(_WIN32) || defined(_WIN64)) // turn off antialiasing on windows to speed up drawing
     painter.setRenderHints(PageRenderer::RenderHints);
 #endif
-
-    m_overlay.fill(Qt::transparent);
     m_stroke.paint(painter, m_host.zoom());
 }
 
@@ -169,6 +174,7 @@ void ShapeTool::release(const ToolEvent &event)
         m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), false);
     }
 
+    m_host.overlay().pixmap().fill(Qt::transparent); // for the next tool that shows a gesture on it
     m_host.setCurrentState(CanvasState::IDLE);
     m_host.updateCanvas();
 }
@@ -176,6 +182,6 @@ void ShapeTool::release(const ToolEvent &event)
 void ShapeTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
 {
     if (m_drawing && pageNum == m_pageNum) {
-        painter.drawPixmap(target, m_overlay, source);
+        painter.drawPixmap(target, m_host.overlay().pixmap(), source);
     }
 }

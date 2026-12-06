@@ -249,6 +249,10 @@ private:
 
     // ToolHost
     PageRenderer &renderer() override;
+    ToolOverlay &overlay() override;
+    // Makes the overlay ready ahead of the pen going down while the chosen tool uses one, and lets
+    // go of it otherwise.
+    void readyOverlay();
     void updateCanvas() override;
     void updateCanvas(const QRect &rect) override;
     void renderDirtyPages() override;
@@ -318,6 +322,7 @@ private:
     bool m_pressureEnabled = true;
 
     PenTool m_penTool{*this};
+    ToolOverlay m_overlay;
     HighlighterTool m_highlighterTool{*this};
     HandTool m_handTool{*this};
     EraserTool m_eraserTool{*this, EraserTool::Mode::Cut};

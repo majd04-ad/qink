@@ -259,6 +259,21 @@ PageRenderer &Widget::renderer()
     return m_renderer;
 }
 
+ToolOverlay &Widget::overlay()
+{
+    return m_overlay;
+}
+
+void Widget::readyOverlay()
+{
+    // The chosen tool's, not one lent for a gesture: the eraser end leaves the highlighter's ready.
+    if (canvasTool(m_currentTool)->usesOverlay()) {
+        m_overlay.fit(m_renderer, currentPage());
+    } else {
+        m_overlay.drop();
+    }
+}
+
 void Widget::setPressureEnabled(bool enabled)
 {
     m_pressureEnabled = enabled;
@@ -791,6 +806,7 @@ void Widget::settleZoom()
 {
     m_zoomSettleTimer.stop();
     updateAllPageBuffers();
+    readyOverlay(); // of the new zoom's size
     update();
     emit zoomSettled();
 }
@@ -934,6 +950,7 @@ void Widget::setCurrentTool(Tool p_tool)
         letGoSelection();
     }
     m_currentTool = p_tool;
+    readyOverlay();
     setCursor(toolCursor(currentTool()));
     emit toolChanged();
 }

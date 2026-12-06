@@ -14,6 +14,7 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QMenuBar>
 #include <QPaintEvent>
@@ -339,6 +340,9 @@ private slots:
     void highlighterIsEvenWhereItCrossesItself();
     void highlighterLooksWhileDrawnAsAfterwards();
     void highlighterLeavesNothingOfTheLastHighlight();
+    void toolsWithAnOverlayGoDownWithoutAPause_data();
+    void toolsWithAnOverlayGoDownWithoutAPause();
+    void zoomIsAsQuickWithAToolThatUsesAnOverlay();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
     void penRepaintsAsItMoves();
@@ -591,6 +595,76 @@ void TestInput::highlighterLeavesNothingOfTheLastHighlight()
     w.tablet(QEvent::TabletMove, at(300, 300));
     QCOMPARE(w.canvas->grab(area).toImage(), paper);
     w.tablet(QEvent::TabletRelease, at(300, 300), 0.0);
+}
+
+void TestInput::toolsWithAnOverlayGoDownWithoutAPause_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::addColumn<bool>("zoomAfterPicking");
+    QTest::newRow("highlighter") << Tool::HIGHLIGHTER << false;
+    QTest::newRow("highlighter, then a zoom") << Tool::HIGHLIGHTER << true;
+    QTest::newRow("ruler") << Tool::RULER << false;
+    QTest::newRow("circle") << Tool::CIRCLE << false;
+    QTest::newRow("rectangle") << Tool::RECT << false;
+}
+
+void TestInput::toolsWithAnOverlayGoDownWithoutAPause()
+{
+    // A tool that shows its gesture on an overlay over the page has it ready before the pen goes
+    // down: making a page-sized one at 400% takes long enough to delay the stroke. The first
+    // pen-down after picking the tool, or after a zoom, is timed against making one; the fastest of
+    // a few tries, so that a busy machine does not fail it. Each try is at its own zoom, so that no
+    // overlay of an earlier one fits.
+    QFETCH(Tool, tool);
+    QFETCH(bool, zoomAfterPicking);
+    Window w;
+    const auto &page = w.canvas->editor().document().pages.at(0);
+    qint64 press = std::numeric_limits<qint64>::max();
+    qint64 making = std::numeric_limits<qint64>::max();
+    for (int i = 0; i < 5; ++i) {
+        const qreal zoom = 4.0 + 0.25 * i;
+        w.canvas->setCurrentTool(Tool::PEN);
+        w.canvas->zoomTo(zoomAfterPicking ? 1.0 : zoom);
+        w.canvas->setCurrentTool(tool);
+        if (zoomAfterPicking) {
+            w.canvas->zoomTo(zoom);
+        }
+        const QPointF pos = w.canvas->pageLayout().toCanvas(QPointF(100.0, 100.0 + 20.0 * i), 0);
+        QElapsedTimer timer;
+        timer.start();
+        w.tablet(QEvent::TabletPress, pos);
+        press = std::min(press, timer.nsecsElapsed());
+        w.tablet(QEvent::TabletMove, pos + QPointF(50.0, 10.0));
+        w.tablet(QEvent::TabletRelease, pos + QPointF(50.0, 10.0), 0.0);
+
+        timer.restart();
+        QPixmap overlay((QSizeF(page.width(), page.height()) * zoom * w.canvas->devicePixelRatioF()).toSize());
+        overlay.fill(Qt::transparent);
+        making = std::min(making, timer.nsecsElapsed());
+    }
+    QVERIFY2(press < making / 4, qPrintable(QString("pen-down %1 us, making an overlay %2 us").arg(press / 1000).arg(making / 1000)));
+}
+
+void TestInput::zoomIsAsQuickWithAToolThatUsesAnOverlay()
+{
+    // A zoom makes the chosen tool's overlay ready at the new zoom's size, which does not make the
+    // zoom slower. The fastest of a few zooms to 400% with each tool chosen.
+    Window w;
+    const auto zoomTime = [&](Tool tool) {
+        w.canvas->setCurrentTool(tool);
+        qint64 fastest = std::numeric_limits<qint64>::max();
+        for (int i = 0; i < 4; ++i) {
+            w.canvas->zoomTo(1.0);
+            QElapsedTimer timer;
+            timer.start();
+            w.canvas->zoomTo(4.0);
+            fastest = std::min(fastest, timer.nsecsElapsed());
+        }
+        return fastest;
+    };
+    const qint64 pen = zoomTime(Tool::PEN);
+    const qint64 highlighter = zoomTime(Tool::HIGHLIGHTER);
+    QVERIFY2(highlighter < pen * 3 / 2 + 1000000, qPrintable(QString("with the pen %1 us, the highlighter %2 us").arg(pen / 1000).arg(highlighter / 1000)));
 }
 
 void TestInput::highlighterStartedBetweenPagesDrawsOnThePageItReaches()

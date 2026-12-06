@@ -52,30 +52,19 @@ void HighlighterTool::choosePage(size_t pageNum)
 {
     m_pageNum = pageNum;
     m_pageChosen = true;
-    const QPixmap &buffer = m_host.renderer().buffers().at(m_pageNum);
-    if (m_overlay.size() != buffer.size() || m_overlay.devicePixelRatio() != buffer.devicePixelRatio()) {
-        m_overlay = m_host.renderer().emptyOverlay(m_pageNum);
-        m_drawn = QRectF();
-    }
+    m_host.overlay().fit(m_host.renderer(), m_pageNum);
 }
 
-void HighlighterTool::clearDrawn()
+bool HighlighterTool::usesOverlay() const
 {
-    if (m_drawn.isEmpty()) {
-        return;
-    }
-    QPainter painter(&m_overlay);
-    painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(m_drawn, Qt::transparent); // without antialiasing: every pixel cleared whole
-    painter.end();
-    m_drawn = QRectF();
+    return true;
 }
 
 void HighlighterTool::startAt(const ToolEvent &event)
 {
     m_startAtNextMove = false;
     m_pageChosen = false;
-    clearDrawn(); // nothing, unless the last stroke was never lifted
+    m_host.overlay().clearDrawn(); // nothing, unless the last stroke was never lifted
     m_previousPos = event.pos;
 
     const PenStyle style = m_host.penStyle();
@@ -102,19 +91,9 @@ void HighlighterTool::addPoint(QPointF pagePos)
     const QRect changed = canvasRect(previous, pagePos);
     const qreal zoom = m_host.zoom();
     const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
-    // The region in whole pixels of the overlay: at a display scale such as 125% a logical pixel's
-    // edge falls inside a device pixel, which would be cleared only in part and then drawn over,
-    // darker at every region's edge.
-    const qreal dpr = m_overlay.devicePixelRatio();
-    const QRectF logical = QRectF(changed).translated(-pageTopLeft);
-    const QRect device = QRectF(logical.topLeft() * dpr, logical.size() * dpr).toAlignedRect();
-    const QRectF region(QPointF(device.topLeft()) / dpr, QSizeF(device.size()) / dpr);
-    m_drawn |= region;
-    QPainter painter(&m_overlay);
-    painter.setClipRect(region);
-    painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(region, Qt::transparent); // without antialiasing: every pixel cleared whole
-    painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    ToolOverlay &overlay = m_host.overlay();
+    QPainter painter(&overlay.pixmap());
+    const QRectF region = overlay.clearForPainting(painter, QRectF(changed).translated(-pageTopLeft));
     painter.setRenderHints(PageRenderer::RenderHints);
     if (m_stroke.points.size() == 1) {
         m_stroke.paint(painter, zoom); // a dot
@@ -190,7 +169,7 @@ void HighlighterTool::release(const ToolEvent &event)
     }
     m_drawing = false;
     m_startAtNextMove = false;
-    clearDrawn();
+    m_host.overlay().clearDrawn();
     // Back to idle, the canvas draws the region the stroke made dirty from the document.
     m_host.setCurrentState(CanvasState::IDLE);
     m_host.updateCanvas();
@@ -206,9 +185,8 @@ void HighlighterTool::aboutToZoom()
     if (m_pageChosen) {
         commitStroke();
     }
-    // The overlay is of the old zoom's size: the next stroke gets a new one.
-    m_overlay = QPixmap();
-    m_drawn = QRectF();
+    // The canvas fits the overlay to the new zoom.
+    m_host.overlay().clearDrawn();
     m_startAtNextMove = true;
 }
 
@@ -220,6 +198,6 @@ void HighlighterTool::commitStroke()
 void HighlighterTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
 {
     if (m_drawing && !m_startAtNextMove && m_pageChosen && pageNum == m_pageNum) {
-        painter.drawPixmap(target, m_overlay, source);
+        painter.drawPixmap(target, m_host.overlay().pixmap(), source);
     }
 }

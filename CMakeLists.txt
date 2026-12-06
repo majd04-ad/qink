@@ -149,6 +149,8 @@ add_library(QInkApp STATIC
     src/app/canvas/tools/shapetool.h
     src/app/canvas/tools/texttool.cpp
     src/app/canvas/tools/texttool.h
+    src/app/canvas/tools/tooloverlay.cpp
+    src/app/canvas/tools/tooloverlay.h
     src/app/canvas/widget.cpp
     src/app/canvas/widget.h
     src/app/input/penproximity.cpp

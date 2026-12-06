@@ -7,11 +7,9 @@
 #include "app/canvas/tools/canvastool.h"
 #include "core/model/stroke.h"
 
-#include <QPixmap>
-
 // Draws a straight line (the ruler), a circle or a rectangle, dragged out from where the pen goes
-// down. The shape shows on an overlay while it is dragged and becomes a stroke when the pen is
-// lifted. It stays whole on the page it starts on.
+// down. The shape shows on the canvas's overlay while it is dragged and becomes a stroke when the
+// pen is lifted. It stays whole on the page it starts on.
 class ShapeTool : public CanvasTool
 {
 public:
@@ -27,6 +25,7 @@ public:
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
     void paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const override;
+    bool usesOverlay() const override;
 
 private:
     // The stroke of the shape from where the pen went down to this pen position.
@@ -46,7 +45,6 @@ private:
     size_t m_pageNum = 0;
     QPointF m_firstMousePos;
     QInkDoc::Stroke m_stroke;
-    QPixmap m_overlay;
 };
 
 #endif // SHAPETOOL_H
