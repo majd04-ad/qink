@@ -25,6 +25,8 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    // Starts no text: text starts where the pen is lifted.
+    void cancel(const ToolEvent &event) override;
 
     // Ends editing: the text goes on the page, unless it is empty.
     void finish();

@@ -133,6 +133,9 @@ Widget::Widget(QScrollArea *scrollArea)
     m_zoomSettleTimer.setSingleShot(true);
     m_zoomSettleTimer.setInterval(150);
     connect(&m_zoomSettleTimer, &QTimer::timeout, this, &Widget::settleZoom);
+    m_holdTimer.setSingleShot(true);
+    m_holdTimer.setInterval(600);
+    connect(&m_holdTimer, &QTimer::timeout, this, &Widget::pressAndHold);
 
     m_scrollArea->setWidget(this);
     // Touch, and the wheel and touchpad beside the pages, reach the canvas through its viewport,
@@ -504,6 +507,10 @@ void Widget::handlePointer(const PointerEvent &event)
     m_lastToolEvent = toolEvent;
     if (m_gestureTool) {
         if (event.phase == Phase::Move) {
+            // A pen tip that moves more than a hand's tremor is writing, not being held.
+            if (m_holdTimer.isActive() && QLineF(event.pos, m_holdPos).length() > 4.0) {
+                m_holdTimer.stop();
+            }
             m_gestureTool->move(toolEvent);
         } else if (event.phase == Phase::Release && (event.button == m_gestureButton || event.buttons == Qt::NoButton)) {
             endGesture();
@@ -550,6 +557,12 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
     }
     m_gestureButton = event.button;
     startGesture(toolEvent, lent);
+    // Press and hold is the pen tip's: not the eraser end's, the side buttons' or the mouse's.
+    if (m_gestureTool && event.fromTablet && !button && event.button == Qt::LeftButton
+        && buttonAction(PenButtons::Button::PressAndHold).kind != PenButtons::Action::Kind::Nothing) {
+        m_holdPos = event.pos;
+        m_holdTimer.start();
+    }
 }
 
 void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
@@ -581,9 +594,35 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
 
 void Widget::endGesture()
 {
+    m_holdTimer.stop();
     if (m_gestureTool) {
         std::exchange(m_gestureTool, nullptr)->release(m_lastToolEvent);
         stopLendingTool();
+    }
+}
+
+void Widget::pressAndHold()
+{
+    if (!m_gestureTool) {
+        return;
+    }
+    std::exchange(m_gestureTool, nullptr)->cancel(m_lastToolEvent);
+    stopLendingTool();
+    const PenButtons::Action action = buttonAction(PenButtons::Button::PressAndHold);
+    switch (action.kind) {
+    case PenButtons::Action::Kind::LendTool:
+        // The lent tool's gesture goes on from where the pen is, until it lifts.
+        startGesture(m_lastToolEvent, action.tool);
+        break;
+    case PenButtons::Action::Kind::QuickMenu:
+        disableInput();
+        emit quickmenu(m_holdPos);
+        break;
+    case PenButtons::Action::Kind::Undo:
+        undo();
+        break;
+    case PenButtons::Action::Kind::Nothing:
+        break;
     }
 }
 

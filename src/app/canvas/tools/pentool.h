@@ -20,6 +20,7 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    void cancel(const ToolEvent &event) override;
     // Keeps the stroke drawn so far, and goes on with a new stroke from the pen's next position.
     void aboutToZoom() override;
 

@@ -175,6 +175,41 @@ void PenTool::release(const ToolEvent &event)
     m_host.updateCanvas();
 }
 
+void PenTool::cancel(const ToolEvent &event)
+{
+    Q_UNUSED(event)
+    if (!m_drawing) {
+        return;
+    }
+    // What the stroke painted onto the page's buffer is drawn again from the document.
+    QRectF drawn;
+    qreal pressure = 0.0; // the widest point's
+    const auto add = [&](const QInkDoc::Stroke &stroke) {
+        drawn |= stroke.points.boundingRect();
+        for (const qreal p : stroke.pressures) {
+            pressure = std::max(pressure, p);
+        }
+    };
+    if (m_penOnPage) {
+        add(m_stroke);
+    }
+    for (const auto &stroke : m_finishedStrokes) {
+        add(stroke);
+    }
+    if (m_penOnPage || !m_finishedStrokes.empty()) {
+        const qreal zoom = m_host.zoom();
+        const qreal pad = m_stroke.penWidth * pressure * zoom / 2.0 + 2.0;
+        const QRectF region(drawn.topLeft() * zoom, drawn.bottomRight() * zoom);
+        m_host.renderer().renderRegion(m_pageNum, region.adjusted(-pad, -pad, pad, pad), m_host.renderSettings());
+    }
+    m_drawing = false;
+    m_startAtNextMove = false;
+    m_penOnPage = false;
+    m_finishedStrokes.clear();
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.updateCanvas();
+}
+
 void PenTool::aboutToZoom()
 {
     if (!m_drawing) {

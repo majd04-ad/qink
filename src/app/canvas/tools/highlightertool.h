@@ -28,6 +28,7 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    void cancel(const ToolEvent &event) override;
     void paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const override;
     bool usesOverlay() const override;
     // Keeps the stroke drawn so far, and goes on with a new stroke from the pen's next position.

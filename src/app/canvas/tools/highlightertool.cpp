@@ -175,6 +175,20 @@ void HighlighterTool::release(const ToolEvent &event)
     m_host.updateCanvas();
 }
 
+void HighlighterTool::cancel(const ToolEvent &event)
+{
+    Q_UNUSED(event)
+    if (!m_drawing) {
+        return;
+    }
+    // The stroke is only on the overlay.
+    m_drawing = false;
+    m_startAtNextMove = false;
+    m_host.overlay().clearDrawn();
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.updateCanvas();
+}
+
 void HighlighterTool::aboutToZoom()
 {
     if (!m_drawing || m_startAtNextMove) {

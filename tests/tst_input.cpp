@@ -382,6 +382,11 @@ private slots:
     void penButtonCanDoNothing();
     void penButtonCanOpenTheQuickMenu();
     void mouseButtonsFollowThePenButtons();
+    void pressAndHoldOpensTheQuickMenu();
+    void movingBeforeTheHoldDraws();
+    void pressAndHoldSetToNothingDrawsADot();
+    void mouseHoldDoesNothing();
+    void pressAndHoldCanLendTheHand();
     void mouseIsIgnoredWhileThePenIsNear();
     void mouseIsIgnoredWhileThePenIsDown();
     void mouseDrawsAfterThePenIsLifted();
@@ -1262,6 +1267,87 @@ void TestInput::mouseButtonsFollowThePenButtons()
     w.mouse(QEvent::MouseButtonPress, {300, 300}, Qt::RightButton);
     w.mouse(QEvent::MouseButtonRelease, {300, 300}, Qt::RightButton);
 
+    QVERIFY(w.elements().empty());
+}
+
+void TestInput::pressAndHoldOpensTheQuickMenu()
+{
+    // The pen tip held still opens the quick menu where it is, and leaves no dot.
+    Window w;
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    const QRect around(280, 280, 40, 40);
+    const QImage blank = part(w.canvas, around);
+    w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+    w.tablet(QEvent::TabletMove, {302, 301}, 1.0); // a hand is never quite still
+    w.tablet(QEvent::TabletMove, {302, 303}, 1.0); // 3.6 from where it landed: still held
+    QVERIFY(part(w.canvas, around) != blank); // the pen draws until it is known to be held
+    QTest::qWait(700);
+    QCOMPARE(part(w.canvas, around), blank);
+    w.tablet(QEvent::TabletRelease, {302, 303}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 1);
+    QCOMPARE(quickMenu.at(0).at(0).toPointF(), QPointF(300, 300));
+    QVERIFY(w.elements().empty());
+    QCOMPARE(w.canvas->editor().undoStack().count(), 0);
+    auto menu = w.window.findChild<QuickMenu *>();
+    QVERIFY(menu);
+    menu->close();
+}
+
+void TestInput::movingBeforeTheHoldDraws()
+{
+    Window w;
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.5);
+    w.tablet(QEvent::TabletMove, {320, 300}, 0.5);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletRelease, {320, 300}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.elements().size(), size_t(1));
+}
+
+void TestInput::pressAndHoldSetToNothingDrawsADot()
+{
+    Window w;
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::Nothing});
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.5);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.elements().size(), size_t(1));
+}
+
+void TestInput::mouseHoldDoesNothing()
+{
+    // Press and hold is the pen tip's: the mouse held still draws a dot, as it always did.
+    Window w;
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.mouse(QEvent::MouseButtonPress, {300, 300});
+    QTest::qWait(700);
+    w.mouse(QEvent::MouseButtonRelease, {300, 300});
+
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.elements().size(), size_t(1));
+}
+
+void TestInput::pressAndHoldCanLendTheHand()
+{
+    // Mapped to lend the hand, holding the pen still and then dragging moves the view.
+    Window w;
+    w.showPages(3);
+    w.verticalScrollBar()->setValue(300);
+    w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::LendTool, Tool::HAND});
+    w.tablet(QEvent::TabletPress, {300, 700}, 0.5);
+    QTest::qWait(700);
+    QCOMPARE(w.canvas->currentTool(), Tool::HAND);
+    w.tablet(QEvent::TabletMove, {300, 600}, 0.5);
+    QCOMPARE(w.verticalScrollBar()->value(), 400);
+    w.tablet(QEvent::TabletRelease, {300, 600}, 0.0);
+
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
     QVERIFY(w.elements().empty());
 }
 

@@ -102,6 +102,19 @@ void SelectTool::release(const ToolEvent &event)
     m_host.setStatusText(QString());
 }
 
+void SelectTool::cancel(const ToolEvent &event)
+{
+    Q_UNUSED(event)
+    if (!m_selecting) {
+        return;
+    }
+    m_selecting = false;
+    m_host.editor().selection() = QInkDoc::Selection();
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.setStatusText(QString());
+    m_host.updateCanvas();
+}
+
 SelectionTransformTool::SelectionTransformTool(ToolHost &host)
     : m_host(host)
 {

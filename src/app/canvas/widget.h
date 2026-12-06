@@ -231,6 +231,8 @@ private:
     void startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent);
     // Ends the gesture under way, if any, where the pen was last seen.
     void endGesture();
+    // The pen tip was held still: the gesture is dropped, and Press and Hold's action done.
+    void pressAndHold();
     CanvasTool *canvasTool(Tool tool);
     QCursor toolCursor(Tool tool) const;
     // A pen button lends a tool: the canvas and the main window show
@@ -304,6 +306,9 @@ private:
     QTimer *m_updateDirtyTimer;
     // Running while zoom steps show stretched pages: when it fires, they are drawn sharp.
     QTimer m_zoomSettleTimer;
+    // Press and hold: started when the pen tip lands, stopped when it moves away or lifts.
+    QTimer m_holdTimer;
+    QPointF m_holdPos; // where the pen tip landed
 
     bool m_inputEnabled = true;
 

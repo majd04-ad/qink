@@ -241,6 +241,19 @@ void ShapeTool::release(const ToolEvent &event)
     m_host.updateCanvas();
 }
 
+void ShapeTool::cancel(const ToolEvent &event)
+{
+    Q_UNUSED(event)
+    if (!m_drawing) {
+        return;
+    }
+    // The shape is only on the overlay.
+    m_drawing = false;
+    m_host.overlay().clearDrawn();
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.updateCanvas();
+}
+
 void ShapeTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
 {
     if (m_drawing && pageNum == m_pageNum) {

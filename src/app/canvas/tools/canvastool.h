@@ -110,6 +110,12 @@ public:
     virtual void press(const ToolEvent &event) = 0;
     virtual void move(const ToolEvent &event) = 0;
     virtual void release(const ToolEvent &event) = 0;
+    // The gesture ends without leaving anything the tool drew; tools that leave nothing anyway just
+    // end it.
+    virtual void cancel(const ToolEvent &event)
+    {
+        release(event);
+    }
 
     // Paints what the tool shows over a page while it works, such as a shape being dragged out.
     // target is where the page is painted on the canvas, and source the same in buffer pixels.
