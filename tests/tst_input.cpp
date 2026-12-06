@@ -436,6 +436,7 @@ private slots:
     void touchStartedWhileThePenWasNearStaysIgnored();
     void fingerJoiningAnIgnoredTouchIsIgnored();
     void textToolEditsTextItTouches();
+    void textEditorTakesKeyboardInput();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
     void temporaryEraserShowsOnTheEraserButton();
@@ -2213,6 +2214,26 @@ void TestInput::fingerJoiningAnIgnoredTouchIsIgnored()
     lift(w, screen, {300, 200}, {100, 200});
 
     QCOMPARE(w.canvas->zoom(), 1.0);
+}
+
+void TestInput::textEditorTakesKeyboardInput()
+{
+    // What the on-screen keyboard needs: the open editor has the focus and takes input-method text.
+    // The test platform has no on-screen keyboard to see come up.
+    Window w;
+    w.window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&w.window));
+    w.canvas->setCurrentTool(Tool::TEXT);
+
+    w.tablet(QEvent::TabletPress, {200, 200}, 1.0);
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+
+    auto edit = w.canvas->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    QCOMPARE(QApplication::focusWidget(), edit);
+    QVERIFY(edit->inputMethodQuery(Qt::ImEnabled).toBool());
+    w.canvas->finishEditing();
+    QVERIFY(!edit->isVisible());
 }
 
 void TestInput::textToolEditsTextItTouches()
