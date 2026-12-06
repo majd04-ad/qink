@@ -150,8 +150,9 @@ public:
 public slots:
 
     void letGoSelection();
-    // Ends what is being edited: puts the text being written on its page and lets go of the
-    // selection. Done before what changes the pages, or saves, exports or replaces the document.
+    // Ends what is being edited: the stroke or shape being drawn, the text being written (each
+    // onto its page) and the selection. Done before what changes the pages, or saves, exports or
+    // replaces the document.
     void finishEditing();
     void enableInput();
     void disableInput();

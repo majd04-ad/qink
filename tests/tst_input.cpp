@@ -343,6 +343,8 @@ private slots:
     void highlighterLooksWhileDrawnAsAfterwards();
     void highlighterLeavesNothingOfTheLastHighlight();
     void highlighterTooShortToSeeIsADot();
+    void pageRemovedWhileDrawingEndsTheStrokeFirst_data();
+    void pageRemovedWhileDrawingEndsTheStrokeFirst();
     void toolsWithAnOverlayGoDownWithoutAPause_data();
     void toolsWithAnOverlayGoDownWithoutAPause();
     void shapeRepaintsOnlyWhatChangesAsItIsDragged();
@@ -606,6 +608,40 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
     const QImage whileDrawing = w.canvas->grab(area).toImage();
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
     QCOMPARE(w.canvas->grab(area).toImage(), whileDrawing);
+}
+
+void TestInput::pageRemovedWhileDrawingEndsTheStrokeFirst_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::newRow("pen") << Tool::PEN;
+    QTest::newRow("highlighter") << Tool::HIGHLIGHTER;
+    QTest::newRow("rectangle") << Tool::RECT;
+}
+
+void TestInput::pageRemovedWhileDrawingEndsTheStrokeFirst()
+{
+    // Removing the page drawn on, by its shortcut while the pen is down, ends the stroke first: it
+    // goes onto the page, and comes back with it on undo. The pen's next moves draw nothing.
+    QFETCH(Tool, tool);
+    Window w;
+    w.showPages(2);
+    w.canvas->setCurrentTool(tool);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    w.scrollArea()->verticalScrollBar()->setValue(qRound(layout.toCanvas(QPointF(0.0, 0.0), 1).y()));
+    QCoreApplication::processEvents();
+    QCOMPARE(w.canvas->currentPage(), size_t(1));
+
+    w.tablet(QEvent::TabletPress, layout.toCanvas(QPointF(100.0, 100.0), 1));
+    w.tablet(QEvent::TabletMove, layout.toCanvas(QPointF(200.0, 150.0), 1));
+    w.canvas->pageRemove();
+    QCOMPARE(w.canvas->editor().document().pages.size(), size_t(1));
+    w.tablet(QEvent::TabletMove, layout.toCanvas(QPointF(250.0, 200.0), 1));
+    w.tablet(QEvent::TabletRelease, layout.toCanvas(QPointF(250.0, 200.0), 1), 0.0);
+    QCOMPARE(w.elements(0).size(), size_t(0));
+
+    w.canvas->undo();
+    QCOMPARE(w.canvas->editor().document().pages.size(), size_t(2));
+    QCOMPARE(w.elements(1).size(), size_t(1));
 }
 
 void TestInput::highlighterTooShortToSeeIsADot()

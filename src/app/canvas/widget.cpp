@@ -690,6 +690,9 @@ void Widget::letGoSelection()
 
 void Widget::finishEditing()
 {
+    // A stroke or shape under way ends where the pen was last seen: what follows may remove or
+    // move its page, or save the document, which then has it.
+    endGesture();
     if (m_currentState == State::TEXTING) {
         m_textTool.finish();
     }
