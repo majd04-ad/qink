@@ -159,6 +159,8 @@ add_library(QInkApp STATIC
     src/app/penpresets.h
     src/app/ui/colorbutton.cpp
     src/app/ui/colorbutton.h
+    src/app/ui/dropdownbutton.cpp
+    src/app/ui/dropdownbutton.h
     src/app/ui/helpbrowser.cpp
     src/app/ui/helpbrowser.h
     src/app/ui/icons.cpp

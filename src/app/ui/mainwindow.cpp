@@ -23,6 +23,7 @@
 #include "app/canvas/widget.h"
 #include "app/input/tabletapplication.h"
 #include "app/penpresets.h"
+#include "app/ui/dropdownbutton.h"
 #include "app/ui/helpbrowser.h"
 #include "app/ui/icons.h"
 #include "app/ui/mainwindow.h"
@@ -645,11 +646,10 @@ void MainWindow::createToolBars()
     m_pageAddMenu->addAction(m_pageAddAfterAct);
     m_pageAddMenu->addAction(m_pageAddBeginningAct);
     m_pageAddMenu->addAction(m_pageAddEndAct);
-    m_pageAddToolButton = new QToolButton();
-    m_pageAddToolButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_pageAddToolButton = new DropDownButton();
+    m_pageAddToolButton->setObjectName(QStringLiteral("pageAddToolButton"));
     m_pageAddToolButton->setDefaultAction(m_pageAddAct);
     m_pageAddToolButton->setMenu(m_pageAddMenu);
-    m_pageAddToolButton->setPopupMode(QToolButton::MenuButtonPopup);
     m_viewToolBar->addWidget(m_pageAddToolButton);
     m_viewToolBar->addAction(m_pageRemoveAct);
     m_viewToolBar->addSeparator();
@@ -664,17 +664,15 @@ void MainWindow::createToolBars()
         m_toolsToolBar->addAction(toolAction(tool));
     }
 
-    m_eraserToolButton = new QToolButton();
-    m_eraserToolButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    m_eraserToolButton->setPopupMode(QToolButton::MenuButtonPopup);
+    m_eraserToolButton = new DropDownButton();
+    m_eraserToolButton->setObjectName(QStringLiteral("eraserToolButton"));
     m_eraserToolButton->addAction(toolAction(Widget::Tool::ERASER));
     m_eraserToolButton->addAction(toolAction(Widget::Tool::STROKE_ERASER));
     m_eraserToolButton->setDefaultAction(toolAction(Widget::Tool::ERASER));
     m_chosenEraserAct = toolAction(Widget::Tool::ERASER);
     m_toolsToolBar->addWidget(m_eraserToolButton);
-    m_selectToolButton = new QToolButton();
-    m_selectToolButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    m_selectToolButton->setPopupMode(QToolButton::MenuButtonPopup);
+    m_selectToolButton = new DropDownButton();
+    m_selectToolButton->setObjectName(QStringLiteral("selectToolButton"));
     m_selectToolButton->addAction(toolAction(Widget::Tool::SELECT));
     m_selectToolButton->addAction(toolAction(Widget::Tool::RECT_SELECT));
     m_selectToolButton->setDefaultAction(toolAction(Widget::Tool::SELECT));
@@ -694,11 +692,9 @@ void MainWindow::createToolBars()
 
     // Like the eraser and select buttons: the icon chooses the line pattern chosen last, the arrow
     // opens the list. Its actions are not its default action, which would show it checked always.
-    m_patternToolButton = new QToolButton();
+    m_patternToolButton = new DropDownButton();
     m_patternToolButton->setObjectName(QStringLiteral("patternToolButton"));
     m_patternToolButton->setMenu(m_patternMenu);
-    m_patternToolButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    m_patternToolButton->setPopupMode(QToolButton::MenuButtonPopup);
     connect(m_patternToolButton, &QToolButton::clicked, this, [this] {
         if (m_chosenPatternAct) {
             m_chosenPatternAct->trigger();

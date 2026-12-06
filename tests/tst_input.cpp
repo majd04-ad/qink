@@ -346,6 +346,9 @@ private slots:
     void penActionsSetThePen();
     void penActionsChangeTheSelection();
     void shortcutsWorkWithoutMenuBarAndToolBars();
+    void verticalToolBarsAreAsWideAsHorizontalOnesAreHigh();
+    void dropDownButtonsOpenTheirListFromTheArrowOnly_data();
+    void dropDownButtonsOpenTheirListFromTheArrowOnly();
     void patternButtonShowsAndAppliesTheLastPattern();
     void windowHoldsEveryShortcut();
     void editActionsFollowTheSelection();
@@ -1139,6 +1142,56 @@ void TestInput::penActionsChangeTheSelection()
     QCOMPARE(stroke->color, QInkDoc::red);
     QCOMPARE(stroke->penWidth, 2.26);
     QCOMPARE(stroke->pattern, QInkDoc::dashLinePattern);
+}
+
+void TestInput::verticalToolBarsAreAsWideAsHorizontalOnesAreHigh()
+{
+    // As wide as high exactly where the style's toolbar buttons are square, as Breeze's are; Fusion
+    // makes them a pixel wider than high, and its vertical toolbars a pixel wider too. Buttons with
+    // a list do not make a toolbar thicker either way.
+    Window w;
+    for (QToolBar *bar : w.window.findChildren<QToolBar *>()) {
+        QCOMPARE(bar->orientation(), Qt::Horizontal);
+        const int height = bar->height();
+        const QSize plain = bar->widgetForAction(bar->actions().constFirst())->size();
+        w.window.addToolBar(Qt::LeftToolBarArea, bar);
+        QCOMPARE(bar->orientation(), Qt::Vertical);
+        QTRY_COMPARE(bar->width(), height + plain.width() - plain.height());
+        w.window.addToolBar(Qt::TopToolBarArea, bar);
+    }
+}
+
+void TestInput::dropDownButtonsOpenTheirListFromTheArrowOnly_data()
+{
+    QTest::addColumn<Qt::ToolBarArea>("area");
+    QTest::newRow("horizontal") << Qt::TopToolBarArea;
+    QTest::newRow("vertical") << Qt::LeftToolBarArea;
+}
+
+void TestInput::dropDownButtonsOpenTheirListFromTheArrowOnly()
+{
+    // Add Page, the erasers, the selections and the line patterns: the arrow opens the list, the
+    // icon does what it shows.
+    QFETCH(Qt::ToolBarArea, area);
+    Window w;
+    w.window.resize(2000, 1000); // room for every toolbar on one line, in any style
+    QList<QToolButton *> dropDowns;
+    for (QToolButton *button : w.window.findChildren<QToolButton *>()) {
+        if (button->popupMode() == QToolButton::MenuButtonPopup) {
+            dropDowns.append(button);
+        }
+    }
+    QCOMPARE(dropDowns.size(), 4);
+    for (QToolButton *button : dropDowns) {
+        auto bar = qobject_cast<QToolBar *>(button->parentWidget());
+        QVERIFY(bar);
+        w.window.addToolBar(area, bar);
+        QTRY_VERIFY(button->isVisible());
+        QCoreApplication::processEvents();
+        QVERIFY2(clickOpensMenu(button, arrowOf(button, bar->orientation())), qPrintable(button->objectName()));
+        QVERIFY2(!clickOpensMenu(button, iconOf(button, bar->orientation())), qPrintable(button->objectName()));
+        w.window.addToolBar(Qt::TopToolBarArea, bar);
+    }
 }
 
 void TestInput::patternButtonShowsAndAppliesTheLastPattern()
