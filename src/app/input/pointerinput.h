@@ -30,6 +30,7 @@ struct PointerEvent {
     Qt::MouseButtons buttons; // the buttons held after the event
     QPointingDevice::PointerType pointerType; // the mouse counts as a pen
     bool fromTablet;
+    bool fromTouch = false; // a finger's tap, fed to the canvas as a pen's
 };
 
 // Two fingers moving on the screen: where the point between them was at the last touch event and is

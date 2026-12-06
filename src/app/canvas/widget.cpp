@@ -480,8 +480,9 @@ void Widget::paintEvent(QPaintEvent *event)
 void Widget::handlePointer(const PointerEvent &event)
 {
     using Phase = PointerEvent::Phase;
-    qCDebug(lcInput) << (event.fromTablet ? "Tablet" : "Mouse") << static_cast<int>(event.phase) << "at" << event.pos << "pressure" << event.pressure
-                     << "button" << event.button << "buttons" << event.buttons << "pointer" << event.pointerType;
+    const char *source = event.fromTablet ? "Tablet" : event.fromTouch ? "Touch" : "Mouse";
+    qCDebug(lcInput) << source << static_cast<int>(event.phase) << "at" << event.pos << "pressure" << event.pressure << "button" << event.button << "buttons"
+                     << event.buttons << "pointer" << event.pointerType;
 
     if (!inputEnabled()) {
         // The text editor is open: lifting the pen ends editing.
@@ -954,8 +955,8 @@ void Widget::tapText(QPointF globalPos)
 {
     const QPointF pos = mapFromGlobal(globalPos);
     const auto pen = QPointingDevice::PointerType::Pen;
-    handlePointer(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false});
-    handlePointer(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false});
+    handlePointer(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false, true});
+    handlePointer(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false, true});
 }
 
 void Widget::letGoSelection()
