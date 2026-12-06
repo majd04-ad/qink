@@ -17,6 +17,21 @@
 
 class QPainter;
 
+// The tools the canvas offers, for the pen tip, its buttons and the mouse.
+enum class Tool {
+    PEN,
+    HIGHLIGHTER,
+    RULER,
+    CIRCLE,
+    RECT,
+    TEXT,
+    ERASER,
+    STROKE_ERASER,
+    SELECT,
+    RECT_SELECT,
+    HAND
+};
+
 // What the canvas is doing: a gesture going on, the text editor open, or a selection shown.
 enum class CanvasState {
     IDLE,

@@ -43,19 +43,7 @@ class Widget : public QWidget, private ToolHost
     # PUBLIC TYPES
     ##############################################################################*/
 public:
-    enum class Tool {
-        PEN,
-        HIGHLIGHTER,
-        RULER,
-        CIRCLE,
-        RECT,
-        TEXT,
-        ERASER,
-        STROKE_ERASER,
-        SELECT,
-        RECT_SELECT,
-        HAND
-    };
+    using Tool = ::Tool;
     using State = CanvasState;
     enum class Cursor {
         PENCIL,
