@@ -1,4 +1,4 @@
-find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
 
 # Adds a Qt Test executable tests/<name>.cpp linked against the given libraries,
 # run by ctest on the offscreen platform so that no display is needed.

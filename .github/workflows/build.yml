@@ -12,8 +12,8 @@ env:
   QT_QPA_PLATFORM: offscreen
 
 jobs:
+  # Every system builds with the same Qt, 6.8 LTS, the oldest QInk supports (ADR 0017).
   linux:
-    # Distribution Qt (6.4 on Ubuntu 24.04): keeps the oldest Qt6 we build against honest.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -21,7 +21,14 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build qt6-base-dev qt6-svg-dev libgl-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libgl-dev zlib1g-dev
+
+      # Ubuntu 24.04's own Qt (6.4) is older than QInk needs.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          cache: true
 
       - name: Configure
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

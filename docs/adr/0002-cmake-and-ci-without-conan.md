@@ -1,6 +1,6 @@
 # 2. Plain CMake with system packages, and GitHub Actions for CI
 
-- Status: Accepted
+- Status: Accepted; Linux CI builds with Qt 6.8 since ADR 0017
 - Date: 2026-12-04
 
 ## Context

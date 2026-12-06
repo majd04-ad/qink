@@ -1,6 +1,6 @@
 # 1. Port to Qt 6 and C++20
 
-- Status: Accepted
+- Status: Accepted; the oldest Qt supported is 6.8 since ADR 0017
 - Date: 2026-12-04
 
 ## Context

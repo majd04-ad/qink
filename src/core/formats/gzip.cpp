@@ -120,7 +120,7 @@ bool writeGzipFile(const QString &fileName, const QByteArray &data)
     // Where no file can be made next to it to write first, as in a folder that is read-only for
     // all but this file, the file is written in place, as it always was.
     file.setDirectWriteFallback(true);
-    // Flushed here: on a file written in place, commit() of older Qt (6.4) ignores a failed flush.
+    // Flushed here: on a file written in place, commit() of Qt 6.8 and older ignores a failed flush.
     return file.open(QIODevice::WriteOnly) && file.write(compressed) == compressed.size() && file.flush() && file.commit();
 }
 

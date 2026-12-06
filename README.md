@@ -40,7 +40,7 @@ Releases on the [Releases page](https://github.com/majd04-ad/qink/releases) come
 
 * CMake 3.16 or newer
 * A C++20 compiler (GCC, Clang, Apple Clang or MSVC 2022)
-* Qt 6.4 or newer:
+* Qt 6.8 or newer:
   * Qt Base, for the Core, Gui and Widgets modules, and Test for the tests
   * Qt SVG, a module of its own, for the icons
 * zlib
@@ -57,9 +57,9 @@ cd qink
 Install the dependencies, for example:
 
 * Arch Linux: `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-svg zlib`
-* Debian 12 or newer, Ubuntu 24.04 or newer: `sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev libgl-dev zlib1g-dev`
+* Debian 13 or newer, Ubuntu 25.04 or newer: `sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev libgl-dev zlib1g-dev`
 
-Ubuntu 22.04 ships Qt 6.2, which is too old: install a newer Qt with the
+Debian 12 and Ubuntu 24.04 ship Qt 6.4, which is too old: install Qt 6.8 or newer with the
 [Qt online installer](https://www.qt.io/download-qt-installer) and pass its path to CMake as on macOS.
 
 Then build and run:
@@ -72,7 +72,7 @@ cmake --build build
 
 ### macOS
 
-Install Qt 6.4 or newer with the [Qt online installer](https://www.qt.io/download-qt-installer) or with Homebrew (`brew install qt cmake ninja`); both come with Qt SVG. Then:
+Install Qt 6.8 or newer with the [Qt online installer](https://www.qt.io/download-qt-installer) or with Homebrew (`brew install qt cmake ninja`); both come with Qt SVG. Then:
 
 ```sh
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.y/macos
@@ -84,7 +84,7 @@ With Homebrew's Qt, use `-DCMAKE_PREFIX_PATH="$(brew --prefix qt)"`.
 
 ### Windows
 
-Install Qt 6.4 or newer for MSVC 2022 (64-bit) with the [Qt online installer](https://www.qt.io/download-qt-installer) (it comes with Qt SVG), and zlib with [vcpkg](https://vcpkg.io) (`vcpkg install zlib:x64-windows`).
+Install Qt 6.8 or newer for MSVC 2022 (64-bit) with the [Qt online installer](https://www.qt.io/download-qt-installer) (it comes with Qt SVG), and zlib with [vcpkg](https://vcpkg.io) (`vcpkg install zlib:x64-windows`).
 Then, in a Developer PowerShell for Visual Studio 2022:
 
 ```powershell
@@ -101,7 +101,7 @@ Actions, and for a version tag puts them into a draft release.
 To package QInk for a distribution, build the source tarball as above and install it with
 `cmake --install build` (`DESTDIR` and `CMAKE_INSTALL_PREFIX` are honored). It installs the
 `qink` binary, a desktop entry, the `application/x-qink` file type and icons, all named after the
-app ID `io.github.majd04_ad.QInk`. At run time QInk needs Qt Base 6.4 or newer, Qt SVG and zlib.
+app ID `io.github.majd04_ad.QInk`. At run time QInk needs Qt Base 6.8 or newer, Qt SVG and zlib.
 `-DBUILD_TESTING=OFF` skips the tests, which otherwise need Qt Test.
 
 ### Tests
