@@ -259,6 +259,16 @@ PageRenderer &Widget::renderer()
     return m_renderer;
 }
 
+void Widget::setPressureEnabled(bool enabled)
+{
+    m_pressureEnabled = enabled;
+}
+
+bool Widget::pressureEnabled() const
+{
+    return m_pressureEnabled;
+}
+
 PenStyle Widget::penStyle() const
 {
     return m_pen;
@@ -452,7 +462,7 @@ void Widget::handlePointer(const PointerEvent &event)
 
     qreal pressure = event.pressure;
     if (event.fromTablet) {
-        pressure = m_minWidthMultiplier + pressure * (m_maxWidthMultiplier - m_minWidthMultiplier);
+        pressure = m_pressureEnabled ? m_minWidthMultiplier + pressure * (m_maxWidthMultiplier - m_minWidthMultiplier) : 1.0;
     }
     // Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.
     const ToolEvent toolEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};

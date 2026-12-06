@@ -276,6 +276,8 @@ class TestInput : public QObject
 private slots:
     void initTestCase();
     void penDrawsWithPressure();
+    void penWithoutPressureDrawsAtFullWidth();
+    void pressureSwitchedDuringAStrokeChangesTheNextStroke();
     void penRepaintsAsItMoves();
     void zoomStepsShowAtOnceAndSharpenOnce();
     void zoomKeepsTheMiddleOfTheViewInPlace();
@@ -347,6 +349,31 @@ void TestInput::penDrawsWithPressure()
     QCOMPARE(stroke->pressures.first(), 0.2 * 1.25);
     QCOMPARE(stroke->pressures.at(1), 0.6 * 1.25);
     QCOMPARE(w.canvas->editor().undoStack().count(), 1);
+}
+
+void TestInput::penWithoutPressureDrawsAtFullWidth()
+{
+    // With pressure off, every point of a pen stroke has the mouse's pressure: the pen's own width.
+    Window w;
+    w.canvas->setPressureEnabled(false);
+    w.tabletStroke({{100, 100}, {150, 120}, {200, 140}}, {0.2, 0.6, 1.0});
+    QCOMPARE(w.elements().size(), size_t(1));
+    for (const qreal pressure : w.stroke(0)->pressures) {
+        QCOMPARE(pressure, 1.0);
+    }
+}
+
+void TestInput::pressureSwitchedDuringAStrokeChangesTheNextStroke()
+{
+    // The stroke under way keeps the pressure it started with; the next one has none.
+    Window w;
+    w.tablet(QEvent::TabletPress, {100, 100}, 0.2);
+    w.canvas->setPressureEnabled(false);
+    w.tablet(QEvent::TabletMove, {150, 120}, 0.6);
+    w.tablet(QEvent::TabletRelease, {150, 120}, 0.0);
+    QCOMPARE(w.stroke(0)->pressures.first(), 0.2 * 1.25);
+    w.tabletStroke({{100, 200}, {150, 220}}, {0.2, 0.6});
+    QCOMPARE(w.stroke(1)->pressures.first(), 1.0);
 }
 
 void TestInput::penRepaintsAsItMoves()
