@@ -388,6 +388,7 @@ private slots:
     void mouseHoldDoesNothing();
     void pressAndHoldCanLendTheHand();
     void pressAndHoldWithTheHighlighterOpensTheQuickMenu();
+    void zoomWhileHoldingIsNoHold();
     void holdingStillBeforeDraggingKeepsTheGesture_data();
     void holdingStillBeforeDraggingKeepsTheGesture();
     void holdOnASelectionThenDragMovesIt();
@@ -1371,6 +1372,21 @@ void TestInput::pressAndHoldWithTheHighlighterOpensTheQuickMenu()
     auto menu = w.window.findChild<QuickMenu *>();
     QVERIFY(menu);
     menu->close();
+}
+
+void TestInput::zoomWhileHoldingIsNoHold()
+{
+    // A zoom puts what the pen drew so far into the document: holding on after it opens no quick
+    // menu, and the dot drawn stays, as any stroke drawn across a zoom does.
+    Window w;
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+    w.canvas->zoomTo(2.0);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.elements().size(), size_t(1));
 }
 
 void TestInput::holdingStillBeforeDraggingKeepsTheGesture_data()

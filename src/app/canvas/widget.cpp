@@ -975,6 +975,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     if (m_gestureTool) {
         m_gestureTool->aboutToZoom();
         preview = false;
+        m_holdTimer.stop(); // what the pen drew is in the document now: a hold would leave it
     }
 
     // The page position under the anchor, to put back under it. A new document has no zoom yet,

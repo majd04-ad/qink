@@ -10,8 +10,8 @@
 #include <QPointer>
 #include <QScrollArea>
 #include <QToolButton>
-#include <array>
 
+#include <array>
 #include <utility>
 #include <vector>
 
