@@ -31,6 +31,14 @@ struct PointerEvent {
     bool fromTablet;
 };
 
+// Two fingers moving on the screen: where the point between them was and is, and how much farther
+// apart they are (above 1) or closer together (below 1) than at the last touch event.
+struct TouchPinch {
+    QPointF lastCentre; // in the event's widget
+    QPointF centre;
+    qreal scale;
+};
+
 // Turns the canvas's tablet, mouse and touch events into what the canvas acts on. Mouse events are
 // left out while a tablet pen is near the screen or touches it: a hand on a touch screen, or the
 // pen itself, can cause them too.
@@ -46,6 +54,9 @@ public:
     std::optional<PointerEvent> fromMouse(const QMouseEvent &event);
     // How far one finger moved, to scroll the view by; nothing for more fingers.
     static std::optional<QPoint> touchScroll(const QTouchEvent &event);
+    // Exactly two touch points, at least one of them moved, none lifted: their pinch. Nothing for
+    // other counts.
+    static std::optional<TouchPinch> touchPinch(const QTouchEvent &event);
 
     // Whether the pen touches the screen, from its press to its release.
     bool penDown() const;

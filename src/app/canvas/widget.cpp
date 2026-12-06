@@ -134,6 +134,9 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_zoomSettleTimer, &QTimer::timeout, this, &Widget::settleZoom);
 
     m_scrollArea->setWidget(this);
+    // Two fingers pan (and zoom) the canvas itself: Qt's pan gesture of the scroll area would move
+    // the view a second time.
+    m_scrollArea->viewport()->ungrabGesture(Qt::PanGesture);
 }
 
 QInkDoc::Editor &Widget::editor()
@@ -696,11 +699,27 @@ bool Widget::event(QEvent *p_event)
         logTouch(*static_cast<QTouchEvent *>(p_event));
         p_event->accept();
         return true;
-    } else if (p_event->type() == QEvent::TouchUpdate || p_event->type() == QEvent::TouchEnd) {
-        logTouch(*static_cast<QTouchEvent *>(p_event));
-        if (const auto delta = PointerInput::touchScroll(*static_cast<QTouchEvent *>(p_event))) {
-            m_scrollArea->horizontalScrollBar()->setValue(m_scrollArea->horizontalScrollBar()->value() - delta->x());
-            m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value() - delta->y());
+    } else if (p_event->type() == QEvent::TouchUpdate || p_event->type() == QEvent::TouchEnd || p_event->type() == QEvent::TouchCancel) {
+        const auto &touch = *static_cast<QTouchEvent *>(p_event);
+        logTouch(touch);
+        QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
+        QScrollBar *vertical = m_scrollArea->verticalScrollBar();
+        if (const auto pinch = PointerInput::touchPinch(touch)) {
+            // Two fingers zoom around the point between them, which moves the page with them. In the
+            // viewport, which stays where it is while the canvas zooms.
+            QWidget *viewport = m_scrollArea->viewport();
+            const QPointF lastCentre = mapTo(viewport, pinch->lastCentre);
+            const QPointF centre = mapTo(viewport, pinch->centre);
+            setZoom(m_zoom * pinch->scale, lastCentre, true);
+            horizontal->setValue(horizontal->value() + qRound(lastCentre.x() - centre.x()));
+            vertical->setValue(vertical->value() + qRound(lastCentre.y() - centre.y()));
+        } else if (const auto delta = PointerInput::touchScroll(touch)) {
+            horizontal->setValue(horizontal->value() - delta->x());
+            vertical->setValue(vertical->value() - delta->y());
+        }
+        // The fingers lifted: the pages are drawn sharp at once.
+        if (p_event->type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
+            settleZoom();
         }
 
         p_event->accept();

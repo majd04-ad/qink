@@ -383,11 +383,17 @@ private slots:
     void pointerInputTurnsTabletEventsIntoPhases();
     void pointerInputLeavesOutTheMouseWhileThePenIsDown();
     void pointerInputLeavesOutTheMouseWhileThePenIsNear();
+    void pointerInputPinchesOnlyWithTwoFingers();
     void oneFingerScrolls();
     void twoFingersScroll();
     void ctrlWheelZoomsAroundThePointer();
     void wheelWithoutCtrlScrolls();
     void touchpadPinchZoomsAroundIt();
+    void pinchApartZoomsIn();
+    void pinchTogetherZoomsOut();
+    void pinchDrawsSharpWhenFingersLift();
+    void pinchThenOneFingerScrolls();
+    void pinchStopsAtTheZoomLimits();
     void textToolEditsTextItTouches();
     void temporaryToolsShowAndGiveTheToolBack_data();
     void temporaryToolsShowAndGiveTheToolBack();
@@ -1251,8 +1257,7 @@ void TestInput::oneFingerScrolls()
 
 void TestInput::twoFingersScroll()
 {
-    // Two fingers never draw. Where Qt makes them a pan gesture of the scroll area (not on macOS,
-    // which has no touch screens), they drag the view too.
+    // Two fingers never draw, and drag the view, on every system.
     Window w;
     w.canvas->pageAddEnd();
     w.verticalScrollBar()->setValue(500);
@@ -1264,9 +1269,7 @@ void TestInput::twoFingersScroll()
     QTest::touchEvent(w.canvas, screen).release(0, QPoint(100, 600), w.canvas).release(1, QPoint(150, 600), w.canvas);
 
     QVERIFY(w.elements().empty());
-#ifndef Q_OS_MACOS
-    QVERIFY(w.verticalScrollBar()->value() > 500);
-#endif
+    QVERIFY(qAbs(w.verticalScrollBar()->value() - 600) <= 1); // as far as the fingers, once
 }
 
 void TestInput::ctrlWheelZoomsAroundThePointer()
@@ -1326,6 +1329,100 @@ void TestInput::touchpadPinchZoomsAroundIt()
     const QPointF under = w.canvas->mapFrom(viewport, inView);
     const QInkDoc::PageLayout after = w.canvas->pageLayout();
     QVERIFY(QLineF(after.toPage(under, after.pageAt(under.y())), pagePos).length() < 1.0);
+}
+
+namespace
+{
+
+// The page position at a position in the scroll area's viewport, which stays where it is while the
+// canvas in it zooms and moves.
+QPointF pageAtInView(Window &w, QPointF inView)
+{
+    const QPointF canvasPos = w.canvas->mapFrom(w.scrollArea()->viewport(), inView);
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    return layout.toPage(canvasPos, layout.pageAt(canvasPos.y()));
+}
+
+// Two fingers go down and move, at positions in the viewport (all on the test screen at 125% too),
+// and stay down.
+void pinch(Window &w, QPointingDevice *screen, QPoint from0, QPoint from1, QPoint to0, QPoint to1)
+{
+    QWidget *viewport = w.scrollArea()->viewport();
+    QTest::touchEvent(viewport, screen).press(0, from0, viewport).press(1, from1, viewport);
+    QTest::touchEvent(viewport, screen).move(0, to0, viewport).move(1, to1, viewport);
+}
+
+void lift(Window &w, QPointingDevice *screen, QPoint at0, QPoint at1)
+{
+    QWidget *viewport = w.scrollArea()->viewport();
+    QTest::touchEvent(viewport, screen).release(0, at0, viewport).release(1, at1, viewport);
+}
+
+}
+
+void TestInput::pinchApartZoomsIn()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const QPointF pagePos = pageAtInView(w, QPointF(400, 200)); // between the fingers
+
+    pinch(w, screen, {350, 200}, {450, 200}, {300, 200}, {500, 200});
+
+    QCOMPARE(w.canvas->zoom(), 2.0);
+    QVERIFY(QLineF(pageAtInView(w, QPointF(400, 200)), pagePos).length() < 1.0);
+    QVERIFY(w.elements().empty());
+    lift(w, screen, {300, 200}, {500, 200});
+}
+
+void TestInput::pinchTogetherZoomsOut()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    pinch(w, screen, {300, 200}, {500, 200}, {350, 200}, {450, 200});
+    QCOMPARE(w.canvas->zoom(), 0.5);
+    lift(w, screen, {350, 200}, {450, 200});
+}
+
+void TestInput::pinchDrawsSharpWhenFingersLift()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QSignalSpy settled(w.canvas, &Widget::zoomSettled);
+    pinch(w, screen, {350, 200}, {450, 200}, {300, 200}, {500, 200});
+    QCOMPARE(settled.count(), 0); // stretched while the fingers move
+    lift(w, screen, {300, 200}, {500, 200});
+    QCOMPARE(settled.count(), 1); // sharp as soon as they lift
+}
+
+void TestInput::pinchThenOneFingerScrolls()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    pinch(w, screen, {350, 300}, {450, 300}, {300, 300}, {500, 300});
+    const qreal zoom = w.canvas->zoom();
+    const int before = w.verticalScrollBar()->value();
+
+    QTest::touchEvent(viewport, screen).move(0, {300, 300}, viewport).release(1, {500, 300}, viewport);
+    QTest::touchEvent(viewport, screen).move(0, {300, 200}, viewport);
+
+    QCOMPARE(w.canvas->zoom(), zoom);
+    QVERIFY(qAbs(w.verticalScrollBar()->value() - (before + 100)) <= 1);
+    QTest::touchEvent(viewport, screen).release(0, {300, 200}, viewport);
+}
+
+void TestInput::pinchStopsAtTheZoomLimits()
+{
+    Window w;
+    w.showPages(3);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    pinch(w, screen, {398, 200}, {402, 200}, {200, 200}, {600, 200});
+    QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
+    lift(w, screen, {200, 200}, {600, 200});
 }
 
 void TestInput::textToolEditsTextItTouches()
@@ -1560,6 +1657,22 @@ void TestInput::pointerInputLeavesOutTheMouseWhileThePenIsNear()
     QVERIFY(!input.fromMouse(mouseEvent(QEvent::MouseButtonPress)));
     Window::proximity(false);
     QVERIFY(input.fromMouse(mouseEvent(QEvent::MouseButtonPress)));
+}
+
+void TestInput::pointerInputPinchesOnlyWithTwoFingers()
+{
+    // Exactly two points pinch; one scrolls instead, and three do neither.
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const auto points = [](int count) {
+        QList<QEventPoint> list;
+        for (int i = 0; i < count; ++i) {
+            list.append(QEventPoint(i, QEventPoint::State::Updated, QPointF(10.0 * i, 0), QPointF(10.0 * i, 0)));
+        }
+        return list;
+    };
+    QVERIFY(!PointerInput::touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(1))));
+    QVERIFY(PointerInput::touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(2))));
+    QVERIFY(!PointerInput::touchPinch(QTouchEvent(QEvent::TouchUpdate, screen, Qt::NoModifier, points(3))));
 }
 
 void TestInput::toolActionsChooseTheTool()

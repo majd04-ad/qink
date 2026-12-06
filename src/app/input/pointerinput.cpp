@@ -4,6 +4,8 @@
 #include "app/input/pointerinput.h"
 #include "app/input/penproximity.h"
 
+#include <QLineF>
+
 PointerInput::PointerInput()
 {
     PenProximity::watch();
@@ -65,6 +67,21 @@ std::optional<QPoint> PointerInput::touchScroll(const QTouchEvent &event)
     const QPointF pos = points.at(0).position();
     const QPointF lastPos = points.at(0).lastPosition();
     return QPoint(static_cast<int>(pos.x() - lastPos.x()), static_cast<int>(pos.y() - lastPos.y()));
+}
+
+std::optional<TouchPinch> PointerInput::touchPinch(const QTouchEvent &event)
+{
+    const auto &points = event.points();
+    if (points.size() != 2 || !(event.touchPointStates() & QEventPoint::State::Updated) || (event.touchPointStates() & QEventPoint::State::Released)) {
+        return std::nullopt;
+    }
+    const QEventPoint &first = points.at(0);
+    const QEventPoint &second = points.at(1);
+    const qreal lastDistance = QLineF(first.lastPosition(), second.lastPosition()).length();
+    const qreal distance = QLineF(first.position(), second.position()).length();
+    return TouchPinch{(first.lastPosition() + second.lastPosition()) / 2.0,
+                      (first.position() + second.position()) / 2.0,
+                      lastDistance > 0.0 ? distance / lastDistance : 1.0};
 }
 
 bool PointerInput::penDown() const
