@@ -5,6 +5,7 @@
 // touch, sent to a real main window so that its tools, quick menu and touch handling are wired as
 // in the application.
 
+#include "app/appsettings.h"
 #include "app/canvas/widget.h"
 #include "app/input/pointerinput.h"
 #include "app/ui/mainwindow.h"
@@ -275,6 +276,7 @@ class TestInput : public QObject
 
 private slots:
     void initTestCase();
+    void init();
     void penDrawsWithPressure();
     void penWithoutPressureDrawsAtFullWidth();
     void pressureSwitchedDuringAStrokeChangesTheNextStroke();
@@ -337,6 +339,12 @@ void TestInput::initTestCase()
     QStandardPaths::setTestModeEnabled(true);
 }
 
+void TestInput::init()
+{
+    // Each test starts with the settings a new user has, whatever an earlier test or run left.
+    AppSettings().remove(QStringLiteral("pressure"));
+}
+
 void TestInput::penDrawsWithPressure()
 {
     // The pen draws one stroke through the points it touches. Its pressure (0 to 1) makes the line
@@ -389,7 +397,7 @@ void TestInput::pressureActionSwitchesPressure()
     pressure->trigger();
     QVERIFY(!w.canvas->pressureEnabled());
     QVERIFY(!pressure->isChecked());
-    pressure->trigger(); // back on for the other tests
+    pressure->trigger(); // and back on
     QVERIFY(w.canvas->pressureEnabled());
 }
 
@@ -403,7 +411,6 @@ void TestInput::pressureIsRememberedBetweenWindows()
     Window again;
     QVERIFY(!again.canvas->pressureEnabled());
     QVERIFY(!again.window.findChild<QAction *>(QStringLiteral("pressureAction"))->isChecked());
-    again.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger(); // back on for the other tests
     QVERIFY(again.window.close());
 }
 
@@ -419,7 +426,6 @@ void TestInput::pressureChoiceOutlivesAnotherWindowClosing()
     }
     Window again;
     QVERIFY(!again.canvas->pressureEnabled());
-    again.window.findChild<QAction *>(QStringLiteral("pressureAction"))->trigger(); // back on for the other tests
 }
 
 void TestInput::penRepaintsAsItMoves()
@@ -1243,7 +1249,7 @@ void TestInput::quickMenuSwitchesPressure()
     QVERIFY(menu);
     button = menu->findChild<QToolButton *>(QStringLiteral("pressureButton"));
     QVERIFY(!button->isChecked());
-    button->click(); // back on for the other tests
+    button->click(); // and back on
     QVERIFY(w.canvas->pressureEnabled());
     QVERIFY(button->isChecked());
     menu->close();

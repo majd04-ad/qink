@@ -29,3 +29,5 @@ set_tests_properties(tst_commands_scaled PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 # Again at a fractional display scale, where the canvas can start between two pixels.
 add_test(NAME tst_input_scaled COMMAND tst_input)
 set_tests_properties(tst_input_scaled PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
+# Both runs keep settings in the same test settings file: never at the same time.
+set_tests_properties(tst_input tst_input_scaled PROPERTIES RESOURCE_LOCK tst_input_settings)
