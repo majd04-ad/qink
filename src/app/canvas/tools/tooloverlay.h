@@ -13,9 +13,10 @@ class QPainter;
 
 // A see-through layer over a page, on which a tool shows its gesture while it is under way, such as
 // a highlight being drawn or a shape being dragged out. It is as large as the page's buffer, at its
-// display scale, so that the tool paints on it in page coordinates. Making one takes long at high
-// zoom (23 ms at 400% on a 200% display, a pause before the stroke shows), so the canvas keeps one
-// ready while a tool that uses it is chosen, and a gesture clears only the parts it drew on.
+// display scale, so that the tool paints on it in page coordinates. Making one can still take up to
+// about 2 ms (see PageRenderer::emptyOverlay), and drawing on a new one takes memory from the system
+// as it goes, so the canvas keeps one ready while a tool that uses it is chosen, and a gesture
+// clears only the parts it drew on.
 class ToolOverlay
 {
 public:
@@ -37,7 +38,6 @@ public:
     QRectF drawn() const;
 
     QPixmap &pixmap();
-    const QPixmap &pixmap() const;
 
 private:
     QPixmap m_pixmap;

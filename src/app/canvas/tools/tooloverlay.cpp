@@ -60,8 +60,3 @@ QPixmap &ToolOverlay::pixmap()
 {
     return m_pixmap;
 }
-
-const QPixmap &ToolOverlay::pixmap() const
-{
-    return m_pixmap;
-}

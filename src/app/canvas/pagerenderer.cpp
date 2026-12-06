@@ -124,8 +124,10 @@ QPixmap PageRenderer::emptyOverlay(size_t pageNum) const
     // Like the page's buffer, so that shapes are painted in page coordinates at any display scale.
     const QPixmap &buffer = m_buffers.at(pageNum);
     // Its pixels are memory the system gives zeroed, which is transparent: filling a pixmap of a
-    // page at 400% on a 200% display takes 23 ms, a pause before the gesture shows, and the system
-    // gives the memory only as it is drawn on. The pixmap uses the memory without copying it.
+    // page at 400% on a 200% display takes 23 ms, a pause before the gesture shows. A large block
+    // (32 MB or more with glibc) comes zeroed at once and takes memory only as it is drawn on; a
+    // smaller one is cleared as it is given, up to about 2 ms. The pixmap uses the memory without
+    // copying it.
     const QSize size = buffer.size();
     const qsizetype bytesPerLine = static_cast<qsizetype>(size.width()) * 4;
     void *pixels = size.isEmpty() ? nullptr : std::calloc(static_cast<size_t>(bytesPerLine * size.height()), 1);
