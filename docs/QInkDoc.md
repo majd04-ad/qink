@@ -17,7 +17,7 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 
 | Icon | Name | Function |
 |:----:|:-----|:---------|
-| <img src="../artwork/toolbar/draw-freehand.svg" width="32" alt="Pen"> | Pen | Draw freehand lines. If you use a Wacom-style pen, lines change their width with respect to pressure. |
+| <img src="../artwork/toolbar/draw-freehand.svg" width="32" alt="Pen"> | Pen | Draw freehand lines. If you use a Wacom-style pen, lines change their width with respect to pressure, unless Pressure is off (below). |
 | <img src="../artwork/toolbar/draw-line.svg" width="32" alt="Ruler"> | Ruler | Draw straight lines. |
 | <img src="../artwork/toolbar/draw-circle.svg" width="32" alt="Circle"> | Circle | Draw circles starting at the center and defining the radius. |
 | <img src="../artwork/toolbar/draw-rectangle.svg" width="32" alt="Rectangle"> | Rectangle | Draw rectangles from one corner to the opposite corner. |
@@ -27,6 +27,10 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 | <img src="../artwork/toolbar/edit-select-lasso.svg" width="32" alt="Select"> | Select | Draw a loop around what you want to select. Drawn clockwise, it selects everything it touches; drawn counterclockwise, only what lies wholly inside it. Selected strokes, text and images can be moved, resized, rotated, copied, cut, and deleted. |
 | <img src="../artwork/toolbar/select-rectangular.svg" width="32" alt="Rectangular Select"> | Rectangular Select | Select with a rectangle. Drag to the right to select only what lies wholly inside it, or to the left to also select what it touches. |
 | <img src="../artwork/toolbar/transform-browse.svg" width="32" alt="Hand"> | Hand | Move the document around. |
+
+**Pressure**
+
+<img src="../artwork/toolbar/draw-brush.svg" width="32" alt="Pressure"> **Pressure**, on the toolbar after the pen widths, in <b>Tools › Pen Width</b> and in the quick menu, turns the pen's pressure on and off. With it off, the pen draws every line at the full width chosen, however lightly you press. It changes the lines you draw next; lines already drawn keep their widths. QInk remembers your choice.
 
 **Pen buttons**
 

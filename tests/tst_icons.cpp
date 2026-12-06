@@ -356,8 +356,8 @@ void TestIcons::quickMenuColorsNeedNoWindow()
 QTEST_MAIN(TestIcons)
 void TestIcons::helpShowsTheWindowsIcons()
 {
-    // The manual's pictures of the tools are the icons the window shows for them, drawn in the
-    // palette's colours, not the pictures in the manual's own folder.
+    // The manual's pictures of the tools and of Pressure are the icons the window shows for them,
+    // drawn in the palette's colours, not the pictures in the manual's own folder.
     MainWindow window;
     HelpBrowser browser;
     browser.setSource(QUrl::fromLocalFile(QStringLiteral(QINK_TEST_DATA_DIR "/../../docs/QInkDoc.html")));
@@ -366,25 +366,27 @@ void TestIcons::helpShowsTheWindowsIcons()
     const QString html = QString::fromUtf8(file.readAll());
     QVERIFY2(!html.contains(QStringLiteral("data:image")), "the manual's pictures are embedded: run docs/make_doc.sh");
 
-    const std::pair<const char *, Widget::Tool> tools[] = {
-        {"draw-freehand", Widget::Tool::PEN},
-        {"draw-line", Widget::Tool::RULER},
-        {"draw-circle", Widget::Tool::CIRCLE},
-        {"draw-rectangle", Widget::Tool::RECT},
-        {"draw-text", Widget::Tool::TEXT},
-        {"draw-eraser", Widget::Tool::ERASER},
-        {"draw-eraser-delete-objects", Widget::Tool::STROKE_ERASER},
-        {"edit-select-lasso", Widget::Tool::SELECT},
-        {"select-rectangular", Widget::Tool::RECT_SELECT},
-        {"transform-browse", Widget::Tool::HAND},
+    const std::pair<const char *, QAction *> tools[] = {
+        {"draw-freehand", window.toolAction(Widget::Tool::PEN)},
+        {"draw-line", window.toolAction(Widget::Tool::RULER)},
+        {"draw-circle", window.toolAction(Widget::Tool::CIRCLE)},
+        {"draw-rectangle", window.toolAction(Widget::Tool::RECT)},
+        {"draw-text", window.toolAction(Widget::Tool::TEXT)},
+        {"draw-eraser", window.toolAction(Widget::Tool::ERASER)},
+        {"draw-eraser-delete-objects", window.toolAction(Widget::Tool::STROKE_ERASER)},
+        {"edit-select-lasso", window.toolAction(Widget::Tool::SELECT)},
+        {"select-rectangular", window.toolAction(Widget::Tool::RECT_SELECT)},
+        {"transform-browse", window.toolAction(Widget::Tool::HAND)},
+        {"draw-brush", window.findChild<QAction *>(QStringLiteral("pressureAction"))},
     };
     const QSize size(32, 32);
-    for (const auto &[name, tool] : tools) {
+    for (const auto &[name, action] : tools) {
+        QVERIFY2(action, name);
         const QString src = QStringLiteral("../artwork/toolbar/%1.svg").arg(QString::fromLatin1(name));
         QVERIFY2(html.contains(QStringLiteral("<img src=\"%1\"").arg(src)), name);
         const QVariant picture = browser.loadResource(QTextDocument::ImageResource, browser.source().resolved(QUrl(src)));
         const QImage shown = picture.value<QPixmap>().toImage();
-        const QImage expected = window.toolAction(tool)->icon().pixmap(size, browser.devicePixelRatioF()).toImage();
+        const QImage expected = action->icon().pixmap(size, browser.devicePixelRatioF()).toImage();
         QVERIFY2(visiblePixels(shown) > 0, name);
         QVERIFY2(shown == expected, name);
         // The same picture in the manual bundled with QInk, as Help shows it.
