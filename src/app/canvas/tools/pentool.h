@@ -7,13 +7,11 @@
 #include "app/canvas/tools/canvastool.h"
 #include "core/model/stroke.h"
 
-#include <QRect>
-#include <QTimer>
-
 #include <vector>
 
 // Draws strokes with the pen's pressure. A stroke stays on the page it starts on: it is drawn
-// straight onto that page's buffer, and the canvas shows the parts drawn about 30 times a second.
+// straight onto that page's buffer, and each move asks the canvas to show the part it drew, which
+// Qt does at the next repaint the screen allows.
 class PenTool : public CanvasTool
 {
 public:
@@ -44,10 +42,6 @@ private:
     qreal m_previousPressure = 0.0;
     QInkDoc::Stroke m_stroke;
     std::vector<QInkDoc::Stroke> m_finishedStrokes;
-
-    // The canvas region drawn on since it was last shown, and the timer that shows it.
-    QRect m_updateRect;
-    QTimer m_updateTimer;
 };
 
 #endif // PENTOOL_H

@@ -15,11 +15,6 @@
 PenTool::PenTool(ToolHost &host)
     : m_host(host)
 {
-    m_updateTimer.setInterval(33); // 30 fps
-    QObject::connect(&m_updateTimer, &QTimer::timeout, &m_updateTimer, [this]() {
-        m_host.updateCanvas(m_updateRect);
-        m_updateRect = QRect();
-    });
 }
 
 QRectF PenTool::pageRect(size_t pageNum) const
@@ -30,10 +25,6 @@ QRectF PenTool::pageRect(size_t pageNum) const
 
 void PenTool::press(const ToolEvent &event)
 {
-    m_updateTimer.start();
-
-    m_updateRect = QRect();
-
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     const size_t pageNum = layout.pageAt(event.pos.y());
     const QPointF pagePos = layout.toPage(event.pos, pageNum);
@@ -144,7 +135,7 @@ void PenTool::move(const ToolEvent &event)
         QRect updateRect(drawnFrom.toPoint(), drawnTo.toPoint());
         const int rad = static_cast<int>(m_stroke.penWidth * m_host.zoom() / 2.0) + 2;
         updateRect = updateRect.normalized().adjusted(-rad, -rad, +rad, +rad);
-        m_updateRect = m_updateRect.united(updateRect);
+        m_host.updateCanvas(updateRect);
 
         if (t1 < 1.0) {
             finishStrokePart(); // the pen left the page
@@ -160,7 +151,6 @@ void PenTool::release(const ToolEvent &event)
     if (!m_drawing) {
         return;
     }
-    m_updateTimer.stop();
 
     move(event);
     m_drawing = false;

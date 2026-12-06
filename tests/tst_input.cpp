@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QLabel>
 #include <QMenuBar>
+#include <QPaintEvent>
 #include <QPlainTextEdit>
 #include <QPointingDevice>
 #include <QScopeGuard>
@@ -54,6 +55,27 @@ const QPointingDevice *stylus(QPointingDevice::PointerType end)
                                         3);
     return end == QPointingDevice::PointerType::Eraser ? &eraser : &pen;
 }
+
+// Records the parts of a widget that are painted.
+class PaintRecorder : public QObject
+{
+public:
+    explicit PaintRecorder(QWidget *widget)
+    {
+        widget->installEventFilter(this);
+    }
+
+    QRegion painted;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint) {
+            painted += static_cast<QPaintEvent *>(event)->region();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
 
 struct Window {
     MainWindow window;
@@ -213,6 +235,7 @@ class TestInput : public QObject
 private slots:
     void initTestCase();
     void penDrawsWithPressure();
+    void penRepaintsAsItMoves();
     void mouseDrawsAtFullPressure();
     void eraserEndErasesAndGivesThePenBack();
     void sideButtonOpensQuickMenu();
@@ -278,6 +301,22 @@ void TestInput::penDrawsWithPressure()
     QCOMPARE(stroke->pressures.first(), 0.2 * 1.25);
     QCOMPARE(stroke->pressures.at(1), 0.6 * 1.25);
     QCOMPARE(w.canvas->editor().undoStack().count(), 1);
+}
+
+void TestInput::penRepaintsAsItMoves()
+{
+    // The ink a pen move adds is painted at the next repaint, without waiting on a timer, so it
+    // shows as soon as the screen can show it.
+    Window w;
+    w.tablet(QEvent::TabletPress, {100, 100});
+    QCoreApplication::processEvents();
+
+    PaintRecorder recorder(w.canvas);
+    w.tablet(QEvent::TabletMove, {150, 120});
+    QCoreApplication::processEvents();
+
+    QVERIFY(recorder.painted.contains(QPoint(125, 110)));
+    w.tablet(QEvent::TabletRelease, {150, 120}, 0.0);
 }
 
 void TestInput::mouseDrawsAtFullPressure()
