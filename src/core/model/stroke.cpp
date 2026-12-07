@@ -6,6 +6,7 @@
 
 #include <QImage>
 #include <QPaintEngine>
+#include <QPainterPath>
 
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,10 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
         if (filled) {
             paintFill(painter, zoomed);
         }
+        if (!last && !asOneLine && capStyle != Qt::RoundCap) {
+            paintSegmentsWithEnds(painter, pen, zoom);
+            return;
+        }
         if (asOneLine) {
             pen.setCapStyle(capStyle);
             pen.setJoinStyle(Qt::RoundJoin);
@@ -69,9 +74,6 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
                 pen.setDashOffset(dashOffset);
             }
             pen.setWidthF(tmpPenWidth);
-            // Round ends join the segments. The first and last segments end as the stroke does:
-            // where they meet the next, that one's round end covers the joint.
-            pen.setCapStyle(j == 1 || j == points.length() - 1 ? capStyle : Qt::RoundCap);
             painter.setPen(pen);
             if (last == false) {
                 painter.drawLine(zoom * points.at(j - 1), zoom * points.at(j));
@@ -82,6 +84,88 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
             if (tmpPenWidth != 0)
                 dashOffset += 1.0 / tmpPenWidth * (QLineF(zoom * points.at(j - 1), zoom * points.at(j))).length();
         }
+    }
+}
+
+void Stroke::paintSegmentsWithEnds(QPainter &painter, QPen pen, qreal zoom) const
+{
+    // Flat or square ends on a stroke whose width changes: each segment ends flat and a disc joins
+    // it to the next. Near an end, a disc would show round beyond it: there it is cut off.
+    QPolygonF zoomed;
+    for (const QPointF &point : points) {
+        zoomed.append(zoom * point);
+    }
+    const qsizetype count = zoomed.size();
+    QVector<qreal> widths(count, 0.0); // widths[j]: the segment from point j - 1 to point j
+    for (qsizetype j = 1; j < count; ++j) {
+        widths[j] = zoom * penWidth * (pressures.at(j - 1) + pressures.at(j)) / 2.0;
+    }
+    // Where each end is, and which way the stroke goes on from it.
+    const auto direction = [&](qsizetype from, qsizetype step) {
+        for (qsizetype i = from + step; i >= 0 && i < count; i += step) {
+            const QLineF line(zoomed.at(from), zoomed.at(i));
+            if (line.length() > 0) {
+                return QPointF(line.dx(), line.dy()) / line.length();
+            }
+        }
+        return QPointF();
+    };
+    const QPointF startDirection = direction(0, 1);
+    const QPointF endDirection = direction(count - 1, -1);
+    const qreal startReach = capStyle == Qt::SquareCap ? widths.at(1) / 2 : 0.0;
+    const qreal endReach = capStyle == Qt::SquareCap ? widths.at(count - 1) / 2 : 0.0;
+    const QPointF start = zoomed.first() - startDirection * startReach;
+    const QPointF end = zoomed.last() - endDirection * endReach;
+
+    pen.setCapStyle(Qt::FlatCap);
+    qreal dashOffset = 0.0;
+    for (qsizetype j = 1; j < count; ++j) {
+        if (pattern != solidLinePattern) {
+            pen.setDashOffset(dashOffset);
+        }
+        pen.setWidthF(widths.at(j));
+        painter.setPen(pen);
+        const QPointF from = j == 1 ? start : zoomed.at(j - 1);
+        const QPointF to = j == count - 1 ? end : zoomed.at(j);
+        painter.drawLine(from, to);
+        if (widths.at(j) != 0) {
+            dashOffset += QLineF(zoomed.at(j - 1), zoomed.at(j)).length() / widths.at(j);
+        }
+    }
+    // A dashed line has gaps at its joints anyway.
+    if (pattern != solidLinePattern) {
+        return;
+    }
+    // The side of an end the stroke lies on, as far as a disc of radius reaches.
+    const auto inFront = [](QPointF end, QPointF direction, qreal reach) {
+        const QPointF across(-direction.y(), direction.x());
+        QPainterPath side;
+        side.addPolygon(QPolygonF({end + across * reach,
+                                   end + across * reach + direction * 2 * reach,
+                                   end - across * reach + direction * 2 * reach,
+                                   end - across * reach,
+                                   end + across * reach}));
+        return side;
+    };
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    for (qsizetype i = 1; i + 1 < count; ++i) {
+        const qreal radius = std::max(widths.at(i), widths.at(i + 1)) / 2;
+        const QPointF centre = zoomed.at(i);
+        QPainterPath disc;
+        disc.addEllipse(centre, radius, radius);
+        const auto behind = [&](QPointF endPoint, QPointF dir) {
+            return QPointF::dotProduct(centre - endPoint, dir) < radius;
+        };
+        if (!startDirection.isNull() && behind(start, startDirection)) {
+            const qreal reach = radius + QLineF(start, centre).length();
+            disc = disc.intersected(inFront(start, startDirection, reach));
+        }
+        if (!endDirection.isNull() && behind(end, endDirection)) {
+            const qreal reach = radius + QLineF(end, centre).length();
+            disc = disc.intersected(inFront(end, endDirection, reach));
+        }
+        painter.drawPath(disc);
     }
 }
 

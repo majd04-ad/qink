@@ -101,6 +101,9 @@ private Q_SLOTS:
     void filledSeeThroughStrokePaintsOnOtherDevices();
     void lineEndsEndAsTheyShould_data();
     void lineEndsEndAsTheyShould();
+    void flatEndsStayFlatWithDensePoints_data();
+    void flatEndsStayFlatWithDensePoints();
+    void cornerOfAFlatEndedStrokeIsJoined();
     void imageGeometryFollowsTransform();
     void textGeometryFollowsTransform();
     void textIsMeasuredInPoints();
@@ -548,6 +551,55 @@ void TestModel::lineEndsEndAsTheyShould()
     QCOMPARE(image.pixelColor(42, 20) != white, beyondTheEnd);
     QCOMPARE(image.pixelColor(5, 15) != white, inTheCorner);
     QCOMPARE(image.pixelColor(44, 24) != white, inTheCorner);
+}
+
+void TestModel::flatEndsStayFlatWithDensePoints_data()
+{
+    QTest::addColumn<int>("cap");
+    QTest::newRow("flat") << int(Qt::FlatCap);
+    QTest::newRow("square") << int(Qt::SquareCap);
+}
+
+void TestModel::flatEndsStayFlatWithDensePoints()
+{
+    // Xournal++ writes a point about every unit. With pressure, the joints between such short
+    // segments must not show round beyond a flat or square end.
+    QFETCH(int, cap);
+    QPolygonF line;
+    QVector<qreal> pressures;
+    for (int x = 10; x <= 40; ++x) {
+        line.append(QPointF(x, 20));
+        pressures.append(x % 2 ? 0.9 : 1.0);
+    }
+    Stroke stroke = strokeOf(line, pressures, Qt::black, 10.0);
+    stroke.capStyle = Qt::PenCapStyle(cap);
+    const QImage image = painted(stroke);
+
+    // A flat end stops at x 10 and 40, a square one 5 beyond; neither has ink beyond that.
+    const int reach = cap == Qt::FlatCap ? 0 : 5;
+    for (int y = 10; y < 30; ++y) {
+        for (int x = 0; x < 60; ++x) {
+            if (x < 10 - reach - 1 || x > 40 + reach) {
+                QVERIFY2(image.pixelColor(x, y) == QColor(Qt::white), qPrintable(QStringLiteral("ink at %1, %2").arg(x).arg(y)));
+            }
+        }
+    }
+    QVERIFY(image.pixelColor(25, 20) != QColor(Qt::white));
+}
+
+void TestModel::cornerOfAFlatEndedStrokeIsJoined()
+{
+    // Two segments, each first or last: where they meet, the corner is round, not notched.
+    QImage image(200, 200, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    Stroke stroke = strokeOf(QPolygonF({QPointF(50, 150), QPointF(150, 150), QPointF(150, 50)}), {1.0, 0.8, 1.0}, Qt::black, 10.0);
+    stroke.capStyle = Qt::FlatCap;
+    QPainter painter(&image);
+    stroke.paint(painter, 1.0);
+    painter.end();
+    QVERIFY(image.pixelColor(152, 152) != QColor(Qt::white));
+    QCOMPARE(image.pixelColor(45, 150), QColor(Qt::white));
+    QCOMPARE(image.pixelColor(150, 45), QColor(Qt::white));
 }
 
 void TestModel::imageGeometryFollowsTransform()

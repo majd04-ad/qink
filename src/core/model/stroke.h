@@ -49,6 +49,7 @@ public:
 
 private:
     void paintFill(QPainter &painter, const QPolygonF &zoomed) const;
+    void paintSegmentsWithEnds(QPainter &painter, QPen pen, qreal zoom) const;
     void paintSeeThroughFilled(QPainter &painter, qreal zoom) const;
 };
 }
