@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QMenu>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTest>
@@ -371,8 +372,16 @@ void TestIcons::helpShowsTheWindowsIcons()
         {"draw-freehand", window.toolAction(Widget::Tool::PEN)},
         {"draw-highlight", window.toolAction(Widget::Tool::HIGHLIGHTER)},
         {"draw-line", window.toolAction(Widget::Tool::LINE)},
-        {"draw-circle", window.toolAction(Widget::Tool::CIRCLE)},
+        {"draw-arrow", window.toolAction(Widget::Tool::ARROW)},
+        {"draw-arrow-double", window.toolAction(Widget::Tool::DOUBLE_ARROW)},
         {"draw-rectangle", window.toolAction(Widget::Tool::RECT)},
+        {"draw-square", window.toolAction(Widget::Tool::SQUARE)},
+        {"draw-ellipse", window.toolAction(Widget::Tool::ELLIPSE)},
+        {"draw-circle", window.toolAction(Widget::Tool::CIRCLE)},
+        {"draw-triangle3", window.toolAction(Widget::Tool::TRIANGLE)},
+        {"draw-triangle", window.toolAction(Widget::Tool::RIGHT_TRIANGLE)},
+        {"draw-polygon", window.toolAction(Widget::Tool::POLYGON)},
+        {"labplot-xy-plot-two-axes", window.toolAction(Widget::Tool::AXES)},
         {"draw-text", window.toolAction(Widget::Tool::TEXT)},
         {"draw-eraser", window.toolAction(Widget::Tool::ERASER)},
         {"draw-eraser-delete-objects", window.toolAction(Widget::Tool::STROKE_ERASER)},
@@ -395,7 +404,12 @@ void TestIcons::helpShowsTheWindowsIcons()
         const QUrl bundled = QUrl(QStringLiteral("qrc:/documentation/QInkDoc.html")).resolved(QUrl(src));
         QVERIFY2(browser.loadResource(QTextDocument::ImageResource, bundled).value<QPixmap>().toImage() == expected, name);
     }
-    QCOMPARE(html.count(QStringLiteral("<img ")), int(std::size(tools)));
+    // Every picture in the manual is one of these; the Shapes button shows the Line's, as the Line does.
+    QSet<QString> pictures;
+    for (const QRegularExpressionMatch &match : QRegularExpression(QStringLiteral("<img src=\"([^\"]*)\"")).globalMatch(html)) {
+        pictures.insert(match.captured(1));
+    }
+    QCOMPARE(pictures.size(), qsizetype(std::size(tools)));
 }
 
 #include "tst_icons.moc"

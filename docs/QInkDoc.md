@@ -19,15 +19,31 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 |:----:|:-----|:---------|
 | <img src="../artwork/toolbar/draw-freehand.svg" width="32" alt="Pen"> | Pen | Draw freehand lines. If you use a Wacom-style pen, lines change their width with respect to pressure, unless Pressure is off (below). |
 | <img src="../artwork/toolbar/draw-highlight.svg" width="32" alt="Highlighter"> | Highlighter | Mark text and drawings with wide, see-through lines in the pen's color, six times as wide as the pen. A line stays even where it crosses itself, and what lies under it stays visible. Pressure does not change its width. Exported to Xournal++, highlights stay highlighter strokes. |
-| <img src="../artwork/toolbar/draw-line.svg" width="32" alt="Ruler"> | Ruler | Draw straight lines. |
-| <img src="../artwork/toolbar/draw-circle.svg" width="32" alt="Circle"> | Circle | Draw circles starting at the center and defining the radius. |
-| <img src="../artwork/toolbar/draw-rectangle.svg" width="32" alt="Rectangle"> | Rectangle | Draw rectangles from one corner to the opposite corner. |
+| <img src="../artwork/toolbar/draw-line.svg" width="32" alt="Shapes"> | Shapes | Draw lines, arrows and shapes (below). Choose a shape with the arrow beside the button (below it in a vertical toolbar), or from <b>Tools › Shapes</b>. The button shows the shape chosen last, and a click on it chooses that shape again. |
 | <img src="../artwork/toolbar/draw-text.svg" width="32" alt="Text"> | Text | Write text: click or tap on the page to start, with the pen, the mouse or a finger, and click or tap outside the text to finish. Click or tap on existing text to change it. On a touch screen the on-screen keyboard comes up while you write, where your system has one, such as Plasma's, and goes away when you finish. Choose the font with <b>Tools › Select Font</b>. |
 | <img src="../artwork/toolbar/draw-eraser.svg" width="32" alt="Eraser"> | Eraser | Erase the parts of strokes it touches. Hold the <kbd>Shift</kbd> key to erase whole strokes. |
 | <img src="../artwork/toolbar/draw-eraser-delete-objects.svg" width="32" alt="Stroke Eraser"> | Stroke Eraser | Erase every stroke it touches as a whole. Hold the <kbd>Shift</kbd> key to erase only the parts it touches. |
 | <img src="../artwork/toolbar/edit-select-lasso.svg" width="32" alt="Select"> | Select | Draw a loop around what you want to select. Drawn clockwise, it selects everything it touches; drawn counterclockwise, only what lies wholly inside it. Selected strokes, text and images can be moved, resized, rotated, copied, cut, and deleted. |
 | <img src="../artwork/toolbar/select-rectangular.svg" width="32" alt="Rectangular Select"> | Rectangular Select | Select with a rectangle. Drag to the right to select only what lies wholly inside it, or to the left to also select what it touches. |
 | <img src="../artwork/toolbar/transform-browse.svg" width="32" alt="Hand"> | Hand | Move the document around. |
+
+**Shapes**
+
+Drag a shape from where you put the pen down to where you lift it; the polygon is tapped corner by corner instead. Each shape is drawn in the pen's color, width and line pattern, and stays whole on the page you start it on. Hold <kbd>Shift</kbd> while dragging to keep proportions: lines and arrows turn in steps of 15°, a rectangle becomes a square and an ellipse a circle. The Line was called the Ruler in earlier versions.
+
+| Icon | Shape | How it is drawn |
+|:----:|:-----|:---------|
+| <img src="../artwork/toolbar/draw-line.svg" width="32" alt="Line"> | Line | A straight line. |
+| <img src="../artwork/toolbar/draw-arrow.svg" width="32" alt="Arrow"> | Arrow | A line with an arrowhead where you lift the pen. |
+| <img src="../artwork/toolbar/draw-arrow-double.svg" width="32" alt="Double Arrow"> | Double Arrow | A line with an arrowhead at each end. |
+| <img src="../artwork/toolbar/draw-rectangle.svg" width="32" alt="Rectangle"> | Rectangle | From one corner to the opposite corner. |
+| <img src="../artwork/toolbar/draw-square.svg" width="32" alt="Square"> | Square | From one corner, as wide and as high as your drag is wide or high, whichever is more. |
+| <img src="../artwork/toolbar/draw-ellipse.svg" width="32" alt="Ellipse"> | Ellipse | Inside the box from one corner to the opposite corner. |
+| <img src="../artwork/toolbar/draw-circle.svg" width="32" alt="Circle"> | Circle | Around where you start, through where you lift the pen. |
+| <img src="../artwork/toolbar/draw-triangle3.svg" width="32" alt="Triangle"> | Triangle | Inside the box of your drag, its tip in the middle of the side where you start. |
+| <img src="../artwork/toolbar/draw-triangle.svg" width="32" alt="Right Triangle"> | Right Triangle | Inside the box of your drag, its right angle in the corner straight above or below where you start. |
+| <img src="../artwork/toolbar/draw-polygon.svg" width="32" alt="Polygon"> | Polygon | Tap each corner in turn, and tap the first corner again to close it. Choosing another tool, or saving, keeps it open as it is. A polygon stays on its page: a tap on another page starts a new one there. |
+| <img src="../artwork/toolbar/labplot-xy-plot-two-axes.svg" width="32" alt="Axes"> | Axes | Two axes from where you start, each with an arrowhead: one across to where you lift the pen, one up or down to it. |
 
 **Pressure**
 
@@ -76,7 +92,7 @@ QInk makes heavy use of keyboard shortcuts; these tables list all of them. On ma
 |:-------|:---------|
 | Pen | <kbd>1</kbd> |
 | Highlighter | <kbd>8</kbd> |
-| Ruler | <kbd>2</kbd> |
+| The shape chosen last (the Line at first) | <kbd>2</kbd> |
 | Circle | <kbd>3</kbd> |
 | Rectangle | <kbd>4</kbd> |
 | Eraser | <kbd>5</kbd> |
