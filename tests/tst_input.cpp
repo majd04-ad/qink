@@ -41,6 +41,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTransform>
 #include <QWheelEvent>
 
 #include <memory>
@@ -458,6 +459,12 @@ private slots:
     void pinchLeavesALetGoSelectionAlone();
     void shownSelectionIsDrawnSharpWhenTheZoomSettles();
     void touchIsIgnoredWhileThePenIsNear();
+    void oneFingerOnTheRulerMovesIt();
+    void twoFingersOnTheRulerTurnIt();
+    void touchBesideTheRulerScrolls();
+    void touchOnTheRulerWhileThePenIsNearDoesNothing();
+    void rulerDragStopsWhenThePenComesNear();
+    void thirdFingerStopsTheTurn();
     void touchIsIgnoredWhileThePenIsDown();
     void pinchIsIgnoredWhileThePenIsDown();
     void touchStopsWhenThePenComesNear();
@@ -2238,6 +2245,162 @@ void TestInput::shownSelectionIsDrawnSharpWhenTheZoomSettles()
     QCOMPARE(w.canvas->editor().selection().buffer().size(), before);
     lift(w, screen, {300, 300}, {500, 300});
     QVERIFY(qAbs(w.canvas->editor().selection().buffer().width() - 2 * before.width()) <= 1);
+}
+
+namespace
+{
+
+// The ruler shown at the middle of the view, small enough (424 × 74 pixels) to leave room around
+// it; its centre in the viewport.
+QPoint showRuler(Window &w)
+{
+    w.canvas->setRealSizeZoom(0.75);
+    w.canvas->setRulerShown(true);
+    QWidget *viewport = w.scrollArea()->viewport();
+    return w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint();
+}
+
+// A position turned by degrees about a centre, clockwise on the screen.
+QPoint turnedAbout(QPointF centre, QPointF pos, qreal degrees)
+{
+    return (centre + QTransform().rotate(degrees).map(pos - centre)).toPoint();
+}
+
+}
+
+void TestInput::oneFingerOnTheRulerMovesIt()
+{
+    // A finger that lands on the ruler drags it over the page; the view stays where it is.
+    Window w;
+    w.showPages(3);
+    w.verticalScrollBar()->setValue(300);
+    const QPoint centre = showRuler(w);
+    const Widget::RulerPlace before = *w.canvas->rulerPlace();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, centre + QPoint(20, 10), viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(45, 20), viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(70, 30), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(70, 30), viewport);
+
+    const Widget::RulerPlace after = *w.canvas->rulerPlace();
+    QCOMPARE(after.pageNum, before.pageNum);
+    QVERIFY(QLineF(after.pagePos, before.pagePos + QPointF(50, 20) / w.canvas->zoom()).length() < 1e-6);
+    QCOMPARE(after.angle, 0.0);
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
+}
+
+void TestInput::twoFingersOnTheRulerTurnIt()
+{
+    // Two fingers on the ruler turn it as the line between them turns, snapping to 45° near it.
+    Window w;
+    w.showPages(3);
+    const QPoint centre = showRuler(w);
+    const Widget::RulerPlace start = *w.canvas->rulerPlace();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const QPoint left = centre - QPoint(100, 0);
+    const QPoint right = centre + QPoint(100, 0);
+
+    pinch(w, screen, left, right, left, turnedAbout(left, right, 37));
+    QVERIFY2(std::abs(w.canvas->rulerPlace()->angle - 37.0) <= 0.5, qPrintable(QString::number(w.canvas->rulerPlace()->angle)));
+    QCOMPARE(w.canvas->zoom(), 1.0); // not a pinch
+    lift(w, screen, left, turnedAbout(left, right, 37));
+
+    w.canvas->setRulerPlace(start);
+    pinch(w, screen, left, right, left, turnedAbout(left, right, 44));
+    QCOMPARE(w.canvas->rulerPlace()->angle, 45.0);
+    // Turned about the finger that stayed: the ruler's centre went round it too.
+    const QPointF centreNow = w.canvas->mapTo(w.scrollArea()->viewport(), w.canvas->ruler().centre);
+    QVERIFY(QLineF(centreNow, QPointF(turnedAbout(left, centre, 45)) + QPointF(turnedAbout(left, right, 44) - turnedAbout(left, right, 45)) / 2.0).length()
+            < 1.5);
+    lift(w, screen, left, turnedAbout(left, right, 44));
+}
+
+void TestInput::touchBesideTheRulerScrolls()
+{
+    // A finger beside the ruler scrolls the view as ever, and the ruler, lying on its page, with it.
+    Window w;
+    w.showPages(3);
+    w.verticalScrollBar()->setValue(300);
+    const QPoint centre = showRuler(w);
+    const Widget::RulerPlace before = *w.canvas->rulerPlace();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, centre + QPoint(0, 150), viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(0, 100), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(0, 100), viewport);
+
+    QCOMPARE(w.verticalScrollBar()->value(), 350);
+    QCOMPARE(w.canvas->rulerPlace()->pagePos, before.pagePos);
+}
+
+void TestInput::touchOnTheRulerWhileThePenIsNearDoesNothing()
+{
+    // The hand that holds the pen never moves the ruler.
+    Window w;
+    w.showPages(3);
+    const QPoint centre = showRuler(w);
+    const Widget::RulerPlace before = *w.canvas->rulerPlace();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    Window::proximity(true);
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    QTest::touchEvent(viewport, screen).press(0, centre, viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(60, 20), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(60, 20), viewport);
+    QCOMPARE(w.canvas->rulerPlace()->pagePos, before.pagePos);
+}
+
+void TestInput::rulerDragStopsWhenThePenComesNear()
+{
+    // A drag under way stops where it is when the pen comes near, until the finger lifts.
+    Window w;
+    w.showPages(3);
+    const QPoint centre = showRuler(w);
+    const Widget::RulerPlace before = *w.canvas->rulerPlace();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    QTest::touchEvent(viewport, screen).press(0, centre, viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(30, 0), viewport);
+    Window::proximity(true);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(60, 0), viewport);
+    Window::proximity(false);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(90, 0), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(90, 0), viewport);
+    QVERIFY(QLineF(w.canvas->rulerPlace()->pagePos, before.pagePos + QPointF(30, 0)).length() < 1e-6);
+}
+
+void TestInput::thirdFingerStopsTheTurn()
+{
+    // A third finger stops the ruler; when it lifts, the two left turn it on from where it is.
+    Window w;
+    w.showPages(3);
+    const QPoint centre = showRuler(w);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPoint left = centre - QPoint(100, 0);
+    const QPoint right = centre + QPoint(100, 0);
+    const QPoint third = centre + QPoint(0, 200);
+
+    pinch(w, screen, left, right, left, turnedAbout(left, right, 10));
+    const qreal turned = w.canvas->rulerPlace()->angle;
+    QVERIFY(std::abs(turned - 10.0) <= 0.5);
+    QTest::touchEvent(viewport, screen).stationary(0).stationary(1).press(2, third, viewport);
+    QTest::touchEvent(viewport, screen).stationary(0).move(1, turnedAbout(left, right, 20), viewport).stationary(2);
+    QCOMPARE(w.canvas->rulerPlace()->angle, turned);
+    QTest::touchEvent(viewport, screen).stationary(0).stationary(1).release(2, third, viewport);
+    QTest::touchEvent(viewport, screen).stationary(0).move(1, turnedAbout(left, right, 25), viewport);
+    QVERIFY2(std::abs(w.canvas->rulerPlace()->angle - (turned + 5.0)) <= 0.7, qPrintable(QString::number(w.canvas->rulerPlace()->angle)));
+    lift(w, screen, left, turnedAbout(left, right, 25));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()

@@ -350,6 +350,19 @@ private:
     void rulerPageInserted(size_t pageNum);
     void rulerPageRemoved(size_t pageNum);
     std::optional<RulerPlace> m_rulerPlace;
+    // A touch whose first finger landed on the ruler, which is the ruler's whole touch: where the
+    // ruler lay and where its fingers were on the screen, by id, since the fingers on it last
+    // changed. Each move is measured from there, so that nothing a move rounds off adds up.
+    struct RulerGrab {
+        RulerPlace start;
+        QHash<int, QPointF> fingers;
+        // Where each finger was last seen moving: a finger that keeps still need not come with its
+        // position.
+        QHash<int, QPointF> latest;
+    };
+    std::optional<RulerGrab> m_rulerGrab;
+    // Moves or turns the ruler by the fingers of a touch that is the ruler's.
+    void rulerTouch(const QTouchEvent &touch);
     qreal m_realSizeZoom;
     QPixmap m_rulerPicture;
     QPointF m_rulerPictureOffset; // the picture's top left from the ruler's centre

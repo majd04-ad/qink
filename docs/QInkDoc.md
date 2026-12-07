@@ -88,7 +88,7 @@ At 100%, a page shows at its paper's real size: an A4 page is as wide on the scr
 
 **Ruler**
 
-<b>View › Ruler</b> (<kbd>Shift</kbd>+<kbd>R</kbd>) lays a ruler on the page in the middle of the view; choose it again to put the ruler away. The ruler lies on its page: it scrolls with the page, and a zoom keeps it on the same spot. Its centimetres are real centimetres on the screen at any zoom, so a line from 0 to 1 along it is 1 cm long on the screen, as a ruler held against the screen shows (if not, calibrate real size, above). Its angle is shown in the middle. The ruler is not part of the document: it is not saved, printed or exported, and starting or opening a document puts it away.
+<b>View › Ruler</b> (<kbd>Shift</kbd>+<kbd>R</kbd>) lays a ruler on the page in the middle of the view; choose it again to put the ruler away. The ruler lies on its page: it scrolls with the page, and a zoom keeps it on the same spot. Its centimetres are real centimetres on the screen at any zoom, so a line from 0 to 1 along it is 1 cm long on the screen, as a ruler held against the screen shows (if not, calibrate real size, above). Its angle is shown in the middle. Drag it with one finger to move it; put two fingers on it and turn them to turn it, and it holds still at every 15° (0°, 15°, 30°, 45° and so on) as you pass. A finger beside it scrolls and zooms as ever, and while the pen is near the screen your fingers leave the ruler where it is. The ruler is not part of the document: it is not saved, printed or exported, and starting or opening a document puts it away.
 
 **Status bar**
 

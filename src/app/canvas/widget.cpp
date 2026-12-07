@@ -1078,11 +1078,29 @@ bool Widget::touchEvent(const QTouchEvent &touch)
             m_scrollRemainder = QPointF();
         }
         m_touchIgnored = (m_input.touching() && m_touchIgnored) || penBusy;
+        // A touch whose first finger lands on the ruler moves and turns it, and does nothing else.
+        if (!m_input.touching()) {
+            m_rulerGrab.reset();
+            if (!m_touchIgnored && m_rulerPlace && ruler().contains(mapFromGlobal(touch.points().at(0).globalPosition()))) {
+                m_rulerGrab = RulerGrab{*m_rulerPlace, {}, {}};
+                rulerTouch(touch);
+            }
+        }
         m_input.touchSeen(touch);
         return true;
     }
     if (penBusy) {
         m_touchIgnored = true;
+    }
+    if (m_rulerGrab) {
+        if (!m_touchIgnored) {
+            rulerTouch(touch);
+        }
+        m_input.touchSeen(touch);
+        if (touch.type() != QEvent::TouchUpdate) {
+            m_rulerGrab.reset();
+        }
+        return true;
     }
     QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
     QScrollBar *vertical = m_scrollArea->verticalScrollBar();
@@ -1132,6 +1150,55 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         tapText(*tap);
     }
     return true;
+}
+
+void Widget::rulerTouch(const QTouchEvent &touch)
+{
+    QHash<int, QPointF> fingers;
+    for (const QEventPoint &point : touch.points()) {
+        if (point.state() == QEventPoint::Released) {
+            m_rulerGrab->latest.remove(point.id());
+            continue;
+        }
+        if (point.state() != QEventPoint::Stationary || !m_rulerGrab->latest.contains(point.id())) {
+            m_rulerGrab->latest.insert(point.id(), point.globalPosition());
+        }
+        fingers.insert(point.id(), m_rulerGrab->latest.value(point.id()));
+    }
+    // Other fingers than at the grab: the ruler goes on from where it is, with these.
+    QList<int> ids = fingers.keys();
+    QList<int> grabbed = m_rulerGrab->fingers.keys();
+    std::sort(ids.begin(), ids.end());
+    std::sort(grabbed.begin(), grabbed.end());
+    if (ids != grabbed) {
+        m_rulerGrab->start = *m_rulerPlace;
+        m_rulerGrab->fingers = fingers;
+        return;
+    }
+    const RulerPlace &start = m_rulerGrab->start;
+    RulerPlace place = start;
+    if (ids.size() == 1) {
+        place.pagePos = start.pagePos + (fingers.value(ids[0]) - m_rulerGrab->fingers.value(ids[0])) / m_zoom;
+    } else if (ids.size() == 2) {
+        const QPointF from0 = mapFromGlobal(m_rulerGrab->fingers.value(ids[0]));
+        const QPointF from1 = mapFromGlobal(m_rulerGrab->fingers.value(ids[1]));
+        const QPointF to0 = mapFromGlobal(fingers.value(ids[0]));
+        const QPointF to1 = mapFromGlobal(fingers.value(ids[1]));
+        // How far the line between the fingers turned, clockwise on the screen: QLineF counts its
+        // angles the other way round, so this is the angle from the line now to the line then.
+        const qreal turn = QLineF(to0, to1).angleTo(QLineF(from0, from1));
+        place.angle = Ruler::snappedAngle(start.angle + (turn > 180.0 ? turn - 360.0 : turn));
+        // The centre turns about the point between the fingers, and moves with it.
+        const QInkDoc::PageLayout layout = pageLayout();
+        const QPointF fromMiddle = (from0 + from1) / 2.0;
+        const QPointF toMiddle = (to0 + to1) / 2.0;
+        const QPointF fromCentre = layout.toCanvas(start.pagePos, start.pageNum);
+        const QPointF toCentre = toMiddle + QTransform().rotate(place.angle - start.angle).map(fromCentre - fromMiddle);
+        place.pagePos = layout.toPage(toCentre, start.pageNum);
+    } else {
+        return; // three fingers or more: the ruler stays
+    }
+    setRulerPlace(place);
 }
 
 void Widget::tapText(QPointF globalPos)
