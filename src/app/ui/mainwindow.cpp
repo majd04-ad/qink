@@ -135,11 +135,13 @@ MainWindow::MainWindow(QWidget *parent)
     loadMyGeometry();
     setCentralWidget(m_scrollArea);
 
+    m_statusStatus.setObjectName(QStringLiteral("hintStatus"));
     m_toolStatus.setObjectName(QStringLiteral("toolStatus"));
     m_colorStatus.setObjectName(QStringLiteral("colorStatus"));
     m_toolDetailStatus.setObjectName(QStringLiteral("toolDetailStatus"));
     m_pageStatus.setObjectName(QStringLiteral("pageStatus"));
     m_savedStatus.setObjectName(QStringLiteral("savedStatus"));
+    m_savedStatus.reserveFor({tr("Saved"), tr("Unsaved"), tr("New")});
     const auto gap = [] {
         auto gap = new QWidget();
         gap->setFixedWidth(10);

@@ -503,6 +503,8 @@ private slots:
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
     void textBeingTypedIsUnsaved();
+    void statusBarFitsANarrowWindow();
+    void statusBarStaysPutAsNumbersChange();
     void paperIsNamed_data();
     void paperIsNamed();
     void widthIsNamed();
@@ -3382,6 +3384,54 @@ void TestInput::textBeingTypedIsUnsaved()
     QCOMPARE(saved(), QStringLiteral("Unsaved"));
     w.canvas->undo();
     QCOMPARE(saved(), QStringLiteral("New"));
+}
+
+void TestInput::statusBarFitsANarrowWindow()
+{
+    // In a narrow window the hint keeps its words; the other parts give way, cut short with "…".
+    Window w;
+    w.window.resize(400, 600);
+    w.action(QStringLiteral("Right Triangle"))->trigger();
+    w.action(QStringLiteral("Very Thick"))->trigger();
+    w.action(QStringLiteral("dash dot line"))->trigger();
+    w.action(QStringLiteral("Solid Fill"))->trigger();
+    AppSettings().remove(QStringLiteral("shapeFill"));
+    w.canvas->setStatusText(QStringLiteral("selecting all intersecting strokes"));
+    QCoreApplication::processEvents();
+    QStatusBar *bar = w.window.statusBar();
+    auto hint = bar->findChild<QLabel *>(QStringLiteral("hintStatus"));
+    QVERIFY(hint);
+    QVERIFY2(hint->width() >= hint->fontMetrics().horizontalAdvance(hint->text()), qPrintable(QString::number(hint->width())));
+    QVERIFY(bar->width() <= w.window.width());
+    for (QLabel *label : bar->findChildren<QLabel *>()) {
+        if (label->isVisible()) {
+            QVERIFY2(bar->rect().contains(label->geometry()), qPrintable(label->objectName()));
+        }
+    }
+}
+
+void TestInput::statusBarStaysPutAsNumbersChange()
+{
+    // The page part keeps the widest it has been, and the saved part is as wide as its longest
+    // word: the parts left of them do not move as the zoom or the page number grows or shrinks.
+    Window w;
+    w.window.resize(1400, 800);
+    auto page = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"));
+    auto saved = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"));
+    w.canvas->zoomTo(10.0);
+    QTRY_VERIFY(page->text().endsWith(QStringLiteral("1000%")));
+    QCoreApplication::processEvents();
+    const int wide = page->width();
+    w.canvas->zoomTo(0.5);
+    QTRY_VERIFY(page->text().endsWith(QStringLiteral(" 50%")));
+    QCoreApplication::processEvents();
+    QCOMPARE(page->width(), wide);
+
+    const int savedWidth = saved->width();
+    w.action(QStringLiteral("Add Page"))->trigger();
+    QCOMPARE(saved->text(), QStringLiteral("Unsaved"));
+    QCoreApplication::processEvents();
+    QCOMPARE(saved->width(), savedWidth);
 }
 
 void TestInput::paperIsNamed_data()
