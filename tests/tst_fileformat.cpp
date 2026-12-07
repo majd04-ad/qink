@@ -9,6 +9,7 @@
 #include "core/geometry.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
+#include "core/model/pagebackground.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "version.h"
@@ -138,6 +139,13 @@ private Q_SLOTS:
     void qinkSaveWritesAppVersion();
     void qinkRoundTripPreservesAllElementTypes();
     void qinkKeepsFillAndLineEnds();
+    void qinkKeepsBackgrounds_data();
+    void qinkKeepsBackgrounds();
+    void qinkWritesBackgroundsAsXournal();
+    void qinkOlderFilesArePlain_data();
+    void qinkOlderFilesArePlain();
+    void qinkDamagedBackgroundsOpen_data();
+    void qinkDamagedBackgroundsOpen();
     void xojLoadReadsStrokes();
     void loadFailsForMissingFile();
     void malformedFilesAreRefused_data();
@@ -261,7 +269,8 @@ void TestFileFormat::qinkDocumentVersion_data()
 
     // Upstream MrWriter wrote docversion 1 in 2015 and 0 from 2016 on, for the same format. QInk
     // wrote 2, with the root element named QInk instead of MrWriter, then 3, with text sizes in
-    // page points, and writes 4, with fills and line ends; it reads them all.
+    // page points, then 4, with fills and line ends, and writes 5, with Xournal++'s papers; it reads
+    // them all.
     const QString mrWriter = QStringLiteral("MrWriter");
     const QString qink = QStringLiteral("QInk");
     QTest::newRow("MrWriter, no docversion") << mrWriter << QString() << false;
@@ -269,9 +278,10 @@ void TestFileFormat::qinkDocumentVersion_data()
     QTest::newRow("MrWriter, docversion 1, 2015 on") << mrWriter << QStringLiteral(" docversion=\"1\"") << false;
     QTest::newRow("QInk, docversion 2, renamed") << qink << QStringLiteral(" docversion=\"2\"") << false;
     QTest::newRow("QInk, docversion 3, text in points") << qink << QStringLiteral(" docversion=\"3\"") << false;
-    QTest::newRow("QInk, docversion 4, now") << qink << QStringLiteral(" docversion=\"4\"") << false;
-    QTest::newRow("QInk, docversion 5, newer") << qink << QStringLiteral(" docversion=\"5\"") << true;
-    QTest::newRow("MrWriter, docversion 5, newer") << mrWriter << QStringLiteral(" docversion=\"5\"") << true;
+    QTest::newRow("QInk, docversion 4, fills") << qink << QStringLiteral(" docversion=\"4\"") << false;
+    QTest::newRow("QInk, docversion 5, now") << qink << QStringLiteral(" docversion=\"5\"") << false;
+    QTest::newRow("QInk, docversion 6, newer") << qink << QStringLiteral(" docversion=\"6\"") << true;
+    QTest::newRow("MrWriter, docversion 6, newer") << mrWriter << QStringLiteral(" docversion=\"6\"") << true;
 }
 
 void TestFileFormat::qinkDocumentVersion()
@@ -316,7 +326,7 @@ void TestFileFormat::qinkSaveWritesDocumentVersion()
 
     const QByteArray xml = decompressedFile(saved);
     QVERIFY(xml.contains("<QInk version="));
-    QVERIFY(xml.contains("docversion=\"4\""));
+    QVERIFY(xml.contains("docversion=\"5\""));
     QVERIFY(xml.contains("</QInk>"));
     QVERIFY(!xml.contains("MrWriter"));
     Document reloaded;
@@ -820,6 +830,108 @@ void TestFileFormat::gzipRejectsInvalidData()
 
     const QByteArray compressed = QInkDoc::gzipCompress(QByteArray("some text to compress"));
     QVERIFY(!QInkDoc::gzipDecompress(compressed.chopped(1)));
+}
+
+namespace
+{
+
+// A .qink document of one page with the background element given, written by hand.
+QString handWritten(const QTemporaryDir &dir, const QString &background)
+{
+    const QString fileName = dir.filePath(QStringLiteral("background.qink"));
+    QFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return QString();
+    }
+    file.write(QStringLiteral("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                              "<QInk version=\"9.9.9\" docversion=\"5\">\n"
+                              "<page width=\"595\" height=\"842\">%1<layer/></page>\n"
+                              "</QInk>\n")
+                   .arg(background)
+                   .toUtf8());
+    return fileName;
+}
+
+}
+
+void TestFileFormat::qinkKeepsBackgrounds_data()
+{
+    QTest::addColumn<QInkDoc::PageBackground>("background");
+    for (const QInkDoc::PageBackground::Entry &entry : QInkDoc::PageBackground::xournalEntries()) {
+        QTest::newRow(entry.name) << entry.background;
+    }
+    QTest::newRow("graph, spacing and colour") << QInkDoc::PageBackground::fromXournal(u"graph", u"r1=20,f1=0xff336699");
+    QTest::newRow("a key QInk does not know") << QInkDoc::PageBackground::fromXournal(u"dotted", u"zz=3,r1=10");
+}
+
+void TestFileFormat::qinkKeepsBackgrounds()
+{
+    QFETCH(QInkDoc::PageBackground, background);
+    Document doc;
+    doc.pages.at(0).setBackground(background);
+    doc.pages.at(0).setBackgroundColor(QColor(0x20, 0x20, 0x20));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString saved = dir.filePath(QStringLiteral("saved.qink"));
+    QVERIFY(doc.saveQInk(saved));
+
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(saved));
+    QCOMPARE(reloaded.pages.at(0).background(), background);
+    QCOMPARE(reloaded.pages.at(0).backgroundColor(), QColor(0x20, 0x20, 0x20));
+}
+
+void TestFileFormat::qinkWritesBackgroundsAsXournal()
+{
+    // Xournal++'s own attributes: style, and config only when there are settings.
+    Document doc;
+    doc.pages.push_back(QInkDoc::Page());
+    doc.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u"m1=40,rm=1"));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString saved = dir.filePath(QStringLiteral("saved.qink"));
+    QVERIFY(doc.saveQInk(saved));
+    const QByteArray xml = decompressedFile(saved);
+    QVERIFY(xml.contains("<background type=\"solid\" color=\"#ffffffff\" style=\"graph\" config=\"m1=40,rm=1\"/>"));
+    QVERIFY(xml.contains("<background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/>"));
+}
+
+void TestFileFormat::qinkOlderFilesArePlain_data()
+{
+    loadSampleDocuments_data();
+}
+
+void TestFileFormat::qinkOlderFilesArePlain()
+{
+    QFETCH(QString, file);
+    Document doc;
+    QVERIFY(doc.loadQInk(dataFile(file)));
+    for (const QInkDoc::Page &page : doc.pages) {
+        QCOMPARE(page.background(), QInkDoc::PageBackground());
+    }
+}
+
+void TestFileFormat::qinkDamagedBackgroundsOpen_data()
+{
+    QTest::addColumn<QString>("background");
+    QTest::addColumn<QString>("style");
+    QTest::newRow("unknown style") << QStringLiteral("<background type=\"solid\" color=\"#ffffffff\" style=\"nonsense\"/>") << QStringLiteral("plain");
+    QTest::newRow("no style") << QStringLiteral("<background type=\"solid\" color=\"#ffffffff\"/>") << QStringLiteral("plain");
+    QTest::newRow("r1=0") << QStringLiteral("<background type=\"solid\" color=\"#ffffffff\" style=\"graph\" config=\"r1=0\"/>") << QStringLiteral("graph");
+    QTest::newRow("==,") << QStringLiteral("<background type=\"solid\" color=\"#ffffffff\" style=\"dotted\" config=\"==,\"/>") << QStringLiteral("dotted");
+    QTest::newRow("r1") << QStringLiteral("<background type=\"solid\" color=\"#ffffffff\" style=\"ruled\" config=\"r1\"/>") << QStringLiteral("ruled");
+}
+
+void TestFileFormat::qinkDamagedBackgroundsOpen()
+{
+    QFETCH(QString, background);
+    QFETCH(QString, style);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Document doc;
+    QVERIFY(doc.loadQInk(handWritten(dir, background)));
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QCOMPARE(doc.pages.at(0).background().styleName(), style);
 }
 
 QTEST_MAIN(TestFileFormat)

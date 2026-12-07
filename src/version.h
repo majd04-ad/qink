@@ -31,6 +31,9 @@
 //    had on Linux and Windows screens.
 // 4: a stroke may have capStyle (butt or square; round when left out) and fill (0 to 255; none
 //    when left out), as in Xournal++. Older files have neither.
-#define DOC_VERSION 4
+// 5: a page's background has Xournal++'s paper: its style (plain, ruled, lined, staves, graph,
+//    dotted, isodotted, isograph) and config (its settings, "k=v,k=v", left out when empty)
+//    attributes. Older files wrote style="plain" and are plain.
+#define DOC_VERSION 5
 
 #endif // VERSION_H

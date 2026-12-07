@@ -213,7 +213,10 @@ bool Document::loadQInk(QString fileName)
             return false; // outside a page: not a QInk document
         }
         if (background) {
-            loaded.back().setBackgroundColor(QInkDoc::stringToColor(reader.attributes().value("", "color").toString()));
+            const QXmlStreamAttributes attributes = reader.attributes();
+            loaded.back().setBackgroundColor(QInkDoc::stringToColor(attributes.value("", "color").toString()));
+            // Xournal++'s paper, since docversion 5; plain before.
+            loaded.back().setBackground(PageBackground::fromXournal(attributes.value("", "style"), attributes.value("", "config")));
         }
         if (stroke && reader.attributes().value("", "tool") == u"pen") {
             Stroke newStroke;
@@ -284,7 +287,12 @@ bool Document::saveQInk(QString fileName)
         writer.writeEmptyElement("background");
         writer.writeAttribute(QXmlStreamAttribute("type", "solid"));
         writer.writeAttribute(QXmlStreamAttribute("color", QInkDoc::toRGBA(pages[i].backgroundColor().name(QColor::HexArgb))));
-        writer.writeAttribute(QXmlStreamAttribute("style", "plain"));
+        // The paper, with Xournal++'s attributes.
+        const PageBackground &paper = pages[i].background();
+        writer.writeAttribute(QXmlStreamAttribute("style", paper.styleName()));
+        if (const QString config = paper.configString(); !config.isEmpty()) {
+            writer.writeAttribute(QXmlStreamAttribute("config", config));
+        }
         writer.writeStartElement("layer");
 
         for (auto &element : pages[i].elements()) {
