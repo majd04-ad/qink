@@ -114,6 +114,14 @@ void Stroke::paintSegmentsWithEnds(QPainter &painter, QPen pen, qreal zoom) cons
     const QPointF endDirection = direction(count - 1, -1);
     const qreal startReach = capStyle == Qt::SquareCap ? widths.at(1) / 2 : 0.0;
     const qreal endReach = capStyle == Qt::SquareCap ? widths.at(count - 1) / 2 : 0.0;
+    if (startDirection.isNull()) {
+        // All its points in one place: a square end is a square, a flat one nothing.
+        if (capStyle == Qt::SquareCap) {
+            const qreal side = *std::max_element(widths.cbegin(), widths.cend());
+            painter.fillRect(QRectF(zoomed.first() - QPointF(side, side) / 2, QSizeF(side, side)), color);
+        }
+        return;
+    }
     const QPointF start = zoomed.first() - startDirection * startReach;
     const QPointF end = zoomed.last() - endDirection * endReach;
 
@@ -154,14 +162,15 @@ void Stroke::paintSegmentsWithEnds(QPainter &painter, QPen pen, qreal zoom) cons
         const QPointF centre = zoomed.at(i);
         QPainterPath disc;
         disc.addEllipse(centre, radius, radius);
-        const auto behind = [&](QPointF endPoint, QPointF dir) {
-            return QPointF::dotProduct(centre - endPoint, dir) < radius;
+        // Near an end only: a bend behind it, as in an "o", is joined as any other.
+        const auto behind = [&](QPointF endPoint, QPointF dir, qreal endWidth) {
+            return QPointF::dotProduct(centre - endPoint, dir) < radius && QLineF(endPoint, centre).length() < radius + endWidth;
         };
-        if (!startDirection.isNull() && behind(start, startDirection)) {
+        if (!startDirection.isNull() && behind(start, startDirection, widths.at(1))) {
             const qreal reach = radius + QLineF(start, centre).length();
             disc = disc.intersected(inFront(start, startDirection, reach));
         }
-        if (!endDirection.isNull() && behind(end, endDirection)) {
+        if (!endDirection.isNull() && behind(end, endDirection, widths.at(count - 1))) {
             const qreal reach = radius + QLineF(end, centre).length();
             disc = disc.intersected(inFront(end, endDirection, reach));
         }

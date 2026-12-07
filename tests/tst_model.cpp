@@ -104,6 +104,8 @@ private Q_SLOTS:
     void flatEndsStayFlatWithDensePoints_data();
     void flatEndsStayFlatWithDensePoints();
     void cornerOfAFlatEndedStrokeIsJoined();
+    void bendsBehindAFlatEndAreJoined();
+    void squareEndedTapIsASquare();
     void imageGeometryFollowsTransform();
     void textGeometryFollowsTransform();
     void textIsMeasuredInPoints();
@@ -600,6 +602,32 @@ void TestModel::cornerOfAFlatEndedStrokeIsJoined()
     QVERIFY(image.pixelColor(152, 152) != QColor(Qt::white));
     QCOMPARE(image.pixelColor(45, 150), QColor(Qt::white));
     QCOMPARE(image.pixelColor(150, 45), QColor(Qt::white));
+}
+
+void TestModel::bendsBehindAFlatEndAreJoined()
+{
+    // A stroke that curls back behind where it starts, as an "o" or an "e" does: its bends there
+    // are joined, as everywhere else.
+    QImage image(250, 250, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    const QPolygonF curl({QPointF(100, 100), QPointF(150, 100), QPointF(200, 100), QPointF(200, 160), QPointF(60, 160), QPointF(40, 175), QPointF(20, 160)});
+    Stroke stroke = strokeOf(curl, {1.0, 0.9, 1.0, 0.9, 1.0, 0.9, 1.0}, Qt::black, 16.0);
+    stroke.capStyle = Qt::FlatCap;
+    QPainter painter(&image);
+    stroke.paint(painter, 1.0);
+    painter.end();
+    QVERIFY(image.pixelColor(40, 181) != QColor(Qt::white)); // outside the bend, within its round joint
+    QCOMPARE(image.pixelColor(95, 100), QColor(Qt::white)); // the start stays flat
+}
+
+void TestModel::squareEndedTapIsASquare()
+{
+    // A tap of square ends, its points in one place: a square, as Xournal++ draws it.
+    Stroke stroke = strokeOf(QPolygonF({QPointF(30, 30), QPointF(30, 30), QPointF(30, 30)}), {1.0, 0.8, 1.0}, Qt::black, 10.0);
+    stroke.capStyle = Qt::SquareCap;
+    const QImage image = painted(stroke);
+    QVERIFY(image.pixelColor(26, 26) != QColor(Qt::white)); // a corner a disc does not reach
+    QCOMPARE(image.pixelColor(23, 30), QColor(Qt::white));
 }
 
 void TestModel::imageGeometryFollowsTransform()

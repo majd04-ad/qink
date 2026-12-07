@@ -149,6 +149,7 @@ private:
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPressure(bool enabled);
+    void applyShapeFill(int fill);
     // Shows a pen button's choice in this window and uses it for its canvas.
     void applyButtonAction(PenButtons::Button button, const PenButtons::Action &action);
 

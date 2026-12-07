@@ -451,28 +451,29 @@ void MainWindow::createActions()
         m_patternActions.emplace_back(pattern, action);
     }
 
-    // How the shapes with an inside are filled: kept for the next start. The Shapes menus share
-    // these three actions.
+    // How the shapes with an inside are filled: one choice for every window, kept as pressure is.
+    // The Shapes menus share these three actions.
     auto fillGroup = new QActionGroup(this);
-    const int chosenFill = AppSettings().value(QStringLiteral("shapeFill"), -1).toInt();
     for (const auto &[fill, name, tip] : {std::tuple{-1, QT_TR_NOOP("No Fill"), QT_TR_NOOP("Shapes Without Fill")},
                                           std::tuple{128, QT_TR_NOOP("Light Fill"), QT_TR_NOOP("Shapes Filled Lightly in the Pen's Color")},
                                           std::tuple{255, QT_TR_NOOP("Solid Fill"), QT_TR_NOOP("Shapes Filled in the Pen's Color")}}) {
         auto action = new QAction(Icons::shapeFill(fill), tr(name), fillGroup);
         action->setStatusTip(tr(tip));
         action->setCheckable(true);
-        action->setChecked(fill == chosenFill);
+        action->setData(fill);
         const int value = fill;
-        connect(action, &QAction::triggered, m_mainWidget, [this, value] {
-            m_mainWidget->setShapeFill(value);
+        connect(action, &QAction::triggered, m_mainWidget, [value] {
             AppSettings().setValue(QStringLiteral("shapeFill"), value);
+            const QWidgetList windows = QApplication::topLevelWidgets();
+            for (QWidget *window : windows) {
+                if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
+                    mainWindow->applyShapeFill(value);
+                }
+            }
         });
         m_fillActions.push_back(action);
     }
-    if (!fillGroup->checkedAction()) {
-        m_fillActions.front()->setChecked(true); // a value no choice has
-    }
-    m_mainWidget->setShapeFill(chosenFill == 128 || chosenFill == 255 ? chosenFill : -1);
+    applyShapeFill(AppSettings().value(QStringLiteral("shapeFill"), -1).toInt());
 
     for (const PenPresets::Width &preset : PenPresets::widths()) {
         auto action = new QAction(Icons::penWidth(preset.width), tr(preset.name), this);
@@ -1365,6 +1366,19 @@ void MainWindow::applyButtonAction(PenButtons::Button button, const PenButtons::
 {
     m_mainWidget->setButtonAction(button, action);
     checkCurrent(m_penButtonActions.at(static_cast<size_t>(button)), action);
+}
+
+void MainWindow::applyShapeFill(int fill)
+{
+    // A value no choice has is no fill.
+    QAction *chosen = m_fillActions.front();
+    for (QAction *action : std::as_const(m_fillActions)) {
+        if (action->data().toInt() == fill) {
+            chosen = action;
+        }
+    }
+    chosen->setChecked(true);
+    m_mainWidget->setShapeFill(chosen->data().toInt());
 }
 
 void MainWindow::applyPressure(bool enabled)

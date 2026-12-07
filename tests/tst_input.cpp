@@ -498,6 +498,7 @@ private slots:
     void toolsMenuHasTheShapesInASubmenu();
     void fillIsChosenOnceForAllShapesMenus();
     void fillChosenIsKept();
+    void fillIsOneChoiceForEveryWindow();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
     void quickMenuChoosesTools();
@@ -3438,6 +3439,17 @@ void TestInput::fillChosenIsKept()
     Window again;
     QVERIFY(again.action(QStringLiteral("Solid Fill"))->isChecked());
     QCOMPARE(again.canvas->penStyle().fill, 255);
+    AppSettings().remove(QStringLiteral("shapeFill"));
+}
+
+void TestInput::fillIsOneChoiceForEveryWindow()
+{
+    // As pressure: the fill chosen in one window is the fill of every window open.
+    Window first;
+    Window second;
+    first.action(QStringLiteral("Solid Fill"))->trigger();
+    QVERIFY(second.action(QStringLiteral("Solid Fill"))->isChecked());
+    QCOMPARE(second.canvas->penStyle().fill, 255);
     AppSettings().remove(QStringLiteral("shapeFill"));
 }
 
