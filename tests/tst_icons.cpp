@@ -120,6 +120,7 @@ private slots:
     void colorSwatchesShowTheirColor();
     void penWidthDotsGrowWithTheWidth();
     void linePatternsShowTheirDashes();
+    void fillsShowHowFilledTheyAre();
 
     void everyMainWindowIconIsDrawn();
     void everyQuickMenuIconIsDrawn();
@@ -280,6 +281,19 @@ void TestIcons::linePatternsShowTheirDashes()
     QVERIFY(dashDot > dot);
     QVERIFY(dashDot != dash);
     QCOMPARE(opaqueColors(imageOf(Icons::linePattern(QInkDoc::dashLinePattern))), only(QColor(0x10, 0x20, 0x30)));
+}
+
+void TestIcons::fillsShowHowFilledTheyAre()
+{
+    // A square outline, empty, filled lightly or filled, in the palette's text colour.
+    TextColors colors(QColor(0x10, 0x20, 0x30), QColor(0x80, 0x80, 0x80));
+    const auto middle = [](int fill) {
+        return imageOf(Icons::shapeFill(fill)).pixelColor(24, 24);
+    };
+    QCOMPARE(middle(-1).alpha(), 0);
+    QVERIFY(middle(128).alpha() > 80 && middle(128).alpha() < 180);
+    QCOMPARE(middle(255), QColor(0x10, 0x20, 0x30));
+    QCOMPARE(imageOf(Icons::shapeFill(-1)).pixelColor(8, 24).rgb(), QColor(0x10, 0x20, 0x30).rgb()); // the outline
 }
 
 // Every action in the toolbars, including the eraser and select buttons' other tools, has an

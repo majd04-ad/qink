@@ -231,6 +231,9 @@ private:
     Choices<QColor> m_colorActions;
     Choices<qreal> m_widthActions;
     QAction *m_pressureAct;
+    QList<QAction *> m_fillActions; // no, light and solid fill
+    // Adds the fills to a Shapes menu, after a separator.
+    void addFillActions(QMenu *shapes);
     Choices<QVector<qreal>> m_patternActions;
     Choices<Widget::Cursor> m_cursorActions;
     // For each pen button, in the order of PenButtons::Button: a tool to lend, or another action.

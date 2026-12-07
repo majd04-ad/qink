@@ -24,6 +24,8 @@ QIcon colorSwatch(const QColor &color);
 QIcon penWidth(qreal width);
 // A line with this dash pattern, as a stroke draws it.
 QIcon linePattern(const QVector<qreal> &pattern);
+// A square filled as a shape with this fill is (as QInkDoc::Stroke::fill; -1: empty).
+QIcon shapeFill(int fill);
 }
 
 #endif // ICONS_H

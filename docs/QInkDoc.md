@@ -45,6 +45,8 @@ Drag a shape from where you put the pen down to where you lift it; the polygon i
 | <img src="../artwork/toolbar/draw-polygon.svg" width="32" alt="Polygon"> | Polygon | Tap each corner in turn, and tap the first corner again to close it. Choosing another tool, or saving, keeps it open as it is. A polygon stays on its page: a tap on another page starts a new one there. |
 | <img src="../artwork/toolbar/labplot-xy-plot-two-axes.svg" width="32" alt="Axes"> | Axes | Two axes from where you start, each with an arrowhead: one across to where you lift the pen, one up or down to it. |
 
+**Fill** is chosen at the end of the Shapes list and of <b>Tools › Shapes</b>: <b>No Fill</b>, <b>Light Fill</b> (the pen's color, half see-through) or <b>Solid Fill</b> (the pen's color). It fills the shapes you draw next that have an inside: the rectangle, square, ellipse, circle, both triangles and a polygon you close. Lines, arrows, axes and a polygon left open are not filled. QInk remembers your choice. Filled shapes and flat or square line ends from Xournal++ documents keep their look in QInk and when exported again.
+
 **Pressure**
 
 <img src="../artwork/toolbar/draw-brush.svg" width="32" alt="Pressure"> **Pressure**, on the toolbar after the pen widths, in <b>Tools › Pen Width</b> and in the quick menu, turns the pen's pressure on and off. With it off, the pen draws every line at the full width chosen, however lightly you press. It changes the lines you draw next; lines already drawn keep their widths. QInk remembers your choice.

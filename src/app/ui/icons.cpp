@@ -199,4 +199,23 @@ QIcon linePattern(const QVector<qreal> &pattern)
     return QIcon(new PaletteIconEngine(QStringLiteral("pattern:") + lengths.join(QLatin1Char(',')), draw));
 }
 
+QIcon shapeFill(int fill)
+{
+    const auto draw = [fill](QPainter &painter, const QRectF &rect, const IconColors &colors) {
+        // A square drawn as a shape is: its inside as see-through as the fill, under its outline.
+        const qreal width = rect.width() / 12.0;
+        const qreal margin = rect.width() / 6.0;
+        const QRectF square = rect.adjusted(margin, margin, -margin, -margin);
+        if (fill >= 0) {
+            QColor inside = colors.foreground;
+            inside.setAlphaF(inside.alphaF() * fill / 255.0);
+            painter.fillRect(square, inside);
+        }
+        painter.setPen(QPen(colors.foreground, width));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(square);
+    };
+    return QIcon(new PaletteIconEngine(QStringLiteral("fill:") + QString::number(fill), draw));
+}
+
 } // namespace Icons

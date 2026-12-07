@@ -496,6 +496,8 @@ private slots:
     void shapesButtonShowsTheShapeUsedLast();
     void keyTwoChoosesLineAtFirst();
     void toolsMenuHasTheShapesInASubmenu();
+    void fillIsChosenOnceForAllShapesMenus();
+    void fillChosenIsKept();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
     void quickMenuChoosesTools();
@@ -1694,6 +1696,7 @@ void TestInput::penButtonsListTheShapesInASubmenu()
         for (QAction *action : shapes->actions()) {
             inShapes.append(action->text());
         }
+        // The fill is not the button's: it is chosen for every shape in Tools › Shapes.
         QCOMPARE(inShapes, QStringList({"Line", "Arrow", "Double Arrow", "Rectangle", "Square", "Ellipse", "Circle", "Triangle", "Right Triangle", "Axes"}));
     }
     QCOMPARE(buttons, 4);
@@ -3335,7 +3338,7 @@ void TestInput::shapesButtonShowsTheShapeUsedLast()
     QAction *ellipse = w.action(QStringLiteral("Ellipse"));
     QToolButton *button = w.menuButton(ellipse);
     QVERIFY(button);
-    QCOMPARE(button->actions().size(), 11);
+    QCOMPARE(button->actions().size(), 15); // the eleven, then the fills
     QCOMPARE(button->defaultAction(), line);
     ellipse->trigger();
     QCOMPARE(button->defaultAction(), ellipse);
@@ -3387,11 +3390,55 @@ void TestInput::toolsMenuHasTheShapesInASubmenu()
         inShapes.append(action->text());
     }
     const QStringList eleven = {"Line", "Arrow", "Double Arrow", "Rectangle", "Square", "Ellipse", "Circle", "Triangle", "Right Triangle", "Polygon", "Axes"};
-    QCOMPARE(inShapes, eleven);
+    QCOMPARE(inShapes, eleven + QStringList({"", "No Fill", "Light Fill", "Solid Fill"}));
     for (const QString &shape : eleven) {
         QVERIFY2(!inTools.contains(shape), qPrintable(shape));
     }
     QCOMPARE(inTools.indexOf(QStringLiteral("Shapes")), inTools.indexOf(QStringLiteral("Highlighter")) + 1);
+}
+
+void TestInput::fillIsChosenOnceForAllShapesMenus()
+{
+    // Tools › Shapes and the Shapes button offer the same three fills: choosing one in either
+    // chooses it in both. A pen button's menu has none: what it lists are choices of the button.
+    Window w;
+    QAction *none = w.action(QStringLiteral("No Fill"));
+    QAction *light = w.action(QStringLiteral("Light Fill"));
+    QAction *solid = w.action(QStringLiteral("Solid Fill"));
+    QVERIFY(none && light && solid);
+    QVERIFY(none->isChecked());
+    QCOMPARE(w.canvas->penStyle().fill, -1);
+    QToolButton *button = w.menuButton(w.action(QStringLiteral("Ellipse")));
+    QVERIFY(button->actions().contains(light));
+    auto penButtons = w.window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));
+    for (QAction *entry : penButtons->actions()) {
+        QVERIFY(!allActions(entry->menu()).contains(light));
+    }
+
+    light->trigger();
+    QVERIFY(light->isChecked());
+    QVERIFY(!none->isChecked());
+    QCOMPARE(w.canvas->penStyle().fill, 128);
+    solid->trigger();
+    QVERIFY(!light->isChecked());
+    QCOMPARE(w.canvas->penStyle().fill, 255);
+    none->trigger();
+    QCOMPARE(w.canvas->penStyle().fill, -1);
+    // Choosing a fill chooses no tool and changes no pen button.
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+    AppSettings().remove(QStringLiteral("shapeFill"));
+}
+
+void TestInput::fillChosenIsKept()
+{
+    {
+        Window w;
+        w.action(QStringLiteral("Solid Fill"))->trigger();
+    }
+    Window again;
+    QVERIFY(again.action(QStringLiteral("Solid Fill"))->isChecked());
+    QCOMPARE(again.canvas->penStyle().fill, 255);
+    AppSettings().remove(QStringLiteral("shapeFill"));
 }
 
 void TestInput::quickMenuSwitchesPressure()
