@@ -31,6 +31,12 @@ public:
     bool isFromNewerVersion() const;
     bool saveQInk(QString fileName);
 
+    // The XML of a QInk document, as in a .qink file before it is compressed; empty if it could not
+    // be written. Reading it replaces the pages (not the name or path), or, for XML QInk cannot
+    // read, changes nothing and returns false. source names it in messages.
+    QByteArray toQInkXml() const;
+    bool fromQInkXml(const QByteArray &xml, const QString &source = QString());
+
     bool setDocName(QString docName);
     QString docName();
 

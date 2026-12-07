@@ -14,14 +14,17 @@
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
 #include "core/editing/commands.h"
+#include "core/formats/clipboardformat.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/xopp.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "pagesummary.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -186,6 +189,8 @@ class TestCommands : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void copiedPagePastesWhole();
+    void pageFromAnotherQInkPastes();
     void movedPageKeepsItsBuffer();
     void rulerStaysOnItsMovedPage();
     void pageActionsByNumberFinishEditingAndUndo();
@@ -2731,6 +2736,48 @@ void TestCommands::pageActionsByNumberFinishEditingAndUndo()
     canvas.widget->removePageAt(1);
     QCOMPARE(canvas.document().pages.size(), size_t(2));
     QCOMPARE(canvas.stack().undoText(), QStringLiteral("Remove Page"));
+}
+
+void TestCommands::copiedPagePastesWhole()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.draw({QPointF(100, 100), QPointF(300, 300)});
+    canvas.stack().push(
+        new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(500, 700), Qt::yellow, QInkDoc::PageBackground::fromXournal(u"graph", u"")));
+    QGuiApplication::clipboard()->clear();
+    QVERIFY(!Widget::clipboardHasPage());
+    canvas.widget->copyPage(0);
+    QVERIFY(Widget::clipboardHasPage());
+    canvas.widget->pastePage(1);
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
+    QCOMPARE(pageSummary(canvas.page(1)), pageSummary(canvas.page(0)));
+    QCOMPARE(canvas.stack().undoText(), QStringLiteral("Insert Page"));
+    canvas.stack().undo();
+    QCOMPARE(canvas.document().pages.size(), size_t(1));
+}
+
+// Another QInk process puts the page on the system clipboard: this one pastes it.
+void TestCommands::pageFromAnotherQInkPastes()
+{
+    Canvas canvas{QString()};
+    QInkDoc::Document other;
+    other.pages.at(0).setWidth(321);
+    other.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(u"dotted", u""));
+    auto *data = new QMimeData;
+    data->setData(QString::fromLatin1(QInkDoc::Clipboard::PageMime), other.toQInkXml());
+    QGuiApplication::clipboard()->setMimeData(data);
+    QVERIFY(Widget::clipboardHasPage());
+    canvas.widget->pastePage(0);
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
+    QCOMPARE(pageSummary(canvas.page(0)), pageSummary(other.pages.at(0)));
+
+    // Something else on the clipboard: nothing to paste.
+    QGuiApplication::clipboard()->setText(QStringLiteral("text"));
+    QVERIFY(!Widget::clipboardHasPage());
+    canvas.widget->pastePage(0);
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
 }
 
 QTEST_MAIN(TestCommands)

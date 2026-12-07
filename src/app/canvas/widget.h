@@ -85,6 +85,8 @@ public:
 
     // The elements copied or cut, shared by all windows so that they can be pasted in any.
     static QInkDoc::Selection &clipboard();
+    // Whether the system clipboard holds a page a QInk copied.
+    static bool clipboardHasPage();
 
     QString statusText() const;
 
@@ -212,6 +214,10 @@ public slots:
     void duplicatePage(size_t pageNum);
     void removePageAt(size_t pageNum);
     void movePage(size_t from, size_t to);
+    // Copies the page, whole, to the system clipboard, where any QInk can paste it.
+    void copyPage(size_t pageNum);
+    // Inserts the clipboard's page at pageNum, one undo step; nothing when it holds none.
+    void pastePage(size_t pageNum);
     // Scrolls the view to the top of the page.
     void scrollDocumentToPageNum(size_t pageNum);
 

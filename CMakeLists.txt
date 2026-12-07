@@ -97,6 +97,8 @@ add_library(QInkCore STATIC
     src/core/editing/editor.h
     src/core/formats/gzip.cpp
     src/core/formats/gzip.h
+    src/core/formats/clipboardformat.cpp
+    src/core/formats/clipboardformat.h
     src/core/formats/qinkdoc.cpp
     src/core/formats/qinkdoc.h
     src/core/formats/xopp.cpp

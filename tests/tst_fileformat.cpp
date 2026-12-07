@@ -5,6 +5,7 @@
 // documents, save/load round trips for .qink, and loading .xoj. They pin the current
 // behavior so that later changes cannot silently break existing documents.
 
+#include "core/formats/clipboardformat.h"
 #include "core/formats/gzip.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
@@ -12,12 +13,14 @@
 #include "core/model/pagebackground.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "pagesummary.h"
 #include "version.h"
 
 #include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QMimeData>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
@@ -126,6 +129,8 @@ class TestFileFormat : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void qinkXmlRoundTrip();
+    void clipboardPageRoundTrip();
     void loadSampleDocuments_data();
     void loadSampleDocuments();
     void qinkRoundTripPreservesSampleDocuments_data();
@@ -932,6 +937,73 @@ void TestFileFormat::qinkDamagedBackgroundsOpen()
     QVERIFY(doc.loadQInk(handWritten(dir, background)));
     QCOMPARE(doc.pages.size(), size_t(1));
     QCOMPARE(doc.pages.at(0).background().styleName(), style);
+}
+
+namespace
+{
+
+// A page with a paper, a stroke, a text and a picture.
+QInkDoc::Page fullPage()
+{
+    QInkDoc::Page page;
+    page.setWidth(400);
+    page.setHeight(300);
+    page.setBackgroundColor(QColor(0xff, 0xee, 0xdd));
+    page.setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u"r1=20"));
+    page.appendElement(makeStroke(QPolygonF({QPointF(10, 10), QPointF(50, 40)}), {1.0, 0.5}, Qt::red, 2.0, QInkDoc::solidLinePattern).clone());
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("x² + 1");
+    text.m_color = Qt::darkGreen;
+    text.m_transform = QTransform::fromTranslate(100, 100);
+    page.appendElement(text.clone());
+    QInkDoc::Image image(QPointF(200, 150));
+    image.m_image = QImage(4, 3, QImage::Format_ARGB32);
+    image.m_image.fill(Qt::blue);
+    page.appendElement(image.clone());
+    return page;
+}
+
+}
+
+void TestFileFormat::qinkXmlRoundTrip()
+{
+    Document document;
+    document.pages = {fullPage(), QInkDoc::Page()};
+    const QByteArray xml = document.toQInkXml();
+    QVERIFY(xml.startsWith("<?xml"));
+    Document read;
+    QVERIFY(read.fromQInkXml(xml));
+    QCOMPARE(read.pages.size(), size_t(2));
+    QCOMPARE(pageSummary(read.pages.at(0)), pageSummary(document.pages.at(0)));
+
+    // Unreadable XML changes nothing.
+    QVERIFY(!read.fromQInkXml("<QInk docversion=\"5\"><page width=\"10\""));
+    QVERIFY(!read.fromQInkXml("junk"));
+    QCOMPARE(read.pages.size(), size_t(2));
+}
+
+void TestFileFormat::clipboardPageRoundTrip()
+{
+    const QInkDoc::Page page = fullPage();
+    std::unique_ptr<QMimeData> data(QInkDoc::Clipboard::pageData(page));
+    QVERIFY(data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::PageMime)));
+    QVERIFY(data->hasImage()); // other applications get a picture
+    const std::optional<QInkDoc::Page> read = QInkDoc::Clipboard::page(*data);
+    QVERIFY(read);
+    QCOMPARE(pageSummary(*read), pageSummary(page));
+
+    QMimeData broken;
+    broken.setData(QString::fromLatin1(QInkDoc::Clipboard::PageMime), "<QInk docversion=\"5\"><broken");
+    QVERIFY(!QInkDoc::Clipboard::page(broken));
+    QVERIFY(!QInkDoc::Clipboard::page(QMimeData()));
+
+    // A page from a newer QInk is pasted as read, as such a file is opened.
+    QMimeData newer;
+    newer.setData(QString::fromLatin1(QInkDoc::Clipboard::PageMime),
+                  "<QInk docversion=\"6\"><page width=\"300\" height=\"200\"><background color=\"#ffffffff\"/><layer/></page></QInk>");
+    const std::optional<QInkDoc::Page> newerPage = QInkDoc::Clipboard::page(newer);
+    QVERIFY(newerPage);
+    QCOMPARE(newerPage->width(), 300.0);
 }
 
 QTEST_MAIN(TestFileFormat)

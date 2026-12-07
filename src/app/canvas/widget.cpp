@@ -6,6 +6,7 @@
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
+#include "core/formats/clipboardformat.h"
 #include "core/logging.h"
 #include "core/model/image.h"
 
@@ -1550,6 +1551,33 @@ void Widget::movePage(size_t from, size_t to)
         m_editor.undoStack().push(new MovePageCommand(&m_editor, from, to));
         update();
     }
+}
+
+void Widget::copyPage(size_t pageNum)
+{
+    finishEditing();
+    if (pageNum < m_editor.document().pages.size()) {
+        QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::pageData(m_editor.document().pages.at(pageNum)));
+    }
+}
+
+void Widget::pastePage(size_t pageNum)
+{
+    finishEditing();
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    if (!data || pageNum > m_editor.document().pages.size()) {
+        return;
+    }
+    if (const std::optional<QInkDoc::Page> page = QInkDoc::Clipboard::page(*data)) {
+        m_editor.undoStack().push(new InsertPageCommand(&m_editor, pageNum, *page));
+        update();
+    }
+}
+
+bool Widget::clipboardHasPage()
+{
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    return data && data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::PageMime));
 }
 
 void Widget::scrollDocumentToPageNum(size_t pageNum)

@@ -177,10 +177,18 @@ bool Document::loadXOJ(QString fileName)
 bool Document::loadQInk(QString fileName)
 {
     const std::optional<QByteArray> xml = readXml(fileName);
-    if (!xml) {
+    if (!xml || !fromQInkXml(*xml, fileName)) {
         return false;
     }
-    QXmlStreamReader reader(*xml);
+    const QFileInfo fileInfo(fileName);
+    m_path = fileInfo.absolutePath();
+    m_docName = fileInfo.completeBaseName();
+    return true;
+}
+
+bool Document::fromQInkXml(const QByteArray &xml, const QString &source)
+{
+    QXmlStreamReader reader(xml);
 
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
@@ -197,7 +205,7 @@ bool Document::loadQInk(QString fileName)
             docVersion = attributes.value("docversion").toInt();
             if (docVersion > DOC_VERSION) {
                 fromNewerVersion = true;
-                qCWarning(lcDocument) << fileName << "has document version" << docVersion << "but this build knows" << DOC_VERSION;
+                qCWarning(lcDocument) << source << "has document version" << docVersion << "but this build knows" << DOC_VERSION;
             }
             continue;
         }
@@ -245,23 +253,33 @@ bool Document::loadQInk(QString fileName)
     }
 
     if (reader.hasError() || loaded.empty()) {
-        qCDebug(lcDocument) << "Could not open" << fileName << reader.errorString();
+        qCDebug(lcDocument) << "Could not open" << source << reader.errorString();
         return false;
     }
-    qCDebug(lcDocument) << "Loaded" << loaded.size() << "pages and" << strokeCount << "strokes from" << fileName;
+    qCDebug(lcDocument) << "Loaded" << loaded.size() << "pages and" << strokeCount << "strokes from" << source;
 
     for (auto &page : loaded) {
         page.clearDirtyRect();
     }
     pages = std::move(loaded);
     m_fromNewerVersion = fromNewerVersion;
+    return true;
+}
+
+bool Document::saveQInk(QString fileName)
+{
+    const QByteArray uncompressedData = toQInkXml();
+    if (uncompressedData.isEmpty() || !writeGzipFile(fileName, uncompressedData)) {
+        return false;
+    }
+    setDocumentChanged(false);
     const QFileInfo fileInfo(fileName);
     m_path = fileInfo.absolutePath();
     m_docName = fileInfo.completeBaseName();
     return true;
 }
 
-bool Document::saveQInk(QString fileName)
+QByteArray Document::toQInkXml() const
 {
     QByteArray uncompressedData;
 
@@ -305,14 +323,10 @@ bool Document::saveQInk(QString fileName)
 
     writer.writeEndDocument();
 
-    if (writer.hasError() || !writeGzipFile(fileName, uncompressedData)) {
-        return false;
+    if (writer.hasError()) {
+        return QByteArray();
     }
-    setDocumentChanged(false);
-    const QFileInfo fileInfo(fileName);
-    m_path = fileInfo.absolutePath();
-    m_docName = fileInfo.completeBaseName();
-    return true;
+    return uncompressedData;
 }
 
 bool Document::setDocName(QString docName)
