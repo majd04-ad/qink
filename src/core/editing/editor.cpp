@@ -6,6 +6,8 @@
 #include "core/model/image.h"
 #include "core/model/text.h"
 
+#include <algorithm>
+
 namespace QInkDoc
 {
 
@@ -163,6 +165,20 @@ void Editor::removePage(size_t pageNum)
 {
     m_document.pages.erase(m_document.pages.begin() + static_cast<long>(pageNum));
     emit pageRemoved(pageNum);
+}
+
+void Editor::movePage(size_t from, size_t to)
+{
+    if (from == to) {
+        return;
+    }
+    auto &pages = m_document.pages;
+    if (from < to) {
+        std::rotate(pages.begin() + static_cast<long>(from), pages.begin() + static_cast<long>(from) + 1, pages.begin() + static_cast<long>(to) + 1);
+    } else {
+        std::rotate(pages.begin() + static_cast<long>(to), pages.begin() + static_cast<long>(from), pages.begin() + static_cast<long>(from) + 1);
+    }
+    emit pageMoved(from, to);
 }
 
 void Editor::setPageSettings(size_t pageNum, QSizeF size, QColor backgroundColor, const PageBackground &background)

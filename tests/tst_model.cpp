@@ -80,6 +80,7 @@ class TestModel : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void revisionChangesWithEveryChange();
     void backgroundIsPlainByDefault();
     void copyKeepsTheBackground();
     void configReadsAndWritesXournalsString_data();
@@ -1383,6 +1384,46 @@ void TestModel::papersDrawQuickly()
     page.paintBackground(painter, 2.0);
     const qint64 elapsed = timer.elapsed();
     QVERIFY2(elapsed < 400, qPrintable(QStringLiteral("%1 ms").arg(elapsed)));
+}
+
+void TestModel::revisionChangesWithEveryChange()
+{
+    // Every change takes a new revision, from one counter for all pages; a copy keeps its page's.
+    QInkDoc::Page page;
+    QSet<quint64> seen{page.revision()};
+    auto changed = [&](const char *what) {
+        QVERIFY2(!seen.contains(page.revision()), what);
+        seen.insert(page.revision());
+    };
+    page.appendElement(makeStroke(QPolygonF({QPointF(10, 10), QPointF(20, 20)})).clone());
+    changed("append");
+    page.insertElement(0, makeStroke(QPolygonF({QPointF(30, 10), QPointF(40, 20)})).clone());
+    changed("insert");
+    page.prependElement(makeStroke(QPolygonF({QPointF(50, 10), QPointF(60, 20)})).clone());
+    changed("prepend");
+    page.changeStrokeColor(0, Qt::red);
+    changed("colour");
+    page.changePenWidth(0, 3.0);
+    changed("width");
+    page.changeStrokePattern(0, QInkDoc::dashLinePattern);
+    changed("pattern");
+    page.removeElementAt(0);
+    changed("remove");
+    page.setWidth(300);
+    changed("page width");
+    page.setHeight(300);
+    changed("page height");
+    page.setBackgroundColor(Qt::yellow);
+    changed("page colour");
+    page.setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u""));
+    changed("paper");
+
+    const QInkDoc::Page copy(page);
+    QCOMPARE(copy.revision(), page.revision());
+    QInkDoc::Page assigned;
+    assigned = page;
+    QCOMPARE(assigned.revision(), page.revision());
+    QVERIFY(QInkDoc::Page().revision() != QInkDoc::Page().revision());
 }
 
 QTEST_MAIN(TestModel)

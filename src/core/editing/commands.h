@@ -178,6 +178,34 @@ private:
     size_t pageNum;
 };
 
+// Moves the page at from to to (its place afterwards).
+class MovePageCommand : public QUndoCommand
+{
+public:
+    MovePageCommand(QInkDoc::Editor *newEditor, size_t newFrom, size_t newTo, QUndoCommand *parent = nullptr);
+    void undo() override;
+    void redo() override;
+
+private:
+    QInkDoc::Editor *editor;
+    size_t from;
+    size_t to;
+};
+
+// Inserts a given page, such as a copy of another, at pageNum.
+class InsertPageCommand : public QUndoCommand
+{
+public:
+    InsertPageCommand(QInkDoc::Editor *newEditor, size_t newPageNum, const QInkDoc::Page &newPage, QUndoCommand *parent = nullptr);
+    void undo() override;
+    void redo() override;
+
+private:
+    QInkDoc::Editor *editor;
+    QInkDoc::Page page;
+    size_t pageNum;
+};
+
 class PasteCommand : public QUndoCommand
 {
 public:

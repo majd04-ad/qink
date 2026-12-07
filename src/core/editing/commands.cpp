@@ -379,6 +379,52 @@ void RemovePageCommand::redo()
 }
 
 /******************************************************************************
+** MovePageCommand
+*/
+
+MovePageCommand::MovePageCommand(QInkDoc::Editor *newEditor, size_t newFrom, size_t newTo, QUndoCommand *parent)
+    : QUndoCommand(parent)
+    , editor(newEditor)
+    , from(newFrom)
+    , to(newTo)
+{
+    setText(commandText("Move Page"));
+}
+
+void MovePageCommand::undo()
+{
+    editor->movePage(to, from);
+}
+
+void MovePageCommand::redo()
+{
+    editor->movePage(from, to);
+}
+
+/******************************************************************************
+** InsertPageCommand
+*/
+
+InsertPageCommand::InsertPageCommand(QInkDoc::Editor *newEditor, size_t newPageNum, const QInkDoc::Page &newPage, QUndoCommand *parent)
+    : QUndoCommand(parent)
+    , editor(newEditor)
+    , page(newPage)
+    , pageNum(newPageNum)
+{
+    setText(commandText("Insert Page"));
+}
+
+void InsertPageCommand::undo()
+{
+    editor->removePage(pageNum);
+}
+
+void InsertPageCommand::redo()
+{
+    editor->insertPage(pageNum, page);
+}
+
+/******************************************************************************
 ** PasteCommand
 */
 

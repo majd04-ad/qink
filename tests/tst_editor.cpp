@@ -74,6 +74,9 @@ class TestEditor : public QObject
     Q_OBJECT
 
 private slots:
+    void movePageMovesAndUndoes();
+    void movePageOntoItselfChangesNothing();
+    void insertPageInsertsThatPage();
     void startsWithOneEmptyPage();
     void setDocumentForgetsHistory();
     void addElementAndUndo();
@@ -487,6 +490,90 @@ void TestEditor::imagesAndTextBecomeSelections()
     const Selection text = Editor::textSelection(QStringLiteral("hello"));
     QCOMPARE(text.elements().size(), size_t(1));
     QCOMPARE(dynamic_cast<const QInkDoc::Text *>(text.elements().at(0).get())->m_text, QStringLiteral("hello"));
+}
+
+namespace
+{
+
+// An editor with pages whose widths are 101, 102, … to tell them apart.
+void numberedPages(Editor &editor, int count)
+{
+    QInkDoc::Document document;
+    document.pages.clear();
+    for (int i = 0; i < count; ++i) {
+        QInkDoc::Page page;
+        page.setWidth(101 + i);
+        document.pages.push_back(page);
+    }
+    editor.setDocument(document);
+}
+
+QList<int> widths(const Editor &editor)
+{
+    QList<int> result;
+    for (const QInkDoc::Page &page : editor.document().pages) {
+        result.append(qRound(page.width()));
+    }
+    return result;
+}
+
+}
+
+void TestEditor::movePageMovesAndUndoes()
+{
+    Editor editor;
+    numberedPages(editor, 4);
+    QSignalSpy moved(&editor, &Editor::pageMoved);
+    editor.undoStack().push(new MovePageCommand(&editor, 0, 2));
+    QCOMPARE(widths(editor), QList<int>({102, 103, 101, 104}));
+    QCOMPARE(moved.size(), 1);
+    QCOMPARE(moved.at(0).at(0).value<size_t>(), size_t(0));
+    QCOMPARE(moved.at(0).at(1).value<size_t>(), size_t(2));
+    QCOMPARE(editor.undoStack().undoText(), QStringLiteral("Move Page"));
+
+    editor.undoStack().undo();
+    QCOMPARE(widths(editor), QList<int>({101, 102, 103, 104}));
+    QCOMPARE(moved.size(), 2);
+    QCOMPARE(moved.at(1).at(0).value<size_t>(), size_t(2));
+    QCOMPARE(moved.at(1).at(1).value<size_t>(), size_t(0));
+
+    // Backwards too.
+    editor.undoStack().push(new MovePageCommand(&editor, 3, 1));
+    QCOMPARE(widths(editor), QList<int>({101, 104, 102, 103}));
+    editor.undoStack().undo();
+    QCOMPARE(widths(editor), QList<int>({101, 102, 103, 104}));
+}
+
+void TestEditor::movePageOntoItselfChangesNothing()
+{
+    Editor editor;
+    numberedPages(editor, 3);
+    QSignalSpy moved(&editor, &Editor::pageMoved);
+    editor.movePage(1, 1);
+    QCOMPARE(widths(editor), QList<int>({101, 102, 103}));
+    QCOMPARE(moved.size(), 0);
+}
+
+void TestEditor::insertPageInsertsThatPage()
+{
+    Editor editor;
+    numberedPages(editor, 2);
+    QInkDoc::Page page;
+    page.appendElement(strokeAt(100, 100));
+    page.setBackground(PageBackground::fromXournal(u"graph", u""));
+    QSignalSpy inserted(&editor, &Editor::pageInserted);
+    QSignalSpy removed(&editor, &Editor::pageRemoved);
+    editor.undoStack().push(new InsertPageCommand(&editor, 1, page));
+    QCOMPARE(editor.document().pages.size(), size_t(3));
+    QCOMPARE(editor.document().pages.at(1).elements().size(), size_t(1));
+    QCOMPARE(editor.document().pages.at(1).background(), page.background());
+    QCOMPARE(inserted.size(), 1);
+    QCOMPARE(inserted.at(0).at(0).value<size_t>(), size_t(1));
+    QCOMPARE(editor.undoStack().undoText(), QStringLiteral("Insert Page"));
+    editor.undoStack().undo();
+    QCOMPARE(widths(editor), QList<int>({101, 102}));
+    QCOMPARE(removed.size(), 1);
+    QCOMPARE(removed.at(0).at(0).value<size_t>(), size_t(1));
 }
 
 QTEST_MAIN(TestEditor)

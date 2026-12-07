@@ -7,11 +7,18 @@
 
 #include <QPainter>
 
+#include <atomic>
+
 #include <cmath>
 #include <memory>
 
 namespace QInkDoc
 {
+
+namespace
+{
+std::atomic<quint64> revisions{0};
+}
 
 Page::Page()
 {
@@ -31,6 +38,7 @@ Page::Page(const Page &page)
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
     m_background = page.m_background;
+    m_revision = page.m_revision;
 }
 
 Page &Page::operator=(Page const &page)
@@ -44,6 +52,7 @@ Page &Page::operator=(Page const &page)
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
     m_background = page.m_background;
+    m_revision = page.m_revision;
     return *this;
 }
 
@@ -71,6 +80,7 @@ void Page::setHeight(qreal height)
 {
     if (height > 0) {
         m_height = height;
+        changed();
     }
 }
 
@@ -78,6 +88,7 @@ void Page::setWidth(qreal width)
 {
     if (width > 0) {
         m_width = width;
+        changed();
     }
 }
 
@@ -93,6 +104,7 @@ void Page::paint(QPainter &painter, qreal zoom, QRectF region)
 void Page::setBackgroundColor(QColor backgroundColor)
 {
     m_backgroundColor = backgroundColor;
+    changed();
 }
 
 QColor Page::backgroundColor() const
@@ -103,6 +115,7 @@ QColor Page::backgroundColor() const
 void Page::setBackground(const PageBackground &background)
 {
     m_background = background;
+    changed();
 }
 
 const PageBackground &Page::background() const
@@ -116,6 +129,16 @@ void Page::paintBackground(QPainter &painter, qreal zoom, QRectF region) const
     painter.scale(zoom, zoom);
     m_background.paint(painter, QSizeF(m_width, m_height), m_backgroundColor, region);
     painter.restore();
+}
+
+quint64 Page::revision() const
+{
+    return m_revision;
+}
+
+void Page::changed()
+{
+    m_revision = ++revisions;
 }
 
 const QRectF &Page::dirtyRect() const
@@ -137,6 +160,7 @@ bool Page::changePenWidth(size_t elementNum, qreal penWidth)
         if (nullptr != stroke) {
             stroke->penWidth = penWidth;
             m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
+            changed();
             return true;
         }
     }
@@ -152,6 +176,7 @@ bool Page::changeFont(size_t elementNum, QFont font)
         if (nullptr != text) {
             text->m_font = font;
             m_dirtyRect = m_dirtyRect.united(text->boundingRect());
+            changed();
             return true;
         }
     }
@@ -170,12 +195,14 @@ bool Page::changeStrokeColor(size_t elementNum, QColor color)
             stroke->color = color;
             stroke->color.setAlpha(alpha);
             m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
+            changed();
             return true;
         }
         auto text = dynamic_cast<Text *>(m_elements[elementNum].get());
         if (nullptr != text) {
             text->m_color = color;
             m_dirtyRect = m_dirtyRect.united(text->boundingRect());
+            changed();
             return true;
         }
     }
@@ -191,6 +218,7 @@ bool Page::changeStrokePattern(size_t elementNum, QVector<qreal> pattern)
         if (nullptr != stroke) {
             stroke->pattern = pattern;
             m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
+            changed();
             return true;
         }
     }
@@ -223,6 +251,7 @@ std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF
 void Page::removeElementAt(size_t i)
 {
     m_dirtyRect = m_dirtyRect.united(m_elements[i]->boundingRect());
+    changed();
     m_elements.erase(m_elements.begin() + static_cast<long>(i));
 }
 
@@ -246,18 +275,21 @@ void Page::insertElements(const std::vector<QPair<std::unique_ptr<Element>, size
 void Page::insertElement(size_t position, std::unique_ptr<Element> element)
 {
     m_dirtyRect = m_dirtyRect.united(element->boundingRect());
+    changed();
     m_elements.insert(m_elements.begin() + static_cast<long>(position), std::move(element));
 }
 
 void Page::appendElement(std::unique_ptr<Element> element)
 {
     m_dirtyRect = m_dirtyRect.united(element->boundingRect());
+    changed();
     m_elements.push_back(std::move(element));
 }
 
 void Page::prependElement(std::unique_ptr<Element> element)
 {
     m_dirtyRect = m_dirtyRect.united(element->boundingRect());
+    changed();
     m_elements.insert(m_elements.begin(), std::move(element));
 }
 

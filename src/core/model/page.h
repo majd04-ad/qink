@@ -46,6 +46,11 @@ public:
     const QRectF &dirtyRect() const;
     void clearDirtyRect();
 
+    // Which state of the page this is: a number taken anew, from one counter for all pages, by every
+    // change to the page's elements, size, colour or paper. A copy has its page's revision, as it
+    // looks the same.
+    quint64 revision() const;
+
     bool changeFont(size_t elementNum, QFont font);
 
     bool changePenWidth(size_t strokeNum, qreal penWidth);
@@ -87,6 +92,10 @@ private:
     qreal m_height; // post script units
 
     QRectF m_dirtyRect;
+    quint64 m_revision = 0;
+
+    // Takes a new revision.
+    void changed();
 };
 }
 
