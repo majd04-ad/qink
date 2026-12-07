@@ -33,6 +33,8 @@ QMimeData *pageData(const Page &page);
 std::optional<Page> page(const QMimeData &data);
 
 inline constexpr auto ElementsMime = "application/x-qink-elements";
+// The longest side of a picture for other applications, in pixels.
+inline constexpr int PictureMax = 4096;
 
 // Elements as a one-page document as large as the box around them, moved so that the box's top
 // left is the page's.

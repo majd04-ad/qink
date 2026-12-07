@@ -1563,6 +1563,9 @@ void Widget::copyPage(size_t pageNum)
     finishEditing();
     if (pageNum < m_editor.document().pages.size()) {
         QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::pageData(m_editor.document().pages.at(pageNum)));
+        // The clipboard holds a page now, not elements to paste.
+        m_clipboard = QInkDoc::Selection();
+        emit clipboardChanged();
     }
 }
 
@@ -1780,6 +1783,9 @@ void Widget::pasteText()
 
 void Widget::cut()
 {
+    if (!m_editor.isSelectionShown()) {
+        return;
+    }
     m_editor.cut(m_clipboard);
     if (!m_clipboard.elements().empty()) {
         putOnSystemClipboard(m_clipboard);

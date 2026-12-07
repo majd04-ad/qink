@@ -202,6 +202,9 @@ private Q_SLOTS:
     void savedItemCopiedPastes();
     void savedItemDeletedAfterAsking();
     void saveToSidePanelKeepsAndShows();
+    void pasteActionTakesElementsFromAnotherQInk();
+    void copiedPageIsNoElementsToPaste();
+    void cutWithoutASelectionLeavesTheClipboard();
     void pageListShowsEveryPageInOrder();
     void pageListFollowsTheView();
     void thumbnailsDrawnOnlyInSightAndWhenIdle();
@@ -3157,6 +3160,56 @@ void TestCommands::saveToSidePanelKeepsAndShows()
 
     canvas->editor().releaseSelection();
     QTRY_VERIFY(!action->isEnabled());
+}
+
+// Edit › Paste in a QInk that copied nothing pastes what another QInk copied.
+void TestCommands::pasteActionTakesElementsFromAnotherQInk()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    MainWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *canvas = window.findChild<Widget *>();
+    Widget::clipboard() = QInkDoc::Selection();
+    QGuiApplication::clipboard()->clear();
+    QAction *paste = nullptr;
+    for (QAction *action : window.findChildren<QAction *>()) {
+        if (action->text() == QStringLiteral("&Paste")) {
+            paste = action;
+        }
+    }
+    QVERIFY(paste);
+    QTRY_VERIFY(!paste->isEnabled());
+    QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::elementsData(savedStroke(Qt::red), QImage()));
+    QTRY_VERIFY(paste->isEnabled());
+    paste->trigger();
+    QVERIFY(canvas->editor().isSelectionShown());
+    QCOMPARE(canvas->editor().selection().elements().size(), size_t(1));
+}
+
+// A copied page is on the clipboard: Paste has no elements to paste, not an older copy.
+void TestCommands::copiedPageIsNoElementsToPaste()
+{
+    Canvas canvas{QString()};
+    canvas.page().appendElement(strokeAt(10, 10));
+    canvas.select(QRectF(0, 0, 100, 100));
+    canvas.widget->copy();
+    QVERIFY(!Widget::clipboard().empty());
+    canvas.widget->copyPage(0);
+    QVERIFY(Widget::clipboard().empty());
+}
+
+void TestCommands::cutWithoutASelectionLeavesTheClipboard()
+{
+    Canvas canvas{QString()};
+    canvas.page().appendElement(strokeAt(10, 10));
+    canvas.select(QRectF(0, 0, 100, 100));
+    canvas.widget->copy();
+    canvas.widget->editor().releaseSelection();
+    QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+    canvas.widget->cut();
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("other"));
 }
 
 QTEST_MAIN(TestCommands)

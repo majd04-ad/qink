@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -13,6 +14,7 @@
 #include <QInputDialog>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -44,6 +46,7 @@
 #include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
 #include "core/editing/commands.h"
+#include "core/formats/clipboardformat.h"
 #include "core/formats/qinkdoc.h"
 #include "core/logging.h"
 #include "version.h"
@@ -132,6 +135,8 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     connect(m_mainWidget, &Widget::penChanged, this, &MainWindow::updatePenActions);
     connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::updateEditActions);
     connect(m_mainWidget, &Widget::clipboardChanged, this, &MainWindow::updateEditActions);
+    // What another QInk copies can be pasted here too.
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &MainWindow::updateEditActions);
     connect(m_mainWidget, &Widget::statusTextChanged, &m_statusStatus, &QLabel::setText);
     // Page adds and removals, and their undo and redo, all go through the undo stack.
     connect(&m_mainWidget->editor().undoStack(), &QUndoStack::indexChanged, this, &MainWindow::updatePageActions);
@@ -1643,7 +1648,8 @@ void MainWindow::updateEditActions()
     for (QAction *action : {m_cutAct, m_copyAct, m_deleteAct, m_toTheBackAct, m_rotateAct, m_saveToPanelAct}) {
         action->setEnabled(selected);
     }
-    m_pasteAct->setEnabled(!Widget::clipboard().empty());
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    m_pasteAct->setEnabled(!Widget::clipboard().empty() || (data && data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))));
 }
 
 void MainWindow::rotate()

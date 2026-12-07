@@ -132,6 +132,7 @@ class TestFileFormat : public QObject
 private Q_SLOTS:
     void qinkXmlRoundTrip();
     void clipboardPageRoundTrip();
+    void clipboardPagePictureIsCapped();
     void clipboardElementsRoundTrip();
     void loadSampleDocuments_data();
     void loadSampleDocuments();
@@ -982,6 +983,18 @@ void TestFileFormat::qinkXmlRoundTrip()
     QVERIFY(!read.fromQInkXml("<QInk docversion=\"5\"><page width=\"10\""));
     QVERIFY(!read.fromQInkXml("junk"));
     QCOMPARE(read.pages.size(), size_t(2));
+}
+
+// Other applications get a picture of a huge page no larger than ClipboardPictureMax a side.
+void TestFileFormat::clipboardPagePictureIsCapped()
+{
+    QInkDoc::Page page;
+    page.setWidth(20000);
+    page.setHeight(10000);
+    std::unique_ptr<QMimeData> data(QInkDoc::Clipboard::pageData(page));
+    const QImage picture = qvariant_cast<QImage>(data->imageData());
+    QCOMPARE(picture.width(), QInkDoc::Clipboard::PictureMax);
+    QCOMPARE(picture.height(), QInkDoc::Clipboard::PictureMax / 2);
 }
 
 void TestFileFormat::clipboardPageRoundTrip()

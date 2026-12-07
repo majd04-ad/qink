@@ -22,16 +22,17 @@ QString pageMime()
     return QString::fromLatin1(PageMime);
 }
 
-// The page as it is printed, one pixel a point.
+// The page as it is printed, one pixel a point, but no side longer than PictureMax.
 QImage picture(const Page &page)
 {
     Page drawn(page);
-    QImage image(drawn.pixelWidth(1.0), drawn.pixelHeight(1.0), QImage::Format_ARGB32_Premultiplied);
+    const qreal zoom = std::min(1.0, PictureMax / std::max({page.width(), page.height(), 1.0}));
+    QImage image(drawn.pixelWidth(zoom), drawn.pixelHeight(zoom), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
-    drawn.paintBackground(painter, 1.0);
-    drawn.paint(painter, 1.0);
+    drawn.paintBackground(painter, zoom);
+    drawn.paint(painter, zoom);
     return image;
 }
 
