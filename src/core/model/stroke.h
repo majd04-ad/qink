@@ -40,6 +40,12 @@ public:
     QVector<qreal> pattern;
     qreal penWidth;
     QColor color;
+    // How the stroke's two ends look: round for every stroke drawn in QInk, flat or square for some
+    // from Xournal++.
+    Qt::PenCapStyle capStyle = Qt::RoundCap;
+    // How opaque the inside of the stroke is, from 0 to 255, filled in its color; -1 for no fill.
+    // A see-through stroke and its fill are one shape: the fill does not darken the line.
+    int fill = -1;
 };
 }
 

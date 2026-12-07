@@ -114,6 +114,8 @@ void compareStrokes(const Stroke &actual, const Stroke &expected)
     QCOMPARE(actual.color, expected.color);
     QCOMPARE(actual.penWidth, expected.penWidth);
     QCOMPARE(actual.pattern, expected.pattern);
+    QCOMPARE(actual.capStyle, expected.capStyle);
+    QCOMPARE(actual.fill, expected.fill);
 }
 
 }
@@ -135,6 +137,7 @@ private Q_SLOTS:
     void qinkLoadScalesTextOfOlderVersions();
     void qinkSaveWritesAppVersion();
     void qinkRoundTripPreservesAllElementTypes();
+    void qinkKeepsFillAndLineEnds();
     void xojLoadReadsStrokes();
     void loadFailsForMissingFile();
     void malformedFilesAreRefused_data();
@@ -256,17 +259,18 @@ void TestFileFormat::qinkDocumentVersion_data()
     QTest::addColumn<bool>("newer");
 
     // Upstream MrWriter wrote docversion 1 in 2015 and 0 from 2016 on, for the same format. QInk
-    // wrote 2, with the root element named QInk instead of MrWriter, and writes 3, with text sizes
-    // in page points; it reads them all.
+    // wrote 2, with the root element named QInk instead of MrWriter, then 3, with text sizes in
+    // page points, and writes 4, with fills and line ends; it reads them all.
     const QString mrWriter = QStringLiteral("MrWriter");
     const QString qink = QStringLiteral("QInk");
     QTest::newRow("MrWriter, no docversion") << mrWriter << QString() << false;
     QTest::newRow("MrWriter, docversion 0, 2016 on") << mrWriter << QStringLiteral(" docversion=\"0\"") << false;
     QTest::newRow("MrWriter, docversion 1, 2015 on") << mrWriter << QStringLiteral(" docversion=\"1\"") << false;
     QTest::newRow("QInk, docversion 2, renamed") << qink << QStringLiteral(" docversion=\"2\"") << false;
-    QTest::newRow("QInk, docversion 3, now") << qink << QStringLiteral(" docversion=\"3\"") << false;
-    QTest::newRow("QInk, docversion 4, newer") << qink << QStringLiteral(" docversion=\"4\"") << true;
-    QTest::newRow("MrWriter, docversion 4, newer") << mrWriter << QStringLiteral(" docversion=\"4\"") << true;
+    QTest::newRow("QInk, docversion 3, text in points") << qink << QStringLiteral(" docversion=\"3\"") << false;
+    QTest::newRow("QInk, docversion 4, now") << qink << QStringLiteral(" docversion=\"4\"") << false;
+    QTest::newRow("QInk, docversion 5, newer") << qink << QStringLiteral(" docversion=\"5\"") << true;
+    QTest::newRow("MrWriter, docversion 5, newer") << mrWriter << QStringLiteral(" docversion=\"5\"") << true;
 }
 
 void TestFileFormat::qinkDocumentVersion()
@@ -311,7 +315,7 @@ void TestFileFormat::qinkSaveWritesDocumentVersion()
 
     const QByteArray xml = decompressedFile(saved);
     QVERIFY(xml.contains("<QInk version="));
-    QVERIFY(xml.contains("docversion=\"3\""));
+    QVERIFY(xml.contains("docversion=\"4\""));
     QVERIFY(xml.contains("</QInk>"));
     QVERIFY(!xml.contains("MrWriter"));
     Document reloaded;
@@ -442,6 +446,59 @@ void TestFileFormat::qinkRoundTripPreservesAllElementTypes()
     QVERIFY(reloadedImage);
     QCOMPARE(reloadedImage->m_transform, image.m_transform);
     QCOMPARE(reloadedImage->m_image.convertToFormat(QImage::Format_ARGB32), image.m_image);
+}
+
+void TestFileFormat::qinkKeepsFillAndLineEnds()
+{
+    // Strokes from Xournal++ can be filled and end flat or square. A stroke of round ends and no
+    // fill, as every stroke drawn in QInk, is written as before: without either attribute.
+    Document doc;
+    QInkDoc::Page &page = doc.pages.at(0);
+    Stroke filled = makeStroke(QPolygonF({QPointF(10, 10), QPointF(60, 10), QPointF(60, 60), QPointF(10, 10)}),
+                               {1.0, 1.0, 1.0, 1.0},
+                               QColor(0, 0, 255),
+                               2.0,
+                               QInkDoc::solidLinePattern);
+    filled.fill = 128;
+    filled.capStyle = Qt::FlatCap;
+    Stroke square = makeStroke(QPolygonF({QPointF(100, 10), QPointF(150, 10)}), {1.0, 1.0}, QColor(0, 128, 0), 4.0, QInkDoc::solidLinePattern);
+    square.capStyle = Qt::SquareCap;
+    Stroke plain = makeStroke(QPolygonF({QPointF(100, 50), QPointF(150, 50)}), {1.0, 1.0}, QColor(0, 0, 0), 1.0, QInkDoc::solidLinePattern);
+    page.appendElement(filled.clone());
+    page.appendElement(square.clone());
+    page.appendElement(plain.clone());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString saved = dir.filePath(QStringLiteral("ends.qink"));
+    QVERIFY(doc.saveQInk(saved));
+
+    const QByteArray xml = decompressedFile(saved);
+    QCOMPARE(xml.count("capStyle=\"butt\""), 1);
+    QCOMPARE(xml.count("capStyle=\"square\""), 1);
+    QCOMPARE(xml.count("capStyle="), 2);
+    QCOMPARE(xml.count("fill=\"128\""), 1);
+    QCOMPARE(xml.count("fill="), 1);
+
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(saved));
+    QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(3));
+    const Stroke *stroke = strokeAt(reloaded, 0, 0);
+    QVERIFY(stroke);
+    compareStrokes(*stroke, filled);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    stroke = strokeAt(reloaded, 0, 1);
+    QVERIFY(stroke);
+    compareStrokes(*stroke, square);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    stroke = strokeAt(reloaded, 0, 2);
+    QVERIFY(stroke);
+    QCOMPARE(stroke->capStyle, Qt::RoundCap);
+    QCOMPARE(stroke->fill, -1);
 }
 
 void TestFileFormat::xojLoadReadsStrokes()

@@ -29,6 +29,8 @@
 // 3: text point sizes are page units (1 point is 1 unit, as in a PDF). Before, text was drawn with
 //    the screen's DPI, so loading an older file multiplies its text sizes by 96/72, the size they
 //    had on Linux and Windows screens.
-#define DOC_VERSION 3
+// 4: a stroke may have capStyle (butt or square; round when left out) and fill (0 to 255; none
+//    when left out), as in Xournal++. Older files have neither.
+#define DOC_VERSION 4
 
 #endif // VERSION_H

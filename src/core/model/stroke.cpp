@@ -91,6 +91,14 @@ void Stroke::toXml(QXmlStreamWriter &writer)
         pressures.append(QString::number(this->pressures[k])).append(" ");
     }
     writer.writeAttribute((QXmlStreamAttribute("pressures", pressures.trimmed())));
+    if (capStyle == Qt::FlatCap) {
+        writer.writeAttribute(QStringLiteral("capStyle"), QStringLiteral("butt"));
+    } else if (capStyle == Qt::SquareCap) {
+        writer.writeAttribute(QStringLiteral("capStyle"), QStringLiteral("square"));
+    }
+    if (fill >= 0) {
+        writer.writeAttribute(QStringLiteral("fill"), QString::number(fill));
+    }
     QString points;
     for (int k = 0; k < this->points.size(); ++k) {
         points.append(QString::number(this->points[k].x()));
@@ -123,6 +131,11 @@ void Stroke::fromXml(QXmlStreamReader &reader)
     } else {
         this->pattern = QInkDoc::solidLinePattern;
     }
+    const QStringView cap = attributes.value(QLatin1String("capStyle"));
+    capStyle = cap == u"butt" ? Qt::FlatCap : cap == u"square" ? Qt::SquareCap : Qt::RoundCap;
+    bool fillRead = false;
+    const int fillValue = attributes.value(QLatin1String("fill")).toInt(&fillRead);
+    fill = fillRead && fillValue >= 0 ? std::min(fillValue, 255) : -1;
     QStringView strokeWidth = attributes.value("", "width");
     this->penWidth = strokeWidth.toDouble();
     QString elementText = reader.readElementText();
