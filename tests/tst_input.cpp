@@ -524,6 +524,9 @@ private slots:
     void calibrationOutOfRangeIsClamped();
     void zoomShownFollowsTheScreenDensity();
     void calibrationDialogCalibratesItsOwnScreen();
+    void zoomIsKeptWhenTheWindowIsShownAgain();
+    void scrollingReadsNoSettings();
+    void realSizeIsReachedAboveTheZoomLimit();
     void realSizeIsOneHundredPercent();
     void zoomShownFollowsTheScreen();
     void calibrationDialogMeasuresTenCentimetres();
@@ -4027,6 +4030,56 @@ void TestInput::calibrationDialogCalibratesItsOwnScreen()
     emit dialog.windowHandle()->screenChanged(screen);
     QCOMPARE(slider->value(), 1500);
     QCOMPARE(dialog.lineLength(), RealSize::pixelsPerInch(screen->physicalDotsPerInch()) * 100.0 / 25.4 * 1.5);
+}
+
+void TestInput::zoomIsKeptWhenTheWindowIsShownAgain()
+{
+    // A new window fits the page's width; shown again, as after being minimized, it keeps the zoom.
+    Window w;
+    w.window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.window));
+    w.canvas->zoomTo(2.0);
+    w.window.hide();
+    w.window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.window));
+    QCOMPARE(w.canvas->zoom(), 2.0);
+}
+
+void TestInput::scrollingReadsNoSettings()
+{
+    // The zoom shown is worked out from the real size the window keeps, not from the settings file
+    // at each scroll step: a calibration written to the file behind the window's back shows only
+    // once the window learns of it.
+    Window w;
+    w.window.resize(800, 600);
+    w.window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.window));
+    w.action(QStringLiteral("Add Page"))->trigger();
+    auto page = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"));
+    QScreen *screen = w.window.screen();
+    w.canvas->zoomTo(RealSize::zoomFor(screen));
+    QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 100%")), qPrintable(page->text()));
+    AppSettings().setValue(QStringLiteral("realSizeCalibration/") + RealSize::screenKey(screen), 2.0);
+    auto bar = w.window.findChild<QScrollArea *>()->verticalScrollBar();
+    QVERIFY(bar->maximum() > 0);
+    bar->setValue(bar->maximum());
+    QTRY_VERIFY2(page->text().startsWith(QStringLiteral("Page 2 / 2")), qPrintable(page->text()));
+    QVERIFY2(page->text().endsWith(QStringLiteral(" · 100%")), qPrintable(page->text()));
+}
+
+void TestInput::realSizeIsReachedAboveTheZoomLimit()
+{
+    // On a screen of so many pixels an inch that real size lies above the zoom limit, the limit
+    // rises to it, and no further.
+    Window w;
+    w.canvas->setMaxZoom(12.0);
+    w.canvas->zoomTo(12.0);
+    QCOMPARE(w.canvas->zoom(), 12.0);
+    w.canvas->zoomIn();
+    QCOMPARE(w.canvas->zoom(), 12.0);
+    w.canvas->setMaxZoom(MAX_ZOOM);
+    w.canvas->zoomTo(12.0);
+    QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
 }
 
 #include "tst_input.moc"

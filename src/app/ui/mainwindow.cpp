@@ -121,6 +121,8 @@ MainWindow::MainWindow(QWidget *parent)
     m_scrollArea = new QScrollArea(this);
     m_mainWidget = new Widget(m_scrollArea);
     m_scrollArea->viewport()->installEventFilter(this);
+    m_realSizeZoom = RealSize::zoomFor(screen());
+    m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
 
     // Each change of the canvas updates what shows it.
     connect(m_mainWidget, &Widget::toolChanged, this, &MainWindow::updateToolActions);
@@ -1144,15 +1146,23 @@ void MainWindow::zoomFitHeight()
 
 void MainWindow::zoomRealSize()
 {
-    m_mainWidget->zoomTo(RealSize::zoomFor(screen()));
+    m_mainWidget->zoomTo(m_realSizeZoom);
 }
 
 void MainWindow::followScreen(QScreen *screen)
 {
     disconnect(m_screenDensity);
     if (screen) {
-        m_screenDensity = connect(screen, &QScreen::physicalDotsPerInchChanged, this, &MainWindow::updatePageStatus);
+        m_screenDensity = connect(screen, &QScreen::physicalDotsPerInchChanged, this, &MainWindow::updateRealSize);
     }
+    updateRealSize();
+}
+
+void MainWindow::updateRealSize()
+{
+    m_realSizeZoom = RealSize::zoomFor(screen());
+    // Real size can always be reached, even above the usual largest zoom.
+    m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
     updatePageStatus();
 }
 
@@ -1165,7 +1175,7 @@ void MainWindow::calibrateRealSize()
         const QWidgetList windows = QApplication::topLevelWidgets();
         for (QWidget *window : windows) {
             if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
-                mainWindow->updatePageStatus();
+                mainWindow->updateRealSize();
             }
         }
     });
@@ -1411,7 +1421,7 @@ void MainWindow::updatePageStatus()
                              .arg(pageNum + 1)
                              .arg(Npages)
                              .arg(StatusText::paperName(QSizeF(page.width(), page.height())))
-                             .arg(qRound(m_mainWidget->zoom() / RealSize::zoomFor(screen()) * 100)));
+                             .arg(qRound(m_mainWidget->zoom() / m_realSizeZoom * 100)));
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -1426,7 +1436,11 @@ void MainWindow::showEvent(QShowEvent *event)
 {
     qCDebug(lcUi) << "Main window shown";
     QMainWindow::showEvent(event);
-    m_mainWidget->zoomFitWidth();
+    // A new window fits the page's width; shown again, as after being minimized, it keeps its zoom.
+    if (!m_shownBefore) {
+        m_shownBefore = true;
+        m_mainWidget->zoomFitWidth();
+    }
     // On another screen the page keeps its size there; the zoom shown is of that screen's real size.
     connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::followScreen, Qt::UniqueConnection);
     followScreen(windowHandle()->screen());

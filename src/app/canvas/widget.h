@@ -130,6 +130,9 @@ public:
     qreal zoom() const override;
     void zoomFitWidth();
     void zoomFitHeight();
+    // The largest zoom: MAX_ZOOM, or real size where that lies above it (on a screen of very many
+    // pixels an inch).
+    void setMaxZoom(qreal maxZoom);
 
     void toggleGrid();
     void toggleSnapToGrid();
@@ -316,6 +319,7 @@ private:
     QScrollArea *m_scrollArea;
 
     qreal m_zoom;
+    qreal m_maxZoom = MAX_ZOOM;
 
     QString m_statusText;
 

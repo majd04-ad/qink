@@ -115,6 +115,8 @@ private slots:
     // Shows the zoom by the real size of the screen the window is now on, and follows that
     // screen's pixels per inch.
     void followScreen(QScreen *screen);
+    // Works out the real size again (m_realSizeZoom) and shows the zoom by it.
+    void updateRealSize();
 
     void font();
 
@@ -216,6 +218,11 @@ private:
     QAction *m_calibrateRealSizeAct;
     // The window's screen telling of new pixels per inch (a new resolution or scale).
     QMetaObject::Connection m_screenDensity;
+    // The zoom of real size on the window's screen, worked out again only when the screen, its
+    // pixels per inch or its calibration change: not from the settings file at each scroll step.
+    qreal m_realSizeZoom = 1.0;
+    // Whether the window has been shown: only a new window fits the page's width.
+    bool m_shownBefore = false;
 
     QAction *m_pageFirstAct;
     QAction *m_pageLastAct;

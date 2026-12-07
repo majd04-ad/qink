@@ -1093,7 +1093,7 @@ QPointF Widget::middleOfView() const
 
 void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 {
-    newZoom = std::clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
+    newZoom = std::clamp(newZoom, MIN_ZOOM, m_maxZoom);
     if (newZoom == m_zoom) {
         if (!preview && m_zoomSettleTimer.isActive()) {
             settleZoom();
@@ -1156,6 +1156,11 @@ void Widget::settleZoom()
     readyOverlay(); // of the new zoom's size
     update();
     emit zoomSettled();
+}
+
+void Widget::setMaxZoom(qreal maxZoom)
+{
+    m_maxZoom = maxZoom;
 }
 
 void Widget::zoomFitWidth()
