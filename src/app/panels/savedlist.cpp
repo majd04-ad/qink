@@ -165,7 +165,8 @@ void SavedList::paintEvent(QPaintEvent *event)
             const QSizeF size = pixmap.deviceIndependentSize();
             painter.drawPixmap(QRectF(inside.center() - QPointF(size.width(), size.height()) / 2, size), pixmap, QRectF(pixmap.rect()));
         }
-        const bool dragged = snippets.at(i).id == m_dragged;
+        const std::optional<QPointF> held = heldAt();
+        const bool dragged = snippets.at(i).id == m_dragged || (held && itemRect(i).contains(*held));
         painter.setPen(dragged ? QPen(palette().highlight(), 2) : QPen(palette().mid(), 1));
         painter.drawRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5));
     }

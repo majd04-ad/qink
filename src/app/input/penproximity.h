@@ -20,6 +20,8 @@ public:
     static bool isNear();
 
 Q_SIGNALS:
+    // The pen came near the screen.
+    void entered();
     // The pen went out of reach of the screen: no button of it can be released after this.
     void left();
 

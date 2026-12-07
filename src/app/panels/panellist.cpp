@@ -15,8 +15,22 @@ PanelList::PanelList(QWidget *parent)
     : QWidget(parent)
 {
     setAttribute(Qt::WA_AcceptTouchEvents);
-    PenProximity::watch();
+    PenProximity *proximity = PenProximity::watch();
     connect(&m_gesture, &ListGesture::scrolled, this, &PanelList::scrollBy);
+    connect(&m_gesture, &ListGesture::heldChanged, this, qOverload<>(&QWidget::update));
+    // The pen coming near ends what a finger was doing; the pen leaving ends what it was doing,
+    // as no release can come after that.
+    connect(proximity, &PenProximity::entered, this, [this] {
+        if (m_fingerDown) {
+            endFinger();
+        }
+    });
+    connect(proximity, &PenProximity::left, this, [this] {
+        if (m_penDown) {
+            m_penDown = false;
+            m_gesture.cancel();
+        }
+    });
 }
 
 ListGesture &PanelList::gesture()
@@ -58,8 +72,7 @@ void PanelList::touch(QTouchEvent *event)
         return; // ended: nothing until all fingers lift
     }
     if (event->type() == QEvent::TouchCancel || PenProximity::isNear() || event->points().size() != 1 || m_penDown || m_mouseDown) {
-        m_gesture.cancel();
-        m_fingerDown = false;
+        endFinger(); // what the pen or the mouse does goes on
         return;
     }
     const QPointF pos = event->points().first().globalPosition();
@@ -93,8 +106,7 @@ void PanelList::tabletEvent(QTabletEvent *event)
             return;
         }
         if (m_fingerDown) {
-            m_gesture.cancel();
-            m_fingerDown = false;
+            endFinger();
         }
         m_penDown = true;
         m_gesture.press(ListGesture::Source::Pen, pos);
@@ -105,7 +117,8 @@ void PanelList::tabletEvent(QTabletEvent *event)
         }
         break;
     case QEvent::TabletRelease:
-        if (m_penDown && event->button() == Qt::LeftButton) {
+        // The tip lifted; or no button is down any more, whatever the driver says was released.
+        if (m_penDown && (event->button() == Qt::LeftButton || event->buttons() == Qt::NoButton)) {
             m_penDown = false;
             m_gesture.release(pos);
         }
@@ -161,6 +174,22 @@ void PanelList::hideEvent(QHideEvent *event)
     m_mouseDown = false;
     m_fingerDown = false;
     QWidget::hideEvent(event);
+}
+
+void PanelList::endFinger()
+{
+    if (m_gesture.active() && m_gesture.source() == ListGesture::Source::Finger) {
+        m_gesture.cancel();
+    }
+    m_fingerDown = false;
+}
+
+std::optional<QPointF> PanelList::heldAt() const
+{
+    if (!m_gesture.held()) {
+        return std::nullopt;
+    }
+    return mapFromGlobal(m_gesture.start());
 }
 
 void PanelList::scrollBy(QPointF delta)

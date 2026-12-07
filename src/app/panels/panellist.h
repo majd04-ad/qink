@@ -8,6 +8,8 @@
 
 #include <QWidget>
 
+#include <optional>
+
 class QAbstractScrollArea;
 class QTouchEvent;
 
@@ -29,6 +31,8 @@ protected:
     virtual void menuAt(QPointF globalPos) = 0;
     // The scroll area the list is the widget of, if any.
     QAbstractScrollArea *scrollArea() const;
+    // Where a finger is held long enough to drag, in the list: what it holds is shown framed.
+    std::optional<QPointF> heldAt() const;
 
     bool event(QEvent *event) override;
     void tabletEvent(QTabletEvent *event) override;
@@ -39,6 +43,8 @@ protected:
 
 private:
     void touch(QTouchEvent *event);
+    // The finger no longer counts until all fingers lift; a gesture it made ends.
+    void endFinger();
     void scrollBy(QPointF delta);
 
     ListGesture m_gesture;

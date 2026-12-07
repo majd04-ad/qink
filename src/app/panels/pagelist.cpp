@@ -285,7 +285,8 @@ void PageList::paintEvent(QPaintEvent *event)
         } else {
             painter.drawPixmap(rect, thumbnail.pixmap, QRectF(QPointF(), thumbnail.pixmap.size()));
         }
-        if (i == m_currentPage) {
+        const std::optional<QPointF> held = heldAt();
+        if (i == m_currentPage || (held && pageAt(*held) == i)) {
             painter.setPen(QPen(palette().highlight(), 2));
             painter.drawRect(rect.adjusted(-1, -1, 1, 1));
         } else {

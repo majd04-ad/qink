@@ -36,6 +36,12 @@ public:
     void cancel();
     // Whether a drag is under way.
     bool dragging() const;
+    // Whether a gesture is under way, and from what.
+    bool active() const;
+    Source source() const;
+    // Whether a finger is held still long enough to drag, and where it went down.
+    bool held() const;
+    QPointF start() const;
 
 Q_SIGNALS:
     void tapped(QPointF pos);
@@ -45,6 +51,7 @@ Q_SIGNALS:
     void dropped(QPointF pos);
     void dragCancelled(); // a drag under way ended by cancel()
     void scrolled(QPointF delta); // a finger's move, to scroll the list by
+    void heldChanged(bool held);
 
 private:
     enum class State {
@@ -55,6 +62,7 @@ private:
         Dragging
     };
     bool beyondSlop(QPointF pos) const;
+    void setState(State state);
 
     State m_state = State::Idle;
     Source m_source = Source::Pen;

@@ -12,15 +12,17 @@ ListGesture::ListGesture(QObject *parent)
     m_holdTimer.setInterval(HoldMilliseconds);
     connect(&m_holdTimer, &QTimer::timeout, this, [this] {
         if (m_state == State::Pressed) {
-            m_state = State::Held;
+            setState(State::Held);
         }
     });
 }
 
 void ListGesture::press(Source source, QPointF pos)
 {
-    m_holdTimer.stop();
-    m_state = State::Pressed;
+    // A press while a gesture is under way: its end was lost (Wayland drops a release it has no
+    // window for).
+    cancel();
+    setState(State::Pressed);
     m_source = source;
     m_start = pos;
     m_last = pos;
@@ -43,10 +45,10 @@ void ListGesture::move(QPointF pos)
         }
         m_holdTimer.stop();
         if (m_source == Source::Finger) {
-            m_state = State::Scrolling;
+            setState(State::Scrolling);
             Q_EMIT scrolled(pos - m_last);
         } else {
-            m_state = State::Dragging;
+            setState(State::Dragging);
             Q_EMIT dragStarted(m_start);
             Q_EMIT dragMoved(pos);
         }
@@ -55,7 +57,7 @@ void ListGesture::move(QPointF pos)
         if (!beyondSlop(pos)) {
             return;
         }
-        m_state = State::Dragging;
+        setState(State::Dragging);
         Q_EMIT dragStarted(m_start);
         Q_EMIT dragMoved(pos);
         break;
@@ -73,7 +75,7 @@ void ListGesture::release(QPointF pos)
 {
     move(pos); // a release away from the last move moves there first
     const State state = m_state;
-    m_state = State::Idle;
+    setState(State::Idle);
     m_holdTimer.stop();
     switch (state) {
     case State::Pressed:
@@ -95,7 +97,7 @@ void ListGesture::cancel()
 {
     m_holdTimer.stop();
     const bool wasDragging = m_state == State::Dragging;
-    m_state = State::Idle;
+    setState(State::Idle);
     if (wasDragging) {
         Q_EMIT dragCancelled();
     }
@@ -104,6 +106,35 @@ void ListGesture::cancel()
 bool ListGesture::dragging() const
 {
     return m_state == State::Dragging;
+}
+
+bool ListGesture::active() const
+{
+    return m_state != State::Idle;
+}
+
+ListGesture::Source ListGesture::source() const
+{
+    return m_source;
+}
+
+bool ListGesture::held() const
+{
+    return m_state == State::Held;
+}
+
+QPointF ListGesture::start() const
+{
+    return m_start;
+}
+
+void ListGesture::setState(State state)
+{
+    const bool wasHeld = m_state == State::Held;
+    m_state = state;
+    if (wasHeld != (state == State::Held)) {
+        Q_EMIT heldChanged(state == State::Held);
+    }
 }
 
 bool ListGesture::beyondSlop(QPointF pos) const

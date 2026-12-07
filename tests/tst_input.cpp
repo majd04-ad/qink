@@ -397,6 +397,12 @@ private slots:
     void rightClickOpensThePageMenu();
     void eraserEndDoesNothingInTheList();
     void savedListMenuByButtonsNotByEraser();
+    void palmDoesNotEndAPenDrag();
+    void lostPenReleaseEndsTheDrag();
+    void releaseWithoutAButtonDrops();
+    void penLeavingCancelsTheDrag();
+    void penComingNearEndsAFingerHold();
+    void heldPageIsFramed();
     void penDragsASavedItemOntoThePage();
     void heldFingerDragsASavedItem();
     void savedItemDroppedOutsideTheViewDoesNothing();
@@ -4978,6 +4984,75 @@ void TestInput::eraserEndDoesNothingInTheList()
     QVERIFY(!w.menu());
 }
 
+void TestInput::palmDoesNotEndAPenDrag()
+{
+    PagesWindow w(4);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    sendTablet(w.list, QEvent::TabletPress, w.centre(3));
+    sendTablet(w.list, QEvent::TabletMove, w.gap(0));
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(1));
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(1));
+    sendTablet(w.list, QEvent::TabletRelease, w.gap(0));
+    QCOMPARE(w.order(), QList<int>({3, 0, 1, 2}));
+}
+
+void TestInput::releaseWithoutAButtonDrops()
+{
+    PagesWindow w(4);
+    sendTablet(w.list, QEvent::TabletPress, w.centre(3));
+    sendTablet(w.list, QEvent::TabletMove, w.gap(0));
+    sendTablet(w.list, QEvent::TabletRelease, w.gap(0), QPointingDevice::PointerType::Pen, Qt::NoButton);
+    QCOMPARE(w.order(), QList<int>({3, 0, 1, 2}));
+}
+
+void TestInput::penLeavingCancelsTheDrag()
+{
+    PagesWindow w(4);
+    sendTablet(w.list, QEvent::TabletPress, w.centre(3));
+    sendTablet(w.list, QEvent::TabletMove, w.gap(0));
+    Window::proximity(false);
+    sendTablet(w.list, QEvent::TabletRelease, w.gap(0));
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
+}
+
+void TestInput::penComingNearEndsAFingerHold()
+{
+    PagesWindow w(4);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    auto farAgain = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(2));
+    Window::proximity(true);
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    Window::proximity(false);
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(2));
+    QTest::qWait(50);
+    QVERIFY(!w.menu());
+}
+
+// A finger held long enough to drag frames the page it holds.
+void TestInput::heldPageIsFramed()
+{
+    PagesWindow w(4);
+    w.canvas->scrollDocumentToPageNum(0);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    const QRectF rect = w.list->thumbnailRect(2);
+    const auto frame = [&w, rect] {
+        const QImage image = w.list->grab().toImage();
+        return image.pixelColor((QPointF(rect.left() - 1, rect.center().y()) * image.devicePixelRatio()).toPoint());
+    };
+    const QColor highlight = w.list->palette().color(QPalette::Highlight);
+    QVERIFY(frame() != highlight);
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(2));
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QCOMPARE(frame(), highlight);
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(2));
+    QTRY_VERIFY(w.menu());
+    w.menu()->close();
+    QVERIFY(frame() != highlight);
+}
+
 void TestInput::savedListMenuByButtonsNotByEraser()
 {
     QTemporaryDir dir;
@@ -5120,6 +5195,20 @@ struct SavedDragWindow {
     }
 };
 
+}
+
+// A pen release Wayland never delivered: the next press ends the drag.
+void TestInput::lostPenReleaseEndsTheDrag()
+{
+    SavedDragWindow w;
+    auto *picture = w.window.findChild<DragPicture *>();
+    sendTablet(w.list, QEvent::TabletPress, w.item());
+    sendTablet(w.list, QEvent::TabletMove, w.item() + QPointF(40, 0));
+    QVERIFY(picture->isVisible());
+    sendTablet(w.list, QEvent::TabletPress, w.item());
+    QVERIFY(!picture->isVisible());
+    sendTablet(w.list, QEvent::TabletRelease, w.item());
+    QVERIFY(!w.shown());
 }
 
 void TestInput::penDragsASavedItemOntoThePage()
