@@ -782,7 +782,7 @@ void TestInput::toolsWithAnOverlayGoDownWithoutAPause_data()
     QTest::addColumn<bool>("zoomAfterPicking");
     QTest::newRow("highlighter") << Tool::HIGHLIGHTER << false;
     QTest::newRow("highlighter, then a zoom") << Tool::HIGHLIGHTER << true;
-    QTest::newRow("ruler") << Tool::RULER << false;
+    QTest::newRow("ruler") << Tool::LINE << false;
     QTest::newRow("circle") << Tool::CIRCLE << false;
     QTest::newRow("rectangle") << Tool::RECT << false;
 }
@@ -922,7 +922,7 @@ void TestInput::shapeLeavesNothingWhereItWas_data()
     QTest::addColumn<Tool>("tool");
     QTest::addColumn<QPointF>("large"); // where the pen is dragged first, from (300, 300)
     QTest::addColumn<QPointF>("small"); // and then
-    QTest::newRow("slanted ruler") << Tool::RULER << QPointF(550, 480) << QPointF(320, 310);
+    QTest::newRow("slanted ruler") << Tool::LINE << QPointF(550, 480) << QPointF(320, 310);
     QTest::newRow("circle") << Tool::CIRCLE << QPointF(450, 300) << QPointF(320, 300);
 }
 
@@ -944,7 +944,7 @@ void TestInput::shapeLeavesNothingWhereItWas()
     const QColor paper = w.canvas->editor().document().pages.at(0).backgroundColor();
     QList<QPointF> outline; // points of the larger outline, away from the smaller one
     for (int i = 0; i < 36; ++i) {
-        if (tool == Tool::RULER) {
+        if (tool == Tool::LINE) {
             outline.append(start + (large - start) * (0.2 + 0.8 * i / 35.0));
         } else {
             const qreal angle = i * M_PI / 18.0;
@@ -1437,7 +1437,7 @@ void TestInput::sideButtonInTheAirLendsTheToolToTheTip()
 void TestInput::sideButtonLetGoWhileDrawingLendsUntilTheTipLifts()
 {
     Window w;
-    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::RULER});
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::LINE});
     const auto pen = QPointingDevice::PointerType::Pen;
     const auto side = Qt::MiddleButton;
     w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, side);
@@ -1445,7 +1445,7 @@ void TestInput::sideButtonLetGoWhileDrawingLendsUntilTheTipLifts()
     w.tablet(QEvent::TabletMove, {150, 100}, 1.0, pen, Qt::LeftButton, side);
 
     w.tablet(QEvent::TabletRelease, {150, 100}, 1.0, pen, side, Qt::LeftButton); // the button, not the tip
-    QCOMPARE(w.canvas->currentTool(), Tool::RULER);
+    QCOMPARE(w.canvas->currentTool(), Tool::LINE);
     w.tablet(QEvent::TabletMove, {200, 100}, 1.0, pen, Qt::LeftButton);
     w.tablet(QEvent::TabletRelease, {200, 100}, 0.0, pen, Qt::LeftButton);
 
@@ -1526,7 +1526,7 @@ void TestInput::holdingStillBeforeDraggingKeepsTheGesture_data()
     QTest::addColumn<Tool>("tool");
     QTest::addColumn<size_t>("elements"); // after the drag
 
-    QTest::newRow("ruler") << Tool::RULER << size_t(1);
+    QTest::newRow("ruler") << Tool::LINE << size_t(1);
     QTest::newRow("circle") << Tool::CIRCLE << size_t(1);
     QTest::newRow("rectangle") << Tool::RECT << size_t(1);
     QTest::newRow("select") << Tool::SELECT << size_t(0);
@@ -2802,7 +2802,7 @@ void TestInput::toolActionsChooseTheTool()
     Window w;
     const QList<std::pair<QString, Tool>> tools = {{"Pen", Tool::PEN},
                                                    {"Highlighter", Tool::HIGHLIGHTER},
-                                                   {"Ruler", Tool::RULER},
+                                                   {"Ruler", Tool::LINE},
                                                    {"Circle", Tool::CIRCLE},
                                                    {"Rectangle", Tool::RECT},
                                                    {"Text", Tool::TEXT},
@@ -2860,7 +2860,7 @@ void TestInput::choosingAToolEndsAStrokeWhoseReleaseWasLost()
     w.tablet(QEvent::TabletMove, {200, 100}, 1.0);
 
     w.action(QStringLiteral("Ruler"))->trigger();
-    QCOMPARE(w.canvas->currentTool(), Tool::RULER);
+    QCOMPARE(w.canvas->currentTool(), Tool::LINE);
     QCOMPARE(w.checkedTool(), QStringLiteral("Ruler"));
     QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
     QCOMPARE(w.elements().size(), size_t(1));
@@ -3234,7 +3234,7 @@ void TestInput::quickMenuChoosesTools()
     Window w;
     const QList<std::tuple<QString, Tool, QString>> tools = {{"penButton", Tool::PEN, "Pen"},
                                                              {"highlighterButton", Tool::HIGHLIGHTER, "Highlighter"},
-                                                             {"rulerButton", Tool::RULER, "Ruler"},
+                                                             {"rulerButton", Tool::LINE, "Ruler"},
                                                              {"circleButton", Tool::CIRCLE, "Circle"},
                                                              {"rectButton", Tool::RECT, "Rectangle"},
                                                              {"textButton", Tool::TEXT, "Text"},

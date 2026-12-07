@@ -12,12 +12,19 @@ namespace PenButtons
 namespace
 {
 
-constexpr std::array<std::pair<Tool, const char *>, 11> ToolKeys{{
+constexpr std::array<std::pair<Tool, const char *>, 18> ToolKeys{{
     {Tool::PEN, "pen"},
     {Tool::HIGHLIGHTER, "highlighter"},
-    {Tool::RULER, "ruler"},
-    {Tool::CIRCLE, "circle"},
+    {Tool::LINE, "ruler"}, // the Line was the Ruler: settings keep its name
+    {Tool::ARROW, "arrow"},
+    {Tool::DOUBLE_ARROW, "double-arrow"},
     {Tool::RECT, "rect"},
+    {Tool::SQUARE, "square"},
+    {Tool::ELLIPSE, "ellipse"},
+    {Tool::CIRCLE, "circle"},
+    {Tool::TRIANGLE, "triangle"},
+    {Tool::RIGHT_TRIANGLE, "right-triangle"},
+    {Tool::AXES, "axes"},
     {Tool::TEXT, "text"},
     {Tool::ERASER, "eraser"},
     {Tool::STROKE_ERASER, "stroke-eraser"},

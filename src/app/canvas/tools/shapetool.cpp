@@ -9,7 +9,6 @@
 #include <QLineF>
 #include <QPainter>
 #include <QTransform>
-#include <qmath.h>
 
 #include <algorithm>
 #include <cmath>
@@ -58,20 +57,7 @@ void ShapeTool::press(const ToolEvent &event)
     m_stroke.penWidth = style.width;
     m_stroke.color = style.color;
 
-    switch (m_shape) {
-    case Shape::Line:
-        // A ruler line starts where the pen went down, on the page.
-        m_stroke.points.append(limitToPage(snapped(m_host.pageLayout().toPage(event.pos, m_pageNum))));
-        m_stroke.pressures.append(1);
-        m_host.setCurrentState(CanvasState::RULING);
-        break;
-    case Shape::Circle:
-        m_host.setCurrentState(CanvasState::CIRCLING);
-        break;
-    case Shape::Rectangle:
-        m_host.setCurrentState(CanvasState::RECTING);
-        break;
-    }
+    m_host.setCurrentState(CanvasState::SHAPING);
 
     m_host.overlay().fit(m_host.renderer(), m_pageNum);
     m_host.overlay().clearDrawn(); // nothing, unless the last shape was never let go
@@ -84,54 +70,43 @@ bool ShapeTool::usesOverlay() const
     return true;
 }
 
-void ShapeTool::updateStroke(QPointF mousePos)
+void ShapeTool::updateStroke(QPointF mousePos, bool keepProportions)
 {
     const QInkDoc::PageLayout layout = m_host.pageLayout();
-    QPointF pagePos = snapped(layout.toPage(mousePos, m_pageNum));
+    // The shape starts where the pen went down, on its page.
+    const QPointF start = limitToPage(snapped(layout.toPage(m_firstMousePos, m_pageNum)));
+    QPointF end = snapped(layout.toPage(mousePos, m_pageNum));
 
-    if (m_shape == Shape::Line) {
-        pagePos = rulerEnd(m_stroke.points.first(), pagePos);
-        if (m_stroke.points.length() > 1) {
-            m_stroke.points.removeAt(1);
-            m_stroke.pressures.removeAt(1);
-        }
-        m_stroke.points.append(pagePos);
-        m_stroke.pressures.append(1);
-        return;
-    }
-
-    m_stroke.points.clear();
-    m_stroke.pressures.clear();
-    // The shape stays whole on its page.
-    const QPointF firstPagePos = limitToPage(snapped(layout.toPage(m_firstMousePos, m_pageNum)));
-
-    if (m_shape == Shape::Circle) {
-        // Its center is on the page, and its radius stops where the circle touches the page edge.
+    switch (m_shape) {
+    case Shape::Line:
+    case Shape::Arrow:
+    case Shape::DoubleArrow:
+        // Turned first, if Shift turns it, then cut where it meets the page edge.
+        end = rulerEnd(start, shapePoints(Shape::Line, start, end, m_stroke.penWidth, keepProportions).at(1));
+        keepProportions = false;
+        break;
+    case Shape::Circle: {
+        // Its radius stops where the circle touches the page edge.
         const QRectF page = pageRect();
-        const qreal maxRadius =
-            std::min({firstPagePos.x() - page.left(), page.right() - firstPagePos.x(), firstPagePos.y() - page.top(), page.bottom() - firstPagePos.y()});
-        const qreal radius = std::min(QLineF(firstPagePos, pagePos).length(), maxRadius);
-        const qreal phi0 = QLineF(firstPagePos, pagePos).angle() * M_PI / 180.0;
-
-        const int N = 100;
-        for (int i = 0; i <= N; ++i) {
-            const qreal phi = phi0 + i * (2.0 * M_PI / N);
-            m_stroke.points.append(QPointF(firstPagePos.x() + radius * cos(phi), firstPagePos.y() - radius * sin(phi)));
-            m_stroke.pressures.append(1.0);
+        const qreal maxRadius = std::min({start.x() - page.left(), page.right() - start.x(), start.y() - page.top(), page.bottom() - start.y()});
+        const QLineF radius(start, end);
+        if (radius.length() > maxRadius) {
+            end = start + (end - start) * (maxRadius / radius.length());
         }
-        return;
+        break;
+    }
+    default:
+        // Its corners stop at the page edge.
+        end = limitToPage(end);
+        break;
     }
 
-    // A rectangle's corners stop at the page edge.
-    pagePos = limitToPage(pagePos);
-    m_stroke.points.append(QPointF(firstPagePos.x(), firstPagePos.y()));
-    m_stroke.points.append(QPointF(firstPagePos.x(), pagePos.y()));
-    m_stroke.points.append(QPointF(pagePos.x(), pagePos.y()));
-    m_stroke.points.append(QPointF(pagePos.x(), firstPagePos.y()));
-    m_stroke.points.append(QPointF(firstPagePos.x(), firstPagePos.y()));
-    for (int i = 0; i < 5; i++) {
-        m_stroke.pressures.append(1.0);
+    // The shape stays whole on its page.
+    m_stroke.points = shapePoints(m_shape, start, end, m_stroke.penWidth, keepProportions);
+    for (QPointF &point : m_stroke.points) {
+        point = limitToPage(point);
     }
+    m_stroke.pressures = QVector<qreal>(m_stroke.points.size(), 1.0);
 }
 
 void ShapeTool::paintOverlay()
@@ -210,7 +185,7 @@ void ShapeTool::move(const ToolEvent &event)
     if (!m_drawing) {
         return;
     }
-    updateStroke(event.pos);
+    updateStroke(event.pos, event.modifiers.testFlag(Qt::ShiftModifier));
     paintOverlay();
 }
 
@@ -220,7 +195,7 @@ void ShapeTool::release(const ToolEvent &event)
         return;
     }
     m_drawing = false;
-    updateStroke(event.pos);
+    updateStroke(event.pos, event.modifiers.testFlag(Qt::ShiftModifier));
 
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
 

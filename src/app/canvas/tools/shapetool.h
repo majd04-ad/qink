@@ -5,21 +5,15 @@
 #define SHAPETOOL_H
 
 #include "app/canvas/tools/canvastool.h"
+#include "app/canvas/tools/shapegeometry.h"
 #include "core/model/stroke.h"
 
-// Draws a straight line (the ruler), a circle or a rectangle, dragged out from where the pen goes
-// down. The shape shows on the canvas's overlay while it is dragged, where each move clears the
-// outline it had and draws the one it has, and repaints only along the two, and it becomes a stroke
-// when the pen is lifted. It stays whole on the page it starts on.
+// Draws one of the Shapes menu's shapes, dragged out from where the pen goes down. The shape shows on the canvas's overlay while it is dragged, where each move
+// clears the outline it had and draws the one it has, and repaints only along the two, and it becomes a stroke when the pen is lifted. It stays whole on the
+// page it starts on.
 class ShapeTool : public CanvasTool
 {
 public:
-    enum class Shape {
-        Line,
-        Circle,
-        Rectangle
-    };
-
     ShapeTool(ToolHost &host, Shape shape);
 
     void press(const ToolEvent &event) override;
@@ -29,8 +23,9 @@ public:
     bool usesOverlay() const override;
 
 private:
-    // The stroke of the shape from where the pen went down to this pen position.
-    void updateStroke(QPointF mousePos);
+    // The stroke of the shape from where the pen went down to this pen position; keepProportions is
+    // Shift.
+    void updateStroke(QPointF mousePos, bool keepProportions);
     // Shows the shape as it is now in place of the outline it had.
     void paintOverlay();
     // Rectangles that cover the shape's outline, in the overlay's coordinates: thin ones, around
@@ -41,7 +36,7 @@ private:
     QRectF pageRect() const;
     // A position off the page moves to the nearest point on it.
     QPointF limitToPage(QPointF pagePos) const;
-    // Where a ruler line from start towards pagePos ends: there, or where it meets the page edge.
+    // Where a line from start towards pagePos ends: there, or where it meets the page edge.
     QPointF rulerEnd(QPointF start, QPointF pagePos) const;
     QPointF snapped(QPointF pagePos) const;
 

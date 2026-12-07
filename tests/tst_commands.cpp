@@ -7,6 +7,7 @@
 // on an editor alone.
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
@@ -211,6 +212,9 @@ private Q_SLOTS:
     void penDownOffPage();
     void shapesStayOnPage_data();
     void shapesStayOnPage();
+    void everyShapeIsOneStrokeOfThePen_data();
+    void everyShapeIsOneStrokeOfThePen();
+    void shiftDrawsASquare();
     void otherPagesStayVisibleWhileDrawing();
     void pagesFillTheirPlace();
     void shapePreviewFollowsThePen();
@@ -916,10 +920,80 @@ void TestCommands::shapesStayOnPage_data()
     QTest::addColumn<QPointF>("to");
     QTest::addColumn<QPointF>("expected"); // a point the shape has
 
-    QTest::newRow("ruler down across the gap") << Widget::Tool::RULER << QPointF(100, 700) << QPointF(100, 900) << QPointF(100, 842);
-    QTest::newRow("ruler out of the corner") << Widget::Tool::RULER << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
+    QTest::newRow("line down across the gap") << Widget::Tool::LINE << QPointF(100, 700) << QPointF(100, 900) << QPointF(100, 842);
+    QTest::newRow("line out of the corner") << Widget::Tool::LINE << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
+    QTest::newRow("arrow out of the corner") << Widget::Tool::ARROW << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
+    QTest::newRow("double arrow out of the corner") << Widget::Tool::DOUBLE_ARROW << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
     QTest::newRow("rectangle out of the corner") << Widget::Tool::RECT << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 842);
+    QTest::newRow("square out of the corner") << Widget::Tool::SQUARE << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 842);
+    QTest::newRow("ellipse out of the corner") << Widget::Tool::ELLIPSE << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 771);
     QTest::newRow("circle past the bottom") << Widget::Tool::CIRCLE << QPointF(300, 800) << QPointF(300, 900) << QPointF(258, 800);
+    QTest::newRow("triangle out of the corner") << Widget::Tool::TRIANGLE << QPointF(500, 700) << QPointF(700, 900) << QPointF(547.5, 700);
+    QTest::newRow("right triangle out of the corner") << Widget::Tool::RIGHT_TRIANGLE << QPointF(500, 700) << QPointF(700, 900) << QPointF(500, 842);
+    QTest::newRow("axes out of the corner") << Widget::Tool::AXES << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 700);
+}
+
+void TestCommands::everyShapeIsOneStrokeOfThePen_data()
+{
+    QTest::addColumn<Widget::Tool>("tool");
+    QTest::addColumn<Shape>("shape");
+    QTest::newRow("line") << Widget::Tool::LINE << Shape::Line;
+    QTest::newRow("arrow") << Widget::Tool::ARROW << Shape::Arrow;
+    QTest::newRow("double arrow") << Widget::Tool::DOUBLE_ARROW << Shape::DoubleArrow;
+    QTest::newRow("rectangle") << Widget::Tool::RECT << Shape::Rectangle;
+    QTest::newRow("square") << Widget::Tool::SQUARE << Shape::Square;
+    QTest::newRow("ellipse") << Widget::Tool::ELLIPSE << Shape::Ellipse;
+    QTest::newRow("circle") << Widget::Tool::CIRCLE << Shape::Circle;
+    QTest::newRow("triangle") << Widget::Tool::TRIANGLE << Shape::Triangle;
+    QTest::newRow("right triangle") << Widget::Tool::RIGHT_TRIANGLE << Shape::RightTriangle;
+    QTest::newRow("axes") << Widget::Tool::AXES << Shape::Axes;
+}
+
+void TestCommands::everyShapeIsOneStrokeOfThePen()
+{
+    // Each shape is one stroke in the pen's colour, width and line pattern, pressed fully all along.
+    QFETCH(Widget::Tool, tool);
+    QFETCH(Shape, shape);
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0); // canvas positions are page positions
+    const QVector<qreal> dashed{4.0, 2.0};
+    canvas.widget->setPenColor(Qt::red);
+    canvas.widget->setPenWidth(3.0);
+    canvas.widget->setPenPattern(dashed);
+    canvas.widget->setCurrentTool(tool);
+    // Every shape of this drag fits on the page, the circle around its start too.
+    canvas.draw({QPointF(200, 200), QPointF(250, 225), QPointF(300, 250)});
+
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    const Stroke *stroke = canvas.stroke(0, 0);
+    QVERIFY(stroke);
+    const QPolygonF expected = shapePoints(shape, QPointF(200, 200), QPointF(300, 250), 3.0, false);
+    QCOMPARE(stroke->points.size(), expected.size());
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        QVERIFY2(QLineF(stroke->points.at(i), expected.at(i)).length() < 1e-6, qPrintable(QStringLiteral("point %1").arg(i)));
+    }
+    QCOMPARE(stroke->pressures.size(), expected.size());
+    for (const qreal pressure : stroke->pressures) {
+        QCOMPARE(pressure, 1.0);
+    }
+    QCOMPARE(stroke->color, QColor(Qt::red));
+    QCOMPARE(stroke->penWidth, 3.0);
+    QCOMPARE(stroke->pattern, dashed);
+}
+
+void TestCommands::shiftDrawsASquare()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0); // canvas positions are page positions
+    canvas.widget->setCurrentTool(Widget::Tool::RECT);
+    QTest::keyPress(canvas.widget, Qt::Key_Shift, Qt::ShiftModifier);
+    const auto letGo = qScopeGuard([&canvas] {
+        QTest::keyRelease(canvas.widget, Qt::Key_Shift);
+    });
+    QCOMPARE(qApp->queryKeyboardModifiers(), Qt::ShiftModifier);
+    canvas.draw({QPointF(100, 100), QPointF(150, 125), QPointF(200, 150)});
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points, shapePoints(Shape::Square, QPointF(100, 100), QPointF(200, 150), canvas.stroke(0, 0)->penWidth, false));
 }
 
 void TestCommands::shapesStayOnPage()
@@ -1409,11 +1483,11 @@ void TestCommands::shapePreviewFollowsThePen()
     // runs these tests at 125% too). At 125% it used to end at 80% of the way, at 200% halfway.
     Canvas canvas{QString()};
     canvas.twoPages();
-    canvas.widget->setCurrentTool(Widget::Tool::RULER);
+    canvas.widget->setCurrentTool(Widget::Tool::LINE);
     canvas.pen(QEvent::MouseButtonPress, {100, 400});
     canvas.pen(QEvent::MouseMove, {300, 400});
     canvas.pen(QEvent::MouseMove, {500, 400});
-    QCOMPARE(canvas.widget->currentState(), State::RULING);
+    QCOMPARE(canvas.widget->currentState(), State::SHAPING);
     const QImage image = canvas.widget->grab().toImage();
     canvas.pen(QEvent::MouseButtonRelease, {500, 400});
 

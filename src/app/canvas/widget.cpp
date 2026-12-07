@@ -674,12 +674,26 @@ CanvasTool *Widget::canvasTool(Tool tool)
         return &m_penTool;
     case Tool::HIGHLIGHTER:
         return &m_highlighterTool;
-    case Tool::RULER:
-        return &m_rulerTool;
-    case Tool::CIRCLE:
-        return &m_circleTool;
+    case Tool::LINE:
+        return &m_lineTool;
+    case Tool::ARROW:
+        return &m_arrowTool;
+    case Tool::DOUBLE_ARROW:
+        return &m_doubleArrowTool;
     case Tool::RECT:
         return &m_rectTool;
+    case Tool::SQUARE:
+        return &m_squareTool;
+    case Tool::ELLIPSE:
+        return &m_ellipseTool;
+    case Tool::CIRCLE:
+        return &m_circleTool;
+    case Tool::TRIANGLE:
+        return &m_triangleTool;
+    case Tool::RIGHT_TRIANGLE:
+        return &m_rightTriangleTool;
+    case Tool::AXES:
+        return &m_axesTool;
     case Tool::TEXT:
         return &m_textTool;
     case Tool::ERASER:
@@ -703,7 +717,14 @@ QCursor Widget::toolCursor(Tool tool) const
     case Tool::HIGHLIGHTER:
     case Tool::RECT: // todo: a rectangle cursor
         return m_penCursor;
-    case Tool::RULER:
+    case Tool::LINE:
+    case Tool::ARROW:
+    case Tool::DOUBLE_ARROW:
+    case Tool::SQUARE:
+    case Tool::ELLIPSE:
+    case Tool::TRIANGLE:
+    case Tool::RIGHT_TRIANGLE:
+    case Tool::AXES:
         return m_rulerCursor;
     case Tool::CIRCLE:
         return m_circleCursor;
@@ -1396,9 +1417,7 @@ void Widget::setCurrentState(State newState)
         break;
     case State::DRAWING:
     case State::HIGHLIGHTING:
-    case State::RULING:
-    case State::CIRCLING:
-    case State::RECTING:
+    case State::SHAPING:
     case State::SELECTING:
         // These paint what they draw themselves, and edit the document only when they end.
         break;

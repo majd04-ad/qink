@@ -308,7 +308,7 @@ void TestIcons::quickMenuShowsTheWindowsIcons()
     const std::pair<const char *, QAction *> buttons[] = {
         {"penButton", window.toolAction(Widget::Tool::PEN)},
         {"highlighterButton", window.toolAction(Widget::Tool::HIGHLIGHTER)},
-        {"rulerButton", window.toolAction(Widget::Tool::RULER)},
+        {"rulerButton", window.toolAction(Widget::Tool::LINE)},
         {"circleButton", window.toolAction(Widget::Tool::CIRCLE)},
         {"rectButton", window.toolAction(Widget::Tool::RECT)},
         {"textButton", window.toolAction(Widget::Tool::TEXT)},
@@ -370,7 +370,7 @@ void TestIcons::helpShowsTheWindowsIcons()
     const std::pair<const char *, QAction *> tools[] = {
         {"draw-freehand", window.toolAction(Widget::Tool::PEN)},
         {"draw-highlight", window.toolAction(Widget::Tool::HIGHLIGHTER)},
-        {"draw-line", window.toolAction(Widget::Tool::RULER)},
+        {"draw-line", window.toolAction(Widget::Tool::LINE)},
         {"draw-circle", window.toolAction(Widget::Tool::CIRCLE)},
         {"draw-rectangle", window.toolAction(Widget::Tool::RECT)},
         {"draw-text", window.toolAction(Widget::Tool::TEXT)},

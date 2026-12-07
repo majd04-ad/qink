@@ -344,7 +344,7 @@ void MainWindow::createActions()
     } tools[] = {
         {Widget::Tool::PEN, "draw-freehand", QT_TR_NOOP("Pen"), QT_TR_NOOP("Pen Tool"), QKeySequence(Qt::Key_1)},
         {Widget::Tool::HIGHLIGHTER, "draw-highlight", QT_TR_NOOP("Highlighter"), QT_TR_NOOP("Highlighter Tool"), QKeySequence(Qt::Key_8)},
-        {Widget::Tool::RULER, "draw-line", QT_TR_NOOP("Ruler"), QT_TR_NOOP("Ruler Tool"), QKeySequence(Qt::Key_2)},
+        {Widget::Tool::LINE, "draw-line", QT_TR_NOOP("Ruler"), QT_TR_NOOP("Ruler Tool"), QKeySequence(Qt::Key_2)},
         {Widget::Tool::CIRCLE, "draw-circle", QT_TR_NOOP("Circle"), QT_TR_NOOP("Circle Tool"), QKeySequence(Qt::Key_3)},
         {Widget::Tool::RECT, "draw-rectangle", QT_TR_NOOP("Rectangle"), QT_TR_NOOP("Rectangle Tool"), QKeySequence(Qt::Key_4)},
         {Widget::Tool::TEXT, "draw-text", QT_TR_NOOP("Text"), QT_TR_NOOP("Text Tool"), {}},
@@ -716,7 +716,7 @@ void MainWindow::createToolBars()
     m_toolsToolBar = addToolBar(tr("Tools"));
     m_toolsToolBar->setObjectName("toolsToolBar");
     for (const Widget::Tool tool :
-         {Widget::Tool::PEN, Widget::Tool::HIGHLIGHTER, Widget::Tool::RULER, Widget::Tool::CIRCLE, Widget::Tool::RECT, Widget::Tool::TEXT}) {
+         {Widget::Tool::PEN, Widget::Tool::HIGHLIGHTER, Widget::Tool::LINE, Widget::Tool::CIRCLE, Widget::Tool::RECT, Widget::Tool::TEXT}) {
         m_toolsToolBar->addAction(toolAction(tool));
     }
 
