@@ -8,6 +8,7 @@
 #include <QImage>
 #include <QPen>
 
+#include <algorithm>
 #include <cstdlib>
 
 PageRenderer::PageRenderer(QInkDoc::Document &document)
@@ -38,6 +39,19 @@ void PageRenderer::insertPage(size_t pageNum)
 void PageRenderer::removePage(size_t pageNum)
 {
     m_buffers.erase(m_buffers.begin() + static_cast<long>(pageNum));
+}
+
+void PageRenderer::movePage(size_t from, size_t to)
+{
+    if (from >= m_buffers.size() || to >= m_buffers.size() || from == to) {
+        return;
+    }
+    const auto begin = m_buffers.begin();
+    if (from < to) {
+        std::rotate(begin + static_cast<long>(from), begin + static_cast<long>(from) + 1, begin + static_cast<long>(to) + 1);
+    } else {
+        std::rotate(begin + static_cast<long>(to), begin + static_cast<long>(from), begin + static_cast<long>(from) + 1);
+    }
 }
 
 void PageRenderer::renderVisible(const Settings &settings, size_t first, size_t last, bool force)

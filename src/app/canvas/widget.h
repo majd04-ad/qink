@@ -205,6 +205,15 @@ public slots:
     void pageAddBeginning();
     void pageAddEnd();
     void pageRemove();
+    // Page changes by page number, as the side panel asks for them: each finishes editing first and
+    // is one undo step, or does nothing (the only page is not removed; a page is not moved onto
+    // itself or out of the document).
+    void insertPageAt(size_t pageNum);
+    void duplicatePage(size_t pageNum);
+    void removePageAt(size_t pageNum);
+    void movePage(size_t from, size_t to);
+    // Scrolls the view to the top of the page.
+    void scrollDocumentToPageNum(size_t pageNum);
 
     /*##############################################################################
     # SINGALS
@@ -314,7 +323,6 @@ private:
     // go of it otherwise.
     void readyOverlay();
 
-    void scrollDocumentToPageNum(size_t pageNum);
     // Pastes copies of elements in the middle of the view, as the selection.
     void pasteSelection(const QInkDoc::Selection &elements);
 
@@ -343,6 +351,7 @@ private:
     // Pages inserted or removed: the ruler stays on the page it lies on, or the last one.
     void rulerPageInserted(size_t pageNum);
     void rulerPageRemoved(size_t pageNum);
+    void rulerPageMoved(size_t from, size_t to);
     std::optional<RulerPlace> m_rulerPlace;
     // Where the ruler shows, over the view; made with the canvas.
     // A child of the viewport, beside the canvas: deleted with the canvas, which it paints from,

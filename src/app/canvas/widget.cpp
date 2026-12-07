@@ -101,6 +101,13 @@ Widget::Widget(QScrollArea *scrollArea)
         resize(getWidgetGeometry().size());
         update();
     });
+    connect(&m_editor, &QInkDoc::Editor::pageMoved, this, [this](size_t from, size_t to) {
+        rulerPageMoved(from, to);
+        m_renderer.movePage(from, to);
+        updateAllPageBuffers(); // pages of other sizes may now be in view
+        resize(getWidgetGeometry().size());
+        update();
+    });
     connect(&m_editor, &QInkDoc::Editor::pageChanged, this, [this](size_t pageNum) {
         // A page out of view keeps its empty buffer, and is drawn when it comes into view.
         if (pageNum < m_renderer.buffers().size() && !m_renderer.buffers().at(pageNum).isNull()) {
@@ -613,6 +620,26 @@ void Widget::rulerPageRemoved(size_t pageNum)
     m_rulerPlace->pageNum = std::min(m_rulerPlace->pageNum, m_editor.document().pages.size() - 1);
     if (m_rulerGrab) {
         m_rulerGrab->start.pageNum = m_rulerPlace->pageNum;
+    }
+    update();
+    placeRulerLayer();
+}
+
+void Widget::rulerPageMoved(size_t from, size_t to)
+{
+    if (!m_rulerPlace) {
+        return;
+    }
+    size_t &page = m_rulerPlace->pageNum;
+    if (page == from) {
+        page = to;
+    } else if (from < page && page <= to) {
+        --page;
+    } else if (to <= page && page < from) {
+        ++page;
+    }
+    if (m_rulerGrab) {
+        m_rulerGrab->start.pageNum = page;
     }
     update();
     placeRulerLayer();
@@ -1484,6 +1511,43 @@ void Widget::pageRemove()
         size_t pageNum = currentPage();
         RemovePageCommand *removePageCommand = new RemovePageCommand(&m_editor, pageNum);
         m_editor.undoStack().push(removePageCommand);
+        update();
+    }
+}
+
+void Widget::insertPageAt(size_t pageNum)
+{
+    finishEditing();
+    if (pageNum <= m_editor.document().pages.size()) {
+        m_editor.undoStack().push(new AddPageCommand(&m_editor, pageNum));
+        update();
+    }
+}
+
+void Widget::duplicatePage(size_t pageNum)
+{
+    finishEditing();
+    if (pageNum < m_editor.document().pages.size()) {
+        m_editor.undoStack().push(new InsertPageCommand(&m_editor, pageNum + 1, m_editor.document().pages.at(pageNum)));
+        update();
+    }
+}
+
+void Widget::removePageAt(size_t pageNum)
+{
+    finishEditing();
+    if (m_editor.document().pages.size() > 1 && pageNum < m_editor.document().pages.size()) {
+        m_editor.undoStack().push(new RemovePageCommand(&m_editor, pageNum));
+        update();
+    }
+}
+
+void Widget::movePage(size_t from, size_t to)
+{
+    finishEditing();
+    const size_t count = m_editor.document().pages.size();
+    if (from != to && from < count && to < count) {
+        m_editor.undoStack().push(new MovePageCommand(&m_editor, from, to));
         update();
     }
 }

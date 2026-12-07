@@ -39,6 +39,8 @@ public:
     // A page was inserted or removed: its buffer too, without rendering.
     void insertPage(size_t pageNum);
     void removePage(size_t pageNum);
+    // The page at from is now at to: its buffer moves with it.
+    void movePage(size_t from, size_t to);
 
     // Renders the pages from first to last that have no buffer of the right size (or all of them,
     // forced), and empties the buffers of the other pages.

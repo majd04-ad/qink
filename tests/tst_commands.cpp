@@ -186,6 +186,9 @@ class TestCommands : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void movedPageKeepsItsBuffer();
+    void rulerStaysOnItsMovedPage();
+    void pageActionsByNumberFinishEditingAndUndo();
     void initTestCase();
     void addElement();
     void insertElement();
@@ -2660,6 +2663,74 @@ void TestCommands::xoppLossMessageListsEveryLoss()
     const QString both = MainWindow::xoppLossMessage({XoppLoss::PdfBackground, XoppLoss::Audio});
     QVERIFY(both.contains(MainWindow::xoppLossMessage({XoppLoss::PdfBackground})));
     QVERIFY(both.contains(MainWindow::xoppLossMessage({XoppLoss::Audio})));
+}
+
+// A page moved takes its drawn buffer with it.
+void TestCommands::movedPageKeepsItsBuffer()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 2));
+    canvas.draw({QPointF(100, 100), QPointF(300, 300)});
+    canvas.widget->zoomTo(0.2); // all three pages in view, so all have buffers
+    canvas.widget->updateAllPageBuffers(true);
+    QVERIFY(!canvas.widget->pageBuffers().at(2).isNull());
+    const QImage drawn = canvas.widget->pageBuffers().at(0).toImage();
+    canvas.widget->movePage(0, 2);
+    QCOMPARE(canvas.document().pages.at(2).elements().size(), size_t(1));
+    QCOMPARE(canvas.widget->pageBuffers().at(2).toImage(), drawn);
+    QCOMPARE(canvas.stack().undoText(), QStringLiteral("Move Page"));
+}
+
+void TestCommands::rulerStaysOnItsMovedPage()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 2));
+    canvas.widget->setRulerShown(true);
+    canvas.widget->setRulerPlace({1, QPointF(100, 200), 30.0});
+    canvas.widget->movePage(1, 0); // its page moves
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(0));
+    canvas.widget->movePage(2, 0); // another page moves before it
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(1));
+    canvas.widget->movePage(0, 2); // a page before it moves after it
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(0));
+    canvas.widget->movePage(1, 2); // pages after it change places
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(0));
+    QCOMPARE(canvas.widget->rulerPlace()->pagePos, QPointF(100, 200));
+}
+
+void TestCommands::pageActionsByNumberFinishEditingAndUndo()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.draw({QPointF(100, 100), QPointF(300, 300)});
+    canvas.select(QRectF(90, 90, 220, 220));
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+
+    canvas.widget->duplicatePage(0);
+    QVERIFY(!canvas.widget->editor().isSelectionShown());
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
+    QCOMPARE(canvas.document().pages.at(1).elements().size(), size_t(1));
+    QCOMPARE(canvas.stack().undoText(), QStringLiteral("Insert Page"));
+    canvas.stack().undo();
+    QCOMPARE(canvas.document().pages.size(), size_t(1));
+
+    const int steps = canvas.stack().count();
+    canvas.widget->removePageAt(0); // the only page stays
+    canvas.widget->movePage(0, 0);
+    canvas.widget->movePage(0, 5); // no such place
+    QCOMPARE(canvas.document().pages.size(), size_t(1));
+    QCOMPARE(canvas.stack().count(), steps);
+
+    canvas.widget->insertPageAt(1);
+    canvas.widget->insertPageAt(0);
+    QCOMPARE(canvas.document().pages.size(), size_t(3));
+    QCOMPARE(canvas.document().pages.at(1).elements().size(), size_t(1));
+    canvas.widget->removePageAt(1);
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
+    QCOMPARE(canvas.stack().undoText(), QStringLiteral("Remove Page"));
 }
 
 QTEST_MAIN(TestCommands)
