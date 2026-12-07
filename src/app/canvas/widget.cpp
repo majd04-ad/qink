@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/widget.h"
-#include "app/canvas/realsize.h"
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
@@ -121,8 +120,6 @@ Widget::Widget(QScrollArea *scrollArea)
     m_pen.width = PenPresets::defaultWidth();
     m_pen.pattern = QInkDoc::solidLinePattern;
     m_zoom = 1.0;
-
-    m_realSizeZoom = RealSize::zoomFor(screen());
 
     m_showGrid = false;
     m_snapToGrid = false;
@@ -522,10 +519,7 @@ void Widget::paintRuler(QPainter &painter, const QRect &region)
     if (!m_rulerPlace || !rulerRect().intersects(region)) {
         return;
     }
-    if (m_rulerPicture.isNull() || m_rulerPicture.devicePixelRatio() != devicePixelRatio()) {
-        updateRulerPicture();
-    }
-    painter.drawPixmap(ruler().centre + m_rulerPictureOffset, m_rulerPicture);
+    ruler().paint(painter, palette(), region);
 }
 
 void Widget::setRulerShown(bool shown)
@@ -538,7 +532,7 @@ void Widget::setRulerShown(bool shown)
         const QInkDoc::PageLayout layout = pageLayout();
         const size_t pageNum = layout.pageAt(middle.y());
         m_rulerPlace = RulerPlace{pageNum, layout.toPage(middle, pageNum), 0.0};
-        updateRulerPicture();
+        update(rulerRect());
     } else {
         update(rulerRect());
         // Fingers on it do nothing more until they lift, as when the pen comes near.
@@ -547,7 +541,6 @@ void Widget::setRulerShown(bool shown)
             m_rulerGrab.reset();
         }
         m_rulerPlace.reset();
-        m_rulerPicture = QPixmap();
     }
     emit rulerShownChanged(shown);
 }
@@ -568,12 +561,8 @@ void Widget::setRulerPlace(const RulerPlace &place)
         return;
     }
     const QRect before = rulerRect();
-    const bool turned = place.angle != m_rulerPlace->angle;
     m_rulerPlace = place;
     m_rulerPlace->pageNum = std::min(place.pageNum, m_editor.document().pages.size() - 1);
-    if (turned) {
-        m_rulerPicture = QPixmap(); // painted again at the next repaint, which this asks for
-    }
     update(before | rulerRect());
 }
 
@@ -584,21 +573,8 @@ Ruler Widget::ruler() const
         shown.centre = pageLayout().toCanvas(m_rulerPlace->pagePos, m_rulerPlace->pageNum);
         shown.angle = m_rulerPlace->angle;
     }
-    shown.pixelsPerMm = m_realSizeZoom * 72.0 / 25.4;
+    shown.pixelsPerMm = m_zoom * 72.0 / 25.4; // the page's millimetres: 72 points an inch
     return shown;
-}
-
-void Widget::setRealSizeZoom(qreal zoom)
-{
-    if (zoom == m_realSizeZoom) {
-        return;
-    }
-    const QRect before = rulerRect();
-    m_realSizeZoom = zoom;
-    if (m_rulerPlace) {
-        update(before);
-        updateRulerPicture();
-    }
 }
 
 QRect Widget::rulerRect() const
@@ -609,19 +585,14 @@ QRect Widget::rulerRect() const
     return ruler().outline().boundingRect().toAlignedRect().adjusted(-3, -3, 3, 3);
 }
 
-void Widget::updateRulerPicture()
-{
-    if (!m_rulerPlace) {
-        return;
-    }
-    m_rulerPicture = ruler().render(devicePixelRatio(), palette(), &m_rulerPictureOffset);
-    update(rulerRect());
-}
-
 void Widget::rulerPageInserted(size_t pageNum)
 {
     if (m_rulerPlace && pageNum <= m_rulerPlace->pageNum) {
         ++m_rulerPlace->pageNum;
+        // A finger dragging it goes on from its page.
+        if (m_rulerGrab) {
+            m_rulerGrab->start.pageNum = m_rulerPlace->pageNum;
+        }
     }
 }
 
@@ -635,6 +606,9 @@ void Widget::rulerPageRemoved(size_t pageNum)
     }
     // Its own page gone, it lies on the page that took its place, or the last one.
     m_rulerPlace->pageNum = std::min(m_rulerPlace->pageNum, m_editor.document().pages.size() - 1);
+    if (m_rulerGrab) {
+        m_rulerGrab->start.pageNum = m_rulerPlace->pageNum;
+    }
     update();
 }
 
@@ -670,6 +644,7 @@ void Widget::handlePointer(const PointerEvent &event)
     // A stroke drawn along the ruler keeps to its edge; a press finds its own (startGesture).
     const ToolEvent toolEvent = event.phase == Phase::Press ? rawEvent : onRulerEdge(rawEvent);
     m_lastToolEvent = toolEvent;
+    m_lastRawToolEvent = rawEvent;
     // The side button lending the tool let go: the tool goes back, once the tip's gesture, if any,
     // has ended.
     if (event.phase == Phase::Release && event.button != Qt::NoButton && event.button == m_lendingButton) {
@@ -786,7 +761,11 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
     // does, and nothing that starts further from it.
     m_rulerEdge.reset();
     if (m_rulerPlace && (m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool)) {
-        m_rulerEdge = ruler().edgeNear(toolEvent.pos, RulerSnapDistance);
+        if (const std::optional<QLineF> edge = ruler().edgeNear(toolEvent.pos, RulerSnapDistance)) {
+            const QInkDoc::PageLayout layout = pageLayout();
+            const size_t pageNum = m_rulerPlace->pageNum;
+            m_rulerEdge = RulerEdge{pageNum, QLineF(layout.toPage(edge->p1(), pageNum), layout.toPage(edge->p2(), pageNum))};
+        }
     }
     m_lastToolEvent = onRulerEdge(toolEvent);
     m_gestureTool->press(m_lastToolEvent);
@@ -797,8 +776,9 @@ ToolEvent Widget::onRulerEdge(const ToolEvent &event) const
     if (!m_rulerEdge) {
         return event;
     }
+    const QInkDoc::PageLayout layout = pageLayout();
     ToolEvent onEdge = event;
-    onEdge.pos = Ruler::onEdge(*m_rulerEdge, event.pos);
+    onEdge.pos = layout.toCanvas(Ruler::onEdge(m_rulerEdge->line, layout.toPage(event.pos, m_rulerEdge->pageNum)), m_rulerEdge->pageNum);
     return onEdge;
 }
 
@@ -835,7 +815,7 @@ void Widget::pressAndHold()
     switch (action.kind) {
     case PenButtons::Action::Kind::LendTool:
         // The lent tool's gesture goes on from where the pen is, until it lifts.
-        startGesture(m_lastToolEvent, action.tool);
+        startGesture(m_lastRawToolEvent, action.tool);
         break;
     case PenButtons::Action::Kind::QuickMenu:
         disableInput();
@@ -1020,7 +1000,7 @@ bool Widget::event(QEvent *p_event)
         return true;
     }
     if (p_event->type() == QEvent::PaletteChange) {
-        updateRulerPicture(); // in the new colours
+        update(rulerRect()); // in the new colours
     }
     return QWidget::event(p_event);
 }
@@ -1324,7 +1304,6 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     // Tools draw straight onto the buffers, at the canvas's zoom: while one is at work, the pages
     // are drawn sharp at once.
     if (m_gestureTool) {
-        m_rulerEdge.reset(); // the ruler keeps its size on the screen while the page zooms under it
         m_gestureTool->aboutToZoom();
         preview = false;
         m_holdTimer.stop(); // what the pen drew is in the document now: a hold would leave it

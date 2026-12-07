@@ -5,23 +5,24 @@
 #define RULER_H
 
 #include <QLineF>
-#include <QPixmap>
 #include <QPointF>
 #include <QPolygonF>
 
 #include <optional>
 
+class QPainter;
 class QPalette;
+class QRectF;
 
-// The ruler as it lies on the canvas at a moment: its centre and angle, and the screen's real
-// millimetres, so that its centimetres are real ones at any zoom. Everything in logical canvas
-// pixels. In its own frame x runs along it and y across it, from its centre; its top edge is at
+// The ruler as it lies on the canvas at a moment: its centre and angle, and the page's millimetres
+// at the canvas's zoom, so that it measures the page (and real centimetres at 100%). Everything in
+// logical canvas pixels. In its own frame x runs along it and y across it, from its centre; its top edge is at
 // y = -width / 2.
 class Ruler
 {
 public:
-    static constexpr qreal LengthMm = 200.0;
-    static constexpr qreal WidthMm = 35.0;
+    static constexpr qreal LengthMm = 210.0; // numbers 0 to 20, with InsetMm free at each end
+    static constexpr qreal WidthMm = 25.0;
     // Where the 0 tick lies from the left end, and the last tick from the right end.
     static constexpr qreal InsetMm = 5.0;
     static constexpr qreal AngleStep = 15.0; // degrees
@@ -29,7 +30,7 @@ public:
 
     QPointF centre;
     qreal angle = 0.0; // degrees, clockwise on the screen
-    qreal pixelsPerMm = 1.0; // real millimetres on this screen
+    qreal pixelsPerMm = 1.0; // the page's millimetres on the canvas
 
     QPolygonF outline() const;
     bool contains(QPointF pos) const;
@@ -44,9 +45,10 @@ public:
     // shows its rise): a ruler turned half round looks the same, so 0 to under 180.
     qreal shownAngle() const;
 
-    // The ruler painted, turned, into a transparent picture at the display scale. offset is where
-    // the picture's top left lies from the centre, in logical pixels.
-    QPixmap render(qreal devicePixelRatio, const QPalette &palette, QPointF *offset) const;
+    // Paints the ruler with a painter in canvas coordinates, only where it meets region (all of it
+    // for a null region): only the ticks and numbers there are drawn, so that a small repaint, as
+    // while the pen draws, costs little.
+    void paint(QPainter &painter, const QPalette &palette, const QRectF &region = QRectF()) const;
 
 private:
     qreal length() const;

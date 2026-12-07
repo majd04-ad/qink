@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Majd Abu Diab
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The ruler on its own: its outline, edges and angle in canvas pixels, and its picture, in real
-// millimetres of the screen.
+// The ruler on its own: its outline, edges and angle in canvas pixels, and its painting, in the
+// page's millimetres at the canvas's zoom.
 
 #include "app/canvas/ruler.h"
 
 #include <QGuiApplication>
 #include <QImage>
+#include <QPainter>
 #include <QPalette>
 #include <QTest>
 #include <QTransform>
@@ -18,7 +19,7 @@
 namespace
 {
 
-// A ruler of 4 pixels a millimetre (800 × 140 pixels), its centre at (500, 300).
+// A ruler of 4 pixels a millimetre (840 × 100 pixels), its centre at (500, 300).
 Ruler ruler(qreal angle = 0.0)
 {
     Ruler r;
@@ -47,7 +48,7 @@ class TestRuler : public QObject
     Q_OBJECT
 
 private slots:
-    void outlineIsRealMillimetres();
+    void outlineIsInMillimetres();
     void containsInsideOnly();
     void edgeNearFindsEitherEdge();
     void edgeNearWorksTurned();
@@ -55,59 +56,62 @@ private slots:
     void snappedAngle_data();
     void snappedAngle();
     void shownAngleIsUnderAHalfTurn();
-    void centimetreTicksAreRealCentimetres();
+    void centimetreTicksAreCentimetres();
+    void numbersRunFromZeroToTwenty();
+    void paintsOnlyWhereAsked();
 };
 
-void TestRuler::outlineIsRealMillimetres()
+void TestRuler::outlineIsInMillimetres()
 {
+    // 21 cm long, so that its numbers run from 0 to 20 with 5 mm free at each end, and 2.5 cm across.
     Ruler r = ruler();
     QRectF box = r.outline().boundingRect();
-    QCOMPARE(box.size(), QSizeF(800, 140));
+    QCOMPARE(box.size(), QSizeF(840, 100));
     QCOMPARE(box.center(), r.centre);
 
     r.pixelsPerMm = 2.0;
-    QCOMPARE(r.outline().boundingRect().size(), QSizeF(400, 70));
+    QCOMPARE(r.outline().boundingRect().size(), QSizeF(420, 50));
 
     r = ruler(90);
     box = r.outline().boundingRect();
-    QVERIFY(std::abs(box.width() - 140) < 1e-6);
-    QVERIFY(std::abs(box.height() - 800) < 1e-6);
+    QVERIFY(std::abs(box.width() - 100) < 1e-6);
+    QVERIFY(std::abs(box.height() - 840) < 1e-6);
 }
 
 void TestRuler::containsInsideOnly()
 {
     const Ruler r = ruler();
     QVERIFY(r.contains(r.centre));
-    QVERIFY(r.contains(r.centre + QPointF(390, 60)));
-    QVERIFY(!r.contains(r.centre + QPointF(0, 71)));
-    QVERIFY(!r.contains(r.centre + QPointF(401, 0)));
+    QVERIFY(r.contains(r.centre + QPointF(410, 40)));
+    QVERIFY(!r.contains(r.centre + QPointF(0, 51)));
+    QVERIFY(!r.contains(r.centre + QPointF(421, 0)));
 }
 
 void TestRuler::edgeNearFindsEitherEdge()
 {
     const Ruler r = ruler();
-    const std::optional<QLineF> top = r.edgeNear(QPointF(500, 300 - 70 - 5), 12);
+    const std::optional<QLineF> top = r.edgeNear(QPointF(500, 300 - 50 - 5), 12);
     QVERIFY(top);
-    QCOMPARE(top->y1(), 230.0);
-    QCOMPARE(top->y2(), 230.0);
-    QCOMPARE(std::abs(top->dx()), 800.0);
+    QCOMPARE(top->y1(), 250.0);
+    QCOMPARE(top->y2(), 250.0);
+    QCOMPARE(std::abs(top->dx()), 840.0);
 
-    const std::optional<QLineF> bottom = r.edgeNear(QPointF(500, 300 + 70 - 5), 12);
+    const std::optional<QLineF> bottom = r.edgeNear(QPointF(500, 300 + 50 - 5), 12);
     QVERIFY(bottom);
-    QCOMPARE(bottom->y1(), 370.0);
+    QCOMPARE(bottom->y1(), 350.0);
 
     QVERIFY(!r.edgeNear(r.centre, 12));
-    QVERIFY(!r.edgeNear(QPointF(500, 300 - 70 - 13), 12));
-    QVERIFY(!r.edgeNear(QPointF(500 + 401, 230), 12)); // past an end
+    QVERIFY(!r.edgeNear(QPointF(500, 300 - 50 - 13), 12));
+    QVERIFY(!r.edgeNear(QPointF(500 + 421, 250), 12)); // past an end
 }
 
 void TestRuler::edgeNearWorksTurned()
 {
     const Ruler r = ruler(30);
-    const std::optional<QLineF> edge = r.edgeNear(onRuler(r, QPointF(50, -70 - 5)), 12);
+    const std::optional<QLineF> edge = r.edgeNear(onRuler(r, QPointF(50, -50 - 5)), 12);
     QVERIFY(edge);
-    QVERIFY(fuzzyEqual(edge->p1(), onRuler(r, QPointF(-400, -70))) || fuzzyEqual(edge->p1(), onRuler(r, QPointF(400, -70))));
-    QVERIFY(fuzzyEqual(edge->p2(), onRuler(r, QPointF(-400, -70))) || fuzzyEqual(edge->p2(), onRuler(r, QPointF(400, -70))));
+    QVERIFY(fuzzyEqual(edge->p1(), onRuler(r, QPointF(-420, -50))) || fuzzyEqual(edge->p1(), onRuler(r, QPointF(420, -50))));
+    QVERIFY(fuzzyEqual(edge->p2(), onRuler(r, QPointF(-420, -50))) || fuzzyEqual(edge->p2(), onRuler(r, QPointF(420, -50))));
 }
 
 void TestRuler::onEdgeProjects()
@@ -151,33 +155,76 @@ void TestRuler::shownAngleIsUnderAHalfTurn()
     QCOMPARE(ruler(180).shownAngle(), 0.0);
 }
 
-void TestRuler::centimetreTicksAreRealCentimetres()
+namespace
 {
-    const Ruler r = ruler();
-    QPointF offset;
-    const QImage picture = r.render(1.0, QPalette(), &offset).toImage();
-    QVERIFY(!picture.isNull());
-    QVERIFY(offset.x() <= -400 && offset.y() <= -70);
 
-    // Along a row 4.5 mm inside the top edge, which only the centimetre ticks reach.
-    const int row = qRound(-offset.y() - 70 + 4.5 * r.pixelsPerMm);
-    std::vector<qreal> ticks;
+// The ruler painted on a transparent canvas of 1000 × 600 pixels.
+QImage painted(const Ruler &r, const QRectF &region = QRectF())
+{
+    QImage image(1000, 600, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    r.paint(painter, QPalette(), region);
+    return image;
+}
+
+// The middles of the dark runs along a row of an image, leaving out the ruler's ends (its outline).
+std::vector<qreal> darkRuns(const QImage &image, int row, int from, int to)
+{
+    std::vector<qreal> runs;
     int runStart = -1;
-    for (int x = 0; x <= picture.width(); ++x) {
-        const bool dark = x < picture.width() && qGray(picture.pixel(x, row)) < 128 && qAlpha(picture.pixel(x, row)) > 128;
+    for (int x = from; x <= to; ++x) {
+        const bool dark = x < to && qGray(image.pixel(x, row)) < 128 && qAlpha(image.pixel(x, row)) > 128;
         if (dark && runStart < 0) {
             runStart = x;
         } else if (!dark && runStart >= 0) {
-            // Not the outline's ends, at the picture's sides.
-            if (runStart > 4 && x < picture.width() - 4) {
-                ticks.push_back((runStart + x - 1) / 2.0);
-            }
+            runs.push_back((runStart + x - 1) / 2.0);
             runStart = -1;
         }
     }
-    QVERIFY2(ticks.size() >= 10, qPrintable(QString::number(ticks.size())));
+    return runs;
+}
+
+}
+
+void TestRuler::centimetreTicksAreCentimetres()
+{
+    // Along a row 4.5 mm inside the top edge, which only the centimetre ticks reach: 40 pixels
+    // apart at 4 pixels a millimetre.
+    const Ruler r = ruler();
+    const QImage image = painted(r);
+    const int row = qRound(300 - 50 + 4.5 * r.pixelsPerMm);
+    const std::vector<qreal> ticks = darkRuns(image, row, 500 - 420 + 4, 500 + 420 - 4);
+    QCOMPARE(ticks.size(), size_t(21));
+    QVERIFY(std::abs(ticks.front() - (500 - 420 + 20)) <= 1.0); // 0 is 5 mm in from the left end
     for (size_t i = 1; i < ticks.size(); ++i) {
         QVERIFY2(std::abs(ticks[i] - ticks[i - 1] - 40.0) <= 1.0, qPrintable(QStringLiteral("%1 to %2").arg(ticks[i - 1]).arg(ticks[i])));
+    }
+}
+
+void TestRuler::numbersRunFromZeroToTwenty()
+{
+    QCOMPARE(Ruler::LengthMm, 210.0);
+    QCOMPARE(Ruler::WidthMm, 25.0);
+    QCOMPARE(Ruler::LengthMm - 2.0 * Ruler::InsetMm, 200.0);
+}
+
+void TestRuler::paintsOnlyWhereAsked()
+{
+    // Painted for a region, the ruler leaves the rest of the canvas as it was, and paints the
+    // region as it does when painted whole.
+    const Ruler r = ruler(20);
+    const QRectF region(450, 250, 120, 80);
+    const QImage part = painted(r, region);
+    const QImage whole = painted(r);
+    for (int y = 0; y < 600; y += 7) {
+        for (int x = 0; x < 1000; x += 7) {
+            if (region.adjusted(1, 1, -1, -1).contains(QPointF(x, y))) {
+                QCOMPARE(part.pixel(x, y), whole.pixel(x, y));
+            } else if (!region.adjusted(-1, -1, 1, 1).contains(QPointF(x, y))) {
+                QCOMPARE(qAlpha(part.pixel(x, y)), 0);
+            }
+        }
     }
 }
 

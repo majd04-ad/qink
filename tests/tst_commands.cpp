@@ -7,7 +7,6 @@
 // on an editor alone.
 
 #include "app/canvas/pagerenderer.h"
-#include "app/canvas/realsize.h"
 #include "app/canvas/ruler.h"
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
@@ -207,10 +206,9 @@ private Q_SLOTS:
     void pageSettingsApplyToAllPages();
     void pageSettingsKeepCanvasInPlace();
     void rulerShowsAtTheMiddleOfTheView();
-    void rulerIsRealSizeAtAnyZoom_data();
-    void rulerIsRealSizeAtAnyZoom();
+    void rulerMeasuresThePage_data();
+    void rulerMeasuresThePage();
     void rulerStaysOnItsPageWhenZoomed();
-    void rulerFollowsRealSizeChanges();
     void rulerIsPaintedOverThePage();
     void rulerFollowsPagesAddedAndRemoved();
     void newDocumentHidesTheRuler();
@@ -753,8 +751,8 @@ QPointF viewMiddle(const Widget &widget, const QScrollArea &area)
 
 }
 
-// View › Ruler shows the ruler at the middle of the view, level, in the screen's real millimetres,
-// and hides it again.
+// View › Ruler shows the ruler at the middle of the view, level, in the page's millimetres, and
+// hides it again.
 void TestCommands::rulerShowsAtTheMiddleOfTheView()
 {
     MainWindow window;
@@ -771,14 +769,14 @@ void TestCommands::rulerShowsAtTheMiddleOfTheView()
     QCOMPARE(widget->rulerPlace()->angle, 0.0);
     const QPointF middle = viewMiddle(*widget, *widget->scrollArea());
     QVERIFY(QLineF(widget->ruler().centre, middle).length() <= 1.0);
-    QVERIFY(qFuzzyCompare(widget->ruler().pixelsPerMm, RealSize::zoomFor(window.screen()) * 72.0 / 25.4));
+    QVERIFY(qFuzzyCompare(widget->ruler().pixelsPerMm, widget->zoom() * 72.0 / 25.4));
 
     ruler->trigger();
     QVERIFY(!widget->rulerShown());
     QVERIFY(!ruler->isChecked());
 }
 
-void TestCommands::rulerIsRealSizeAtAnyZoom_data()
+void TestCommands::rulerMeasuresThePage_data()
 {
     QTest::addColumn<qreal>("zoom");
     QTest::newRow("0.5") << 0.5;
@@ -786,16 +784,15 @@ void TestCommands::rulerIsRealSizeAtAnyZoom_data()
     QTest::newRow("4") << 4.0;
 }
 
-// The ruler's millimetres are the screen's real ones, whatever the zoom.
-void TestCommands::rulerIsRealSizeAtAnyZoom()
+// The ruler's millimetres are the page's, zoomed with it: real ones at 100%.
+void TestCommands::rulerMeasuresThePage()
 {
     QFETCH(qreal, zoom);
     Canvas canvas;
-    canvas.widget->setRealSizeZoom(1.5);
     canvas.widget->setRulerShown(true);
     canvas.widget->zoomTo(zoom);
     QCOMPARE(canvas.widget->zoom(), zoom);
-    QVERIFY(qFuzzyCompare(canvas.widget->ruler().pixelsPerMm, 1.5 * 72.0 / 25.4));
+    QVERIFY(qFuzzyCompare(canvas.widget->ruler().pixelsPerMm, zoom * 72.0 / 25.4));
 }
 
 // The ruler lies on its page: a zoom keeps it on the same page point.
@@ -811,24 +808,14 @@ void TestCommands::rulerStaysOnItsPageWhenZoomed()
     QVERIFY(QLineF(canvas.widget->ruler().centre, canvas.widget->pageLayout().toCanvas(after.pagePos, after.pageNum)).length() < 1e-6);
 }
 
-// A screen of another density, or a new calibration, gives the ruler its new millimetres.
-void TestCommands::rulerFollowsRealSizeChanges()
-{
-    Canvas canvas;
-    canvas.widget->setRulerShown(true);
-    canvas.widget->setRealSizeZoom(2.0);
-    QVERIFY(qFuzzyCompare(canvas.widget->ruler().pixelsPerMm, 2.0 * 72.0 / 25.4));
-}
-
 // The ruler is painted over the page, and nothing else changes.
 void TestCommands::rulerIsPaintedOverThePage()
 {
     Canvas canvas{QString()};
     canvas.widget->zoomTo(1.0);
-    canvas.widget->setRealSizeZoom(1.0);
     const QPointF middle = viewMiddle(*canvas.widget, canvas.area);
-    // In its body, between the ticks and the angle in the middle.
-    const QPoint inBody = (middle + QPointF(30.0, 9.0 * 72.0 / 25.4)).toPoint();
+    // In its body, between the angle in the middle and the ticks of the bottom edge.
+    const QPoint inBody = (middle + QPointF(30.0, 7.0 * 72.0 / 25.4)).toPoint();
     const QPoint outside = (middle + QPointF(0.0, 150.0)).toPoint();
     const QImage before = canvas.widget->grab().toImage();
 

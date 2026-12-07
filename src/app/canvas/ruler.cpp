@@ -5,7 +5,6 @@
 
 #include <QFont>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPalette>
 #include <QTransform>
 
@@ -79,49 +78,54 @@ qreal Ruler::shownAngle() const
     return shown;
 }
 
-QPixmap Ruler::render(qreal devicePixelRatio, const QPalette &palette, QPointF *offset) const
+void Ruler::paint(QPainter &painter, const QPalette &palette, const QRectF &region) const
 {
-    // Around the centre at (0, 0), with a pixel to spare for the outline's antialiasing.
-    Ruler atOrigin = *this;
-    atOrigin.centre = QPointF();
-    const QRectF box = atOrigin.outline().boundingRect().adjusted(-2, -2, 2, 2);
-    const QRect pixels = box.toAlignedRect();
-    if (offset) {
-        *offset = pixels.topLeft();
+    const qreal mm = pixelsPerMm;
+    const QTransform transform = toCanvas();
+    // The part of the ruler to paint, in its own frame: along it, from first to last.
+    qreal first = -length() / 2.0;
+    qreal last = length() / 2.0;
+    if (!region.isNull()) {
+        const QRectF local = transform.inverted().map(QPolygonF(region)).boundingRect();
+        first = std::max(first, local.left());
+        last = std::min(last, local.right());
+        if (first > last || local.bottom() < -width() / 2.0 - 2.0 || local.top() > width() / 2.0 + 2.0) {
+            return;
+        }
     }
 
-    QPixmap picture(qCeil(pixels.width() * devicePixelRatio), qCeil(pixels.height() * devicePixelRatio));
-    picture.setDevicePixelRatio(devicePixelRatio);
-    picture.fill(Qt::transparent);
-
-    QPainter painter(&picture);
+    painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.translate(-QPointF(pixels.topLeft()));
-    painter.rotate(angle);
+    if (!region.isNull()) {
+        painter.setClipRect(region, Qt::IntersectClip);
+    }
+    painter.setTransform(transform, true);
 
-    const qreal mm = pixelsPerMm;
     const QRectF body(-length() / 2.0, -width() / 2.0, length(), width());
     // The window colour: the base colour is the paper's white in a light theme.
     QColor surface = palette.color(QPalette::Window);
     surface.setAlphaF(0.8);
     const QColor ink = palette.color(QPalette::Text);
     QPen pen(ink, 1.0);
+    pen.setCosmetic(true); // a pixel wide at any zoom
     pen.setCapStyle(Qt::FlatCap);
     painter.setPen(pen);
     painter.setBrush(surface);
     painter.drawRoundedRect(body, mm, mm);
 
     // Ticks on both long edges: every millimetre, longer every 5, longest every centimetre, from 0
-    // InsetMm in from the left end to the last whole centimetre before the right end's inset.
+    // InsetMm in from the left end. Only those in the part painted, and the numbers that reach it.
     painter.setBrush(Qt::NoBrush);
-    const int lastMm = static_cast<int>(std::floor((LengthMm - 2.0 * InsetMm) / 10.0)) * 10;
+    const int lastMm = qRound(LengthMm - 2.0 * InsetMm);
     const qreal left = -length() / 2.0 + InsetMm * mm;
     const qreal top = -width() / 2.0;
     const qreal bottom = width() / 2.0;
+    const int from = std::max(0, static_cast<int>(std::floor((first - left) / mm)) - 5);
+    const int to = std::min(lastMm, static_cast<int>(std::ceil((last - left) / mm)) + 5);
     QFont font = painter.font();
     font.setPixelSize(std::max(1, qRound(3.0 * mm)));
     painter.setFont(font);
-    for (int i = 0; i <= lastMm; ++i) {
+    for (int i = from; i <= to; ++i) {
         const qreal x = left + i * mm;
         const qreal tick = (i % 10 == 0 ? 5.0 : i % 5 == 0 ? 3.5 : 2.0) * mm;
         painter.drawLine(QLineF(x, top, x, top + tick));
@@ -133,10 +137,11 @@ QPixmap Ruler::render(qreal devicePixelRatio, const QPalette &palette, QPointF *
     }
 
     // The angle, in the middle.
-    font.setPixelSize(std::max(1, qRound(4.0 * mm)));
-    painter.setFont(font);
-    const QRectF middle(-15.0 * mm, -3.0 * mm, 30.0 * mm, 6.0 * mm);
-    painter.drawText(middle, Qt::AlignCenter, QStringLiteral("%1°").arg(qRound(shownAngle()) % 180));
-    painter.end();
-    return picture;
+    const QRectF middle(-15.0 * mm, -0.5 * mm, 30.0 * mm, 5.0 * mm);
+    if (middle.right() >= first && middle.left() <= last) {
+        font.setPixelSize(std::max(1, qRound(3.5 * mm)));
+        painter.setFont(font);
+        painter.drawText(middle, Qt::AlignCenter, QStringLiteral("%1°").arg(qRound(shownAngle()) % 180));
+    }
+    painter.restore();
 }

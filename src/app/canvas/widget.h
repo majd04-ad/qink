@@ -151,8 +151,8 @@ public:
     // Turns the selection shown by angle degrees, counterclockwise; nothing without one.
     void rotateSelection(qreal angle);
 
-    // The ruler: shown at the middle of the view, level, or put away. It lies on a page, and its
-    // millimetres are the screen's real ones at any zoom. Not part of the document.
+    // The ruler: shown at the middle of the view, level, or put away. It lies on a page and zooms
+    // with it: its millimetres are the page's, real ones at 100%. Not part of the document.
     void setRulerShown(bool shown);
     bool rulerShown() const;
     const std::optional<RulerPlace> &rulerPlace() const;
@@ -160,9 +160,6 @@ public:
     void setRulerPlace(const RulerPlace &place);
     // The ruler as it lies on the canvas now; only while it is shown.
     Ruler ruler() const;
-    // The zoom at which the screen shows paper at its real size (RealSize::zoomFor), which gives
-    // the ruler its millimetres; the canvas's screen's until the main window says otherwise.
-    void setRealSizeZoom(qreal zoom);
 
     /*##############################################################################
     # PUBLIC SLOTS
@@ -343,9 +340,6 @@ private:
     void paintRuler(QPainter &painter, const QRect &region);
     // The canvas pixels the ruler covers, for repaints; empty while it is put away.
     QRect rulerRect() const;
-    // Paints the ruler's picture again, as when its angle, the display scale or its millimetres
-    // change, and repaints where it lies.
-    void updateRulerPicture();
     // Pages inserted or removed: the ruler stays on the page it lies on, or the last one.
     void rulerPageInserted(size_t pageNum);
     void rulerPageRemoved(size_t pageNum);
@@ -363,16 +357,17 @@ private:
     std::optional<RulerGrab> m_rulerGrab;
     // How near the ruler's long edge the pen must go down to draw along it, in logical pixels.
     static constexpr qreal RulerSnapDistance = 12.0;
-    // The edge the stroke under way draws along, on the canvas: set when the pen or highlighter
-    // goes down near one, until it lifts or the view zooms.
-    std::optional<QLineF> m_rulerEdge;
+    // The edge the stroke under way draws along, on the ruler's page, which zooms with it: set
+    // when the pen or highlighter goes down near one, until it lifts.
+    struct RulerEdge {
+        size_t pageNum;
+        QLineF line; // in page units
+    };
+    std::optional<RulerEdge> m_rulerEdge;
     // The event with its position put onto that edge, if there is one.
     ToolEvent onRulerEdge(const ToolEvent &event) const;
     // Moves or turns the ruler by the fingers of a touch that is the ruler's.
     void rulerTouch(const QTouchEvent &touch);
-    qreal m_realSizeZoom;
-    QPixmap m_rulerPicture;
-    QPointF m_rulerPictureOffset; // the picture's top left from the ruler's centre
 
     QScrollArea *m_scrollArea;
 
@@ -430,6 +425,9 @@ private:
     // the button is let go.
     Qt::MouseButton m_lendingButton = Qt::NoButton;
     ToolEvent m_lastToolEvent;
+    // The same where the pen really is, before the ruler's edge took it: what a tool press and hold
+    // lends starts from.
+    ToolEvent m_lastRawToolEvent;
 
     bool m_showGrid;
     bool m_snapToGrid;

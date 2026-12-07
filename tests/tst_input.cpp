@@ -466,8 +466,11 @@ private slots:
     void rulerDragStopsWhenThePenComesNear();
     void thirdFingerStopsTheTurn();
     void wobblyStrokeAlongTheEdgeComesOutStraight();
-    void oneRealCentimetreAlongTheRuler_data();
-    void oneRealCentimetreAlongTheRuler();
+    void oneCentimetreOnTheRulerIsOneOnThePage_data();
+    void oneCentimetreOnTheRulerIsOneOnThePage();
+    void zoomWhileDrawingAlongTheEdgeKeepsToIt();
+    void pageAddedWhileDraggingTheRulerKeepsItOnItsPage();
+    void pressAndHoldLendsTheEraserWhereThePenIs();
     void highlighterSnapsToo();
     void strokeAwayFromTheEdgeIsUnchanged_data();
     void strokeAwayFromTheEdgeIsUnchanged();
@@ -2263,11 +2266,10 @@ void TestInput::shownSelectionIsDrawnSharpWhenTheZoomSettles()
 namespace
 {
 
-// The ruler shown at the middle of the view, small enough (424 × 74 pixels) to leave room around
-// it; its centre in the viewport.
+// The ruler shown at the middle of the view (595 × 71 pixels at the window's zoom of 1); its centre
+// in the viewport.
 QPoint showRuler(Window &w)
 {
-    w.canvas->setRealSizeZoom(0.75);
     w.canvas->setRulerShown(true);
     QWidget *viewport = w.scrollArea()->viewport();
     return w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint();
@@ -2475,27 +2477,28 @@ void TestInput::wobblyStrokeAlongTheEdgeComesOutStraight()
     }
 }
 
-void TestInput::oneRealCentimetreAlongTheRuler_data()
+void TestInput::oneCentimetreOnTheRulerIsOneOnThePage_data()
 {
     QTest::addColumn<qreal>("zoom");
     QTest::newRow("0.5") << 0.5;
     QTest::newRow("1") << 1.0;
     QTest::newRow("3") << 3.0;
+    QTest::newRow("4") << 4.0;
 }
 
-void TestInput::oneRealCentimetreAlongTheRuler()
+void TestInput::oneCentimetreOnTheRulerIsOneOnThePage()
 {
-    // A line a centimetre long by the ruler is a real centimetre on the screen at any zoom: on the
-    // page, that centimetre divided by the zoom.
+    // The ruler zooms with the page: a line from 0 to 1 along it is a centimetre of the page at any
+    // zoom, and so a real centimetre at 100%.
     QFETCH(qreal, zoom);
     Window w;
     w.showPages(1);
     w.canvas->zoomTo(zoom);
     QCoreApplication::processEvents();
-    w.canvas->setRealSizeZoom(1.5);
     w.canvas->setRulerShown(true);
     const Ruler ruler = w.canvas->ruler();
     const qreal centimetre = 10.0 * ruler.pixelsPerMm;
+    QVERIFY(qFuzzyCompare(centimetre, zoom * 720.0 / 25.4));
     const QLineF edge = topEdge(w);
     const QPointF from(ruler.centre.x() - centimetre / 2.0, edge.y1() - 5.0);
     const QPointF to(ruler.centre.x() + centimetre / 2.0, edge.y1() + 5.0);
@@ -2503,8 +2506,70 @@ void TestInput::oneRealCentimetreAlongTheRuler()
 
     QCOMPARE(w.elements().size(), size_t(1));
     const Stroke *stroke = w.stroke(0);
-    const qreal onCanvas = QLineF(stroke->points.first(), stroke->points.last()).length() * zoom;
-    QVERIFY2(std::abs(onCanvas - centimetre) <= 0.5, qPrintable(QStringLiteral("%1 for %2").arg(onCanvas).arg(centimetre)));
+    const qreal onPage = QLineF(stroke->points.first(), stroke->points.last()).length();
+    QVERIFY2(std::abs(onPage - 720.0 / 25.4) <= 0.5 / zoom, qPrintable(QStringLiteral("%1").arg(onPage)));
+}
+
+void TestInput::zoomWhileDrawingAlongTheEdgeKeepsToIt()
+{
+    // The ruler zooms with the page, so a stroke along its edge keeps to it through a zoom.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QLineF before = topEdge(w);
+    const qreal middle = w.canvas->ruler().centre.x();
+    w.tablet(QEvent::TabletPress, {middle - 100, before.y1() - 5}, 1.0);
+    w.tablet(QEvent::TabletMove, {middle - 50, before.y1() - 3}, 1.0);
+    w.canvas->zoomTo(1.25);
+    const QLineF after = topEdge(w);
+    const qreal middleAfter = w.canvas->ruler().centre.x();
+    w.tablet(QEvent::TabletMove, {middleAfter, after.y1() + 6}, 1.0);
+    w.tablet(QEvent::TabletMove, {middleAfter + 50, after.y1() - 6}, 1.0);
+    w.tablet(QEvent::TabletRelease, {middleAfter + 50, after.y1() - 6}, 0.0);
+
+    QVERIFY(!w.elements().empty());
+    for (size_t i = 0; i < w.elements().size(); ++i) {
+        for (const QPointF &point : w.stroke(i)->points) {
+            QVERIFY2(offEdge(w, after, point) < 1e-6, qPrintable(QStringLiteral("%1, %2").arg(point.x()).arg(point.y())));
+        }
+    }
+}
+
+void TestInput::pageAddedWhileDraggingTheRulerKeepsItOnItsPage()
+{
+    // A page added before the ruler's while a finger drags it (an undo, a key): the ruler stays on
+    // its page and goes on following the finger there.
+    Window w;
+    w.showPages(2);
+    const QPoint centre = showRuler(w);
+    const Widget::RulerPlace before = *w.canvas->rulerPlace();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, centre, viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(10, 0), viewport);
+    w.canvas->pageAddBeginning();
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(30, 0), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(30, 0), viewport);
+
+    QCOMPARE(w.canvas->rulerPlace()->pageNum, before.pageNum + 1);
+    QVERIFY(QLineF(w.canvas->rulerPlace()->pagePos, before.pagePos + QPointF(30, 0)).length() < 1e-6);
+}
+
+void TestInput::pressAndHoldLendsTheEraserWhereThePenIs()
+{
+    // The pen held on the ruler's edge, which lends the eraser: the eraser starts where the pen is,
+    // not on the edge, as it never draws along the ruler.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::LendTool, Tool::ERASER});
+    const QPointF pen(w.canvas->ruler().centre.x(), topEdge(w).y1() - 5);
+    w.tablet(QEvent::TabletPress, pen, 0.5);
+    QTest::qWait(700);
+    QCOMPARE(w.canvas->currentTool(), Tool::ERASER);
+    QCOMPARE(w.canvas->m_lastToolEvent.pos, pen);
+    w.tablet(QEvent::TabletRelease, pen, 0.0);
 }
 
 void TestInput::highlighterSnapsToo()

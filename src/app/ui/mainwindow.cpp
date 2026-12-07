@@ -122,7 +122,6 @@ MainWindow::MainWindow(QWidget *parent)
     m_mainWidget = new Widget(m_scrollArea);
     m_scrollArea->viewport()->installEventFilter(this);
     m_realSizeZoom = RealSize::zoomFor(screen());
-    m_mainWidget->setRealSizeZoom(m_realSizeZoom);
     m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
 
     // Each change of the canvas updates what shows it.
@@ -1175,7 +1174,6 @@ void MainWindow::followScreen(QScreen *screen)
 void MainWindow::updateRealSize()
 {
     m_realSizeZoom = RealSize::zoomFor(screen());
-    m_mainWidget->setRealSizeZoom(m_realSizeZoom); // the ruler's millimetres
     // Real size can always be reached, even above the usual largest zoom.
     m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
     updatePageStatus();
