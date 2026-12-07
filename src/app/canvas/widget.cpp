@@ -465,6 +465,10 @@ void Widget::paintEvent(QPaintEvent *event)
         if (m_gestureTool) {
             m_gestureTool->paintOverPage(painter, i, rectTarget, rectSource);
         }
+        // What the chosen tool keeps between gestures, such as a polygon's corners.
+        if (CanvasTool *chosen = canvasTool(m_currentTool); chosen != m_gestureTool) {
+            chosen->paintOverPage(painter, i, rectTarget, rectSource);
+        }
 
         if ((m_currentState == State::SELECTING || m_currentState == State::SELECTED || m_currentState == State::MOVING_SELECTION
              || m_currentState == State::RESIZING_SELECTION || m_currentState == State::ROTATING_SELECTION)
@@ -692,6 +696,8 @@ CanvasTool *Widget::canvasTool(Tool tool)
         return &m_triangleTool;
     case Tool::RIGHT_TRIANGLE:
         return &m_rightTriangleTool;
+    case Tool::POLYGON:
+        return &m_polygonTool;
     case Tool::AXES:
         return &m_axesTool;
     case Tool::TEXT:
@@ -724,6 +730,7 @@ QCursor Widget::toolCursor(Tool tool) const
     case Tool::ELLIPSE:
     case Tool::TRIANGLE:
     case Tool::RIGHT_TRIANGLE:
+    case Tool::POLYGON:
     case Tool::AXES:
         return m_rulerCursor;
     case Tool::CIRCLE:
@@ -994,6 +1001,7 @@ void Widget::finishEditing()
     // A stroke or shape under way ends where the pen was last seen: what follows may remove or
     // move its page, or save the document, which then has it.
     endGesture();
+    canvasTool(m_currentTool)->leave();
     if (m_currentState == State::TEXTING) {
         m_textTool.finish();
     }
@@ -1253,6 +1261,7 @@ void Widget::setCurrentTool(Tool p_tool)
     // seen: a shortcut pressed while drawing, or a pen release the system never delivered (Qt on
     // Wayland drops tablet events it has no window for). Text being written is finished.
     endGesture();
+    canvasTool(m_currentTool)->leave();
     if (m_currentState == State::TEXTING) {
         m_textTool.finish();
     }

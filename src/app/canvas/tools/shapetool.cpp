@@ -46,8 +46,20 @@ QPointF ShapeTool::snapped(QPointF pagePos) const
     return m_host.snappingToGrid() ? m_host.pagePosToGrid(pagePos) : pagePos;
 }
 
+namespace
+{
+
+// How near the first corner, in logical pixels, a tap closes a polygon.
+constexpr qreal CloseDistance = 12.0;
+
+}
+
 void ShapeTool::press(const ToolEvent &event)
 {
+    if (m_shape == Shape::Polygon) {
+        pressCorner(event);
+        return;
+    }
     m_pageNum = m_host.pageLayout().pageAt(event.pos.y());
     m_firstMousePos = event.pos;
 
@@ -67,7 +79,74 @@ void ShapeTool::press(const ToolEvent &event)
 
 bool ShapeTool::usesOverlay() const
 {
-    return true;
+    // A polygon kept between gestures is painted over its page as it is: the overlay is the page's
+    // in the middle of the view, and drawn again at each zoom.
+    return m_shape != Shape::Polygon;
+}
+
+void ShapeTool::pressCorner(const ToolEvent &event)
+{
+    const QInkDoc::PageLayout layout = m_host.pageLayout();
+    const size_t pageNum = layout.pageAt(event.pos.y());
+    if (!m_corners.isEmpty() && pageNum != m_pageNum) {
+        endPolygon(false); // a polygon stays on its page
+    }
+    if (m_corners.isEmpty()) {
+        m_pageNum = pageNum;
+        const PenStyle style = m_host.penStyle();
+        m_stroke = QInkDoc::Stroke();
+        m_stroke.pattern = style.pattern;
+        m_stroke.penWidth = style.width;
+        m_stroke.color = style.color;
+    } else if (QLineF(layout.toCanvas(m_corners.first(), m_pageNum), event.pos).length() < CloseDistance) {
+        // At the first corner: three corners or more close the polygon; fewer would only draw back
+        // over the same line.
+        if (m_corners.size() >= 3) {
+            endPolygon(true);
+        }
+        return;
+    }
+    m_corners.append(limitToPage(snapped(layout.toPage(event.pos, m_pageNum))));
+    m_drawing = true;
+    m_host.setCurrentState(CanvasState::SHAPING);
+    showPolygon();
+}
+
+void ShapeTool::endPolygon(bool closed)
+{
+    if (m_corners.size() >= 2) {
+        QInkDoc::Stroke stroke = m_stroke;
+        stroke.points = m_corners;
+        if (closed) {
+            stroke.points.append(m_corners.first());
+        }
+        stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
+        m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, stroke.clone()));
+        m_host.renderer().paintStroke(m_pageNum, stroke, m_host.zoom(), false);
+    }
+    m_corners.clear();
+    showPolygon();
+}
+
+void ShapeTool::showPolygon()
+{
+    QRect shown;
+    if (!m_corners.isEmpty()) {
+        const qreal zoom = m_host.zoom();
+        const qreal pad = m_stroke.penWidth * zoom + 2.0;
+        const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
+        const QRectF corners(zoom * m_corners.boundingRect().topLeft() + pageTopLeft, zoom * m_corners.boundingRect().size());
+        shown = corners.adjusted(-pad, -pad, pad, pad).toAlignedRect();
+    }
+    m_host.updateCanvas(m_polygonShown.united(shown));
+    m_polygonShown = shown;
+}
+
+void ShapeTool::leave()
+{
+    if (m_shape == Shape::Polygon) {
+        endPolygon(false);
+    }
 }
 
 void ShapeTool::updateStroke(QPointF mousePos, bool keepProportions)
@@ -182,7 +261,7 @@ QList<QRectF> ShapeTool::outlineCover(qreal zoom) const
 
 void ShapeTool::move(const ToolEvent &event)
 {
-    if (!m_drawing) {
+    if (!m_drawing || m_shape == Shape::Polygon) {
         return;
     }
     updateStroke(event.pos, event.modifiers.testFlag(Qt::ShiftModifier));
@@ -195,6 +274,10 @@ void ShapeTool::release(const ToolEvent &event)
         return;
     }
     m_drawing = false;
+    if (m_shape == Shape::Polygon) {
+        m_host.setCurrentState(CanvasState::IDLE); // its corner is where the pen went down
+        return;
+    }
     updateStroke(event.pos, event.modifiers.testFlag(Qt::ShiftModifier));
 
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
@@ -218,6 +301,22 @@ void ShapeTool::release(const ToolEvent &event)
 
 void ShapeTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
 {
+    if (m_shape == Shape::Polygon) {
+        if (!m_corners.isEmpty() && pageNum == m_pageNum) {
+            // Scaled to the page as it is painted, stretched during zoom steps too.
+            QInkDoc::Stroke stroke = m_stroke;
+            stroke.points = m_corners;
+            stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
+            painter.save();
+            painter.translate(target.topLeft());
+#if !(defined(_WIN32) || defined(_WIN64)) // as the overlay: no antialiasing on windows
+            painter.setRenderHints(PageRenderer::RenderHints);
+#endif
+            stroke.paint(painter, target.width() / pageRect().width());
+            painter.restore();
+        }
+        return;
+    }
     if (m_drawing && pageNum == m_pageNum) {
         painter.drawPixmap(target, m_host.overlay().pixmap(), source);
     }

@@ -215,6 +215,13 @@ private Q_SLOTS:
     void everyShapeIsOneStrokeOfThePen_data();
     void everyShapeIsOneStrokeOfThePen();
     void shiftDrawsASquare();
+    void polygonClosesOnTheFirstCorner();
+    void polygonLeftOpenIsKeptWhenTheToolChanges();
+    void polygonLeftOpenIsKeptWhenEditingFinishes();
+    void polygonOfOneCornerLeavesNothing();
+    void polygonNeedsThreeCornersToClose();
+    void polygonShowsBetweenTaps();
+    void polygonOnAnotherPageStartsAgain();
     void otherPagesStayVisibleWhileDrawing();
     void pagesFillTheirPlace();
     void shapePreviewFollowsThePen();
@@ -1017,6 +1024,118 @@ void TestCommands::shapesStayOnPage()
         hasExpected = hasExpected || QLineF(point, expected).length() < 0.01;
     }
     QVERIFY2(hasExpected, qPrintable(QStringLiteral("no point at %1,%2").arg(expected.x()).arg(expected.y())));
+}
+
+namespace
+{
+
+// A polygon tool on two pages at zoom 1, where canvas positions on page 0 are page positions.
+struct PolygonCanvas : Canvas {
+    PolygonCanvas()
+        : Canvas(QString())
+    {
+        twoPages();
+        widget->setCurrentTool(Widget::Tool::POLYGON);
+    }
+
+    void tap(QPointF pos)
+    {
+        pen(QEvent::MouseButtonPress, pos);
+        pen(QEvent::MouseButtonRelease, pos);
+    }
+};
+
+}
+
+void TestCommands::polygonClosesOnTheFirstCorner()
+{
+    PolygonCanvas canvas;
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.tap({200, 200});
+    QVERIFY(canvas.page(0).elements().empty());
+    canvas.tap({103, 102}); // near the first corner
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100), QPointF(200, 200), QPointF(100, 100)}));
+    QCOMPARE(canvas.stroke(0, 0)->pressures, QVector<qreal>(4, 1.0));
+    canvas.stack().undo();
+    QVERIFY(canvas.page(0).elements().empty());
+    // The next tap starts a new polygon.
+    canvas.tap({300, 300});
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QVERIFY(canvas.page(0).elements().empty());
+}
+
+void TestCommands::polygonLeftOpenIsKeptWhenTheToolChanges()
+{
+    PolygonCanvas canvas;
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.tap({200, 200});
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100), QPointF(200, 200)}));
+}
+
+void TestCommands::polygonLeftOpenIsKeptWhenEditingFinishes()
+{
+    // As before the document is saved, replaced or the window closed.
+    PolygonCanvas canvas;
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.widget->finishEditing();
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100)}));
+}
+
+void TestCommands::polygonOfOneCornerLeavesNothing()
+{
+    PolygonCanvas canvas;
+    canvas.tap({100, 100});
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QVERIFY(canvas.page(0).elements().empty());
+}
+
+void TestCommands::polygonNeedsThreeCornersToClose()
+{
+    // Near the first corner with only two, a tap would draw back over the same line: it adds nothing.
+    PolygonCanvas canvas;
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.tap({102, 101});
+    QVERIFY(canvas.page(0).elements().empty());
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QCOMPARE(canvas.stroke(0, 0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100)}));
+}
+
+void TestCommands::polygonShowsBetweenTaps()
+{
+    PolygonCanvas canvas;
+    canvas.tap({100, 300});
+    canvas.tap({300, 300});
+    const QImage image = canvas.widget->grab().toImage();
+    const qreal scale = image.devicePixelRatio();
+    const QColor page = canvas.page(0).backgroundColor();
+    QVERIFY(image.pixelColor((QPointF(200, 300) * scale).toPoint()) != page); // the first edge
+    QCOMPARE(image.pixelColor((QPointF(200, 320) * scale).toPoint()), page); // beside it
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    // Ended, it is a stroke on the page, shown as the others are.
+    QVERIFY(canvas.widget->grab().toImage().pixelColor((QPointF(200, 300) * scale).toPoint()) != page);
+}
+
+void TestCommands::polygonOnAnotherPageStartsAgain()
+{
+    // A polygon stays on its page: a tap on another ends it, open, and starts a new one there.
+    PolygonCanvas canvas;
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.tap({100, 900}); // page 1
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100)}));
+    canvas.tap({200, 900});
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QCOMPARE(canvas.page(1).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(1, 0)->points, QPolygonF({QPointF(100, 48), QPointF(200, 48)}));
 }
 
 void TestCommands::otherPagesStayVisibleWhileDrawing()

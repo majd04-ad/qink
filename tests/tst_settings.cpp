@@ -172,6 +172,7 @@ void TestSettings::penButtonActionsRoundTrip()
                             Tool::CIRCLE,
                             Tool::TRIANGLE,
                             Tool::RIGHT_TRIANGLE,
+                            Tool::POLYGON,
                             Tool::AXES,
                             Tool::TEXT,
                             Tool::ERASER,

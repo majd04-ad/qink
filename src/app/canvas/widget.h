@@ -382,6 +382,7 @@ private:
     ShapeTool m_circleTool{*this, Shape::Circle};
     ShapeTool m_triangleTool{*this, Shape::Triangle};
     ShapeTool m_rightTriangleTool{*this, Shape::RightTriangle};
+    ShapeTool m_polygonTool{*this, Shape::Polygon};
     ShapeTool m_axesTool{*this, Shape::Axes};
     SelectTool m_selectTool{*this, SelectTool::Shape::Lasso};
     SelectTool m_rectSelectTool{*this, SelectTool::Shape::Rectangle};

@@ -31,6 +31,7 @@ enum class Tool {
     CIRCLE,
     TRIANGLE,
     RIGHT_TRIANGLE,
+    POLYGON,
     AXES,
     TEXT,
     ERASER,
@@ -121,6 +122,12 @@ public:
     virtual void cancel(const ToolEvent &event)
     {
         release(event);
+    }
+
+    // The tool stops being the canvas's chosen tool, or the canvas finishes editing: work it keeps
+    // between gestures ends.
+    virtual void leave()
+    {
     }
 
     // Paints what the tool shows over a page while it works, such as a shape being dragged out.

@@ -8,9 +8,10 @@
 #include "app/canvas/tools/shapegeometry.h"
 #include "core/model/stroke.h"
 
-// Draws one of the Shapes menu's shapes, dragged out from where the pen goes down. The shape shows on the canvas's overlay while it is dragged, where each move
-// clears the outline it had and draws the one it has, and repaints only along the two, and it becomes a stroke when the pen is lifted. It stays whole on the
-// page it starts on.
+// Draws one of the Shapes menu's shapes, dragged out from where the pen goes down; or a polygon,
+// whose corners are tapped one by one and which closes on a tap at its first corner. The shape shows on the canvas's overlay while it is dragged, where each
+// move clears the outline it had and draws the one it has, and repaints only along the two, and it becomes a stroke when the pen is lifted. It stays whole on
+// the page it starts on.
 class ShapeTool : public CanvasTool
 {
 public:
@@ -21,6 +22,7 @@ public:
     void release(const ToolEvent &event) override;
     void paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const override;
     bool usesOverlay() const override;
+    void leave() override;
 
 private:
     // The stroke of the shape from where the pen went down to this pen position; keepProportions is
@@ -32,6 +34,13 @@ private:
     // segments in a row or pieces of a long slanted one, so that the inside of a shape and the box
     // around a slanted line are left out, and few, so that repainting them stays quick.
     QList<QRectF> outlineCover(qreal zoom) const;
+
+    // A polygon's corner where the pen goes down, or its end at the first corner.
+    void pressCorner(const ToolEvent &event);
+    // The polygon tapped so far becomes a stroke, closed or open, if it has two corners or more.
+    void endPolygon(bool closed);
+    // Repaints where the polygon was and where it is.
+    void showPolygon();
 
     QRectF pageRect() const;
     // A position off the page moves to the nearest point on it.
@@ -48,6 +57,9 @@ private:
     QInkDoc::Stroke m_stroke;
     // Where on the canvas the outline shown lies: repainted when it changes.
     QList<QRect> m_shown;
+    // A polygon's corners on its page, kept between gestures, and where on the canvas it shows.
+    QPolygonF m_corners;
+    QRect m_polygonShown;
 };
 
 #endif // SHAPETOOL_H

@@ -12,7 +12,7 @@ namespace PenButtons
 namespace
 {
 
-constexpr std::array<std::pair<Tool, const char *>, 18> ToolKeys{{
+constexpr std::array<std::pair<Tool, const char *>, 19> ToolKeys{{
     {Tool::PEN, "pen"},
     {Tool::HIGHLIGHTER, "highlighter"},
     {Tool::LINE, "ruler"}, // the Line was the Ruler: settings keep its name
@@ -24,6 +24,7 @@ constexpr std::array<std::pair<Tool, const char *>, 18> ToolKeys{{
     {Tool::CIRCLE, "circle"},
     {Tool::TRIANGLE, "triangle"},
     {Tool::RIGHT_TRIANGLE, "right-triangle"},
+    {Tool::POLYGON, "polygon"},
     {Tool::AXES, "axes"},
     {Tool::TEXT, "text"},
     {Tool::ERASER, "eraser"},
