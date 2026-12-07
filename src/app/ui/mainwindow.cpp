@@ -1544,6 +1544,7 @@ void MainWindow::cloneWindow()
 
     window->m_mainWidget->update();
     window->updateGUI();
+    window->modified(); // a copy with content is unsaved
 
     static_cast<TabletApplication *>(qApp)->mainWindows.append(window);
 }

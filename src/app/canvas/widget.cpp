@@ -167,6 +167,13 @@ void Widget::cloneFrom(const Widget &other)
 {
     m_editor.document() = other.m_editor.document();
     m_editor.document().setDocName("");
+    // An untitled copy is saved nowhere: anything on its pages is a change to keep or not.
+    const auto &pages = m_editor.document().pages;
+    if (std::any_of(pages.cbegin(), pages.cend(), [](const QInkDoc::Page &page) {
+            return !page.elements().empty();
+        })) {
+        m_editor.document().setDocumentChanged(true);
+    }
     m_renderer.copyBuffersFrom(other.m_renderer);
     m_editor.selection() = other.m_editor.selection();
     m_zoom = other.m_zoom;

@@ -256,6 +256,7 @@ private Q_SLOTS:
     void widgetLivesInItsScrollArea();
     void clipboardIsSharedBetweenWindows();
     void cloneShowsTheSameDocument();
+    void cloneWithContentIsUnsaved();
     void rendererKeepsBuffersForPagesInView();
     void rendererRedrawsDirtyRegions();
     void rendererLeavesPagesOutOfViewAlone();
@@ -1913,6 +1914,23 @@ void TestCommands::cloneShowsTheSameDocument()
     QCOMPARE(snapshot(second.widget->editor().selection()), snapshot(first.widget->editor().selection()));
     QVERIFY(second.widget->editor().isSelectionShown());
     QCOMPARE(second.widget->currentState(), Widget::State::SELECTED);
+}
+
+void TestCommands::cloneWithContentIsUnsaved()
+{
+    // A clone is an untitled copy, saved nowhere: with anything on its pages, closing it asks first.
+    Canvas empty{QString()};
+    Canvas emptyClone{QString()};
+    emptyClone.widget->cloneFrom(*empty.widget);
+    QVERIFY(!emptyClone.widget->editor().isModified());
+
+    Canvas first;
+    QVERIFY(!first.page().elements().empty());
+    QVERIFY(!first.widget->editor().isModified());
+    Canvas second{QString()};
+    second.widget->cloneFrom(*first.widget);
+    QVERIFY(second.widget->editor().isModified());
+    QVERIFY(!first.widget->editor().isModified());
 }
 
 // The page buffers without a canvas: pages in view are rendered at the zoom and display scale,
