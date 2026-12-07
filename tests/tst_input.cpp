@@ -12,6 +12,7 @@
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
+#include "app/ui/statustext.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include <QApplication>
@@ -501,6 +502,11 @@ private slots:
     void fillIsOneChoiceForEveryWindow();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
+    void paperIsNamed_data();
+    void paperIsNamed();
+    void widthIsNamed();
+    void toolDetailsShowWhatChangesTheDrawing_data();
+    void toolDetailsShowWhatChangesTheDrawing();
     void quickMenuChoosesTools();
     void quickMenuSwitchesPressure();
     void quickMenuChoosesColors();
@@ -3314,6 +3320,78 @@ void TestInput::statusBarFollowsTheCanvas()
     QVERIFY(w.statusShows(QStringLiteral("1 / 2")));
     w.canvas->undo();
     QVERIFY(w.statusShows(QStringLiteral("1 / 1")));
+}
+
+void TestInput::paperIsNamed_data()
+{
+    QTest::addColumn<QSizeF>("points");
+    QTest::addColumn<QString>("name");
+    QTest::newRow("A4") << QSizeF(595.276, 841.89) << QStringLiteral("A4");
+    QTest::newRow("A4 lying") << QSizeF(841.89, 595.276) << QStringLiteral("A4");
+    QTest::newRow("A4 rounded") << QSizeF(595, 842) << QStringLiteral("A4");
+    QTest::newRow("A5") << QSizeF(419.528, 595.276) << QStringLiteral("A5");
+    QTest::newRow("Letter") << QSizeF(612, 792) << QStringLiteral("Letter");
+    QTest::newRow("other") << QSizeF(283.465, 141.732) << QStringLiteral("100 × 50 mm");
+}
+
+void TestInput::paperIsNamed()
+{
+    QFETCH(QSizeF, points);
+    QFETCH(QString, name);
+    QCOMPARE(StatusText::paperName(points), name);
+}
+
+void TestInput::widthIsNamed()
+{
+    QCOMPARE(StatusText::widthName(0.42), QStringLiteral("Very Fine"));
+    QCOMPARE(StatusText::widthName(1.41), QStringLiteral("Medium"));
+    QCOMPARE(StatusText::widthName(5.67), QStringLiteral("Very Thick"));
+    QCOMPARE(StatusText::widthName(3.0), QStringLiteral("3 pt"));
+}
+
+void TestInput::toolDetailsShowWhatChangesTheDrawing_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::addColumn<QVector<qreal>>("pattern");
+    QTest::addColumn<int>("fill");
+    QTest::addColumn<bool>("pressure");
+    QTest::addColumn<QString>("details");
+    QTest::addColumn<bool>("colored");
+
+    const QVector<qreal> solid = QInkDoc::solidLinePattern;
+    const QVector<qreal> dashed = QInkDoc::dashLinePattern;
+    QTest::newRow("pen") << Tool::PEN << solid << -1 << true << QStringLiteral("Medium · Pressure") << true;
+    QTest::newRow("pen, dashed, no pressure") << Tool::PEN << dashed << -1 << false << QStringLiteral("Medium · dash line · No Pressure") << true;
+    QTest::newRow("highlighter") << Tool::HIGHLIGHTER << dashed << -1 << true << QStringLiteral("Medium") << true;
+    QTest::newRow("rectangle") << Tool::RECT << solid << -1 << true << QStringLiteral("Medium") << true;
+    QTest::newRow("rectangle, filled") << Tool::RECT << dashed << 128 << true << QStringLiteral("Medium · dash line · Light Fill") << true;
+    QTest::newRow("line, fill chosen") << Tool::LINE << solid << 255 << true << QStringLiteral("Medium") /* a line has no inside */ << true;
+    QTest::newRow("polygon, filled") << Tool::POLYGON << solid << 255 << true << QStringLiteral("Medium · Solid Fill") << true;
+    QTest::newRow("text") << Tool::TEXT << solid << -1 << true << QStringLiteral("Sans Serif 14 pt") << true;
+    QTest::newRow("eraser") << Tool::ERASER << solid << -1 << true << QString() << false;
+    QTest::newRow("stroke eraser") << Tool::STROKE_ERASER << solid << -1 << true << QString() << false;
+    QTest::newRow("select") << Tool::SELECT << solid << -1 << true << QString() << false;
+    QTest::newRow("rectangular select") << Tool::RECT_SELECT << solid << -1 << true << QString() << false;
+    QTest::newRow("hand") << Tool::HAND << solid << -1 << true << QString() << false;
+}
+
+void TestInput::toolDetailsShowWhatChangesTheDrawing()
+{
+    // The tool's name is shown beside them, from its menu entry: a shape's is the shape's.
+    QFETCH(Tool, tool);
+    QFETCH(QVector<qreal>, pattern);
+    QFETCH(int, fill);
+    QFETCH(bool, pressure);
+    QFETCH(QString, details);
+    QFETCH(bool, colored);
+    PenStyle pen;
+    pen.color = Qt::red;
+    pen.width = 1.41;
+    pen.pattern = pattern;
+    pen.fill = fill;
+    pen.font = QFont(QStringLiteral("Sans Serif"), 14);
+    QCOMPARE(StatusText::toolDetails(tool, pen, pressure), details);
+    QCOMPARE(StatusText::usesColor(tool), colored);
 }
 
 void TestInput::windowHoldsEveryShortcut()

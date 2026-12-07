@@ -176,6 +176,8 @@ add_library(QInkApp STATIC
     src/app/ui/mainwindow.cpp
     src/app/ui/mainwindow.h
     src/app/ui/pagesettingsdialog.cpp
+    src/app/ui/statustext.cpp
+    src/app/ui/statustext.h
     src/app/ui/pagesettingsdialog.h
     src/app/ui/quickmenu.cpp
     src/app/ui/quickmenu.h
