@@ -309,7 +309,25 @@ struct Window {
 
     QString checkedTool()
     {
-        return checked({"Pen", "Highlighter", "Ruler", "Circle", "Rectangle", "Text", "Eraser", "Stroke Eraser", "Select", "Rectangular Select", "Hand"});
+        return checked({"Pen",
+                        "Highlighter",
+                        "Line",
+                        "Arrow",
+                        "Double Arrow",
+                        "Rectangle",
+                        "Square",
+                        "Ellipse",
+                        "Circle",
+                        "Triangle",
+                        "Right Triangle",
+                        "Polygon",
+                        "Axes",
+                        "Text",
+                        "Eraser",
+                        "Stroke Eraser",
+                        "Select",
+                        "Rectangular Select",
+                        "Hand"});
     }
 
     // Whether the status bar shows this text in one of its labels.
@@ -472,6 +490,9 @@ private slots:
     void dropDownButtonLightsOnlyThePartUnderThePointer();
     void dropDownButtonIsUnlitAfterItsListCloses();
     void windowHoldsEveryShortcut();
+    void shapesButtonShowsTheShapeUsedLast();
+    void keyTwoChoosesLineAtFirst();
+    void toolsMenuHasTheShapesInASubmenu();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
     void quickMenuChoosesTools();
@@ -2802,9 +2823,17 @@ void TestInput::toolActionsChooseTheTool()
     Window w;
     const QList<std::pair<QString, Tool>> tools = {{"Pen", Tool::PEN},
                                                    {"Highlighter", Tool::HIGHLIGHTER},
-                                                   {"Ruler", Tool::LINE},
-                                                   {"Circle", Tool::CIRCLE},
+                                                   {"Line", Tool::LINE},
+                                                   {"Arrow", Tool::ARROW},
+                                                   {"Double Arrow", Tool::DOUBLE_ARROW},
                                                    {"Rectangle", Tool::RECT},
+                                                   {"Square", Tool::SQUARE},
+                                                   {"Ellipse", Tool::ELLIPSE},
+                                                   {"Circle", Tool::CIRCLE},
+                                                   {"Triangle", Tool::TRIANGLE},
+                                                   {"Right Triangle", Tool::RIGHT_TRIANGLE},
+                                                   {"Polygon", Tool::POLYGON},
+                                                   {"Axes", Tool::AXES},
                                                    {"Text", Tool::TEXT},
                                                    {"Eraser", Tool::ERASER},
                                                    {"Stroke Eraser", Tool::STROKE_ERASER},
@@ -2859,9 +2888,9 @@ void TestInput::choosingAToolEndsAStrokeWhoseReleaseWasLost()
     w.tablet(QEvent::TabletMove, {150, 120}, 1.0);
     w.tablet(QEvent::TabletMove, {200, 100}, 1.0);
 
-    w.action(QStringLiteral("Ruler"))->trigger();
+    w.action(QStringLiteral("Line"))->trigger();
     QCOMPARE(w.canvas->currentTool(), Tool::LINE);
-    QCOMPARE(w.checkedTool(), QStringLiteral("Ruler"));
+    QCOMPARE(w.checkedTool(), QStringLiteral("Line"));
     QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
     QCOMPARE(w.elements().size(), size_t(1));
     QCOMPARE(w.stroke(0)->points.last(), QPointF(200, 100));
@@ -2994,8 +3023,8 @@ void TestInput::dropDownButtonsOpenTheirListFromTheArrowOnly_data()
 
 void TestInput::dropDownButtonsOpenTheirListFromTheArrowOnly()
 {
-    // Add Page, the erasers, the selections and the line patterns: the arrow opens the list, the
-    // icon does what it shows.
+    // Add Page, the shapes, the erasers, the selections and the line patterns: the arrow opens the
+    // list, the icon does what it shows.
     QFETCH(Qt::ToolBarArea, area);
     Window w;
     w.window.resize(2000, 1000); // room for every toolbar on one line, in any style
@@ -3005,7 +3034,7 @@ void TestInput::dropDownButtonsOpenTheirListFromTheArrowOnly()
             dropDowns.append(button);
         }
     }
-    QCOMPARE(dropDowns.size(), 4);
+    QCOMPARE(dropDowns.size(), 5);
     for (QToolButton *button : dropDowns) {
         auto bar = qobject_cast<QToolBar *>(button->parentWidget());
         QVERIFY(bar);
@@ -3092,8 +3121,26 @@ void TestInput::shortcutsWorkWithoutMenuBarAndToolBars()
     w.window.activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(&w.window));
 
-    const QStringList toolTexts =
-        {"Pen", "Highlighter", "Ruler", "Circle", "Rectangle", "Text", "Eraser", "Stroke Eraser", "Select", "Rectangular Select", "Hand"};
+    const QStringList toolTexts = {"Pen",
+                                   "Highlighter",
+                                   "Last Shape",
+                                   "Line",
+                                   "Arrow",
+                                   "Double Arrow",
+                                   "Rectangle",
+                                   "Square",
+                                   "Ellipse",
+                                   "Circle",
+                                   "Triangle",
+                                   "Right Triangle",
+                                   "Polygon",
+                                   "Axes",
+                                   "Text",
+                                   "Eraser",
+                                   "Stroke Eraser",
+                                   "Select",
+                                   "Rectangular Select",
+                                   "Hand"};
     int shortcuts = 0;
     for (const QString &text : toolTexts + colorTexts + widthTexts) {
         QAction *textAction = w.action(text);
@@ -3199,6 +3246,73 @@ void TestInput::windowHoldsEveryShortcut()
     QCOMPARE(notHeld, QStringList());
 }
 
+void TestInput::shapesButtonShowsTheShapeUsedLast()
+{
+    // The Shapes button shows the shape chosen last, and 2 chooses it again.
+    Window w;
+    QAction *line = w.action(QStringLiteral("Line"));
+    QAction *ellipse = w.action(QStringLiteral("Ellipse"));
+    QToolButton *button = w.menuButton(ellipse);
+    QVERIFY(button);
+    QCOMPARE(button->actions().size(), 11);
+    QCOMPARE(button->defaultAction(), line);
+    ellipse->trigger();
+    QCOMPARE(button->defaultAction(), ellipse);
+    w.action(QStringLiteral("Pen"))->trigger();
+    QCOMPARE(button->defaultAction(), ellipse);
+    w.action(QStringLiteral("Last Shape"))->trigger();
+    QCOMPARE(w.canvas->currentTool(), Tool::ELLIPSE);
+    QCOMPARE(w.checkedTool(), QStringLiteral("Ellipse"));
+    // A shape a pen button lends is not chosen: the button keeps showing the one chosen.
+    w.canvas->lendTool(Tool::AXES);
+    QCOMPARE(button->defaultAction(), ellipse);
+}
+
+void TestInput::keyTwoChoosesLineAtFirst()
+{
+    Window w;
+    QAction *lastShape = w.action(QStringLiteral("Last Shape"));
+    QVERIFY(lastShape);
+    QCOMPARE(lastShape->shortcut(), QKeySequence(Qt::Key_2));
+    lastShape->trigger();
+    QCOMPARE(w.canvas->currentTool(), Tool::LINE);
+    QVERIFY(w.action(QStringLiteral("Line"))->shortcut().isEmpty());
+    QCOMPARE(w.action(QStringLiteral("Circle"))->shortcut(), QKeySequence(Qt::Key_3));
+    QCOMPARE(w.action(QStringLiteral("Rectangle"))->shortcut(), QKeySequence(Qt::Key_4));
+}
+
+void TestInput::toolsMenuHasTheShapesInASubmenu()
+{
+    // Tools › Shapes holds the eleven, in the menu's order; Tools itself none of them.
+    Window w;
+    QMenu *tools = nullptr;
+    for (QAction *action : w.window.menuBar()->actions()) {
+        if (action->text() == QStringLiteral("&Tools")) {
+            tools = action->menu();
+        }
+    }
+    QVERIFY(tools);
+    QMenu *shapes = nullptr;
+    QStringList inTools;
+    for (QAction *action : tools->actions()) {
+        if (action->menu() && action->text() == QStringLiteral("Shapes")) {
+            shapes = action->menu();
+        }
+        inTools.append(action->text());
+    }
+    QVERIFY(shapes);
+    QStringList inShapes;
+    for (QAction *action : shapes->actions()) {
+        inShapes.append(action->text());
+    }
+    const QStringList eleven = {"Line", "Arrow", "Double Arrow", "Rectangle", "Square", "Ellipse", "Circle", "Triangle", "Right Triangle", "Polygon", "Axes"};
+    QCOMPARE(inShapes, eleven);
+    for (const QString &shape : eleven) {
+        QVERIFY2(!inTools.contains(shape), qPrintable(shape));
+    }
+    QCOMPARE(inTools.indexOf(QStringLiteral("Shapes")), inTools.indexOf(QStringLiteral("Highlighter")) + 1);
+}
+
 void TestInput::quickMenuSwitchesPressure()
 {
     // The quick menu's Pressure button shows and switches the window's Pressure action, and leaves
@@ -3234,7 +3348,7 @@ void TestInput::quickMenuChoosesTools()
     Window w;
     const QList<std::tuple<QString, Tool, QString>> tools = {{"penButton", Tool::PEN, "Pen"},
                                                              {"highlighterButton", Tool::HIGHLIGHTER, "Highlighter"},
-                                                             {"rulerButton", Tool::LINE, "Ruler"},
+                                                             {"rulerButton", Tool::LINE, "Line"},
                                                              {"circleButton", Tool::CIRCLE, "Circle"},
                                                              {"rectButton", Tool::RECT, "Rectangle"},
                                                              {"textButton", Tool::TEXT, "Text"},

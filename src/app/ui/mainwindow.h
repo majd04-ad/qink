@@ -252,6 +252,10 @@ private:
     // The line pattern the pattern button shows: the one chosen last.
     QAction *m_chosenPatternAct = nullptr;
     QToolButton *m_selectToolButton;
+    // The Shapes button shows the shape chosen last, which Last Shape (2) chooses again.
+    QToolButton *m_shapeToolButton;
+    QAction *m_lastShapeAct;
+    Widget::Tool m_chosenShape = Widget::Tool::LINE;
     QToolButton *m_pageAddToolButton;
 
     QMenu *m_fileMenu;
@@ -259,6 +263,7 @@ private:
     QMenu *m_pageMenu;
     QMenu *m_pageAddMenu;
     QMenu *m_toolsMenu;
+    QMenu *m_shapesMenu;
     QMenu *m_penWidthMenu;
     QMenu *m_patternMenu;
     QMenu *m_viewMenu;

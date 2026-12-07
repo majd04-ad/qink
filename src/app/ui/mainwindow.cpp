@@ -20,6 +20,9 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <array>
+
 #include "app/appsettings.h"
 #include "app/canvas/widget.h"
 #include "app/input/tabletapplication.h"
@@ -37,6 +40,24 @@
 
 namespace
 {
+
+// The shapes of the Shapes button and the Tools › Shapes menu, in their order.
+constexpr std::array ShapeTools{Widget::Tool::LINE,
+                                Widget::Tool::ARROW,
+                                Widget::Tool::DOUBLE_ARROW,
+                                Widget::Tool::RECT,
+                                Widget::Tool::SQUARE,
+                                Widget::Tool::ELLIPSE,
+                                Widget::Tool::CIRCLE,
+                                Widget::Tool::TRIANGLE,
+                                Widget::Tool::RIGHT_TRIANGLE,
+                                Widget::Tool::POLYGON,
+                                Widget::Tool::AXES};
+
+bool isShape(Widget::Tool tool)
+{
+    return std::find(ShapeTools.begin(), ShapeTools.end(), tool) != ShapeTools.end();
+}
 
 // The action of this value, or nullptr if none chooses it.
 template<typename T>
@@ -344,9 +365,17 @@ void MainWindow::createActions()
     } tools[] = {
         {Widget::Tool::PEN, "draw-freehand", QT_TR_NOOP("Pen"), QT_TR_NOOP("Pen Tool"), QKeySequence(Qt::Key_1)},
         {Widget::Tool::HIGHLIGHTER, "draw-highlight", QT_TR_NOOP("Highlighter"), QT_TR_NOOP("Highlighter Tool"), QKeySequence(Qt::Key_8)},
-        {Widget::Tool::LINE, "draw-line", QT_TR_NOOP("Ruler"), QT_TR_NOOP("Ruler Tool"), QKeySequence(Qt::Key_2)},
-        {Widget::Tool::CIRCLE, "draw-circle", QT_TR_NOOP("Circle"), QT_TR_NOOP("Circle Tool"), QKeySequence(Qt::Key_3)},
+        {Widget::Tool::LINE, "draw-line", QT_TR_NOOP("Line"), QT_TR_NOOP("Line Tool"), {}},
+        {Widget::Tool::ARROW, "draw-arrow", QT_TR_NOOP("Arrow"), QT_TR_NOOP("Arrow Tool"), {}},
+        {Widget::Tool::DOUBLE_ARROW, "draw-arrow-double", QT_TR_NOOP("Double Arrow"), QT_TR_NOOP("Double Arrow Tool"), {}},
         {Widget::Tool::RECT, "draw-rectangle", QT_TR_NOOP("Rectangle"), QT_TR_NOOP("Rectangle Tool"), QKeySequence(Qt::Key_4)},
+        {Widget::Tool::SQUARE, "draw-square", QT_TR_NOOP("Square"), QT_TR_NOOP("Square Tool"), {}},
+        {Widget::Tool::ELLIPSE, "draw-ellipse", QT_TR_NOOP("Ellipse"), QT_TR_NOOP("Ellipse Tool"), {}},
+        {Widget::Tool::CIRCLE, "draw-circle", QT_TR_NOOP("Circle"), QT_TR_NOOP("Circle Tool"), QKeySequence(Qt::Key_3)},
+        {Widget::Tool::TRIANGLE, "draw-triangle3", QT_TR_NOOP("Triangle"), QT_TR_NOOP("Triangle Tool"), {}},
+        {Widget::Tool::RIGHT_TRIANGLE, "draw-triangle", QT_TR_NOOP("Right Triangle"), QT_TR_NOOP("Right Triangle Tool"), {}},
+        {Widget::Tool::POLYGON, "draw-polygon", QT_TR_NOOP("Polygon"), QT_TR_NOOP("Polygon Tool"), {}},
+        {Widget::Tool::AXES, "labplot-xy-plot-two-axes", QT_TR_NOOP("Axes"), QT_TR_NOOP("Axes Tool"), {}},
         {Widget::Tool::TEXT, "draw-text", QT_TR_NOOP("Text"), QT_TR_NOOP("Text Tool"), {}},
         {Widget::Tool::ERASER, "draw-eraser", QT_TR_NOOP("Eraser"), QT_TR_NOOP("Eraser Tool"), QKeySequence(Qt::Key_5)},
         {Widget::Tool::STROKE_ERASER,
@@ -374,6 +403,14 @@ void MainWindow::createActions()
         this->addAction(action); // so that its shortcut works while the menu bar and toolbars are hidden
         m_toolActions.emplace_back(tool, action);
     }
+
+    m_lastShapeAct = new QAction(tr("Last Shape"), this);
+    m_lastShapeAct->setStatusTip(tr("The Shape Chosen Last"));
+    m_lastShapeAct->setShortcut(QKeySequence(Qt::Key_2));
+    connect(m_lastShapeAct, &QAction::triggered, this, [this] {
+        setTool(m_chosenShape);
+    });
+    this->addAction(m_lastShapeAct); // so that its shortcut works while the menu bar and toolbars are hidden
 
     m_fontAct = new QAction(tr("Select Font"), this);
     m_fontAct->setStatusTip(tr("Select Font"));
@@ -582,8 +619,16 @@ void MainWindow::createMenus()
     m_pageMenu->addAction(m_pageSettingsAct);
 
     m_toolsMenu = menuBar()->addMenu(tr("&Tools"));
+    m_shapesMenu = new QMenu(tr("Shapes"), this);
     for (const auto &[tool, action] : m_toolActions) {
-        m_toolsMenu->addAction(action);
+        if (!isShape(tool)) {
+            m_toolsMenu->addAction(action);
+        } else if (m_shapesMenu->isEmpty()) {
+            m_toolsMenu->addMenu(m_shapesMenu); // where the first shape is
+        }
+        if (isShape(tool)) {
+            m_shapesMenu->addAction(action);
+        }
     }
     m_toolsMenu->addSeparator();
 
@@ -715,10 +760,16 @@ void MainWindow::createToolBars()
 
     m_toolsToolBar = addToolBar(tr("Tools"));
     m_toolsToolBar->setObjectName("toolsToolBar");
-    for (const Widget::Tool tool :
-         {Widget::Tool::PEN, Widget::Tool::HIGHLIGHTER, Widget::Tool::LINE, Widget::Tool::CIRCLE, Widget::Tool::RECT, Widget::Tool::TEXT}) {
-        m_toolsToolBar->addAction(toolAction(tool));
+    m_toolsToolBar->addAction(toolAction(Widget::Tool::PEN));
+    m_toolsToolBar->addAction(toolAction(Widget::Tool::HIGHLIGHTER));
+    m_shapeToolButton = new DropDownButton();
+    m_shapeToolButton->setObjectName(QStringLiteral("shapeToolButton"));
+    for (const Widget::Tool tool : ShapeTools) {
+        m_shapeToolButton->addAction(toolAction(tool));
     }
+    m_shapeToolButton->setDefaultAction(toolAction(m_chosenShape));
+    m_toolsToolBar->addWidget(m_shapeToolButton);
+    m_toolsToolBar->addAction(toolAction(Widget::Tool::TEXT));
 
     m_eraserToolButton = new DropDownButton();
     m_eraserToolButton->setObjectName(QStringLiteral("eraserToolButton"));
@@ -1058,6 +1109,10 @@ void MainWindow::setTool(Widget::Tool tool)
     }
     if (tool == Widget::Tool::SELECT || tool == Widget::Tool::RECT_SELECT) {
         m_selectToolButton->setDefaultAction(toolAction(tool));
+    }
+    if (isShape(tool)) {
+        m_chosenShape = tool;
+        m_shapeToolButton->setDefaultAction(toolAction(tool));
     }
     updateToolActions(); // the eraser button, also where the canvas did not change its tool
 }
