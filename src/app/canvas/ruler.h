@@ -40,7 +40,8 @@ public:
     static QPointF onEdge(const QLineF &edge, QPointF pos);
     // The nearest multiple of AngleStep when within AngleSnap of it, otherwise the angle as it is.
     static qreal snappedAngle(qreal degrees);
-    // The angle as the ruler shows it: a ruler turned half round looks the same, so 0 to under 180.
+    // The angle as the ruler shows it, counterclockwise as in geometry (a ruler rising to the right
+    // shows its rise): a ruler turned half round looks the same, so 0 to under 180.
     qreal shownAngle() const;
 
     // The ruler painted, turned, into a transparent picture at the display scale. offset is where

@@ -541,6 +541,11 @@ void Widget::setRulerShown(bool shown)
         updateRulerPicture();
     } else {
         update(rulerRect());
+        // Fingers on it do nothing more until they lift, as when the pen comes near.
+        if (m_rulerGrab) {
+            m_touchIgnored = true;
+            m_rulerGrab.reset();
+        }
         m_rulerPlace.reset();
         m_rulerPicture = QPixmap();
     }
@@ -653,8 +658,7 @@ void Widget::handlePointer(const PointerEvent &event)
         pressure = m_pressureEnabled ? m_minWidthMultiplier + pressure * (m_maxWidthMultiplier - m_minWidthMultiplier) : 1.0;
     }
     // Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.
-    // A stroke drawn along the ruler keeps to its edge.
-    const ToolEvent toolEvent = onRulerEdge({event.pos, pressure, qApp->queryKeyboardModifiers()});
+    const ToolEvent rawEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};
 
     // A gesture goes to the tool that got its press, until the button that started it is released.
     // Other buttons pressed and released meanwhile change nothing. The button that started it
@@ -663,6 +667,8 @@ void Widget::handlePointer(const PointerEvent &event)
     if (m_gestureTool && event.phase == Phase::Press && event.button == m_gestureButton) {
         endGesture();
     }
+    // A stroke drawn along the ruler keeps to its edge; a press finds its own (startGesture).
+    const ToolEvent toolEvent = event.phase == Phase::Press ? rawEvent : onRulerEdge(rawEvent);
     m_lastToolEvent = toolEvent;
     // The side button lending the tool let go: the tool goes back, once the tip's gesture, if any,
     // has ended.

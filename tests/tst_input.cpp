@@ -476,6 +476,8 @@ private slots:
     void otherToolsDoNotSnap();
     void hiddenRulerDoesNotSnap();
     void holdOnTheEdgeLeavesTheNextStrokeFree();
+    void rulerPutAwayUnderAFingerThenLifted();
+    void lostReleaseAlongTheEdgeLeavesTheNextPressFree();
     void touchIsIgnoredWhileThePenIsDown();
     void pinchIsIgnoredWhileThePenIsDown();
     void touchStopsWhenThePenComesNear();
@@ -2611,6 +2613,51 @@ void TestInput::holdOnTheEdgeLeavesTheNextStrokeFree()
     QCOMPARE(w.elements().size(), size_t(1));
     QCOMPARE(w.stroke(0)->points.first(), path.first());
     QCOMPARE(w.stroke(0)->points.at(1), path.at(1));
+}
+
+void TestInput::rulerPutAwayUnderAFingerThenLifted()
+{
+    // The ruler put away (Shift+R, a new document) while a finger rests on it: the finger lifts,
+    // and nothing else happens; shown again, the ruler moves with the next finger.
+    Window w;
+    w.showPages(1);
+    const QPoint centre = showRuler(w);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, centre, viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(10, 0), viewport);
+    w.canvas->setRulerShown(false);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(20, 0), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(20, 0), viewport);
+    QVERIFY(!w.canvas->rulerShown());
+
+    const QPoint again = showRuler(w);
+    const QPointF before = w.canvas->rulerPlace()->pagePos;
+    QTest::touchEvent(viewport, screen).press(0, again, viewport);
+    QTest::touchEvent(viewport, screen).move(0, again + QPoint(30, 0), viewport);
+    QTest::touchEvent(viewport, screen).release(0, again + QPoint(30, 0), viewport);
+    QVERIFY(QLineF(w.canvas->rulerPlace()->pagePos, before + QPointF(30, 0)).length() < 1e-6);
+}
+
+void TestInput::lostReleaseAlongTheEdgeLeavesTheNextPressFree()
+{
+    // A stroke along the ruler whose release was lost (Wayland drops some): the next press, far
+    // from the ruler, starts where the pen is, not on the edge.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QLineF edge = topEdge(w);
+    const qreal middle = w.canvas->ruler().centre.x();
+    w.tablet(QEvent::TabletPress, {middle - 100, edge.y1() - 5}, 1.0);
+    w.tablet(QEvent::TabletMove, {middle, edge.y1() - 3}, 1.0);
+    const QPointF away(middle - 100, edge.y1() + 200);
+    w.tabletStroke({away, away + QPointF(100, 20)}, {1.0, 1.0});
+
+    QCOMPARE(w.elements().size(), size_t(2));
+    QCOMPARE(w.stroke(0)->points.last().y(), edge.y1());
+    QCOMPARE(w.stroke(1)->points.first(), away);
+    QCOMPARE(w.stroke(1)->points.last(), away + QPointF(100, 20));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()

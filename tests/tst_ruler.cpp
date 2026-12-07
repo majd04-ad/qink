@@ -141,8 +141,12 @@ void TestRuler::snappedAngle()
 
 void TestRuler::shownAngleIsUnderAHalfTurn()
 {
-    QCOMPARE(ruler(190).shownAngle(), 10.0);
-    QCOMPARE(ruler(-30).shownAngle(), 150.0);
+    // Counterclockwise, as in geometry: a ruler rising to the right (turned counterclockwise on the
+    // screen, a negative angle) shows that angle.
+    QCOMPARE(ruler(-30).shownAngle(), 30.0);
+    QCOMPARE(ruler(30).shownAngle(), 150.0);
+    QCOMPARE(ruler(190).shownAngle(), 170.0);
+    QCOMPARE(ruler(-190).shownAngle(), 10.0);
     QCOMPARE(ruler(0).shownAngle(), 0.0);
     QCOMPARE(ruler(180).shownAngle(), 0.0);
 }

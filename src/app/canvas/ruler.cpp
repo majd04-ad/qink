@@ -71,7 +71,8 @@ qreal Ruler::snappedAngle(qreal degrees)
 
 qreal Ruler::shownAngle() const
 {
-    qreal shown = std::fmod(angle, 180.0);
+    // Counterclockwise, as in geometry: the angle is clockwise on the screen.
+    qreal shown = std::fmod(-angle, 180.0);
     if (shown < 0.0) {
         shown += 180.0;
     }
