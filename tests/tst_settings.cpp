@@ -6,11 +6,17 @@
 
 #include "app/appsettings.h"
 #include "app/input/penbuttons.h"
+#include "app/panels/snippetstore.h"
+#include "core/model/document.h"
+#include "core/model/stroke.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
+#include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 
 namespace
@@ -33,6 +39,12 @@ class TestSettings : public QObject
 
 private Q_SLOTS:
     void initTestCase();
+    void snippetsKeptNewestFirst();
+    void snippetRemoved();
+    void anotherStoreSeesChanges();
+    void damagedSnippetSkipped();
+    void unwritableFolderAddFails();
+    void savedItemOpensAsADocument();
     void init();
     void cleanup();
     void settingsFileIsInAppConfigLocation();
@@ -226,6 +238,130 @@ void TestSettings::penButtonsAreSaved()
     QCOMPARE(PenButtons::load(settings, Button::Second), select);
     QCOMPARE(PenButtons::load(settings, Button::PressAndHold), Action{Action::Kind::Nothing});
     QCOMPARE(settings.value(QStringLiteral("penButtons/second")).toString(), QStringLiteral("tool:select"));
+}
+
+namespace
+{
+
+// A selection of one stroke from (x, y), told apart by its colour.
+QInkDoc::Selection strokeSelection(qreal x, qreal y, QColor color = Qt::black)
+{
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(x, y), QPointF(x + 50, y + 40)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    stroke.color = color;
+    QInkDoc::Selection selection;
+    selection.appendElement(stroke.clone());
+    selection.finalize();
+    return selection;
+}
+
+QColor colorOf(const Snippet &snippet)
+{
+    return static_cast<const QInkDoc::Stroke *>(snippet.elements.elements().front().get())->color;
+}
+
+}
+
+void TestSettings::snippetsKeptNewestFirst()
+{
+    QTemporaryDir dir;
+    const QString folder = dir.path() + QStringLiteral("/snippets");
+    SnippetStore store(folder);
+    QVERIFY(store.snippets().isEmpty());
+    const std::optional<QString> a = store.add(strokeSelection(100, 100, Qt::red));
+    const std::optional<QString> b = store.add(strokeSelection(200, 200, Qt::blue));
+    QVERIFY(a && b);
+    QCOMPARE(store.snippets().size(), 2);
+    QCOMPARE(store.snippets().at(0).id, *b);
+    QCOMPARE(store.snippets().at(1).id, *a);
+
+    SnippetStore again(folder);
+    QCOMPARE(again.snippets().size(), 2);
+    QCOMPARE(again.snippets().at(0).id, *b);
+    QCOMPARE(colorOf(again.snippets().at(0)), QColor(Qt::blue));
+    QCOMPARE(colorOf(again.snippets().at(1)), QColor(Qt::red));
+    // Kept as drawn, moved to the top left.
+    QVERIFY(again.snippets().at(0).elements.elements().front()->boundingRect().topLeft().manhattanLength() < 0.01);
+}
+
+void TestSettings::snippetRemoved()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    const QString a = *store.add(strokeSelection(100, 100));
+    const QString b = *store.add(strokeSelection(200, 200));
+    QSignalSpy changed(&store, &SnippetStore::changed);
+    QVERIFY(store.remove(a));
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(store.snippets().size(), 1);
+    QCOMPARE(store.snippets().front().id, b);
+    QVERIFY(!QFile::exists(dir.path() + u'/' + a + QStringLiteral(".qink")));
+    QVERIFY(!store.remove(a));
+    QTest::qWait(200); // the folder's watcher tells nothing new
+    QCOMPARE(changed.size(), 1);
+}
+
+void TestSettings::anotherStoreSeesChanges()
+{
+    QTemporaryDir dir;
+    SnippetStore first(dir.path());
+    SnippetStore second(dir.path());
+    const QString a = *first.add(strokeSelection(100, 100));
+    QTRY_COMPARE(second.snippets().size(), 1);
+    QCOMPARE(second.snippets().front().id, a);
+    // The second deletes what the first still shows: the first follows.
+    QVERIFY(second.remove(a));
+    QTRY_COMPARE(first.snippets().size(), 0);
+    QVERIFY(!first.remove(a));
+}
+
+void TestSettings::damagedSnippetSkipped()
+{
+    QTemporaryDir dir;
+    {
+        SnippetStore store(dir.path());
+        QVERIFY(store.add(strokeSelection(100, 100)));
+    }
+    QFile junk(dir.path() + QStringLiteral("/0000000000001-deadbeef.qink"));
+    QVERIFY(junk.open(QIODevice::WriteOnly));
+    junk.write("junk");
+    junk.close();
+    QFile other(dir.path() + QStringLiteral("/notes.txt"));
+    QVERIFY(other.open(QIODevice::WriteOnly));
+    other.close();
+    SnippetStore store(dir.path());
+    QCOMPARE(store.snippets().size(), 1);
+}
+
+void TestSettings::unwritableFolderAddFails()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    QTemporaryDir dir;
+    const QString locked = dir.path() + QStringLiteral("/locked");
+    QVERIFY(QDir().mkpath(locked));
+    QVERIFY(QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    auto unlock = qScopeGuard([&locked] {
+        QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    });
+    SnippetStore store(locked + QStringLiteral("/snippets"));
+    QVERIFY(!store.add(strokeSelection(100, 100)));
+    QVERIFY(store.snippets().isEmpty());
+#endif
+}
+
+void TestSettings::savedItemOpensAsADocument()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    const QString id = *store.add(strokeSelection(100, 100));
+    QInkDoc::Document document;
+    QVERIFY(document.loadQInk(dir.path() + u'/' + id + QStringLiteral(".qink")));
+    QCOMPARE(document.pages.size(), size_t(1));
+    QCOMPARE(document.pages.front().elements().size(), size_t(1));
 }
 
 QTEST_GUILESS_MAIN(TestSettings)
