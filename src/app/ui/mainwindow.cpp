@@ -611,8 +611,6 @@ void MainWindow::createActions()
     connect(m_maximizeAct, &QAction::triggered, this, &MainWindow::maximize);
     this->addAction(m_maximizeAct);
 
-    // grid actions
-
     m_rulerAct = new QAction(Icons::themed("tool-measure"), tr("&Ruler"), this);
     m_rulerAct->setStatusTip(tr("Show the Ruler"));
     m_rulerAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_R));

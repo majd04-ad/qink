@@ -4,19 +4,18 @@
 #ifndef PAGESETTINGSDIALOG_H
 #define PAGESETTINGSDIALOG_H
 
+#include "app/ui/colorbutton.h"
+#include "core/model/pagebackground.h"
+
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
-#include <QPushButton>
-
-#include <QColor>
 #include <QPageSize>
+#include <QPushButton>
 #include <QString>
-
-#include "app/ui/colorbutton.h"
-#include "core/model/pagebackground.h"
 
 class PageSettingsDialog : public QDialog
 {
