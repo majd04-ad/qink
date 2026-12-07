@@ -10,6 +10,7 @@
 #include "app/canvas/widget.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
+#include "app/panels/dragpicture.h"
 #include "app/panels/listgesture.h"
 #include "app/panels/pagelist.h"
 #include "app/panels/panellist.h"
@@ -395,6 +396,10 @@ private slots:
     void rightClickOpensThePageMenu();
     void eraserEndDoesNothingInTheList();
     void savedListMenuByButtonsNotByEraser();
+    void penDragsASavedItemOntoThePage();
+    void heldFingerDragsASavedItem();
+    void savedItemDroppedOutsideTheViewDoesNothing();
+    void savedItemDroppedOnTheDeskLandsOnTheNearestPage();
     void pageMenuActsOnThatPage();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
@@ -5033,6 +5038,164 @@ void TestInput::savedListMenuByButtonsNotByEraser()
     QTest::qWait(50);
     QVERIFY(!menu());
     QCOMPARE(store.snippets().size(), 1);
+}
+
+namespace
+{
+
+// A main window with two pages of 400 by 300 and one drawing kept, 50 by 40, its Saved tab open.
+struct SavedDragWindow {
+    QTemporaryDir dir;
+    SnippetStore store{dir.path()};
+    MainWindow window{store};
+    Widget *canvas;
+    SavedList *list;
+    QSizeF itemSize;
+
+    SavedDragWindow()
+        : canvas(window.findChild<Widget *>())
+        , list(window.findChild<SavedList *>())
+    {
+        QInkDoc::Stroke stroke;
+        stroke.points = QPolygonF({QPointF(0, 0), QPointF(50, 40)});
+        stroke.pressures = {1.0, 1.0};
+        stroke.penWidth = 2;
+        QInkDoc::Selection elements;
+        elements.appendElement(stroke.clone());
+        elements.finalize();
+        QVERIFY(store.add(elements));
+        itemSize = store.snippets().front().elements.boundingRect().size();
+        QInkDoc::Document document;
+        document.pages.clear();
+        for (int i = 0; i < 2; ++i) {
+            QInkDoc::Page page;
+            page.setWidth(400);
+            page.setHeight(300);
+            document.pages.push_back(page);
+        }
+        canvas->setDocument(document);
+        window.resize(1000, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        canvas->zoomTo(1);
+        auto *panel = window.findChild<SidePanel *>();
+        panel->show();
+        panel->tabs()->setCurrentIndex(1);
+        QTRY_VERIFY(list->isVisible());
+    }
+
+    QPointF item() const
+    {
+        return list->itemRect(0).center();
+    }
+
+    // A point of a page, in the list (where the list's pointer events are).
+    QPointF onPage(QPointF pagePos, size_t pageNum) const
+    {
+        return list->mapFromGlobal(canvas->mapToGlobal(canvas->pageLayout().toCanvas(pagePos, pageNum)));
+    }
+
+    // Drags the item with the pen to pos (in the list).
+    void penDragTo(QPointF pos) const
+    {
+        sendTablet(list, QEvent::TabletPress, item());
+        sendTablet(list, QEvent::TabletMove, item() + QPointF(20, 0));
+        sendTablet(list, QEvent::TabletMove, pos);
+        sendTablet(list, QEvent::TabletRelease, pos);
+    }
+
+    bool shown() const
+    {
+        return canvas->editor().isSelectionShown();
+    }
+
+    QRectF selectionBox() const
+    {
+        return canvas->editor().selection().boundingRect();
+    }
+};
+
+}
+
+void TestInput::penDragsASavedItemOntoThePage()
+{
+    SavedDragWindow w;
+    w.canvas->scrollDocumentToPageNum(0);
+    w.penDragTo(w.onPage(QPointF(200, 150), 0));
+    QVERIFY(w.shown());
+    QCOMPARE(w.canvas->editor().selection().pageNum(), size_t(0));
+    QVERIFY(QLineF(w.selectionBox().center(), QPointF(200, 150)).length() <= 1);
+    QVERIFY(qAbs(w.selectionBox().width() - w.itemSize.width()) <= 1);
+    QVERIFY(qAbs(w.selectionBox().height() - w.itemSize.height()) <= 1);
+    QCOMPARE(w.canvas->editor().undoStack().count(), 1);
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+
+    // At twice the size on the screen, the same size on the page.
+    w.canvas->editor().releaseSelection();
+    w.canvas->zoomTo(2);
+    w.canvas->scrollDocumentToPageNum(0);
+    w.penDragTo(w.onPage(QPointF(100, 80), 0));
+    QVERIFY(w.shown());
+    QVERIFY(QLineF(w.selectionBox().center(), QPointF(100, 80)).length() <= 1);
+    QVERIFY(qAbs(w.selectionBox().width() - w.itemSize.width()) <= 1);
+    QVERIFY(qAbs(w.selectionBox().height() - w.itemSize.height()) <= 1);
+}
+
+void TestInput::heldFingerDragsASavedItem()
+{
+    SavedDragWindow w;
+    w.canvas->scrollDocumentToPageNum(0);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    // A quick swipe scrolls the list and pastes nothing.
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.item());
+    sendFinger(w.list, screen, QEvent::TouchUpdate, w.onPage(QPointF(200, 150), 0));
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.onPage(QPointF(200, 150), 0));
+    QVERIFY(!w.shown());
+    QCOMPARE(w.canvas->editor().undoStack().count(), 0);
+    // Held, it drags.
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.item());
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    sendFinger(w.list, screen, QEvent::TouchUpdate, w.item() + QPointF(20, 0));
+    QTRY_VERIFY(w.window.findChild<DragPicture *>()->isVisible());
+    sendFinger(w.list, screen, QEvent::TouchUpdate, w.onPage(QPointF(200, 150), 0));
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.onPage(QPointF(200, 150), 0));
+    QVERIFY(w.shown());
+    QVERIFY(QLineF(w.selectionBox().center(), QPointF(200, 150)).length() <= 1);
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+}
+
+void TestInput::savedItemDroppedOutsideTheViewDoesNothing()
+{
+    SavedDragWindow w;
+    auto *toolBar = w.window.findChild<QToolBar *>();
+    QVERIFY(toolBar && toolBar->isVisible());
+    w.penDragTo(w.list->mapFromGlobal(toolBar->mapToGlobal(toolBar->rect().center())));
+    QVERIFY(!w.shown());
+    QCOMPARE(w.canvas->editor().undoStack().count(), 0);
+    // Back on its own list: nothing either.
+    w.penDragTo(w.item() + QPointF(0, 1));
+    QVERIFY(!w.shown());
+    QCOMPARE(w.canvas->editor().undoStack().count(), 0);
+}
+
+void TestInput::savedItemDroppedOnTheDeskLandsOnTheNearestPage()
+{
+    SavedDragWindow w;
+    w.canvas->scrollDocumentToPageNum(0);
+    // In the gap between the pages, nearer the second.
+    const QPointF nearSecond = w.onPage(QPointF(200, -2), 1);
+    QCOMPARE(w.canvas->pageLayout().pageAt(w.canvas->mapFromGlobal(w.list->mapToGlobal(nearSecond)).y()), size_t(0)); // the gap is the first page's
+    w.penDragTo(nearSecond);
+    QVERIFY(w.shown());
+    QCOMPARE(w.canvas->editor().selection().pageNum(), size_t(1));
+    // Centred on the page's edge nearest where it was let go.
+    QVERIFY(QLineF(w.selectionBox().center(), QPointF(200, 0)).length() <= 1);
+    w.canvas->editor().releaseSelection();
+    // Right of the first page: on it.
+    w.penDragTo(w.onPage(QPointF(430, 100), 0));
+    QVERIFY(w.shown());
+    QCOMPARE(w.canvas->editor().selection().pageNum(), size_t(0));
+    QVERIFY(QLineF(w.selectionBox().center(), QPointF(400, 100)).length() <= 1);
 }
 
 void TestInput::pageMenuActsOnThatPage()

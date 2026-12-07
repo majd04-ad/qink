@@ -156,6 +156,13 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     m_savedList = new SavedList(m_store);
     m_sidePanel->addTab(m_savedList, tr("Saved"));
     connect(m_savedList, &SavedList::itemMenuRequested, this, &MainWindow::showSavedMenu);
+    m_dragPicture = new DragPicture(this);
+    connect(m_savedList, &SavedList::itemDragStarted, this, &MainWindow::savedDragStarted);
+    connect(m_savedList, &SavedList::itemDragMoved, this, [this](QPoint globalPos) {
+        m_dragPicture->moveTo(mapFromGlobal(globalPos));
+    });
+    connect(m_savedList, &SavedList::itemDropped, this, &MainWindow::savedDropped);
+    connect(m_savedList, &SavedList::itemDragCancelled, m_dragPicture, &QWidget::hide);
     addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
@@ -1801,6 +1808,31 @@ void MainWindow::showSavedMenu(const QString &id, QPoint globalPos)
         }
     });
     menu->popup(globalPos);
+}
+
+void MainWindow::savedDragStarted(const QString &id, QPoint globalPos)
+{
+    const Snippet *snippet = m_store.find(id);
+    if (!snippet) {
+        return;
+    }
+    // As large as it lands on the page, but no larger than the window.
+    const QRectF box = SavedList::box(snippet->elements);
+    qreal zoom = m_mainWidget->zoom();
+    if (!box.isEmpty()) {
+        zoom = std::min({zoom, width() / box.width(), height() / box.height()});
+    }
+    m_dragPicture->showAt(SavedList::picture(snippet->elements, zoom, devicePixelRatioF()), mapFromGlobal(globalPos));
+}
+
+void MainWindow::savedDropped(const QString &id, QPoint globalPos)
+{
+    m_dragPicture->hide();
+    const Snippet *snippet = m_store.find(id);
+    QWidget *view = m_scrollArea->viewport();
+    if (snippet && view->rect().contains(view->mapFromGlobal(globalPos))) {
+        m_mainWidget->pasteSelectionAt(snippet->elements, m_mainWidget->mapFromGlobal(QPointF(globalPos)));
+    }
 }
 
 void MainWindow::pageSettingsOf(size_t pageNum)

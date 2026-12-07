@@ -1714,6 +1714,32 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
     m_editor.paste(elements, pageNum, offset);
 }
 
+void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvasPos)
+{
+    if (elements.empty() || m_currentState == State::TEXTING) {
+        return;
+    }
+    const QInkDoc::PageLayout layout = pageLayout();
+    const auto &pages = m_editor.document().pages;
+    size_t pageNum = layout.pageAt(canvasPos.y());
+    // The gap below a page is the page's: nearer the next page, it is the next's.
+    if (pageNum + 1 < pages.size()) {
+        const qreal bottom = layout.toCanvas(QPointF(0, pages[pageNum].height()), pageNum).y();
+        const qreal nextTop = layout.pageTop(pageNum + 1);
+        if (canvasPos.y() > bottom && nextTop - canvasPos.y() < canvasPos.y() - bottom) {
+            ++pageNum;
+        }
+    }
+    const QInkDoc::Page &page = pages[pageNum];
+    QPointF centre = layout.toPage(canvasPos, pageNum);
+    centre = QPointF(std::clamp(centre.x(), 0.0, page.width()), std::clamp(centre.y(), 0.0, page.height()));
+    QPointF offset = centre - elements.boundingRect().center();
+    if (m_snapToGrid) {
+        offset = pagePosToGrid(offset);
+    }
+    m_editor.paste(elements, pageNum, offset);
+}
+
 void Widget::pasteImage()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();

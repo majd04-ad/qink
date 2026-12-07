@@ -12,6 +12,11 @@
 
 class SnippetStore;
 
+namespace QInkDoc
+{
+class Selection;
+}
+
 // The side panel's Saved tab: the kept drawings as a grid of thumbnails, newest first, each drawn
 // to fit its cell on the base colour. The pen or the mouse drags one at once, a finger after a
 // press and hold; a side button, the right button or a finger's hold lifted in place asks for its
@@ -33,6 +38,10 @@ public:
     QString dragged() const;
     // A picture of the drawing, at most size, for showing it.
     QPixmap thumbnail(const QString &id, QSize size) const;
+    // A picture of elements at a zoom, for a screen of the pixel ratio; its top left is their box's.
+    static QPixmap picture(const QInkDoc::Selection &elements, qreal zoom, qreal ratio);
+    // The box of elements.
+    static QRectF box(const QInkDoc::Selection &elements);
 
     QSize sizeHint() const override;
 

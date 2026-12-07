@@ -11,21 +11,6 @@
 #include <cmath>
 #include <utility>
 
-namespace
-{
-
-// The box of a drawing's elements.
-QRectF elementsBox(const QInkDoc::Selection &elements)
-{
-    QRectF box;
-    for (const auto &element : elements.elements()) {
-        box = box.united(element->boundingRect());
-    }
-    return box;
-}
-
-}
-
 SavedList::SavedList(SnippetStore &store, QWidget *parent)
     : PanelList(parent)
     , m_store(store)
@@ -110,9 +95,26 @@ QPixmap SavedList::thumbnail(const QString &id, QSize size) const
     if (const auto it = m_thumbnails.constFind(key); it != m_thumbnails.constEnd()) {
         return *it;
     }
-    const QRectF box = elementsBox(snippet->elements);
+    const QRectF box = SavedList::box(snippet->elements);
     // Fitted to the size, but a small drawing is not blown up beyond twice its size.
     const qreal zoom = box.isEmpty() ? 1.0 : std::min({size.width() / box.width(), size.height() / box.height(), 2.0});
+    const QPixmap pixmap = picture(snippet->elements, zoom, ratio);
+    m_thumbnails.insert(key, pixmap);
+    return pixmap;
+}
+
+QRectF SavedList::box(const QInkDoc::Selection &elements)
+{
+    QRectF box;
+    for (const auto &element : elements.elements()) {
+        box = box.united(element->boundingRect());
+    }
+    return box;
+}
+
+QPixmap SavedList::picture(const QInkDoc::Selection &elements, qreal zoom, qreal ratio)
+{
+    const QRectF box = SavedList::box(elements);
     const QSizeF drawn = box.size() * zoom;
     QPixmap pixmap(QSize(qCeil(drawn.width() * ratio), qCeil(drawn.height() * ratio)).expandedTo(QSize(1, 1)));
     pixmap.setDevicePixelRatio(ratio);
@@ -120,11 +122,9 @@ QPixmap SavedList::thumbnail(const QString &id, QSize size) const
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.translate(-box.topLeft() * zoom);
-    for (const auto &element : snippet->elements.elements()) {
+    for (const auto &element : elements.elements()) {
         element->paint(painter, zoom);
     }
-    painter.end();
-    m_thumbnails.insert(key, pixmap);
     return pixmap;
 }
 

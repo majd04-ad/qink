@@ -227,6 +227,9 @@ public slots:
     static void putOnSystemClipboard(const QInkDoc::Selection &elements);
     // Copies elements as Copy copies a selection: Paste then pastes them, here or in any QInk.
     void copyElements(const QInkDoc::Selection &elements);
+    // Pastes copies of elements centred on a canvas position, as the selection: on the page there,
+    // or the nearest page with the centre on its edge; snapped to the grid when that is on.
+    void pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvasPos);
 
     /*##############################################################################
     # SINGALS

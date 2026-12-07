@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "app/canvas/widget.h"
+#include "app/panels/dragpicture.h"
 #include "app/panels/pagelist.h"
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
@@ -136,6 +137,10 @@ private slots:
     // The menu of a page in the side panel, at a position on the screen.
     void showPageMenu(size_t pageNum, QPoint globalPos);
     void showSavedMenu(const QString &id, QPoint globalPos);
+    // A saved drawing dragged from the Saved tab: its picture follows; let go over the view, it is
+    // pasted there.
+    void savedDragStarted(const QString &id, QPoint globalPos);
+    void savedDropped(const QString &id, QPoint globalPos);
 
     void rotate();
 
@@ -166,6 +171,7 @@ private:
     PageList *m_pageList;
     SnippetStore &m_store;
     SavedList *m_savedList;
+    DragPicture *m_dragPicture;
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
