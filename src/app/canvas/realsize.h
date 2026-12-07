@@ -18,13 +18,16 @@ namespace RealSize
 // believable: missing, not finite, or outside 50 to 500.
 qreal pixelsPerInch(qreal reported);
 
-// The name a screen's calibration is kept under: its model and serial number where the system
-// gives them, so the calibration follows the monitor to another port, otherwise its name, or
-// "Unnamed" for a screen without one. Never empty.
+// The name a screen's calibration is kept under: its maker and model, then its serial number
+// where the system gives one (not on Wayland), otherwise its name, the port it is on. So the
+// calibration follows the monitor, and another monitor on the same port has its own. "Unnamed"
+// for a screen the system tells nothing of; never empty.
 QString screenKey(const QScreen *screen);
+QString screenKey(const QString &manufacturer, const QString &model, const QString &serial, const QString &name);
 
 // How much longer a line is than the screen's report makes it, as a ruler shows it: 1 for a
-// screen never calibrated. Kept in the settings file, group realSizeCalibration.
+// screen never calibrated, at least 0.5 and at most 2, as the dialog offers. Kept in the
+// settings file, group realSizeCalibration.
 qreal calibration(const QScreen *screen);
 // Keeps a calibration for the screen; 1 removes it.
 void setCalibration(const QScreen *screen, qreal factor);

@@ -13,6 +13,7 @@
 #include <QInputDialog>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStatusBar>
@@ -1146,6 +1147,15 @@ void MainWindow::zoomRealSize()
     m_mainWidget->zoomTo(RealSize::zoomFor(screen()));
 }
 
+void MainWindow::followScreen(QScreen *screen)
+{
+    disconnect(m_screenDensity);
+    if (screen) {
+        m_screenDensity = connect(screen, &QScreen::physicalDotsPerInchChanged, this, &MainWindow::updatePageStatus);
+    }
+    updatePageStatus();
+}
+
 void MainWindow::calibrateRealSize()
 {
     auto dialog = new RealSizeDialog(screen(), this);
@@ -1418,7 +1428,8 @@ void MainWindow::showEvent(QShowEvent *event)
     QMainWindow::showEvent(event);
     m_mainWidget->zoomFitWidth();
     // On another screen the page keeps its size there; the zoom shown is of that screen's real size.
-    connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::updatePageStatus, Qt::UniqueConnection);
+    connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::followScreen, Qt::UniqueConnection);
+    followScreen(windowHandle()->screen());
 
     AppSettings settings;
     Widget::Cursor storedValue = static_cast<Widget::Cursor>(settings.value("cursorIcon").toInt());

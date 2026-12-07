@@ -10,6 +10,7 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <functional>
@@ -28,8 +29,14 @@ public:
         : QWidget(parent)
         , m_length(std::move(length))
     {
-        setMinimumSize(qCeil(longest) + 2 * Margin, 40);
+        setLongest(longest);
         setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    }
+
+    // Room for the line at its longest.
+    void setLongest(qreal longest)
+    {
+        setMinimumSize(qCeil(longest) + 2 * Margin, 40);
     }
 
 protected:
@@ -67,24 +74,19 @@ RealSizeDialog::RealSizeDialog(QScreen *screen, QWidget *parent)
     text->setWordWrap(true);
     layout->addWidget(text);
 
-    // Up to twice the reported length, as far as it fits on the screen.
-    const qreal fits = 0.9 * screen->availableGeometry().width() / reportedLength();
-    const int maximum = std::clamp(qFloor(fits * Scale), Scale, 2 * Scale);
     m_slider = new QSlider(Qt::Horizontal, this);
-    m_slider->setRange(Scale / 2, maximum);
     m_slider->setSingleStep(1);
     m_slider->setPageStep(10);
-    m_slider->setValue(qRound(RealSize::calibration(screen) * Scale));
-
-    auto line = new RulerLine(
+    m_line = new RulerLine(
         [this] {
             return lineLength();
         },
-        reportedLength() * maximum / Scale,
+        0,
         this);
-    layout->addWidget(line);
+    layout->addWidget(m_line);
     layout->addWidget(m_slider);
-    connect(m_slider, &QSlider::valueChanged, line, qOverload<>(&QWidget::update));
+    connect(m_slider, &QSlider::valueChanged, m_line, qOverload<>(&QWidget::update));
+    setScreen(screen);
 
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &RealSizeDialog::accept);
@@ -93,6 +95,32 @@ RealSizeDialog::RealSizeDialog(QScreen *screen, QWidget *parent)
         m_slider->setValue(Scale);
     });
     layout->addWidget(buttons);
+}
+
+void RealSizeDialog::setScreen(QScreen *screen)
+{
+    m_screen = screen;
+    if (!screen) {
+        return;
+    }
+    // Up to twice the reported length, as far as it fits on the screen.
+    const qreal fits = 0.9 * screen->availableGeometry().width() / reportedLength();
+    const int maximum = std::clamp(qFloor(fits * Scale), Scale, 2 * Scale);
+    m_slider->setRange(Scale / 2, maximum);
+    m_slider->setValue(qRound(RealSize::calibration(screen) * Scale));
+    static_cast<RulerLine *>(m_line)->setLongest(reportedLength() * maximum / Scale);
+    m_line->update();
+}
+
+void RealSizeDialog::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    // The screen calibrated is the one the dialog is on, which the system chooses and the user may
+    // change by moving it; unplugged, the system moves the dialog to another.
+    connect(windowHandle(), &QWindow::screenChanged, this, &RealSizeDialog::setScreen, Qt::UniqueConnection);
+    if (windowHandle()->screen() != m_screen) {
+        setScreen(windowHandle()->screen());
+    }
 }
 
 qreal RealSizeDialog::reportedLength() const

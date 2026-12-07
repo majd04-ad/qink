@@ -112,6 +112,9 @@ private slots:
     void zoomRealSize();
     // Opens the dialog that calibrates real size for the window's screen.
     void calibrateRealSize();
+    // Shows the zoom by the real size of the screen the window is now on, and follows that
+    // screen's pixels per inch.
+    void followScreen(QScreen *screen);
 
     void font();
 
@@ -211,6 +214,8 @@ private:
     QAction *m_zoomFitHeightAct;
     QAction *m_realSizeAct;
     QAction *m_calibrateRealSizeAct;
+    // The window's screen telling of new pixels per inch (a new resolution or scale).
+    QMetaObject::Connection m_screenDensity;
 
     QAction *m_pageFirstAct;
     QAction *m_pageLastAct;

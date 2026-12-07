@@ -519,6 +519,11 @@ private slots:
     void screenDensityFallsBack_data();
     void screenDensityFallsBack();
     void calibrationIsKeptPerScreen();
+    void screenIsKnownByItsMonitor_data();
+    void screenIsKnownByItsMonitor();
+    void calibrationOutOfRangeIsClamped();
+    void zoomShownFollowsTheScreenDensity();
+    void calibrationDialogCalibratesItsOwnScreen();
     void realSizeIsOneHundredPercent();
     void zoomShownFollowsTheScreen();
     void calibrationDialogMeasuresTenCentimetres();
@@ -3949,6 +3954,79 @@ void TestInput::calibrationShowsInEveryWindow()
     QCOMPARE(RealSize::calibration(first.window.screen()), 1.25);
     QCOMPARE(percent(first), QStringLiteral("80%"));
     QCOMPARE(percent(second), QStringLiteral("80%"));
+}
+
+void TestInput::screenIsKnownByItsMonitor_data()
+{
+    QTest::addColumn<QString>("manufacturer");
+    QTest::addColumn<QString>("model");
+    QTest::addColumn<QString>("serial");
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("key");
+    QTest::newRow("all known") << "Dell" << "U2720Q" << "ABC123" << "DP-1" << "Dell U2720Q ABC123";
+    // Wayland gives no serial: another monitor on the same port is another key.
+    QTest::newRow("no serial") << "Dell" << "U2720Q" << "" << "DP-1" << "Dell U2720Q DP-1";
+    QTest::newRow("only a name") << "" << "" << "" << "DP-1" << "DP-1";
+    QTest::newRow("nothing") << "" << "" << "" << "" << "Unnamed";
+    QTest::newRow("slashes") << "A/B" << "C\\D" << "" << "x" << "A_B C_D x";
+}
+
+void TestInput::screenIsKnownByItsMonitor()
+{
+    // A calibration belongs to the monitor: its maker and model, and its serial number or, where
+    // the system gives none, the port it is on.
+    QFETCH(QString, manufacturer);
+    QFETCH(QString, model);
+    QFETCH(QString, serial);
+    QFETCH(QString, name);
+    QFETCH(QString, key);
+    QCOMPARE(RealSize::screenKey(manufacturer, model, serial, name), key);
+}
+
+void TestInput::calibrationOutOfRangeIsClamped()
+{
+    // A calibration from a damaged or hand-edited settings file stays within what the dialog
+    // offers, half to twice the screen's report.
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    const QString key = QStringLiteral("realSizeCalibration/") + RealSize::screenKey(screen);
+    AppSettings().setValue(key, 1e-300);
+    QCOMPARE(RealSize::calibration(screen), 0.5);
+    AppSettings().setValue(key, 50.0);
+    QCOMPARE(RealSize::calibration(screen), 2.0);
+    AppSettings().setValue(key, QStringLiteral("nonsense"));
+    QCOMPARE(RealSize::calibration(screen), 1.0);
+}
+
+void TestInput::zoomShownFollowsTheScreenDensity()
+{
+    // A new resolution or scale for the same screen changes its pixels per inch: the zoom shown
+    // follows at once, the page keeps its size.
+    Window w;
+    w.window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.window));
+    auto page = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"));
+    QScreen *screen = w.window.screen();
+    w.canvas->zoomTo(RealSize::zoomFor(screen));
+    QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 100%")), qPrintable(page->text()));
+    RealSize::setCalibration(screen, 2.0); // as if the screen had twice the pixels an inch
+    emit screen->physicalDotsPerInchChanged(screen->physicalDotsPerInch());
+    QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 50%")), qPrintable(page->text()));
+}
+
+void TestInput::calibrationDialogCalibratesItsOwnScreen()
+{
+    // The dialog calibrates the screen it is on, which may not be its window's: moved to another
+    // screen, it shows that screen's line and calibration, and keeps the correction for it.
+    QScreen *screen = QGuiApplication::primaryScreen();
+    RealSizeDialog dialog(screen);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto slider = dialog.findChild<QSlider *>();
+    QCOMPARE(slider->value(), 1000);
+    RealSize::setCalibration(screen, 1.5); // as if the screen it moves to had this calibration
+    emit dialog.windowHandle()->screenChanged(screen);
+    QCOMPARE(slider->value(), 1500);
+    QCOMPARE(dialog.lineLength(), RealSize::pixelsPerInch(screen->physicalDotsPerInch()) * 100.0 / 25.4 * 1.5);
 }
 
 #include "tst_input.moc"

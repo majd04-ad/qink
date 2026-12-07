@@ -6,6 +6,9 @@
 
 #include <QScreen>
 
+#include <QStringList>
+
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -33,7 +36,18 @@ qreal pixelsPerInch(qreal reported)
 
 QString screenKey(const QScreen *screen)
 {
-    QString key = screen->serialNumber().isEmpty() ? screen->name() : screen->model() + QLatin1Char(' ') + screen->serialNumber();
+    return screenKey(screen->manufacturer(), screen->model(), screen->serialNumber(), screen->name());
+}
+
+QString screenKey(const QString &manufacturer, const QString &model, const QString &serial, const QString &name)
+{
+    QStringList parts;
+    for (const QString &part : {manufacturer, model, serial.isEmpty() ? name : serial}) {
+        if (!part.isEmpty()) {
+            parts.append(part);
+        }
+    }
+    QString key = parts.join(QLatin1Char(' '));
     // A slash would make a group of the key, a backslash is QSettings' own escape.
     key.replace(QLatin1Char('/'), QLatin1Char('_'));
     key.replace(QLatin1Char('\\'), QLatin1Char('_'));
@@ -45,7 +59,10 @@ qreal calibration(const QScreen *screen)
 {
     bool ok = false;
     const qreal factor = AppSettings().value(settingsKey(screen), 1.0).toReal(&ok);
-    return ok && std::isfinite(factor) && factor > 0 ? factor : 1.0;
+    if (!ok || !std::isfinite(factor)) {
+        return 1.0;
+    }
+    return std::clamp(factor, 0.5, 2.0);
 }
 
 void setCalibration(const QScreen *screen, qreal factor)

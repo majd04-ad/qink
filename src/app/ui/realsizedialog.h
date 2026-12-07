@@ -10,7 +10,7 @@
 
 class QSlider;
 
-// Calibrates real size for a screen: it shows a line of 10 cm as the screen reports its size, and
+// Calibrates real size for the screen it is on (at first the one given): it shows a line of 10 cm as the screen reports its size, and
 // a slider lengthens or shortens it until it matches a ruler held against the screen. OK keeps the
 // correction for that screen (RealSize::setCalibration); Restore Defaults goes back to the report.
 class RealSizeDialog : public QDialog
@@ -24,13 +24,19 @@ public:
 
     void accept() override;
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
+    // Calibrates this screen: its line and the calibration it has.
+    void setScreen(QScreen *screen);
     // 10 cm in logical pixels, as the screen reports its size.
     qreal reportedLength() const;
 
     // The screen calibrated, gone if it is unplugged while the dialog is open.
     QPointer<QScreen> m_screen;
     QSlider *m_slider;
+    QWidget *m_line;
 };
 
 #endif // REALSIZEDIALOG_H
