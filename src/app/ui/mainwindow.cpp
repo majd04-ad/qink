@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QFontDialog>
 #include <QInputDialog>
+#include <QLineF>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -36,6 +37,7 @@
 #include "app/canvas/tools/shapetool.h"
 #include "app/canvas/widget.h"
 #include "app/input/tabletapplication.h"
+#include "app/panels/listgesture.h"
 #include "app/penpresets.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/helpbrowser.h"
@@ -153,18 +155,21 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     m_sidePanel = new SidePanel(this);
     m_pageList = new PageList(m_mainWidget->editor());
     m_sidePanel->addTab(m_pageList, tr("Pages"));
-    m_pageList->setCanvasBusy([this] {
-        return m_mainWidget->busy();
-    });
-    for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::zoomSettled}) {
-        connect(m_mainWidget, signal, m_pageList, &PanelList::canvasSettled);
-    }
     connect(m_pageList, &PageList::pageClicked, m_mainWidget, &Widget::scrollDocumentToPageNum);
     connect(m_pageList, &PageList::pageMoveRequested, m_mainWidget, &Widget::movePage);
     connect(m_pageList, &PageList::pageMenuRequested, this, &MainWindow::showPageMenu);
     m_savedList = new SavedList(m_store);
     m_savedArea = m_sidePanel->addTab(m_savedList, tr("Saved"));
     connect(m_savedList, &SavedList::itemMenuRequested, this, &MainWindow::showSavedMenu);
+    // Both lists draw thumbnails only while the canvas is not busy.
+    for (PanelList *list : std::initializer_list<PanelList *>{m_pageList, m_savedList}) {
+        list->setCanvasBusy([this] {
+            return m_mainWidget->busy();
+        });
+        for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::zoomSettled}) {
+            connect(m_mainWidget, signal, list, &PanelList::canvasSettled);
+        }
+    }
     m_dragPicture = new DragPicture(this);
     connect(m_savedList, &SavedList::itemDragStarted, this, &MainWindow::savedDragStarted);
     connect(m_savedList, &SavedList::itemDragMoved, this, [this](QPoint globalPos) {
@@ -1877,9 +1882,11 @@ void MainWindow::selectionDragMoved(QPoint globalPos)
     QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
     const int savedTab = m_sidePanel->tabs()->indexOf(m_savedArea);
     const bool overSavedTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == savedTab && tabBar->currentIndex() != savedTab;
+    // A rest: the time starts again when the pen moves on.
     if (!overSavedTab) {
         m_tabSwitchTimer.stop();
-    } else if (!m_tabSwitchTimer.isActive()) {
+    } else if (!m_tabSwitchTimer.isActive() || QLineF(m_restPos, globalPos).length() > ListGesture::SlopDistance) {
+        m_restPos = globalPos;
         m_tabSwitchTimer.start();
     }
 }
@@ -1887,8 +1894,12 @@ void MainWindow::selectionDragMoved(QPoint globalPos)
 void MainWindow::selectionDragEnded(QPoint globalPos)
 {
     endSelectionDrag();
+    // Let go over the Saved list, or over the Saved tab's name.
     QWidget *listView = m_savedArea->viewport();
-    if (m_savedList->isVisible() && listView->rect().contains(listView->mapFromGlobal(globalPos))) {
+    QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
+    const bool overList = m_savedList->isVisible() && listView->rect().contains(listView->mapFromGlobal(globalPos));
+    const bool overTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == m_sidePanel->tabs()->indexOf(m_savedArea);
+    if (overList || overTab) {
         keepSelection();
     }
 }
@@ -1903,7 +1914,7 @@ void MainWindow::endSelectionDrag()
 bool MainWindow::keepSelection()
 {
     if (!m_store.add(m_mainWidget->editor().selection())) {
-        m_statusStatus.setText(tr("Could not save the drawing"));
+        statusBar()->showMessage(tr("Could not save the drawing"), StatusMessageMilliseconds);
         return false;
     }
     return true;

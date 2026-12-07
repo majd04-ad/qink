@@ -36,6 +36,8 @@ public:
     QString itemAt(QPointF pos) const;
     // The id of the drawing being dragged; empty if none.
     QString dragged() const;
+    // Whether the drawing's thumbnail is drawn, at some size.
+    bool isThumbnailDrawn(const QString &id) const;
     // A picture of the drawing, at most size, for showing it.
     QPixmap thumbnail(const QString &id, QSize size) const;
     // A picture of elements at a zoom, for a screen of the pixel ratio; its top left is their box's.
@@ -44,6 +46,7 @@ public:
     static QRectF box(const QInkDoc::Selection &elements);
 
     QSize sizeHint() const override;
+    void canvasSettled() override;
 
 Q_SIGNALS:
     void itemMenuRequested(const QString &id, QPoint globalPos);
@@ -66,6 +69,7 @@ private:
     QString m_dragged;
     // Thumbnails by id and pixel size: a drawing never changes, only goes.
     mutable QHash<QString, QPixmap> m_thumbnails;
+    mutable bool m_thumbnailsWaiting = false; // for the canvas to settle
 };
 
 #endif // SAVEDLIST_H

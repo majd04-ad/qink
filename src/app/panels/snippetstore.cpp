@@ -12,7 +12,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QStandardPaths>
 
 namespace
@@ -27,6 +29,8 @@ SnippetStore::SnippetStore(const QString &folder, QObject *parent)
     , m_folder(folder)
 {
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &SnippetStore::reload);
+    // Made at once, so that it is watched before any QInk keeps the first drawing in it.
+    QDir().mkpath(m_folder);
     watch();
     reload();
 }
@@ -97,17 +101,32 @@ void SnippetStore::reload()
 {
     QStringList names = QDir(m_folder).entryList({QStringLiteral("*") + Suffix}, QDir::Files, QDir::Name);
     std::reverse(names.begin(), names.end()); // newest first
+    // Unchanged drawings are not read again, nor files found not to be drawings: a file is never
+    // changed, only added or removed.
+    QHash<QString, qsizetype> known;
+    for (qsizetype i = 0; i < m_snippets.size(); ++i) {
+        known.insert(m_snippets.at(i).id, i);
+    }
+    QStringList before;
+    for (const Snippet &snippet : std::as_const(m_snippets)) {
+        before << snippet.id;
+    }
     QList<Snippet> read;
+    QSet<QString> unreadable;
     for (const QString &name : std::as_const(names)) {
         const QString id = name.chopped(Suffix.size());
-        // Unchanged drawings are not read again: a file is never changed, only added or removed.
-        if (const Snippet *known = find(id)) {
-            read.append(*known);
+        if (const auto it = known.constFind(id); it != known.constEnd()) {
+            read.append(std::move(m_snippets[*it]));
+            continue;
+        }
+        if (m_unreadable.contains(id)) {
+            unreadable.insert(id);
             continue;
         }
         QInkDoc::Document document;
         if (!document.loadQInk(fileName(id)) || document.pages.front().elements().empty()) {
             qCDebug(lcDocument) << "Not a kept drawing:" << fileName(id);
+            unreadable.insert(id);
             continue;
         }
         Snippet snippet{id, QInkDoc::Selection()};
@@ -115,15 +134,12 @@ void SnippetStore::reload()
         snippet.elements.finalize();
         read.append(snippet);
     }
-    QStringList before;
     QStringList after;
-    for (const Snippet &snippet : std::as_const(m_snippets)) {
-        before << snippet.id;
-    }
     for (const Snippet &snippet : std::as_const(read)) {
         after << snippet.id;
     }
-    m_snippets = read;
+    m_snippets = std::move(read);
+    m_unreadable = std::move(unreadable);
     watch();
     if (before != after) {
         Q_EMIT changed();

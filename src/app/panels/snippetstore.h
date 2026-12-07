@@ -9,6 +9,7 @@
 #include <QFileSystemWatcher>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <optional>
@@ -49,6 +50,7 @@ private:
 
     QString m_folder;
     QList<Snippet> m_snippets;
+    QSet<QString> m_unreadable; // ids of files that are no drawings, not read again
     QFileSystemWatcher m_watcher;
 };
 

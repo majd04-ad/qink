@@ -42,6 +42,7 @@ private Q_SLOTS:
     void snippetsKeptNewestFirst();
     void snippetRemoved();
     void anotherStoreSeesChanges();
+    void storeOnAMissingFolderSeesAnothersFirstDrawing();
     void damagedSnippetSkipped();
     void unwritableFolderAddFails();
     void savedItemOpensAsADocument();
@@ -315,6 +316,17 @@ void TestSettings::anotherStoreSeesChanges()
     QVERIFY(second.remove(a));
     QTRY_COMPARE(first.snippets().size(), 0);
     QVERIFY(!first.remove(a));
+}
+
+// The folder is not there yet when two QInks start: the first drawing either keeps the other sees.
+void TestSettings::storeOnAMissingFolderSeesAnothersFirstDrawing()
+{
+    QTemporaryDir dir;
+    const QString folder = dir.path() + QStringLiteral("/snippets");
+    SnippetStore first(folder);
+    SnippetStore second(folder);
+    QVERIFY(second.add(strokeSelection(100, 100)));
+    QTRY_COMPARE(first.snippets().size(), 1);
 }
 
 void TestSettings::damagedSnippetSkipped()

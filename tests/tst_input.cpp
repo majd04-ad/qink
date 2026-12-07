@@ -413,6 +413,9 @@ private slots:
     void selectionDraggedOverTheSavedTabSwitches();
     void selectionDraggedOutAndBackMoves();
     void selectionDraggedOutWithTheDockClosedGoesBack();
+    void selectionDroppedOnTheSavedTabIsKept();
+    void sweepingOverTheSavedTabDoesNotSwitch();
+    void selectionDraggedOutGoesBackExactly();
     void pageMenuActsOnThatPage();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
@@ -5472,6 +5475,62 @@ void TestInput::selectionDraggedOutWithTheDockClosedGoesBack()
     QCOMPARE(w.store.snippets().size(), 0);
     QVERIFY(!w.panel->isVisible());
     QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+}
+
+void TestInput::selectionDroppedOnTheSavedTabIsKept()
+{
+    KeepWindow w(0);
+    QTabBar *tabBar = w.panel->tabs()->tabBar();
+    const QPointF overTab = w.canvasPos(tabBar, tabBar->tabRect(1).center());
+    w.grab();
+    w.tablet(QEvent::TabletMove, overTab);
+    w.tablet(QEvent::TabletRelease, overTab);
+    QCOMPARE(w.store.snippets().size(), 1);
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+}
+
+// Moving on over the tab's name is no rest: it does not switch.
+void TestInput::sweepingOverTheSavedTabDoesNotSwitch()
+{
+    KeepWindow w(0);
+    QTabBar *tabBar = w.panel->tabs()->tabBar();
+    const QRect tab = tabBar->tabRect(1);
+    w.grab();
+    for (int i = 0; i < 7; ++i) {
+        w.tablet(QEvent::TabletMove, w.canvasPos(tabBar, QPointF(tab.left() + 2 + (i % 2) * (tab.width() - 4), tab.center().y())));
+        QTest::qWait(100);
+    }
+    QCOMPARE(w.panel->tabs()->currentIndex(), 0);
+    w.tablet(QEvent::TabletRelease, w.canvasPos(w.panel, QPointF(w.panel->width() / 2.0, w.panel->height() / 2.0)));
+}
+
+// Moved before, then dragged out: back to the very same points.
+void TestInput::selectionDraggedOutGoesBackExactly()
+{
+    KeepWindow w(std::nullopt);
+    w.canvas->zoomTo(1.37);
+    w.canvas->scrollDocumentToPageNum(0);
+    QCoreApplication::processEvents();
+    const QPointF from = w.grab();
+    w.tablet(QEvent::TabletMove, from + QPointF(13.3, 7.1));
+    w.tablet(QEvent::TabletRelease, from + QPointF(13.3, 7.1));
+    const auto points = [&w] {
+        return static_cast<const Stroke *>(w.canvas->editor().selection().elements().front().get())->points;
+    };
+    const QPolygonF before = points();
+    const QPointF again = w.grab();
+    for (int i = 1; i <= 9; ++i) {
+        w.tablet(QEvent::TabletMove, again + QPointF(1.7 * i, 0.9 * i));
+    }
+    auto *toolBar = w.window.findChild<QToolBar *>();
+    const QPointF overToolBar = w.canvasPos(toolBar, toolBar->rect().center());
+    w.tablet(QEvent::TabletMove, overToolBar);
+    w.tablet(QEvent::TabletRelease, overToolBar);
+    const QPolygonF after = points();
+    QCOMPARE(after.size(), before.size());
+    for (qsizetype i = 0; i < after.size(); ++i) {
+        QVERIFY2(after.at(i).x() == before.at(i).x() && after.at(i).y() == before.at(i).y(), qPrintable(QString::number(i)));
+    }
 }
 
 void TestInput::pageMenuActsOnThatPage()

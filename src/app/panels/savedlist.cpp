@@ -6,6 +6,7 @@
 
 #include <QPaintEvent>
 #include <QPainter>
+#include <QSet>
 
 #include <algorithm>
 #include <cmath>
@@ -17,8 +18,12 @@ SavedList::SavedList(SnippetStore &store, QWidget *parent)
 {
     connect(&m_store, &SnippetStore::changed, this, [this] {
         // Drop the thumbnails of drawings that are gone.
+        QSet<QString> ids;
+        for (const Snippet &snippet : m_store.snippets()) {
+            ids.insert(snippet.id);
+        }
         for (auto it = m_thumbnails.begin(); it != m_thumbnails.end();) {
-            it = m_store.find(it.key()) ? std::next(it) : m_thumbnails.erase(it);
+            it = ids.contains(it.key().section(QLatin1Char('/'), 0, 0)) ? std::next(it) : m_thumbnails.erase(it);
         }
         layOut();
     });
@@ -78,6 +83,17 @@ QString SavedList::itemAt(QPointF pos) const
     return QString();
 }
 
+bool SavedList::isThumbnailDrawn(const QString &id) const
+{
+    const QString prefix = id + QLatin1Char('/');
+    for (auto it = m_thumbnails.constBegin(); it != m_thumbnails.constEnd(); ++it) {
+        if (it.key().startsWith(prefix)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString SavedList::dragged() const
 {
     return m_dragged;
@@ -94,6 +110,11 @@ QPixmap SavedList::thumbnail(const QString &id, QSize size) const
         id + QLatin1Char('/') + QString::number(size.width()) + QLatin1Char('x') + QString::number(size.height()) + QLatin1Char('@') + QString::number(ratio);
     if (const auto it = m_thumbnails.constFind(key); it != m_thumbnails.constEnd()) {
         return *it;
+    }
+    // Drawn once the canvas settles.
+    if (canvasBusy()) {
+        m_thumbnailsWaiting = true;
+        return QPixmap();
     }
     const QRectF box = SavedList::box(snippet->elements);
     // Fitted to the size, but a small drawing is not blown up beyond twice its size.
@@ -126,6 +147,14 @@ QPixmap SavedList::picture(const QInkDoc::Selection &elements, qreal zoom, qreal
         element->paint(painter, zoom);
     }
     return pixmap;
+}
+
+void SavedList::canvasSettled()
+{
+    if (m_thumbnailsWaiting) {
+        m_thumbnailsWaiting = false;
+        update();
+    }
 }
 
 QSize SavedList::sizeHint() const

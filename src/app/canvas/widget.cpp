@@ -1752,8 +1752,12 @@ void Widget::dragSelectionOut(DragOut phase, QPointF canvasPos)
 
 void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvasPos)
 {
-    if (elements.empty() || m_currentState == State::TEXTING) {
+    if (elements.empty()) {
         return;
+    }
+    // The text being written is finished first, as a click beside it would.
+    if (m_currentState == State::TEXTING) {
+        finishEditing();
     }
     const QInkDoc::PageLayout layout = pageLayout();
     const auto &pages = m_editor.document().pages;

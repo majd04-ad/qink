@@ -32,6 +32,8 @@ class MainWindow : public QMainWindow
 public:
     // How long a dragged selection rests on the Saved tab before it shows, in milliseconds.
     static constexpr int TabSwitchMilliseconds = 500;
+    // How long a message such as a failure to keep a drawing shows in the status bar.
+    static constexpr int StatusMessageMilliseconds = 5000;
 
     // Shows the drawings kept in store in its side panel.
     explicit MainWindow(SnippetStore &store = SnippetStore::shared(), QWidget *parent = nullptr);
@@ -187,6 +189,7 @@ private:
     DragPicture *m_dragPicture;
     bool m_selectionDragged = false;
     QTimer m_tabSwitchTimer; // runs while a dragged selection rests on the Saved tab
+    QPoint m_restPos; // where it rests, on the screen
     QAction *m_saveToPanelAct;
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the

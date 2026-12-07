@@ -12,6 +12,9 @@ SidePanel::SidePanel(QWidget *parent)
 {
     setObjectName(QStringLiteral("sidePanel")); // for the window's state
     setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+    // Never floating: a window of its own, which Wayland places where it likes, would put drags
+    // and menus elsewhere than the pen.
+    setFeatures(DockWidgetClosable | DockWidgetMovable);
     m_tabs->setDocumentMode(true);
     setWidget(m_tabs);
     hide();

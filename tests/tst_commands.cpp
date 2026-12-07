@@ -203,6 +203,10 @@ private Q_SLOTS:
     void savedItemCopiedPastes();
     void savedItemDeletedAfterAsking();
     void saveToSidePanelKeepsAndShows();
+    void sidePanelNeverFloats();
+    void savedThumbnailsWaitWhileTheCanvasIsBusy();
+    void savedItemDroppedWhileWritingTextLands();
+    void failedKeepIsSaidInTheStatusBar();
     void pasteActionTakesElementsFromAnotherQInk();
     void copiedPageIsNoElementsToPaste();
     void cutWithoutASelectionLeavesTheClipboard();
@@ -3304,6 +3308,63 @@ void TestCommands::saveToSidePanelKeepsAndShows()
 
     canvas->editor().releaseSelection();
     QTRY_VERIFY(!action->isEnabled());
+}
+
+// A floating dock would be a window of its own, which Wayland places where it likes.
+void TestCommands::sidePanelNeverFloats()
+{
+    MainWindow window;
+    auto *panel = window.findChild<SidePanel *>();
+    QVERIFY(!panel->features().testFlag(QDockWidget::DockWidgetFloatable));
+    QVERIFY(panel->features().testFlag(QDockWidget::DockWidgetMovable));
+    QVERIFY(panel->features().testFlag(QDockWidget::DockWidgetClosable));
+}
+
+void TestCommands::savedThumbnailsWaitWhileTheCanvasIsBusy()
+{
+    SavedWindow w;
+    w.canvas->setCurrentTool(Widget::Tool::PEN);
+    const QPointF onPage(100, 100);
+    QMouseEvent press(QEvent::MouseButtonPress, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &press);
+    QVERIFY(w.canvas->busy());
+    const QString id = *w.store.add(savedStroke(Qt::red));
+    QTest::qWait(100);
+    QVERIFY(!w.list->isThumbnailDrawn(id));
+    QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &release);
+    QTRY_VERIFY(w.list->isThumbnailDrawn(id));
+}
+
+void TestCommands::savedItemDroppedWhileWritingTextLands()
+{
+    SavedWindow w;
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    w.canvas->setCurrentTool(Widget::Tool::TEXT);
+    QTest::mouseClick(w.canvas, Qt::LeftButton, {}, QPoint(120, 120));
+    QCOMPARE(w.canvas->currentState(), Widget::State::TEXTING);
+    w.canvas->pasteSelectionAt(savedStroke(Qt::red), QPointF(300, 300));
+    QVERIFY(w.canvas->editor().isSelectionShown());
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+}
+
+void TestCommands::failedKeepIsSaidInTheStatusBar()
+{
+    QTemporaryDir dir;
+    QFile file(dir.path() + QStringLiteral("/file"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    SnippetStore store(file.fileName()); // a file, not a folder: nothing can be kept
+    MainWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *canvas = window.findChild<Widget *>();
+    canvas->editor().paste(savedStroke(Qt::red), 0, QPointF(50, 50));
+    QTRY_COMPARE(canvas->currentState(), Widget::State::SELECTED);
+    window.findChild<QAction *>(QStringLiteral("saveToSidePanelAction"))->trigger();
+    QCOMPARE(window.statusBar()->currentMessage(), QStringLiteral("Could not save the drawing"));
+    QCOMPARE(store.snippets().size(), 0);
 }
 
 // Edit › Paste in a QInk that copied nothing pastes what another QInk copied.
