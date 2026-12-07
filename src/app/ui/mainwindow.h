@@ -17,7 +17,9 @@
 
 #include "app/canvas/widget.h"
 #include "app/panels/pagelist.h"
+#include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
+#include "app/panels/snippetstore.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/xopp.h"
 
@@ -26,7 +28,8 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    // Shows the drawings kept in store in its side panel.
+    explicit MainWindow(SnippetStore &store = SnippetStore::shared(), QWidget *parent = nullptr);
     ~MainWindow() override;
 
     void setTitle();
@@ -132,6 +135,7 @@ private slots:
     void pageSettingsOf(size_t pageNum);
     // The menu of a page in the side panel, at a position on the screen.
     void showPageMenu(size_t pageNum, QPoint globalPos);
+    void showSavedMenu(const QString &id, QPoint globalPos);
 
     void rotate();
 
@@ -160,6 +164,8 @@ private:
     QScrollArea *m_scrollArea;
     SidePanel *m_sidePanel;
     PageList *m_pageList;
+    SnippetStore &m_store;
+    SavedList *m_savedList;
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.

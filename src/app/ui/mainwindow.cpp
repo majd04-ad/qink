@@ -116,8 +116,9 @@ void checkCurrent(const std::vector<std::pair<T, QAction *>> &choices, const T &
 
 }
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     : QMainWindow(parent)
+    , m_store(store)
 {
     m_scrollArea = new QScrollArea(this);
     m_mainWidget = new Widget(m_scrollArea);
@@ -152,6 +153,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_pageList, &PageList::pageClicked, m_mainWidget, &Widget::scrollDocumentToPageNum);
     connect(m_pageList, &PageList::pageMoveRequested, m_mainWidget, &Widget::movePage);
     connect(m_pageList, &PageList::pageMenuRequested, this, &MainWindow::showPageMenu);
+    m_savedList = new SavedList(m_store);
+    m_sidePanel->addTab(m_savedList, tr("Saved"));
+    connect(m_savedList, &SavedList::itemMenuRequested, this, &MainWindow::showSavedMenu);
     addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
@@ -1769,6 +1773,32 @@ void MainWindow::showPageMenu(size_t pageNum, QPoint globalPos)
     menu->addSeparator();
     add(tr("Page Settings…"), [this](size_t page) {
         pageSettingsOf(page);
+    });
+    menu->popup(globalPos);
+}
+
+void MainWindow::showSavedMenu(const QString &id, QPoint globalPos)
+{
+    if (!m_store.find(id)) {
+        return;
+    }
+    auto *menu = new QMenu(this);
+    menu->setObjectName(QStringLiteral("savedMenu"));
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    // Each acts on the drawing when chosen, unless it is gone by then.
+    connect(menu->addAction(tr("Copy")), &QAction::triggered, this, [this, id] {
+        if (const Snippet *snippet = m_store.find(id)) {
+            m_mainWidget->copyElements(snippet->elements);
+        }
+    });
+    connect(menu->addAction(tr("Delete…")), &QAction::triggered, this, [this, id] {
+        if (!m_store.find(id)) {
+            return;
+        }
+        const auto answer = QMessageBox::question(this, tr("Delete Saved Drawing"), tr("Delete this saved drawing? This cannot be undone."));
+        if (answer == QMessageBox::Yes) {
+            m_store.remove(id);
+        }
     });
     menu->popup(globalPos);
 }

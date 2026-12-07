@@ -11,7 +11,9 @@
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
 #include "app/panels/pagelist.h"
+#include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
+#include "app/panels/snippetstore.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
@@ -24,6 +26,7 @@
 #include "core/model/text.h"
 #include "pagesummary.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -32,6 +35,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
@@ -193,6 +198,9 @@ class TestCommands : public QObject
 
 private Q_SLOTS:
     void sidePanelHiddenAndToggled();
+    void savedTabShowsItemsNewestFirst();
+    void savedItemCopiedPastes();
+    void savedItemDeletedAfterAsking();
     void pageListShowsEveryPageInOrder();
     void pageListFollowsTheView();
     void thumbnailsDrawnOnlyInSightAndWhenIdle();
@@ -2971,6 +2979,139 @@ void TestCommands::pasteTakesElementsFromAnotherQInk()
     QCOMPARE(canvas.widget->editor().selection().elements().size(), size_t(2));
     QVERIFY(dynamic_cast<const QInkDoc::Stroke *>(canvas.widget->editor().selection().elements().front().get()));
     QCOMPARE(canvas.stack().count(), steps + 1);
+}
+
+namespace
+{
+
+// A selection of one stroke of the given colour, 50 by 40.
+QInkDoc::Selection savedStroke(QColor color)
+{
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(0, 0), QPointF(50, 40)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    stroke.color = color;
+    QInkDoc::Selection selection;
+    selection.appendElement(stroke.clone());
+    selection.finalize();
+    return selection;
+}
+
+// A main window with its own store of saved drawings, its side panel open on the Saved tab.
+struct SavedWindow {
+    QTemporaryDir dir;
+    SnippetStore store{dir.path()};
+    MainWindow window{store};
+    Widget *canvas;
+    SavedList *list;
+
+    SavedWindow()
+        : canvas(window.findChild<Widget *>())
+        , list(window.findChild<SavedList *>())
+    {
+        window.resize(1000, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *panel = window.findChild<SidePanel *>();
+        panel->show();
+        panel->tabs()->setCurrentIndex(1);
+        QTRY_VERIFY(list->isVisible());
+    }
+
+    QMenu *menu() const
+    {
+        for (QMenu *menu : window.findChildren<QMenu *>()) {
+            if (menu->isVisible() && menu->objectName() == QStringLiteral("savedMenu")) {
+                return menu;
+            }
+        }
+        return nullptr;
+    }
+
+    void openMenu(qsizetype index)
+    {
+        const QPointF pos = list->itemRect(index).center();
+        QMouseEvent press(QEvent::MouseButtonPress, pos, list->mapToGlobal(pos), Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+        QApplication::sendEvent(list, &press);
+        QTRY_VERIFY(menu());
+    }
+
+    void choose(const QString &text)
+    {
+        QMenu *shown = menu();
+        QVERIFY(shown);
+        for (QAction *action : shown->actions()) {
+            if (action->text() == text) {
+                shown->close();
+                action->trigger();
+                return;
+            }
+        }
+        QFAIL(qPrintable(text));
+    }
+};
+
+}
+
+void TestCommands::savedTabShowsItemsNewestFirst()
+{
+    SavedWindow w;
+    QCOMPARE(w.window.findChild<SidePanel *>()->tabs()->tabText(1), QStringLiteral("Saved"));
+    const QString a = *w.store.add(savedStroke(Qt::red));
+    const QString b = *w.store.add(savedStroke(Qt::blue));
+    QTRY_COMPARE(w.list->itemAt(w.list->itemRect(0).center()), b);
+    QCOMPARE(w.list->itemAt(w.list->itemRect(1).center()), a);
+    // A grid: two items side by side where the list is wide enough.
+    if (w.list->width() >= 2 * SavedList::Cell + 2 * SavedList::Margin) {
+        QCOMPARE(w.list->itemRect(1).top(), w.list->itemRect(0).top());
+    }
+    const QString c = *w.store.add(savedStroke(Qt::green));
+    QTRY_COMPARE(w.list->itemAt(w.list->itemRect(0).center()), c);
+    QVERIFY(w.list->itemAt(QPointF(-5, -5)).isEmpty());
+}
+
+void TestCommands::savedItemCopiedPastes()
+{
+    SavedWindow w;
+    w.store.add(savedStroke(Qt::red));
+    QTRY_VERIFY(!w.list->itemAt(w.list->itemRect(0).center()).isEmpty());
+    w.openMenu(0);
+    QStringList texts;
+    for (QAction *action : w.menu()->actions()) {
+        texts << action->text();
+    }
+    QCOMPARE(texts, QStringList({"Copy", "Delete…"}));
+    w.choose("Copy");
+    QVERIFY(QGuiApplication::clipboard()->mimeData()->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime)));
+    QVERIFY(QGuiApplication::clipboard()->mimeData()->hasImage());
+    w.canvas->paste();
+    QVERIFY(w.canvas->editor().isSelectionShown());
+    QCOMPARE(w.canvas->editor().selection().elements().size(), size_t(1));
+    QCOMPARE(static_cast<const QInkDoc::Stroke *>(w.canvas->editor().selection().elements().front().get())->color, QColor(Qt::red));
+}
+
+void TestCommands::savedItemDeletedAfterAsking()
+{
+    SavedWindow w;
+    w.store.add(savedStroke(Qt::red));
+    QTRY_VERIFY(!w.list->itemAt(w.list->itemRect(0).center()).isEmpty());
+    const auto answer = [](QMessageBox::StandardButton button) {
+        QTimer::singleShot(0, [button] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(box);
+            QVERIFY(box->text().contains(QStringLiteral("cannot be undone")));
+            box->button(button)->click();
+        });
+    };
+    w.openMenu(0);
+    answer(QMessageBox::No);
+    w.choose("Delete…");
+    QCOMPARE(w.store.snippets().size(), 1);
+    w.openMenu(0);
+    answer(QMessageBox::Yes);
+    w.choose("Delete…");
+    QCOMPARE(w.store.snippets().size(), 0);
 }
 
 QTEST_MAIN(TestCommands)

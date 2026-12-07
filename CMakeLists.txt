@@ -168,6 +168,8 @@ add_library(QInkApp STATIC
     src/app/panels/panellist.h
     src/app/panels/pagelist.cpp
     src/app/panels/pagelist.h
+    src/app/panels/savedlist.cpp
+    src/app/panels/savedlist.h
     src/app/panels/sidepanel.cpp
     src/app/panels/sidepanel.h
     src/app/panels/snippetstore.cpp

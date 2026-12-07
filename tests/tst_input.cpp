@@ -13,7 +13,9 @@
 #include "app/panels/listgesture.h"
 #include "app/panels/pagelist.h"
 #include "app/panels/panellist.h"
+#include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
+#include "app/panels/snippetstore.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
@@ -45,6 +47,7 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabletEvent>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <QToolBar>
@@ -391,6 +394,7 @@ private slots:
     void penSideButtonOpensThePageMenu();
     void rightClickOpensThePageMenu();
     void eraserEndDoesNothingInTheList();
+    void savedListMenuByButtonsNotByEraser();
     void pageMenuActsOnThatPage();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
@@ -4696,6 +4700,7 @@ void TestInput::sidePanelRememberedWithTheWindow()
         auto *panel = window.findChild<SidePanel *>();
         window.addDockWidget(Qt::RightDockWidgetArea, panel);
         panel->show();
+        panel->tabs()->setCurrentIndex(1);
         QTRY_VERIFY(panel->isVisible());
         window.close();
     }
@@ -4705,6 +4710,7 @@ void TestInput::sidePanelRememberedWithTheWindow()
     auto *panel = window.findChild<SidePanel *>();
     QTRY_VERIFY(panel->isVisible());
     QCOMPARE(window.dockWidgetArea(panel), Qt::RightDockWidgetArea);
+    QCOMPARE(panel->tabs()->currentIndex(), 1); // Saved
 }
 
 namespace
@@ -4732,7 +4738,9 @@ struct PagesWindow {
         window.resize(1000, 800);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        window.findChild<SidePanel *>()->show();
+        auto *panel = window.findChild<SidePanel *>();
+        panel->show();
+        panel->tabs()->setCurrentIndex(0); // whatever tab the last window left open
         QTRY_VERIFY(list->isVisible());
     }
 
@@ -4848,7 +4856,7 @@ void TestInput::quickFingerScrollsTheList()
 {
     PagesWindow w(20);
     QPointingDevice *screen = QTest::createTouchDevice();
-    auto *bar = w.window.findChild<SidePanel *>()->findChild<QScrollArea *>()->verticalScrollBar();
+    auto *bar = qobject_cast<QScrollArea *>(w.list->parentWidget()->parentWidget())->verticalScrollBar(); // the Pages tab's
     QVERIFY(bar->maximum() > 200);
     bar->setValue(0);
     const QPointF start = w.centre(1);
@@ -4958,6 +4966,73 @@ void TestInput::eraserEndDoesNothingInTheList()
     QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
     QCOMPARE(w.canvas->currentPage(), size_t(0));
     QVERIFY(!w.menu());
+}
+
+void TestInput::savedListMenuByButtonsNotByEraser()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(0, 0), QPointF(30, 30)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    QInkDoc::Selection elements;
+    elements.appendElement(stroke.clone());
+    elements.finalize();
+    QVERIFY(store.add(elements));
+    MainWindow window(store);
+    window.resize(1000, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *panel = window.findChild<SidePanel *>();
+    panel->show();
+    panel->tabs()->setCurrentIndex(1);
+    auto *list = window.findChild<SavedList *>();
+    QTRY_VERIFY(list->isVisible());
+    const QPointF item = list->itemRect(0).center();
+    const auto menu = [&window]() -> QMenu * {
+        for (QMenu *shown : window.findChildren<QMenu *>()) {
+            if (shown->isVisible() && shown->objectName() == QStringLiteral("savedMenu")) {
+                return shown;
+            }
+        }
+        return nullptr;
+    };
+    const auto texts = [&menu] {
+        QStringList result;
+        for (QAction *action : menu()->actions()) {
+            result << action->text();
+        }
+        return result;
+    };
+    const QStringList expected({"Copy", "Delete…"});
+
+    sendMouse(list, QEvent::MouseButtonPress, item, Qt::RightButton);
+    sendMouse(list, QEvent::MouseButtonRelease, item, Qt::RightButton);
+    QTRY_VERIFY(menu());
+    QCOMPARE(texts(), expected);
+    menu()->close();
+
+    sendTablet(list, QEvent::TabletPress, item, QPointingDevice::PointerType::Pen, Qt::RightButton);
+    sendTablet(list, QEvent::TabletRelease, item, QPointingDevice::PointerType::Pen, Qt::RightButton);
+    QTRY_VERIFY(menu());
+    menu()->close();
+
+    QPointingDevice *screen = QTest::createTouchDevice();
+    sendFinger(list, screen, QEvent::TouchBegin, item);
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    sendFinger(list, screen, QEvent::TouchEnd, item);
+    QTRY_VERIFY(menu());
+    menu()->close();
+
+    const auto eraser = QPointingDevice::PointerType::Eraser;
+    sendTablet(list, QEvent::TabletPress, item, eraser, Qt::RightButton);
+    sendTablet(list, QEvent::TabletRelease, item, eraser, Qt::RightButton);
+    sendTablet(list, QEvent::TabletPress, item, eraser);
+    sendTablet(list, QEvent::TabletRelease, item, eraser);
+    QTest::qWait(50);
+    QVERIFY(!menu());
+    QCOMPARE(store.snippets().size(), 1);
 }
 
 void TestInput::pageMenuActsOnThatPage()

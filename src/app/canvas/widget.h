@@ -225,6 +225,8 @@ public slots:
     void scrollDocumentToPageNum(size_t pageNum);
     // Puts elements on the system clipboard as QInk's elements and as a picture.
     static void putOnSystemClipboard(const QInkDoc::Selection &elements);
+    // Copies elements as Copy copies a selection: Paste then pastes them, here or in any QInk.
+    void copyElements(const QInkDoc::Selection &elements);
 
     /*##############################################################################
     # SINGALS

@@ -1653,11 +1653,20 @@ void Widget::selectAll()
 void Widget::copy()
 {
     if (m_currentState == State::SELECTED) {
-        m_clipboard = m_editor.selection();
-        putOnSystemClipboard(m_clipboard);
-        emit clipboardChanged();
+        copyElements(m_editor.selection());
     }
     update();
+}
+
+void Widget::copyElements(const QInkDoc::Selection &elements)
+{
+    m_clipboard = elements;
+    // Kept elements were never shown: other applications get them at their size.
+    if (m_clipboard.buffer().isNull()) {
+        m_clipboard.updateBuffer(1.0);
+    }
+    putOnSystemClipboard(m_clipboard);
+    emit clipboardChanged();
 }
 
 void Widget::paste()
