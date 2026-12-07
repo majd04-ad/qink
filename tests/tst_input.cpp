@@ -10,6 +10,8 @@
 #include "app/canvas/widget.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
+#include "app/panels/listgesture.h"
+#include "app/panels/panellist.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
@@ -366,6 +368,15 @@ class TestInput : public QObject
     Q_OBJECT
 
 private slots:
+    void listGesturePenTapsAndDragsAtOnce();
+    void listGestureMouseDragsAtOnce();
+    void listGestureFingerScrollsWhenQuick();
+    void listGestureFingerTapsWhenQuick();
+    void listGestureFingerDragsAfterHold();
+    void listGestureFingerHoldWithoutMoveIsMenu();
+    void listGestureCancelDoesNothing();
+    void panelListReadsPenMouseAndFinger();
+    void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
     void init();
     void penDrawsWithPressure();
@@ -4414,6 +4425,244 @@ void TestInput::quickMenuChoosesColors()
         menu->close();
         QTRY_VERIFY(!w.window.findChild<QuickMenu *>());
     }
+}
+
+// The side panel's lists: ListGesture alone, then PanelList with real events.
+
+namespace
+{
+
+using Source = ListGesture::Source;
+
+// Every signal of a gesture, in order, as "tapped 10,10".
+struct GestureLog {
+    QStringList events;
+
+    explicit GestureLog(ListGesture &gesture)
+    {
+        auto log = [this](const char *name) {
+            return [this, name](QPointF pos) {
+                events << QStringLiteral("%1 %2,%3").arg(QLatin1StringView(name)).arg(pos.x()).arg(pos.y());
+            };
+        };
+        QObject::connect(&gesture, &ListGesture::tapped, log("tapped"));
+        QObject::connect(&gesture, &ListGesture::menuRequested, log("menu"));
+        QObject::connect(&gesture, &ListGesture::dragStarted, log("dragStarted"));
+        QObject::connect(&gesture, &ListGesture::dragMoved, log("dragMoved"));
+        QObject::connect(&gesture, &ListGesture::dropped, log("dropped"));
+        QObject::connect(&gesture, &ListGesture::scrolled, log("scrolled"));
+    }
+};
+
+}
+
+void TestInput::listGesturePenTapsAndDragsAtOnce()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Pen, {10, 10});
+    gesture.move({12, 12}); // within the slop: still a tap
+    gesture.release({12, 12});
+    QCOMPARE(log.events, QStringList({"tapped 12,12"}));
+
+    log.events.clear();
+    gesture.press(Source::Pen, {10, 10});
+    gesture.move({30, 10});
+    gesture.move({40, 10});
+    gesture.release({40, 10});
+    QCOMPARE(log.events, QStringList({"dragStarted 10,10", "dragMoved 30,10", "dragMoved 40,10", "dropped 40,10"}));
+}
+
+void TestInput::listGestureMouseDragsAtOnce()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Mouse, {10, 10});
+    gesture.move({10, 30});
+    gesture.release({10, 30});
+    QCOMPARE(log.events, QStringList({"dragStarted 10,10", "dragMoved 10,30", "dropped 10,30"}));
+}
+
+void TestInput::listGestureFingerScrollsWhenQuick()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Finger, {10, 10});
+    gesture.move({10, 40});
+    gesture.move({10, 50});
+    gesture.release({10, 50});
+    QCOMPARE(log.events, QStringList({"scrolled 0,30", "scrolled 0,10"}));
+    // A scroll does not turn into a drag when the finger then rests.
+    log.events.clear();
+    gesture.press(Source::Finger, {10, 10});
+    gesture.move({10, 40});
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    gesture.move({10, 60});
+    gesture.release({10, 60});
+    QCOMPARE(log.events, QStringList({"scrolled 0,30", "scrolled 0,20"}));
+}
+
+void TestInput::listGestureFingerTapsWhenQuick()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Finger, {10, 10});
+    gesture.release({13, 10});
+    QCOMPARE(log.events, QStringList({"tapped 13,10"}));
+}
+
+void TestInput::listGestureFingerDragsAfterHold()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Finger, {10, 10});
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    gesture.move({12, 10}); // within the slop
+    gesture.move({40, 10});
+    gesture.release({40, 10});
+    QCOMPARE(log.events, QStringList({"dragStarted 10,10", "dragMoved 40,10", "dropped 40,10"}));
+}
+
+void TestInput::listGestureFingerHoldWithoutMoveIsMenu()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Finger, {10, 10});
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    gesture.release({14, 10});
+    QCOMPARE(log.events, QStringList({"menu 14,10"}));
+}
+
+void TestInput::listGestureCancelDoesNothing()
+{
+    ListGesture gesture;
+    GestureLog log(gesture);
+    gesture.press(Source::Finger, {10, 10});
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    gesture.cancel();
+    gesture.move({40, 10});
+    gesture.release({40, 10});
+    gesture.press(Source::Pen, {10, 10});
+    gesture.move({40, 10});
+    gesture.cancel(); // a drag under way just stops
+    gesture.release({40, 10});
+    QCOMPARE(log.events, QStringList({"dragStarted 10,10", "dragMoved 40,10"}));
+}
+
+namespace
+{
+
+// A PanelList that notes what it is asked, in its own coordinates.
+class TestList : public PanelList
+{
+public:
+    QStringList events;
+
+    TestList()
+    {
+        resize(300, 300);
+        auto log = [this](const char *name) {
+            return [this, name](QPointF globalPos) {
+                const QPointF pos = mapFromGlobal(globalPos);
+                events << QStringLiteral("%1 %2,%3").arg(QLatin1StringView(name)).arg(qRound(pos.x())).arg(qRound(pos.y()));
+            };
+        };
+        connect(&gesture(), &ListGesture::tapped, this, log("tapped"));
+        connect(&gesture(), &ListGesture::menuRequested, this, log("menu"));
+        connect(&gesture(), &ListGesture::dragStarted, this, log("dragStarted"));
+        connect(&gesture(), &ListGesture::dropped, this, log("dropped"));
+    }
+
+protected:
+    void menuAt(QPointF globalPos) override
+    {
+        const QPointF pos = mapFromGlobal(globalPos);
+        events << QStringLiteral("menuAt %1,%2").arg(qRound(pos.x())).arg(qRound(pos.y()));
+    }
+};
+
+void sendTablet(QWidget *widget,
+                QEvent::Type type,
+                QPointF pos,
+                QPointingDevice::PointerType end = QPointingDevice::PointerType::Pen,
+                Qt::MouseButton button = Qt::LeftButton)
+{
+    const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::MouseButtons() : Qt::MouseButtons(button);
+    const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : button;
+    QTabletEvent event(type, stylus(end), pos, widget->mapToGlobal(pos), 0.5, 0, 0, 0, 0, 0, Qt::NoModifier, changed, buttons);
+    QApplication::sendEvent(widget, &event);
+}
+
+void sendMouse(QWidget *widget, QEvent::Type type, QPointF pos, Qt::MouseButton button = Qt::LeftButton)
+{
+    const Qt::MouseButton changed = type == QEvent::MouseMove ? Qt::NoButton : button;
+    const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(button);
+    QMouseEvent event(type, pos, widget->mapToGlobal(pos), changed, buttons, Qt::NoModifier);
+    QApplication::sendEvent(widget, &event);
+}
+
+// One finger, at a position in the widget.
+void sendFinger(QWidget *widget, QPointingDevice *screen, QEvent::Type type, QPointF pos)
+{
+    const QEventPoint::State state = type == QEvent::TouchBegin ? QEventPoint::State::Pressed
+        : type == QEvent::TouchEnd                              ? QEventPoint::State::Released
+                                                                : QEventPoint::State::Updated;
+    const QPointF global = widget->mapToGlobal(pos);
+    QTouchEvent event(type, screen, Qt::NoModifier, {QEventPoint(0, state, global, global)});
+    QApplication::sendEvent(widget, &event);
+}
+
+}
+
+void TestInput::panelListReadsPenMouseAndFinger()
+{
+    TestList list;
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    sendTablet(&list, QEvent::TabletPress, {50, 50});
+    sendTablet(&list, QEvent::TabletRelease, {50, 50});
+    sendMouse(&list, QEvent::MouseButtonPress, {60, 60});
+    sendMouse(&list, QEvent::MouseMove, {60, 100});
+    sendMouse(&list, QEvent::MouseButtonRelease, {60, 100});
+    sendFinger(&list, screen, QEvent::TouchBegin, {70, 70});
+    sendFinger(&list, screen, QEvent::TouchEnd, {70, 70});
+    sendMouse(&list, QEvent::MouseButtonPress, {80, 80}, Qt::RightButton);
+    sendMouse(&list, QEvent::MouseButtonRelease, {80, 80}, Qt::RightButton);
+    sendTablet(&list, QEvent::TabletPress, {90, 90}, QPointingDevice::PointerType::Pen, Qt::RightButton);
+    sendTablet(&list, QEvent::TabletRelease, {90, 90}, QPointingDevice::PointerType::Pen, Qt::RightButton);
+    QCOMPARE(list.events, QStringList({"tapped 50,50", "dragStarted 60,60", "dropped 60,100", "tapped 70,70", "menuAt 80,80", "menuAt 90,90"}));
+}
+
+void TestInput::panelListIgnoresEraserAndFingersNearThePen()
+{
+    TestList list;
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    QPointingDevice *screen = QTest::createTouchDevice();
+    auto farAgain = qScopeGuard([] {
+        Window::proximity(false);
+    });
+
+    sendTablet(&list, QEvent::TabletPress, {50, 50}, QPointingDevice::PointerType::Eraser);
+    sendTablet(&list, QEvent::TabletMove, {50, 120}, QPointingDevice::PointerType::Eraser);
+    sendTablet(&list, QEvent::TabletRelease, {50, 120}, QPointingDevice::PointerType::Eraser);
+    sendTablet(&list, QEvent::TabletPress, {50, 50}, QPointingDevice::PointerType::Eraser, Qt::RightButton);
+    sendTablet(&list, QEvent::TabletRelease, {50, 50}, QPointingDevice::PointerType::Eraser, Qt::RightButton);
+
+    Window::proximity(true);
+    sendFinger(&list, screen, QEvent::TouchBegin, {70, 70});
+    sendFinger(&list, screen, QEvent::TouchEnd, {70, 70});
+    Window::proximity(false);
+
+    // The pen comes near while a finger is held: the finger does nothing more.
+    sendFinger(&list, screen, QEvent::TouchBegin, {70, 70});
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    Window::proximity(true);
+    sendFinger(&list, screen, QEvent::TouchUpdate, {70, 150});
+    sendFinger(&list, screen, QEvent::TouchEnd, {70, 150});
+    QCOMPARE(list.events, QStringList());
 }
 
 QTEST_MAIN(TestInput)
