@@ -110,7 +110,17 @@ To move a page, drag it with the pen or the mouse to where it should go: a line 
 
 Right-click a page, press a button of the pen on it, or press and hold it with a finger and lift without moving, for its menu: <b>Add Page Before</b>, <b>Add Page After</b>, <b>Duplicate</b>, <b>Delete</b> (not the only page), <b>Copy Page</b>, <b>Paste Page Before</b>, <b>Paste Page After</b> and <b>Page Settings…</b>. A copied page comes whole, with its strokes, text, pictures, paper, size and color, and pastes into any QInk window, also one of another QInk you started. Each change is one undo.
 
+Its <b>Saved</b> tab keeps drawings you use again and again, such as a coordinate graph, a formula or your signature, newest first. To keep one, select it and drag the selection out of the page onto the Saved tab: it stays where it was on the page, and a copy is kept. If the Pages tab is showing, rest on the Saved tab's name for half a second and it opens. Without dragging, <b>Edit › Save to Side Panel</b> keeps the selection and opens the Side Panel on the Saved tab. A selection dragged out anywhere else goes back to where it was; brought back over the page before you lift the pen, it is moved as usual.
+
+To use a kept drawing, drag it onto a page, with the pen or the mouse, or with a finger after pressing and holding it for half a second: it lands at its own size where you let go, selected, so you can move, resize or recolor it at once. Let go beside a page and it lands on the nearest one. One undo takes it away. The drawings stay strokes, text and pictures, and they are the same in every window and every document, and after QInk restarts.
+
+Right-click a kept drawing, press a button of the pen on it, or press and hold it with a finger and lift without moving, for its menu: <b>Copy</b>, after which <b>Edit › Paste</b> pastes it, and <b>Delete…</b>, which asks first, as it cannot be undone.
+
 The eraser end of the pen does nothing in the Side Panel, and while the pen is near the screen your fingers do nothing there either. The thumbnails are drawn once you stop drawing, never while the pen is on the page.
+
+**Copying between windows**
+
+What you copy or cut pastes into any QInk window as strokes, text and pictures you can still change, also into one of another QInk you started. Other applications get a picture.
 
 **Status bar**
 
