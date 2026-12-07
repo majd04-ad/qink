@@ -113,12 +113,20 @@ PageBackground PageBackground::fromXournal(QStringView style, QStringView config
         }
     }
     // As Xournal++'s BackgroundConfig: parts between commas, each a key and a value at its last
-    // "="; a part without one is no setting.
+    // "=". A part without one is no setting, but is kept, with a null value, to be written back.
     for (QStringView part : config.split(u',')) {
         const qsizetype equals = part.lastIndexOf(u'=');
-        if (equals >= 0) {
-            background.config.append({part.first(equals).toString(), part.sliced(equals + 1).toString()});
+        if (equals < 0) {
+            if (!part.isEmpty()) {
+                background.config.append({part.toString(), QString()});
+            }
+            continue;
         }
+        QString value = part.sliced(equals + 1).toString();
+        if (value.isNull()) {
+            value = QLatin1StringView(""); // "k=": an empty value, not a part without "="
+        }
+        background.config.append({part.first(equals).toString(), value});
     }
     return background;
 }
@@ -137,16 +145,16 @@ QString PageBackground::configString() const
 {
     QStringList parts;
     for (const auto &[key, value] : config) {
-        parts.append(key + u'=' + value);
+        parts.append(value.isNull() ? key : key + u'=' + value);
     }
     return parts.join(u',');
 }
 
 std::optional<QString> PageBackground::value(QStringView key) const
 {
-    // The last one, as Xournal++ keeps the last of a key given twice.
+    // The last one, as Xournal++ keeps the last of a key given twice; a part without "=" is none.
     for (auto it = config.crbegin(); it != config.crend(); ++it) {
-        if (it->first == key) {
+        if (it->first == key && !it->second.isNull()) {
             return it->second;
         }
     }
@@ -156,7 +164,7 @@ std::optional<QString> PageBackground::value(QStringView key) const
 void PageBackground::setValue(const QString &key, const QString &value)
 {
     for (auto it = config.rbegin(); it != config.rend(); ++it) {
-        if (it->first == key) {
+        if (it->first == key && !it->second.isNull()) {
             it->second = value;
             return;
         }

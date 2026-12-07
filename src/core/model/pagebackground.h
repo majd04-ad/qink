@@ -38,7 +38,7 @@ public:
 
     Style style = Style::Plain;
     // The settings in the order read, keys QInk does not know included, so that they are written
-    // back as they were.
+    // back as they were. A part without "=" has a null value: it is written back, but sets nothing.
     QList<std::pair<QString, QString>> config;
 
     // From Xournal++'s style name and config string ("k=v,k=v"). A style it does not know is

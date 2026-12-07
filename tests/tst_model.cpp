@@ -84,6 +84,7 @@ private Q_SLOTS:
     void copyKeepsTheBackground();
     void configReadsAndWritesXournalsString_data();
     void configReadsAndWritesXournalsString();
+    void partsWithoutEqualsAreNoSetting();
     void settingAValueKeepsTheRest();
     void badValuesFallBackToXournalsDefaults_data();
     void badValuesFallBackToXournalsDefaults();
@@ -1115,6 +1116,8 @@ void TestModel::configReadsAndWritesXournalsString_data()
     QTest::newRow("right") << QStringLiteral("m1=-72");
     QTest::newRow("colour") << QStringLiteral("r1=20,f1=0xff112233");
     QTest::newRow("unknown key first") << QStringLiteral("zz=1,r1=10");
+    QTest::newRow("part without =") << QStringLiteral("zz,r1=10");
+    QTest::newRow("empty value") << QStringLiteral("r1=10,zz=");
 }
 
 void TestModel::configReadsAndWritesXournalsString()
@@ -1122,6 +1125,14 @@ void TestModel::configReadsAndWritesXournalsString()
     // What QInk reads it writes back as it was, keys it does not know included.
     QFETCH(QString, config);
     QCOMPARE(PageBackground::fromXournal(QStringLiteral("graph"), config).configString(), config);
+}
+
+void TestModel::partsWithoutEqualsAreNoSetting()
+{
+    // As in Xournal++, a part without "=" sets nothing: the r1 before it holds.
+    const PageBackground background = PageBackground::fromXournal(QStringLiteral("graph"), QStringLiteral("r1=20,r1"));
+    QCOMPARE(background.spacing(), 20.0);
+    QCOMPARE(background.configString(), QStringLiteral("r1=20,r1"));
 }
 
 void TestModel::settingAValueKeepsTheRest()
