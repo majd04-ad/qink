@@ -223,7 +223,12 @@ private:
 class ChangePageSettingsCommand : public QUndoCommand
 {
 public:
-    ChangePageSettingsCommand(QInkDoc::Editor *newEditor, size_t newPageNum, QSizeF newSize, QColor newBackgroundColor, QUndoCommand *parent = nullptr);
+    ChangePageSettingsCommand(QInkDoc::Editor *newEditor,
+                              size_t newPageNum,
+                              QSizeF newSize,
+                              QColor newBackgroundColor,
+                              QInkDoc::PageBackground newBackground,
+                              QUndoCommand *parent = nullptr);
     void undo() override;
     void redo() override;
 
@@ -234,6 +239,8 @@ private:
     QSizeF size;
     QColor prevBackgroundColor;
     QColor backgroundColor;
+    QInkDoc::PageBackground prevBackground;
+    QInkDoc::PageBackground background;
 };
 
 #endif

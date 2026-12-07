@@ -1704,19 +1704,21 @@ void MainWindow::pageSettings()
     size_t pageNum = m_mainWidget->currentPage();
     qreal width = m_mainWidget->editor().document().pages[pageNum].width();
     qreal height = m_mainWidget->editor().document().pages[pageNum].height();
-    PageSettingsDialog pageDialog(QSizeF(width, height), m_mainWidget->editor().document().pages[pageNum].backgroundColor(), this);
+    const QInkDoc::Page &page = m_mainWidget->editor().document().pages[pageNum];
+    PageSettingsDialog pageDialog(QSizeF(width, height), page.backgroundColor(), page.background(), this);
     pageDialog.setWindowModality(Qt::WindowModal);
     if (pageDialog.exec() == QDialog::Accepted) {
         if (pageDialog.currentPageSize.isValid()) {
-            qCDebug(lcUi) << "Page settings accepted: size" << pageDialog.currentPageSize << "background" << pageDialog.backgroundColor << "all pages"
-                          << pageDialog.applyToAllPages();
+            qCDebug(lcUi) << "Page settings accepted: size" << pageDialog.currentPageSize << "background" << pageDialog.backgroundColor << "paper"
+                          << pageDialog.background().styleName() << pageDialog.background().configString() << "all pages" << pageDialog.applyToAllPages();
             QInkDoc::Editor &editor = m_mainWidget->editor();
             // All pages change in one undo step.
             editor.undoStack().beginMacro(tr("Page Settings"));
             const size_t pageCount = editor.document().pages.size();
             for (size_t i = 0; i < pageCount; ++i) {
                 if (pageDialog.applyToAllPages() || i == pageNum) {
-                    editor.undoStack().push(new ChangePageSettingsCommand(&editor, i, pageDialog.currentPageSize, pageDialog.backgroundColor));
+                    editor.undoStack().push(
+                        new ChangePageSettingsCommand(&editor, i, pageDialog.currentPageSize, pageDialog.backgroundColor, pageDialog.background()));
                 }
             }
             editor.undoStack().endMacro();

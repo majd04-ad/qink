@@ -16,6 +16,8 @@
 
 #include <memory>
 
+using QInkDoc::PageBackground;
+
 using QInkDoc::Editor;
 using QInkDoc::Selection;
 using QInkDoc::Stroke;
@@ -79,6 +81,9 @@ private slots:
     void addPageCopiesThePageBefore();
     void removePageAndUndo();
     void pageSettingsAndUndo();
+    void pageSettingsChangeTheBackgroundAndUndo();
+    void addedPageTakesItsNeighboursBackground_data();
+    void addedPageTakesItsNeighboursBackground();
     void selectionIsShownAndHidden();
     void releaseSelectionPutsElementsBack_data();
     void releaseSelectionPutsElementsBack();
@@ -194,7 +199,7 @@ void TestEditor::pageSettingsAndUndo()
 {
     Editor editor;
     QSignalSpy changed(&editor, &Editor::pageChanged);
-    editor.undoStack().push(new ChangePageSettingsCommand(&editor, 0, QSizeF(842, 595), QInkDoc::lightblue));
+    editor.undoStack().push(new ChangePageSettingsCommand(&editor, 0, QSizeF(842, 595), QInkDoc::lightblue, PageBackground()));
     const QInkDoc::Page &page = editor.document().pages.at(0);
     QCOMPARE(QSizeF(page.width(), page.height()), QSizeF(842, 595));
     QCOMPARE(page.backgroundColor(), QInkDoc::lightblue);
@@ -203,6 +208,40 @@ void TestEditor::pageSettingsAndUndo()
     QCOMPARE(page.backgroundColor(), QColor(Qt::white));
     QCOMPARE(changed.size(), 2);
     QCOMPARE(changed.at(1).at(0).value<size_t>(), size_t(0));
+}
+
+void TestEditor::pageSettingsChangeTheBackgroundAndUndo()
+{
+    Editor editor;
+    const PageBackground graph = PageBackground::fromXournal(u"graph", u"m1=40,rm=1");
+    editor.undoStack().push(new ChangePageSettingsCommand(&editor, 0, QSizeF(595, 842), Qt::white, graph));
+    QCOMPARE(editor.document().pages.at(0).background(), graph);
+    editor.undoStack().undo();
+    QCOMPARE(editor.document().pages.at(0).background(), PageBackground());
+    editor.undoStack().redo();
+    QCOMPARE(editor.document().pages.at(0).background(), graph);
+}
+
+void TestEditor::addedPageTakesItsNeighboursBackground_data()
+{
+    // A page added takes the paper of the page before it, or of the first page when it comes first.
+    QTest::addColumn<size_t>("at");
+    QTest::addColumn<QString>("style");
+    QTest::newRow("at the beginning") << size_t(0) << QStringLiteral("graph");
+    QTest::newRow("between") << size_t(1) << QStringLiteral("graph");
+    QTest::newRow("at the end") << size_t(2) << QStringLiteral("dotted");
+}
+
+void TestEditor::addedPageTakesItsNeighboursBackground()
+{
+    QFETCH(size_t, at);
+    QFETCH(QString, style);
+    Editor editor;
+    editor.undoStack().push(new AddPageCommand(&editor, 1));
+    editor.document().pages.at(0).setBackground(PageBackground::fromXournal(u"graph", u"r1=20"));
+    editor.document().pages.at(1).setBackground(PageBackground::fromXournal(u"dotted", u""));
+    editor.undoStack().push(new AddPageCommand(&editor, at));
+    QCOMPARE(editor.document().pages.at(at).background().styleName(), style);
 }
 
 void TestEditor::selectionIsShownAndHidden()

@@ -22,6 +22,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
@@ -206,6 +208,8 @@ private Q_SLOTS:
     void changePageSettings();
     void pageSettingsDialogChecksTheSize();
     void pageSettingsApplyToAllPages();
+    void pageSettingsDialogOffersXournalsPapers();
+    void pageSettingsLineColourFollowsThePageColour();
     void pageSettingsKeepCanvasInPlace();
     void rulerShowsAtTheMiddleOfTheView();
     void rulerMeasuresThePage_data();
@@ -695,7 +699,7 @@ void TestCommands::changePageSettings()
     const QByteArray before = snapshot(canvas.document());
     const QRect geometry = canvas.widget->geometry();
 
-    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(842, 595), QInkDoc::lightblue));
+    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(842, 595), QInkDoc::lightblue, canvas.page(0).background()));
     QCOMPARE(canvas.page().width(), 842.0);
     QCOMPARE(canvas.page().height(), 595.0);
     QCOMPARE(canvas.page().backgroundColor(), QInkDoc::lightblue);
@@ -711,7 +715,7 @@ void TestCommands::changePageSettings()
 // can have), in both directions, written with a dot whatever the language.
 void TestCommands::pageSettingsDialogChecksTheSize()
 {
-    PageSettingsDialog dialog(QSizeF(595, 842), Qt::white);
+    PageSettingsDialog dialog(QSizeF(595, 842), Qt::white, QInkDoc::PageBackground());
     for (const char *name : {"width", "height"}) {
         auto field = dialog.findChild<QLineEdit *>(QString::fromLatin1(name));
         QVERIFY2(field && field->validator(), name);
@@ -724,7 +728,8 @@ void TestCommands::pageSettingsDialogChecksTheSize()
     QVERIFY(!dialog.findChild<QCheckBox *>(QStringLiteral("scaleContent")));
 }
 
-// "Apply to all pages" gives every page the size and background, as one undo step.
+// "Apply to all pages" gives every page the size and background, paper included, as one undo
+// step, which gives each page back its own.
 void TestCommands::pageSettingsApplyToAllPages()
 {
     MainWindow window;
@@ -733,6 +738,8 @@ void TestCommands::pageSettingsApplyToAllPages()
     widget->pageAddEnd();
     QInkDoc::Document &document = widget->editor().document();
     QCOMPARE(document.pages.size(), size_t(3));
+    const QInkDoc::PageBackground graph = QInkDoc::PageBackground::fromXournal(u"graph", u"r1=20");
+    document.pages.at(1).setBackground(graph);
     const int steps = widget->editor().undoStack().count();
 
     QTimer::singleShot(0, &window, [&] {
@@ -740,6 +747,7 @@ void TestCommands::pageSettingsApplyToAllPages()
         QVERIFY(dialog);
         dialog->findChild<QLineEdit *>(QStringLiteral("width"))->setText(QStringLiteral("400"));
         dialog->findChild<QLineEdit *>(QStringLiteral("height"))->setText(QStringLiteral("300"));
+        dialog->findChild<QComboBox *>(QStringLiteral("paper"))->setCurrentIndex(6); // Dotted
         dialog->findChild<QCheckBox *>(QStringLiteral("applyToAll"))->setChecked(true);
         dialog->accept();
     });
@@ -754,12 +762,65 @@ void TestCommands::pageSettingsApplyToAllPages()
 
     for (const QInkDoc::Page &page : document.pages) {
         QCOMPARE(QSizeF(page.width(), page.height()), QSizeF(400, 300));
+        QCOMPARE(page.background().styleName(), QStringLiteral("dotted"));
     }
     QCOMPARE(widget->editor().undoStack().count(), steps + 1);
     widget->undo();
     for (const QInkDoc::Page &page : document.pages) {
         QCOMPARE(QSizeF(page.width(), page.height()), QSizeF(595, 842));
     }
+    QCOMPARE(document.pages.at(0).background(), QInkDoc::PageBackground());
+    QCOMPARE(document.pages.at(1).background(), graph);
+    QCOMPARE(document.pages.at(2).background(), QInkDoc::PageBackground());
+}
+
+// Page Settings offers Xournal++'s papers, by its names, with the spacing and line colour of the
+// one chosen.
+void TestCommands::pageSettingsDialogOffersXournalsPapers()
+{
+    const QInkDoc::PageBackground border = QInkDoc::PageBackground::fromXournal(u"graph", u"m1=40,rm=1");
+    PageSettingsDialog dialog(QSizeF(595, 842), Qt::white, border);
+    auto paper = dialog.findChild<QComboBox *>(QStringLiteral("paper"));
+    auto spacing = dialog.findChild<QDoubleSpinBox *>(QStringLiteral("spacing"));
+    auto lineColor = dialog.findChild<QWidget *>(QStringLiteral("lineColor"));
+    QVERIFY(paper && spacing && lineColor);
+    QCOMPARE(paper->count(), 11);
+    for (int i = 0; i < paper->count(); ++i) {
+        QCOMPARE(paper->itemText(i), QString::fromUtf8(QInkDoc::PageBackground::xournalEntries().at(i).name));
+    }
+    QCOMPARE(paper->currentText(), QStringLiteral("Graph with border"));
+    QCOMPARE(dialog.background(), border); // untouched, the page keeps its paper
+    QVERIFY(std::abs(spacing->value() - 5.0) < 0.05);
+
+    paper->setCurrentIndex(6); // Dotted
+    spacing->setValue(8.0);
+    QCOMPARE(dialog.background().styleName(), QStringLiteral("dotted"));
+    QVERIFY(std::abs(dialog.background().spacing() - 8.0 * 72.0 / 25.4) < 1e-3);
+
+    paper->setCurrentIndex(0); // Plain: no spacing, no line colour
+    QVERIFY(!spacing->isEnabled());
+    QVERIFY(!lineColor->isEnabled());
+    paper->setCurrentIndex(4); // Staves: a line colour, no spacing
+    QVERIFY(!spacing->isEnabled());
+    QVERIFY(lineColor->isEnabled());
+    paper->setCurrentIndex(1); // Ruled
+    QVERIFY(spacing->isEnabled());
+    QVERIFY(std::abs(spacing->value() - 24.0 * 25.4 / 72.0) < 0.05);
+
+    // A page whose settings match no entry shows the entry of its style, and keeps its settings.
+    PageSettingsDialog own(QSizeF(595, 842), Qt::white, QInkDoc::PageBackground::fromXournal(u"dotted", u"r1=20"));
+    QCOMPARE(own.findChild<QComboBox *>(QStringLiteral("paper"))->currentText(), QStringLiteral("Dotted"));
+    QCOMPARE(own.background().configString(), QStringLiteral("r1=20"));
+}
+
+// The line colour chosen is the one for pages of the background colour chosen: f1 on a light page,
+// af1 on a dark one, as Xournal++ draws them.
+void TestCommands::pageSettingsLineColourFollowsThePageColour()
+{
+    PageSettingsDialog dialog(QSizeF(595, 842), QColor(0x20, 0x20, 0x20), QInkDoc::PageBackground::fromXournal(u"graph", u""));
+    dialog.setLineColor(QColor(0x11, 0x22, 0x33));
+    QCOMPARE(dialog.background().configString(), QStringLiteral("af1=0xff112233"));
+    QCOMPARE(dialog.background().lineColor(QColor(0x20, 0x20, 0x20)), QColor(0x11, 0x22, 0x33));
 }
 
 void TestCommands::pageSettingsKeepCanvasInPlace()
@@ -774,7 +835,7 @@ void TestCommands::pageSettingsKeepCanvasInPlace()
     const QPoint centered = canvas.widget->pos();
     QVERIFY(centered.x() > 0);
 
-    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(595, 842), QInkDoc::lightblue));
+    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(595, 842), QInkDoc::lightblue, canvas.page(0).background()));
     QCOMPARE(canvas.page(0).backgroundColor(), QInkDoc::lightblue);
     QCOMPARE(canvas.widget->pos(), centered);
     QCOMPARE(canvas.area.verticalScrollBar()->value(), 300);
@@ -1007,7 +1068,7 @@ void TestCommands::rulerShowsWhereItLiesAfterTheViewChanges()
     QVERIFY(rulerShowsWhereItLies(canvas));
 
     // Taller only: the canvas grows and does not move.
-    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(595, 1190), Qt::white));
+    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(595, 1190), Qt::white, canvas.page(0).background()));
     QCoreApplication::processEvents();
     QVERIFY(rulerShowsWhereItLies(canvas));
 
@@ -1135,7 +1196,7 @@ void TestCommands::undoAllRestoresDocument()
     canvas.stack().push(new ReleaseSelectionCommand(&canvas.widget->editor(), 0));
     canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
     canvas.stack().push(new RemoveElementCommand(&canvas.widget->editor(), 0, 0));
-    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 1, QSizeF(300, 200), QInkDoc::gray));
+    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 1, QSizeF(300, 200), QInkDoc::gray, canvas.page(1).background()));
     const QByteArray edited = snapshot(canvas.document());
     QVERIFY(edited != original);
 

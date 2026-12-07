@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QPushButton>
 
@@ -15,14 +16,21 @@
 #include <QString>
 
 #include "app/ui/colorbutton.h"
+#include "core/model/pagebackground.h"
 
 class PageSettingsDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit PageSettingsDialog(const QSizeF &newPageSize, const QColor &newBackgroundColor, QWidget *parent = nullptr);
+    explicit PageSettingsDialog(const QSizeF &newPageSize,
+                                const QColor &newBackgroundColor,
+                                const QInkDoc::PageBackground &newBackground,
+                                QWidget *parent = nullptr);
     QSizeF currentPageSize;
     QColor backgroundColor;
+    // The paper chosen: the page's own until one of Xournal++'s is chosen, with the spacing and
+    // line colour set here.
+    QInkDoc::PageBackground background() const;
     // Whether the size and background are for every page, not just the current one.
     bool applyToAllPages() const;
 
@@ -33,6 +41,9 @@ public slots:
     void standardPaperSizesComboChanged();
     void chooseBackgroundColor();
     void swapWidthHeight();
+    // The line colour for pages of the background colour chosen (f1 on a light page, af1 on a dark
+    // one); what choosing it with its button sets.
+    void setLineColor(const QColor &color);
 
 private:
     QVector<QSizeF> myStandardPageSizes;
@@ -43,6 +54,15 @@ private:
     QLineEdit *heightLineEdit;
     QPushButton *swapWidthHeightButton;
     ColorButton *colorButton;
+    QComboBox *paperComboBox;
+    QDoubleSpinBox *spacingSpinBox;
+    ColorButton *lineColorButton;
+    QInkDoc::PageBackground m_background;
+    // Shows the paper's spacing and line colour, and which of them it has.
+    void showPaper();
+    void paperChanged(int index);
+    void spacingChanged(double millimetres);
+    void chooseLineColor();
     QCheckBox *applyToAllCheckBox;
 
     QPushButton *okButton;

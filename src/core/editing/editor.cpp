@@ -165,12 +165,13 @@ void Editor::removePage(size_t pageNum)
     emit pageRemoved(pageNum);
 }
 
-void Editor::setPageSettings(size_t pageNum, QSizeF size, QColor backgroundColor)
+void Editor::setPageSettings(size_t pageNum, QSizeF size, QColor backgroundColor, const PageBackground &background)
 {
     Page &page = m_document.pages.at(pageNum);
     page.setWidth(size.width());
     page.setHeight(size.height());
     page.setBackgroundColor(backgroundColor);
+    page.setBackground(background);
     emit pageChanged(pageNum);
 }
 

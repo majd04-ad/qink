@@ -8,9 +8,16 @@
 #include <QFormLayout>
 #include <QLocale>
 #include <QPageSize>
+#include <QSignalBlocker>
 
-PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize, const QColor &newBackgroundColor, QWidget *parent)
+#include <algorithm>
+
+PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
+                                       const QColor &newBackgroundColor,
+                                       const QInkDoc::PageBackground &newBackground,
+                                       QWidget *parent)
     : QDialog(parent)
+    , m_background(newBackground)
 {
     backgroundColor = newBackgroundColor;
 
@@ -64,6 +71,38 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize, const QColor &
     colorButton->setColor(backgroundColor);
     connect(colorButton, &ColorButton::clicked, this, &PageSettingsDialog::chooseBackgroundColor);
 
+    // Xournal++'s papers, by its names: the page's own, or the first of its style when its settings
+    // are none of them.
+    paperComboBox = new QComboBox(this);
+    paperComboBox->setObjectName(QStringLiteral("paper"));
+    const QList<QInkDoc::PageBackground::Entry> &entries = QInkDoc::PageBackground::xournalEntries();
+    int exact = -1;
+    int sameStyle = -1;
+    for (int i = 0; i < entries.size(); ++i) {
+        paperComboBox->addItem(QString::fromUtf8(entries.at(i).name));
+        if (exact < 0 && entries.at(i).background == m_background) {
+            exact = i;
+        }
+        if (sameStyle < 0 && entries.at(i).background.style == m_background.style) {
+            sameStyle = i;
+        }
+    }
+    paperComboBox->setCurrentIndex(exact >= 0 ? exact : std::max(sameStyle, 0));
+    connect(paperComboBox, &QComboBox::currentIndexChanged, this, &PageSettingsDialog::paperChanged);
+
+    spacingSpinBox = new QDoubleSpinBox(this);
+    spacingSpinBox->setObjectName(QStringLiteral("spacing"));
+    spacingSpinBox->setRange(1.0, 100.0);
+    spacingSpinBox->setDecimals(1);
+    spacingSpinBox->setSingleStep(0.5);
+    spacingSpinBox->setSuffix(tr(" mm"));
+    connect(spacingSpinBox, &QDoubleSpinBox::valueChanged, this, &PageSettingsDialog::spacingChanged);
+
+    lineColorButton = new ColorButton();
+    lineColorButton->setObjectName(QStringLiteral("lineColor"));
+    connect(lineColorButton, &ColorButton::clicked, this, &PageSettingsDialog::chooseLineColor);
+    showPaper();
+
     okButton = new QPushButton(tr("OK"), this);
     okButton->setDefault(true);
     cancelButton = new QPushButton(tr("Cancel"), this);
@@ -78,6 +117,9 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize, const QColor &
     formLayout->addRow(tr("&Height (pt):"), heightLineEdit);
     formLayout->addRow(tr("Orientation:"), swapWidthHeightButton);
     formLayout->addRow(tr("Background Color:"), colorButton);
+    formLayout->addRow(tr("&Paper:"), paperComboBox);
+    formLayout->addRow(tr("&Spacing:"), spacingSpinBox);
+    formLayout->addRow(tr("Line Color:"), lineColorButton);
     formLayout->addWidget(applyToAllCheckBox);
     formLayout->addRow(okButton, cancelButton);
 
@@ -142,7 +184,52 @@ void PageSettingsDialog::chooseBackgroundColor()
     if (newBackgroundColor.isValid()) {
         backgroundColor = newBackgroundColor;
         colorButton->setColor(backgroundColor);
+        showPaper(); // a dark page has its own line colour
     }
+}
+
+QInkDoc::PageBackground PageSettingsDialog::background() const
+{
+    return m_background;
+}
+
+void PageSettingsDialog::showPaper()
+{
+    using Style = QInkDoc::PageBackground::Style;
+    const bool hasSpacing = m_background.spacing() > 0.0; // not plain or staves
+    spacingSpinBox->setEnabled(hasSpacing);
+    lineColorButton->setEnabled(m_background.style != Style::Plain);
+    const QSignalBlocker blocker(spacingSpinBox);
+    spacingSpinBox->setValue(hasSpacing ? m_background.spacing() * 25.4 / 72.0 : spacingSpinBox->minimum());
+    lineColorButton->setColor(m_background.lineColor(backgroundColor));
+}
+
+void PageSettingsDialog::paperChanged(int index)
+{
+    const QList<QInkDoc::PageBackground::Entry> &entries = QInkDoc::PageBackground::xournalEntries();
+    if (index >= 0 && index < entries.size()) {
+        m_background = entries.at(index).background;
+        showPaper();
+    }
+}
+
+void PageSettingsDialog::spacingChanged(double millimetres)
+{
+    m_background.setSpacing(millimetres * 72.0 / 25.4);
+}
+
+void PageSettingsDialog::chooseLineColor()
+{
+    const QColor color = QColorDialog::getColor(m_background.lineColor(backgroundColor), this);
+    if (color.isValid()) {
+        setLineColor(color);
+    }
+}
+
+void PageSettingsDialog::setLineColor(const QColor &color)
+{
+    m_background.setLineColor(color, backgroundColor);
+    lineColorButton->setColor(color);
 }
 
 void PageSettingsDialog::swapWidthHeight()

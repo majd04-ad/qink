@@ -5,6 +5,7 @@
 #include "core/model/element.h"
 #include <QCoreApplication>
 #include <memory>
+#include <utility>
 
 namespace
 {
@@ -349,6 +350,7 @@ void AddPageCommand::redo()
     page.setWidth(editor->document().pages[pageNumForSettings].width());
     page.setHeight(editor->document().pages[pageNumForSettings].height());
     page.setBackgroundColor(editor->document().pages[pageNumForSettings].backgroundColor());
+    page.setBackground(editor->document().pages[pageNumForSettings].background()); // the same paper
 
     editor->insertPage(pageNum, page);
 }
@@ -462,6 +464,7 @@ ChangePageSettingsCommand::ChangePageSettingsCommand(QInkDoc::Editor *newEditor,
                                                      size_t newPageNum,
                                                      QSizeF newSize,
                                                      QColor newBackgroundColor,
+                                                     QInkDoc::PageBackground newBackground,
                                                      QUndoCommand *parent)
     : QUndoCommand(parent)
 {
@@ -471,14 +474,16 @@ ChangePageSettingsCommand::ChangePageSettingsCommand(QInkDoc::Editor *newEditor,
     size = newSize;
     prevBackgroundColor = editor->document().pages[pageNum].backgroundColor();
     backgroundColor = newBackgroundColor;
+    prevBackground = editor->document().pages[pageNum].background();
+    background = std::move(newBackground);
 }
 
 void ChangePageSettingsCommand::undo()
 {
-    editor->setPageSettings(pageNum, prevSize, prevBackgroundColor);
+    editor->setPageSettings(pageNum, prevSize, prevBackgroundColor, prevBackground);
 }
 
 void ChangePageSettingsCommand::redo()
 {
-    editor->setPageSettings(pageNum, size, backgroundColor);
+    editor->setPageSettings(pageNum, size, backgroundColor, background);
 }

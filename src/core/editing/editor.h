@@ -70,12 +70,12 @@ public:
     // Page changes, each followed by its signal.
     void insertPage(size_t pageNum, const Page &page);
     void removePage(size_t pageNum);
-    void setPageSettings(size_t pageNum, QSizeF size, QColor backgroundColor);
+    void setPageSettings(size_t pageNum, QSizeF size, QColor backgroundColor, const PageBackground &background);
 
 signals:
     void pageInserted(size_t pageNum);
     void pageRemoved(size_t pageNum);
-    void pageChanged(size_t pageNum); // its size or background color
+    void pageChanged(size_t pageNum); // its size, background color or paper
     void selectionShown(bool shown);
     void modifiedChanged();
 
