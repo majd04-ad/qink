@@ -2775,7 +2775,9 @@ void TestInput::penOnTheRulerReachesTheCanvas()
     send(QEvent::TabletMove, to, 0.5);
     send(QEvent::TabletRelease, to, 0.0);
     QCOMPARE(w.elements().size(), size_t(1));
-    QCOMPARE(w.stroke(0)->points.first(), QPointF(w.canvas->mapFrom(&w.window, from)));
+    // Within a pixel: at a fractional scale the window keeps the pen's position finer than a pixel.
+    const QPointF first = w.stroke(0)->points.first();
+    QVERIFY2((first - QPointF(w.canvas->mapFrom(&w.window, from))).manhattanLength() < 1.0, qPrintable(QStringLiteral("%1, %2").arg(first.x()).arg(first.y())));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()
