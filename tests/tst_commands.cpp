@@ -50,6 +50,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolBar>
+#include <QTouchEvent>
 #include <QXmlStreamWriter>
 
 #include <memory>
@@ -208,6 +209,12 @@ private Q_SLOTS:
     void pageListShowsEveryPageInOrder();
     void pageListFollowsTheView();
     void thumbnailsDrawnOnlyInSightAndWhenIdle();
+    void thumbnailsWaitWhileFingersPanTheCanvas();
+    void thumbnailsWaitWhileWritingText();
+    void changeWhileBusyStartsNoTimer();
+    void shownSelectionStaysInItsThumbnail();
+    void thumbnailsFarOutOfSightAreDropped();
+    void otherPixelRatioDrawsThumbnailsAgain();
     void tappingAThumbnailJumps();
     void copiedPagePastesWhole();
     void copyPutsQInkElementsOnTheClipboard();
@@ -2930,6 +2937,143 @@ void TestCommands::thumbnailsDrawnOnlyInSightAndWhenIdle()
     QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &release);
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+}
+
+namespace
+{
+
+// A touch of one finger on the canvas's view, at a position in the view.
+void touchView(QWidget *view, QPointingDevice *screen, QEvent::Type type, QPointF pos)
+{
+    const QEventPoint::State state = type == QEvent::TouchBegin ? QEventPoint::State::Pressed
+        : type == QEvent::TouchEnd                              ? QEventPoint::State::Released
+                                                                : QEventPoint::State::Updated;
+    const QPointF global = view->mapToGlobal(pos);
+    QTouchEvent event(type, screen, Qt::NoModifier, {QEventPoint(0, state, global, global)});
+    QApplication::sendEvent(view, &event);
+}
+
+QScrollBar *listBar(PageList *list)
+{
+    return qobject_cast<QScrollArea *>(list->parentWidget()->parentWidget())->verticalScrollBar();
+}
+
+AddElementCommand *strokeOn(Widget *canvas, size_t pageNum)
+{
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(100, 100), QPointF(500, 700)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 20;
+    stroke.color = Qt::black;
+    return new AddElementCommand(&canvas->editor(), pageNum, stroke.clone());
+}
+
+}
+
+void TestCommands::thumbnailsWaitWhileFingersPanTheCanvas()
+{
+    PanelWindow w(a4Pages(100));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    QWidget *view = w.window.findChild<QScrollArea *>()->viewport();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    touchView(view, screen, QEvent::TouchBegin, QPointF(300, 300));
+    touchView(view, screen, QEvent::TouchUpdate, QPointF(300, 290));
+    listBar(w.list)->setValue(listBar(w.list)->maximum());
+    QTest::qWait(PageList::RefreshDelay * 2);
+    QVERIFY(!w.list->isThumbnailCurrent(99));
+    touchView(view, screen, QEvent::TouchEnd, QPointF(300, 290));
+    QTRY_VERIFY(w.list->isThumbnailCurrent(99));
+}
+
+void TestCommands::thumbnailsWaitWhileWritingText()
+{
+    PanelWindow w(a4Pages(3));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    w.canvas->setCurrentTool(Widget::Tool::TEXT);
+    QTest::mouseClick(w.canvas, Qt::LeftButton, {}, QPoint(120, 120));
+    QCOMPARE(w.canvas->currentState(), Widget::State::TEXTING);
+    w.canvas->editor().undoStack().push(strokeOn(w.canvas, 0));
+    QTest::qWait(PageList::RefreshDelay * 2);
+    QVERIFY(!w.list->isThumbnailCurrent(0));
+    w.canvas->finishEditing();
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+}
+
+// No timer starts for a change while the pen is down: the list waits for the canvas to settle.
+void TestCommands::changeWhileBusyStartsNoTimer()
+{
+    PanelWindow w(a4Pages(3));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    w.canvas->setCurrentTool(Widget::Tool::PEN);
+    const QPointF onPage(100, 100);
+    QMouseEvent press(QEvent::MouseButtonPress, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &press);
+    w.canvas->editor().undoStack().push(strokeOn(w.canvas, 0));
+    QVERIFY(!w.list->refreshScheduled());
+    QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &release);
+    QVERIFY(w.list->refreshScheduled());
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+}
+
+void TestCommands::shownSelectionStaysInItsThumbnail()
+{
+    PanelWindow w(a4Pages(2));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    w.canvas->editor().undoStack().push(strokeOn(w.canvas, 0));
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    // Dark pixels in the page's thumbnail: the stroke.
+    const auto inked = [&w] {
+        const QImage image = w.list->grab().toImage();
+        const qreal ratio = image.devicePixelRatio();
+        const QRect rect =
+            QRectF(QRectF(w.list->thumbnailRect(0)).topLeft() * ratio, QRectF(w.list->thumbnailRect(0)).size() * ratio).toRect().adjusted(3, 3, -3, -3);
+        for (int y = rect.top(); y <= rect.bottom(); ++y) {
+            for (int x = rect.left(); x <= rect.right(); ++x) {
+                if (image.pixelColor(x, y).lightness() < 100) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    QVERIFY(inked());
+    w.canvas->selectAll();
+    QVERIFY(w.canvas->editor().isSelectionShown());
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    QVERIFY(inked());
+    // Moved, it is drawn again where it is now.
+    w.canvas->editor().undoStack().push(new TransformSelectionCommand(&w.canvas->editor(), 0, QTransform::fromTranslate(20, 0)));
+    QVERIFY(!w.list->isThumbnailCurrent(0));
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+}
+
+void TestCommands::thumbnailsFarOutOfSightAreDropped()
+{
+    PanelWindow w(a4Pages(200));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    listBar(w.list)->setValue(listBar(w.list)->maximum());
+    QTRY_VERIFY(w.list->isThumbnailCurrent(199));
+    QVERIFY(!w.list->hasThumbnail(0));
+}
+
+void TestCommands::otherPixelRatioDrawsThumbnailsAgain()
+{
+    PanelWindow w(a4Pages(3));
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    QTRY_VERIFY(!w.list->refreshScheduled());
+    QEvent change(QEvent::DevicePixelRatioChange);
+    QApplication::sendEvent(w.list, &change);
+    QVERIFY(w.list->refreshScheduled());
 }
 
 void TestCommands::tappingAThumbnailJumps()

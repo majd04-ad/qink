@@ -154,8 +154,11 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     m_pageList = new PageList(m_mainWidget->editor());
     m_sidePanel->addTab(m_pageList, tr("Pages"));
     m_pageList->setCanvasBusy([this] {
-        return m_mainWidget->gestureUnderway();
+        return m_mainWidget->busy();
     });
+    for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::zoomSettled}) {
+        connect(m_mainWidget, signal, m_pageList, &PanelList::canvasSettled);
+    }
     connect(m_pageList, &PageList::pageClicked, m_mainWidget, &Widget::scrollDocumentToPageNum);
     connect(m_pageList, &PageList::pageMoveRequested, m_mainWidget, &Widget::movePage);
     connect(m_pageList, &PageList::pageMenuRequested, this, &MainWindow::showPageMenu);

@@ -133,6 +133,9 @@ public:
     // Whether the pen, its eraser end or the mouse is down on the canvas, drawing, erasing or
     // moving something.
     bool gestureUnderway() const;
+    // Whether the canvas is busy: a gesture, fingers on it, a zoom settling, or text being
+    // written. Work that can wait, such as thumbnails, waits for settled().
+    bool busy() const;
 
     void setDocument(const QInkDoc::Document &newDocument);
 
@@ -260,6 +263,9 @@ signals:
     void selectionDragMoved(QPoint globalPos);
     void selectionDragEnded(QPoint globalPos);
     void selectionDragCancelled();
+    // The canvas may no longer be busy: a gesture ended, the fingers lifted, the zoom settled or
+    // the state changed.
+    void settled();
 
     /*******************************************************************************
      * PROTECTED FUNCTIONS

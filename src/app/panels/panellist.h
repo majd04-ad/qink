@@ -8,6 +8,7 @@
 
 #include <QWidget>
 
+#include <functional>
 #include <optional>
 
 class QAbstractScrollArea;
@@ -25,12 +26,17 @@ public:
     explicit PanelList(QWidget *parent = nullptr);
 
     ListGesture &gesture();
+    // While this says so, the list draws nothing it can draw later: the canvas is busy.
+    void setCanvasBusy(std::function<bool()> busy);
+    // The canvas may no longer be busy: what waited is drawn.
+    virtual void canvasSettled();
 
 protected:
     // The menu of what is at the position, on the screen.
     virtual void menuAt(QPointF globalPos) = 0;
     // The scroll area the list is the widget of, if any.
     QAbstractScrollArea *scrollArea() const;
+    bool canvasBusy() const;
     // Where a finger is held long enough to drag, in the list: what it holds is shown framed.
     std::optional<QPointF> heldAt() const;
 
@@ -52,6 +58,7 @@ private:
     bool m_mouseDown = false; // the left button, from its press
     bool m_fingerDown = false; // one finger, from its touch until it lifts or the touch is ended
     QPointF m_scrollRest; // what a finger moved that the list did not scroll yet
+    std::function<bool()> m_canvasBusy;
 };
 
 #endif // PANELLIST_H

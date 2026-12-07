@@ -22,12 +22,17 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     m_refreshTimer.setInterval(RefreshDelay);
     connect(&m_refreshTimer, &QTimer::timeout, this, &PageList::refresh);
 
-    // Every change to the document is an undo step, or a new document (modifiedChanged).
+    m_edgeTimer.setInterval(EdgeScrollMilliseconds);
+    connect(&m_edgeTimer, &QTimer::timeout, this, &PageList::scrollAtEdge);
+
+    // Every change to the document is an undo step: drawn again. Pages come, go, move or change
+    // size with their own signals, or all at once with a new document (modifiedChanged): laid out
+    // again.
     const auto changed = [this] {
         layOut();
         scheduleRefresh();
     };
-    connect(&m_editor.undoStack(), &QUndoStack::indexChanged, this, changed);
+    connect(&m_editor.undoStack(), &QUndoStack::indexChanged, this, &PageList::scheduleRefresh);
     connect(&m_editor, &QInkDoc::Editor::modifiedChanged, this, changed);
     connect(&m_editor, &QInkDoc::Editor::pageInserted, this, [this, changed](size_t pageNum) {
         if (pageNum <= m_thumbnails.size()) {
@@ -61,6 +66,7 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     connect(&gesture(), &ListGesture::dropped, this, &PageList::drop);
     connect(&gesture(), &ListGesture::dragCancelled, this, [this] {
         m_dragged.reset();
+        m_edgeTimer.stop();
         update();
     });
     connect(&gesture(), &ListGesture::menuRequested, this, &PageList::menuAt);
@@ -116,13 +122,18 @@ bool PageList::isThumbnailCurrent(size_t pageNum) const
         return false;
     }
     const Thumbnail &thumbnail = m_thumbnails.at(pageNum);
-    return !thumbnail.pixmap.isNull() && thumbnail.revision == m_editor.document().pages.at(pageNum).revision()
-        && thumbnail.pixmap.size() == pixelSize(pageNum);
+    return !thumbnail.pixmap.isNull() && thumbnail.selection == selectionStamp(pageNum)
+        && thumbnail.revision == m_editor.document().pages.at(pageNum).revision() && thumbnail.pixmap.size() == pixelSize(pageNum);
 }
 
-void PageList::setCanvasBusy(std::function<bool()> busy)
+bool PageList::hasThumbnail(size_t pageNum) const
 {
-    m_canvasBusy = std::move(busy);
+    return pageNum < m_thumbnails.size() && !m_thumbnails.at(pageNum).pixmap.isNull();
+}
+
+bool PageList::refreshScheduled() const
+{
+    return m_refreshTimer.isActive();
 }
 
 QSize PageList::sizeHint() const
@@ -163,19 +174,49 @@ void PageList::dragTo(QPointF globalPos)
     if (!m_dragged) {
         return;
     }
-    const QPointF pos = mapFromGlobal(globalPos);
-    m_dropGap = dropIndexAt(pos);
-    // Near the top or bottom of the view, the list scrolls on.
+    m_dragPos = globalPos;
+    m_dropGap = dropIndexAt(mapFromGlobal(globalPos));
+    m_dropOutside = !inView(globalPos);
+    // Near the top or bottom of the view, the list scrolls on while the page is held there.
+    m_edgeStep = 0;
     if (QAbstractScrollArea *area = scrollArea()) {
-        const QPoint inView = area->viewport()->mapFromGlobal(globalPos.toPoint());
-        QScrollBar *bar = area->verticalScrollBar();
-        if (inView.y() < ScrollEdge) {
-            bar->setValue(bar->value() - ScrollEdge);
-        } else if (inView.y() > area->viewport()->height() - ScrollEdge) {
-            bar->setValue(bar->value() + ScrollEdge);
+        const QPointF inArea = area->viewport()->mapFromGlobal(globalPos);
+        if (inArea.x() >= 0 && inArea.x() < area->viewport()->width()) {
+            if (inArea.y() < ScrollEdge) {
+                m_edgeStep = -ScrollEdge / 2;
+            } else if (inArea.y() > area->viewport()->height() - ScrollEdge) {
+                m_edgeStep = ScrollEdge / 2;
+            }
         }
     }
+    if (m_edgeStep == 0) {
+        m_edgeTimer.stop();
+    } else if (!m_edgeTimer.isActive()) {
+        scrollAtEdge();
+        m_edgeTimer.start();
+    }
     update();
+}
+
+void PageList::scrollAtEdge()
+{
+    QAbstractScrollArea *area = scrollArea();
+    if (!m_dragged || !area || m_edgeStep == 0) {
+        m_edgeTimer.stop();
+        return;
+    }
+    QScrollBar *bar = area->verticalScrollBar();
+    bar->setValue(bar->value() + m_edgeStep);
+    // The list moved under the pen.
+    m_dropGap = dropIndexAt(mapFromGlobal(m_dragPos));
+    update();
+}
+
+bool PageList::inView(QPointF globalPos) const
+{
+    const QAbstractScrollArea *area = scrollArea();
+    const QWidget *view = area ? area->viewport() : this;
+    return QRectF(view->rect()).contains(view->mapFromGlobal(globalPos));
 }
 
 void PageList::drop(QPointF globalPos)
@@ -186,7 +227,12 @@ void PageList::drop(QPointF globalPos)
     const size_t from = *m_dragged;
     const size_t gap = dropIndexAt(mapFromGlobal(globalPos));
     m_dragged.reset();
+    m_edgeTimer.stop();
     update();
+    // Let go outside the list: the page stays.
+    if (!inView(globalPos)) {
+        return;
+    }
     // The gaps just before and after the page leave it where it is.
     const size_t to = gap > from ? gap - 1 : gap;
     if (to != from) {
@@ -196,7 +242,7 @@ void PageList::drop(QPointF globalPos)
 
 int PageList::labelHeight() const
 {
-    return fontMetrics().height() + 2;
+    return m_labelHeight;
 }
 
 void PageList::layOut()
@@ -204,6 +250,7 @@ void PageList::layOut()
     const auto &pages = m_editor.document().pages;
     m_thumbnails.resize(pages.size()); // a new document: thumbnails are told apart by revision
     m_rects.resize(pages.size());
+    m_labelHeight = fontMetrics().height() + 2;
     const qreal width = std::max(1, this->width() - 2 * Margin);
     qreal y = Margin;
     for (size_t i = 0; i < pages.size(); ++i) {
@@ -229,8 +276,41 @@ QRect PageList::visibleRect() const
 
 void PageList::scheduleRefresh()
 {
-    if (isVisible()) {
+    if (!isVisible()) {
+        return;
+    }
+    // While the canvas is busy, no timer runs: canvasSettled() starts it.
+    if (canvasBusy()) {
+        m_refreshWaiting = true;
+    } else {
         m_refreshTimer.start();
+    }
+}
+
+void PageList::canvasSettled()
+{
+    if (m_refreshWaiting) {
+        m_refreshWaiting = false;
+        scheduleRefresh();
+    }
+}
+
+PageList::SelectionStamp PageList::selectionStamp(size_t pageNum) const
+{
+    if (!m_editor.isSelectionShown() || m_editor.selection().pageNum() != pageNum) {
+        return SelectionStamp();
+    }
+    return SelectionStamp{static_cast<int>(m_editor.undoStack().index()), m_editor.selection().boundingRect()};
+}
+
+void PageList::dropFarThumbnails()
+{
+    const QRect sight = visibleRect();
+    const QRect kept = sight.adjusted(0, -KeptViews * sight.height(), 0, KeptViews * sight.height());
+    for (size_t i = 0; i < m_thumbnails.size() && i < m_rects.size(); ++i) {
+        if (!m_thumbnails[i].pixmap.isNull() && !m_rects.at(i).intersects(kept)) {
+            m_thumbnails[i] = Thumbnail();
+        }
     }
 }
 
@@ -239,32 +319,49 @@ void PageList::refresh()
     if (!isVisible()) {
         return;
     }
-    if (m_canvasBusy && m_canvasBusy()) {
-        m_refreshTimer.start(); // once the canvas is done
+    if (canvasBusy()) {
+        m_refreshWaiting = true; // until the canvas settles
         return;
     }
+    dropFarThumbnails();
     auto &pages = m_editor.document().pages;
     const QRect sight = visibleRect();
-    bool drawn = false;
+    std::optional<size_t> stale;
+    bool more = false;
     for (size_t i = 0; i < pages.size() && i < m_rects.size(); ++i) {
-        if (!m_rects.at(i).intersects(sight) || isThumbnailCurrent(i)) {
-            continue;
+        if (m_rects.at(i).intersects(sight) && !isThumbnailCurrent(i)) {
+            if (stale) {
+                more = true;
+                break;
+            }
+            stale = i;
         }
-        QInkDoc::Page &page = pages.at(i);
-        const QSize size = pixelSize(i);
-        QPixmap pixmap(size);
-        pixmap.setDevicePixelRatio(devicePixelRatioF());
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const qreal zoom = m_rects.at(i).width() / page.width();
-        page.paintBackground(painter, zoom);
-        page.paint(painter, zoom);
-        painter.end();
-        m_thumbnails[i] = Thumbnail{pixmap, page.revision()};
-        drawn = true;
     }
-    if (drawn) {
-        update();
+    if (!stale) {
+        return;
+    }
+    // One thumbnail at a time, so that the pen going down waits for one at most.
+    const size_t i = *stale;
+    QInkDoc::Page &page = pages.at(i);
+    QPixmap pixmap(pixelSize(i));
+    pixmap.setDevicePixelRatio(devicePixelRatioF());
+    pixmap.fill(page.backgroundColor()); // the pixels past the page's edge too
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const qreal zoom = m_rects.at(i).width() / page.width();
+    page.paintBackground(painter, zoom);
+    page.paint(painter, zoom);
+    // The selection shown is the page's still, though off it while it is shown.
+    if (m_editor.isSelectionShown() && m_editor.selection().pageNum() == i) {
+        for (const auto &element : m_editor.selection().elements()) {
+            element->paint(painter, zoom);
+        }
+    }
+    painter.end();
+    m_thumbnails[i] = Thumbnail{pixmap, page.revision(), selectionStamp(i)};
+    update(m_rects.at(i).toAlignedRect().adjusted(-3, -3, 3, 3));
+    if (more) {
+        QMetaObject::invokeMethod(this, &PageList::refresh, Qt::QueuedConnection);
     }
 }
 
@@ -296,7 +393,7 @@ void PageList::paintEvent(QPaintEvent *event)
         painter.setPen(palette().color(QPalette::WindowText));
         painter.drawText(label, Qt::AlignCenter, QString::number(i + 1));
     }
-    if (m_dragged) {
+    if (m_dragged && !m_dropOutside) {
         const qreal y = gapY(m_dropGap);
         painter.setPen(QPen(palette().highlight(), 2));
         painter.drawLine(QPointF(Margin, y), QPointF(width() - Margin, y));
@@ -314,9 +411,26 @@ void PageList::resizeEvent(QResizeEvent *event)
     scheduleRefresh();
 }
 
+void PageList::changeEvent(QEvent *event)
+{
+    PanelList::changeEvent(event);
+    if (event->type() == QEvent::FontChange) {
+        layOut();
+    }
+}
+
+bool PageList::event(QEvent *event)
+{
+    if (event->type() == QEvent::DevicePixelRatioChange) {
+        scheduleRefresh(); // thumbnails of the other pixel size are drawn again
+    }
+    return PanelList::event(event);
+}
+
 void PageList::hideEvent(QHideEvent *event)
 {
     m_dragged.reset();
+    m_edgeTimer.stop();
     PanelList::hideEvent(event);
 }
 

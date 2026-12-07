@@ -38,6 +38,20 @@ ListGesture &PanelList::gesture()
     return m_gesture;
 }
 
+void PanelList::setCanvasBusy(std::function<bool()> busy)
+{
+    m_canvasBusy = std::move(busy);
+}
+
+bool PanelList::canvasBusy() const
+{
+    return m_canvasBusy && m_canvasBusy();
+}
+
+void PanelList::canvasSettled()
+{
+}
+
 QAbstractScrollArea *PanelList::scrollArea() const
 {
     for (QWidget *parent = parentWidget(); parent; parent = parent->parentWidget()) {

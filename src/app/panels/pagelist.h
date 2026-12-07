@@ -9,7 +9,6 @@
 #include <QPixmap>
 #include <QTimer>
 
-#include <functional>
 #include <vector>
 
 namespace QInkDoc
@@ -19,8 +18,9 @@ class Editor;
 
 // The side panel's Pages tab: every page of the document as a thumbnail, one under another, each as
 // wide as the list, with its number beneath, and the page in view framed. Thumbnails are drawn only
-// for the pages in sight, RefreshDelay after the document last changed, and never while the canvas
-// is busy: until then a page shows its last thumbnail, or its colour.
+// for the pages in sight, one at a time, RefreshDelay after the document last changed, and never
+// while the canvas is busy: until then a page shows its last thumbnail, or its colour. Thumbnails
+// far out of sight are let go. A selection shown is drawn on its page's thumbnail.
 class PageList : public PanelList
 {
     Q_OBJECT
@@ -29,6 +29,10 @@ public:
     static constexpr int RefreshDelay = 300; // milliseconds
     // A drag this close to the top or bottom of the list's view scrolls it.
     static constexpr int ScrollEdge = 24;
+    // How often it scrolls on while the page is held there, by ScrollEdge / 2.
+    static constexpr int EdgeScrollMilliseconds = 50;
+    // Thumbnails this many views above or below the list's view are let go.
+    static constexpr int KeptViews = 3;
 
     PageList(QInkDoc::Editor &editor, QWidget *parent = nullptr);
 
@@ -44,10 +48,13 @@ public:
     size_t dropIndexAt(QPointF pos) const;
     // Whether the page's thumbnail is drawn as the page is now, at the list's width.
     bool isThumbnailCurrent(size_t pageNum) const;
-    // While this says so, thumbnails wait: the canvas is busy.
-    void setCanvasBusy(std::function<bool()> busy);
+    // Whether the page has a thumbnail, current or not.
+    bool hasThumbnail(size_t pageNum) const;
+    // Whether thumbnails are to be drawn shortly.
+    bool refreshScheduled() const;
 
     QSize sizeHint() const override;
+    void canvasSettled() override;
 
 Q_SIGNALS:
     void pageClicked(size_t pageNum);
@@ -62,12 +69,27 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void changeEvent(QEvent *event) override;
+    bool event(QEvent *event) override;
 
 private:
+    // What a thumbnail shows besides its page: the selection shown on it, as at an undo step and
+    // where it is then; nothing (-1) when none.
+    struct SelectionStamp {
+        int undoIndex = -1;
+        QRectF box;
+        bool operator==(const SelectionStamp &) const = default;
+    };
     struct Thumbnail {
         QPixmap pixmap;
         quint64 revision = 0;
+        SelectionStamp selection;
     };
+    SelectionStamp selectionStamp(size_t pageNum) const;
+    // Lets go of thumbnails more than a few views away from sight.
+    void dropFarThumbnails();
+    // Scrolls a page dragged to the top or bottom of the view on, while it is held there.
+    void scrollAtEdge();
     // Places the thumbnails for the document's pages and the list's width.
     void layOut();
     // Draws the thumbnails in sight that are not current, unless the canvas is busy.
@@ -82,16 +104,23 @@ private:
     QRect visibleRect() const;
     QSize pixelSize(size_t pageNum) const;
     int labelHeight() const;
+    // Whether a position on the screen is in the list's view.
+    bool inView(QPointF globalPos) const;
 
     QInkDoc::Editor &m_editor;
     std::vector<QRectF> m_rects;
     std::vector<Thumbnail> m_thumbnails;
     size_t m_currentPage = 0;
     QTimer m_refreshTimer;
-    std::function<bool()> m_canvasBusy;
+    bool m_refreshWaiting = false; // for the canvas to settle
     bool m_scrollConnected = false;
+    int m_labelHeight = 0;
     std::optional<size_t> m_dragged; // the page being dragged
     size_t m_dropGap = 0;
+    bool m_dropOutside = false; // the dragged page is out of the list's view: let go, it stays
+    QPointF m_dragPos; // on the screen
+    QTimer m_edgeTimer; // while a dragged page is held at the top or bottom of the view
+    int m_edgeStep = 0;
 };
 
 #endif // PAGELIST_H

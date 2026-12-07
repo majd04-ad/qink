@@ -823,6 +823,7 @@ void Widget::endGesture()
     if (m_gestureTool) {
         std::exchange(m_gestureTool, nullptr)->release(m_lastToolEvent);
         stopLendingTool();
+        emit settled();
     }
 }
 
@@ -845,6 +846,7 @@ void Widget::pressAndHold()
     std::exchange(m_gestureTool, nullptr)->cancel(m_lastToolEvent);
     m_rulerEdge.reset();
     stopLendingTool();
+    emit settled();
     const PenButtons::Action action = buttonAction(PenButtons::Button::PressAndHold);
     switch (action.kind) {
     case PenButtons::Action::Kind::LendTool:
@@ -1195,6 +1197,9 @@ bool Widget::touchEvent(const QTouchEvent &touch)
     if (tap && !m_touchIgnored && m_currentTool == Tool::TEXT) {
         tapText(*tap);
     }
+    if (!m_input.touching()) {
+        emit settled();
+    }
     return true;
 }
 
@@ -1403,6 +1408,7 @@ void Widget::settleZoom()
     readyOverlay(); // of the new zoom's size
     update();
     emit zoomSettled();
+    emit settled();
 }
 
 void Widget::setMaxZoom(qreal maxZoom)
@@ -1519,6 +1525,11 @@ void Widget::pageRemove()
 bool Widget::gestureUnderway() const
 {
     return m_gestureTool != nullptr;
+}
+
+bool Widget::busy() const
+{
+    return gestureUnderway() || m_input.touching() || m_zoomSettleTimer.isActive() || m_currentState == State::TEXTING;
 }
 
 void Widget::insertPageAt(size_t pageNum)

@@ -403,6 +403,8 @@ private slots:
     void penLeavingCancelsTheDrag();
     void penComingNearEndsAFingerHold();
     void heldPageIsFramed();
+    void pageDroppedOutsideTheListStays();
+    void pageHeldAtTheEdgeKeepsScrolling();
     void penDragsASavedItemOntoThePage();
     void heldFingerDragsASavedItem();
     void savedItemDroppedOutsideTheViewDoesNothing();
@@ -4732,7 +4734,8 @@ void TestInput::sidePanelRememberedWithTheWindow()
 namespace
 {
 
-// A main window with its Pages list open on pages told apart by their widths (101, 102, …).
+// A main window with its Pages list open on pages told apart by their widths (101, 102, …), 60 high
+// so that a few fit in the list.
 struct PagesWindow {
     MainWindow window;
     Widget *canvas;
@@ -4747,7 +4750,7 @@ struct PagesWindow {
         for (int i = 0; i < count; ++i) {
             QInkDoc::Page page;
             page.setWidth(101 + i);
-            page.setHeight(150);
+            page.setHeight(60);
             document.pages.push_back(page);
         }
         canvas->setDocument(document);
@@ -4758,6 +4761,9 @@ struct PagesWindow {
         panel->show();
         panel->tabs()->setCurrentIndex(0); // whatever tab the last window left open
         QTRY_VERIFY(list->isVisible());
+        // The first page in view: the list shows the top, where the tests drop pages.
+        canvas->scrollDocumentToPageNum(0);
+        QTRY_COMPARE(list->currentPage(), size_t(0));
     }
 
     QList<int> order() const
@@ -5051,6 +5057,31 @@ void TestInput::heldPageIsFramed()
     QTRY_VERIFY(w.menu());
     w.menu()->close();
     QVERIFY(frame() != highlight);
+}
+
+void TestInput::pageDroppedOutsideTheListStays()
+{
+    PagesWindow w(4);
+    const QPointF overCanvas = w.list->mapFromGlobal(w.canvas->mapToGlobal(QPointF(300, 100)));
+    sendTablet(w.list, QEvent::TabletPress, w.centre(3));
+    sendTablet(w.list, QEvent::TabletMove, w.gap(0));
+    sendTablet(w.list, QEvent::TabletMove, overCanvas);
+    sendTablet(w.list, QEvent::TabletRelease, overCanvas);
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
+}
+
+void TestInput::pageHeldAtTheEdgeKeepsScrolling()
+{
+    PagesWindow w(20);
+    auto *area = qobject_cast<QScrollArea *>(w.list->parentWidget()->parentWidget());
+    QScrollBar *bar = area->verticalScrollBar();
+    bar->setValue(0);
+    const QPointF nearBottom = w.list->mapFromGlobal(area->viewport()->mapToGlobal(QPointF(40, area->viewport()->height() - 5)));
+    sendTablet(w.list, QEvent::TabletPress, w.centre(0));
+    sendTablet(w.list, QEvent::TabletMove, nearBottom);
+    const int after = bar->value();
+    QTRY_VERIFY(bar->value() > after + 2 * PageList::ScrollEdge);
+    sendTablet(w.list, QEvent::TabletRelease, w.list->mapFromGlobal(area->viewport()->mapToGlobal(QPointF(40, area->viewport()->height() - 5))));
 }
 
 void TestInput::savedListMenuByButtonsNotByEraser()
@@ -5497,7 +5528,7 @@ void TestInput::pageMenuActsOnThatPage()
         dialog->reject();
     });
     w.choose("Page Settings…");
-    QCOMPARE(shownSize, QSizeF(104, 150));
+    QCOMPARE(shownSize, QSizeF(104, 60));
 }
 
 QTEST_MAIN(TestInput)
