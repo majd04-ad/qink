@@ -13,10 +13,12 @@
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
+#include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QMenuBar>
@@ -25,11 +27,13 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointingDevice>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabletEvent>
@@ -517,6 +521,8 @@ private slots:
     void calibrationIsKeptPerScreen();
     void realSizeIsOneHundredPercent();
     void zoomShownFollowsTheScreen();
+    void calibrationDialogMeasuresTenCentimetres();
+    void calibrationShowsInEveryWindow();
     void toolDetailsShowWhatChangesTheDrawing_data();
     void toolDetailsShowWhatChangesTheDrawing();
     void quickMenuChoosesTools();
@@ -3879,6 +3885,70 @@ void TestInput::zoomShownFollowsTheScreen()
     emit w.window.windowHandle()->screenChanged(screen);
     QCOMPARE(w.canvas->zoom(), zoom);
     QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 50%")), qPrintable(page->text()));
+}
+
+void TestInput::calibrationDialogMeasuresTenCentimetres()
+{
+    // A line of 10 cm as the screen reports it, which the slider lengthens or shortens until it
+    // matches a ruler. OK keeps the correction for the screen, Cancel keeps nothing, and Restore
+    // Defaults goes back to the screen's report.
+    QScreen *screen = QGuiApplication::primaryScreen();
+    const qreal reported = RealSize::pixelsPerInch(screen->physicalDotsPerInch()) * 100.0 / 25.4;
+    RealSize::setCalibration(screen, 1.1);
+    {
+        RealSizeDialog dialog(screen);
+        auto slider = dialog.findChild<QSlider *>();
+        QVERIFY(slider);
+        QCOMPARE(slider->value(), 1100); // where the screen's calibration left it
+        QCOMPARE(dialog.lineLength(), reported * 1.1);
+        slider->setValue(950);
+        QCOMPARE(dialog.lineLength(), reported * 0.95);
+        dialog.reject();
+        QCOMPARE(RealSize::calibration(screen), 1.1);
+    }
+    {
+        RealSizeDialog dialog(screen);
+        auto slider = dialog.findChild<QSlider *>();
+        slider->setValue(950);
+        dialog.accept();
+        QCOMPARE(RealSize::calibration(screen), 0.95);
+    }
+    {
+        RealSizeDialog dialog(screen);
+        auto slider = dialog.findChild<QSlider *>();
+        auto box = dialog.findChild<QDialogButtonBox *>();
+        box->button(QDialogButtonBox::RestoreDefaults)->click();
+        QCOMPARE(slider->value(), 1000);
+        QCOMPARE(dialog.lineLength(), reported);
+        dialog.accept();
+        QCOMPARE(RealSize::calibration(screen), 1.0);
+    }
+}
+
+void TestInput::calibrationShowsInEveryWindow()
+{
+    // View › Calibrate Real Size… keeps the calibration for the window's screen; every window
+    // shows its zoom by it.
+    Window first;
+    Window second;
+    first.canvas->zoomTo(RealSize::zoomFor(first.window.screen()));
+    second.canvas->zoomTo(RealSize::zoomFor(second.window.screen()));
+    const auto percent = [](Window &w) {
+        return w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"))->text().section(QStringLiteral(" · "), -1);
+    };
+    QTRY_COMPARE(percent(first), QStringLiteral("100%"));
+    QTRY_COMPARE(percent(second), QStringLiteral("100%"));
+    QAction *calibrate = first.action(QStringLiteral("Calibrate Real &Size…"));
+    QVERIFY(calibrate);
+    calibrate->trigger();
+    auto dialog = first.window.findChild<RealSizeDialog *>();
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->isVisible());
+    dialog->findChild<QSlider *>()->setValue(1250);
+    dialog->accept();
+    QCOMPARE(RealSize::calibration(first.window.screen()), 1.25);
+    QCOMPARE(percent(first), QStringLiteral("80%"));
+    QCOMPARE(percent(second), QStringLiteral("80%"));
 }
 
 #include "tst_input.moc"

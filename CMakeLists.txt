@@ -180,6 +180,8 @@ add_library(QInkApp STATIC
     src/app/ui/statuslabel.h
     src/app/canvas/realsize.cpp
     src/app/canvas/realsize.h
+    src/app/ui/realsizedialog.cpp
+    src/app/ui/realsizedialog.h
     src/app/ui/statustext.cpp
     src/app/ui/statustext.h
     src/app/ui/pagesettingsdialog.h

@@ -38,6 +38,7 @@
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
+#include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
 #include "core/editing/commands.h"
 #include "core/formats/qinkdoc.h"
@@ -350,6 +351,10 @@ void MainWindow::createActions()
     m_realSizeAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     connect(m_realSizeAct, &QAction::triggered, this, &MainWindow::zoomRealSize);
     this->addAction(m_realSizeAct); // add to make shortcut work if menubar is hidden
+
+    m_calibrateRealSizeAct = new QAction(tr("Calibrate Real &Size…"), this);
+    m_calibrateRealSizeAct->setStatusTip(tr("Correct Real Size with a Ruler"));
+    connect(m_calibrateRealSizeAct, &QAction::triggered, this, &MainWindow::calibrateRealSize);
 
     m_pageFirstAct = new QAction(Icons::themed("go-top"), tr("First Page"), this);
     m_pageFirstAct->setStatusTip(tr("First Page"));
@@ -741,6 +746,7 @@ void MainWindow::createMenus()
     m_viewMenu->addAction(m_zoomFitWidthAct);
     m_viewMenu->addAction(m_zoomFitHeightAct);
     m_viewMenu->addAction(m_realSizeAct);
+    m_viewMenu->addAction(m_calibrateRealSizeAct);
     m_viewMenu->addSeparator();
     m_viewMenu->addAction(m_toolbarAct);
     m_viewMenu->addAction(m_statusbarAct);
@@ -1138,6 +1144,22 @@ void MainWindow::zoomFitHeight()
 void MainWindow::zoomRealSize()
 {
     m_mainWidget->zoomTo(RealSize::zoomFor(screen()));
+}
+
+void MainWindow::calibrateRealSize()
+{
+    auto dialog = new RealSizeDialog(screen(), this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    // Every window on the screen shows its zoom by the new calibration; pages keep their size.
+    connect(dialog, &QDialog::accepted, this, [] {
+        const QWidgetList windows = QApplication::topLevelWidgets();
+        for (QWidget *window : windows) {
+            if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
+                mainWindow->updatePageStatus();
+            }
+        }
+    });
+    dialog->open();
 }
 
 void MainWindow::undo()

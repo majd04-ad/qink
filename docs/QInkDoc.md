@@ -84,6 +84,8 @@ While the pen is near the screen or on it, touch does nothing, so the hand that 
 
 With a mouse, hold <kbd>Ctrl</kbd> and turn the wheel to zoom around the pointer. On a touchpad, pinch to zoom, if your system passes touchpad gestures on to applications. While you zoom, the pages are stretched; they are drawn sharp as soon as you stop.
 
+At 100%, a page shows at its paper's real size: an A4 page is as wide on the screen as a sheet of A4. QInk reads the size of the screen from your system. If a ruler held against the screen disagrees, choose <b>View › Calibrate Real Size…</b> and move the slider until the line is 10 cm long by the ruler; QInk remembers this for each screen. <b>View › Real Size</b> zooms to 100%.
+
 **Status bar**
 
 The status bar at the bottom shows, from left to right: a hint while you select (which strokes the lasso takes, or the angle you turn a selection by); the tool you chose, its color, and what changes how it draws (the pen width, the line pattern unless it is solid, the pressure for the pen, the fill for a shape with an inside, the font and size for text); the page in view out of all pages, its paper (A4, Letter and the other sizes of the page settings, or its size in millimetres) and the zoom; and <b>Saved</b> or <b>Unsaved</b>. It only shows: nothing in it can be clicked. A tool a pen button lends while you hold it is not shown. <kbd>S</kbd> shows and hides it.
@@ -164,6 +166,7 @@ Hold <kbd>Shift</kbd> while erasing to swap the two erasers: the Eraser then rem
 | Zoom around the pointer | <kbd>Ctrl</kbd>+mouse wheel |
 | Zoom to fit width | <kbd>Z</kbd> |
 | Zoom to fit height | <kbd>X</kbd> |
+| Real Size | <kbd>Ctrl</kbd>+<kbd>0</kbd> |
 | Page Up | <kbd>Up</kbd> |
 | Page Down | <kbd>Down</kbd> |
 | Toggle Toolbar | <kbd>T</kbd> |
