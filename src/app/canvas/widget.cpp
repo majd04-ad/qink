@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/widget.h"
+#include "app/canvas/rulerlayer.h"
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
@@ -21,6 +22,7 @@
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPixmap>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
@@ -150,6 +152,11 @@ Widget::Widget(QScrollArea *scrollArea)
     m_scrollArea->viewport()->ungrabGesture(Qt::PanGesture);
     // Over the canvas, made after it so that it lies on top.
     m_rulerLayer = new RulerLayer(this);
+}
+
+Widget::~Widget()
+{
+    delete m_rulerLayer; // it paints from the canvas
 }
 
 QInkDoc::Editor &Widget::editor()
@@ -531,7 +538,7 @@ void Widget::setRulerShown(bool shown)
         }
         m_rulerPlace.reset();
     }
-    m_rulerLayer->place();
+    placeRulerLayer();
     emit rulerShownChanged(shown);
 }
 
@@ -552,7 +559,14 @@ void Widget::setRulerPlace(const RulerPlace &place)
     }
     m_rulerPlace = place;
     m_rulerPlace->pageNum = std::min(place.pageNum, m_editor.document().pages.size() - 1);
-    m_rulerLayer->place();
+    placeRulerLayer();
+}
+
+void Widget::placeRulerLayer()
+{
+    if (m_rulerLayer && !m_rulerLayerHeld) {
+        m_rulerLayer->place();
+    }
 }
 
 Ruler Widget::ruler() const
@@ -599,7 +613,7 @@ void Widget::rulerPageRemoved(size_t pageNum)
         m_rulerGrab->start.pageNum = m_rulerPlace->pageNum;
     }
     update();
-    m_rulerLayer->place();
+    placeRulerLayer();
 }
 
 void Widget::handlePointer(const PointerEvent &event)
@@ -993,9 +1007,7 @@ bool Widget::event(QEvent *p_event)
     case QEvent::PaletteChange: // in the new colours
     case QEvent::Move: // scrolled
     case QEvent::Resize: // zoomed, or pages added or removed
-        if (m_rulerLayer) { // not yet while the scroll area takes the canvas
-            m_rulerLayer->place();
-        }
+        placeRulerLayer(); // not yet while the scroll area takes the canvas: there is none
         break;
     default:
         break;
@@ -1326,15 +1338,20 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
         m_zoomSettleTimer.stop();
     }
     m_zoom = newZoom;
-    resize(getWidgetGeometry().size()); // the scroll area places it
-    m_rulerLayer->place(); // at the new zoom, even when the canvas keeps its size
-    emit zoomChanged();
+    {
+        // The canvas resizes and the view scrolls: the ruler is placed once, after both, at the
+        // new zoom even when the canvas keeps its size.
+        const QScopedValueRollback holdRuler(m_rulerLayerHeld, true);
+        resize(getWidgetGeometry().size()); // the scroll area places it
+        emit zoomChanged();
 
-    if (anchored) {
-        const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
-        m_scrollArea->horizontalScrollBar()->setValue(qRound(moved.x() - anchor.x()));
-        m_scrollArea->verticalScrollBar()->setValue(qRound(moved.y() - anchor.y()));
+        if (anchored) {
+            const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
+            m_scrollArea->horizontalScrollBar()->setValue(qRound(moved.x() - anchor.x()));
+            m_scrollArea->verticalScrollBar()->setValue(qRound(moved.y() - anchor.y()));
+        }
     }
+    placeRulerLayer();
 
     if (preview) {
         update();

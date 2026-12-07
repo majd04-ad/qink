@@ -202,11 +202,50 @@ void TestRuler::centimetreTicksAreCentimetres()
     }
 }
 
+namespace
+{
+
+// How many dark pixels a rectangle of an image holds.
+int ink(const QImage &image, const QRect &rect)
+{
+    int dark = 0;
+    for (int y = rect.top(); y <= rect.bottom(); ++y) {
+        for (int x = rect.left(); x <= rect.right(); ++x) {
+            dark += qGray(image.pixel(x, y)) < 128 && qAlpha(image.pixel(x, y)) > 128 ? 1 : 0;
+        }
+    }
+    return dark;
+}
+
+}
+
 void TestRuler::numbersRunFromZeroToTwenty()
 {
+    // Each number under its centimetre tick, 5.5 mm in from the top edge: 0 at the first, 20 at
+    // the last, and no 21 past it.
     QCOMPARE(Ruler::LengthMm, 210.0);
     QCOMPARE(Ruler::WidthMm, 25.0);
-    QCOMPARE(Ruler::LengthMm - 2.0 * Ruler::InsetMm, 200.0);
+    const Ruler r = ruler();
+    const int top = 300 - 50 + 22; // 5.5 mm
+    const auto label = [top](qreal x) {
+        return QRect(qRound(x - 16), top, 32, 16);
+    };
+    const qreal zero = 500 - 420 + 20;
+    const qreal twenty = zero + 200 * 4;
+    const QImage whole = painted(r);
+    QVERIFY(ink(whole, label(zero)) > 0);
+    QVERIFY(ink(whole, label(zero + 40)) > 0); // 1
+    QVERIFY(ink(whole, label(twenty)) > 0);
+    // Wider than the 0: two digits.
+    QVERIFY(ink(whole, QRect(qRound(twenty - 16), top, 15, 16)) > 0);
+    QVERIFY(ink(whole, QRect(qRound(twenty + 1), top, 15, 16)) > 0);
+    // Between the 20 and the right end, nothing but the ticks above.
+    QCOMPARE(ink(whole, QRect(qRound(twenty + 14), top, 3, 16)), 0);
+
+    // Painted only near the right end, as a small repaint there, the 20 is still drawn.
+    const QRectF region(twenty - 30, 250, 60, 100);
+    const QImage part = painted(r, region);
+    QCOMPARE(ink(part, label(twenty)), ink(whole, label(twenty)));
 }
 
 void TestRuler::paintsOnlyWhereAsked()

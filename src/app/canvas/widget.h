@@ -9,6 +9,7 @@
 
 #include <QCursor>
 #include <QPainter>
+#include <QPointer>
 #include <QScrollArea>
 #include <QTabletEvent>
 #include <QTimer>
@@ -20,7 +21,6 @@
 
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/ruler.h"
-#include "app/canvas/rulerlayer.h"
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/erasertool.h"
 #include "app/canvas/tools/handtool.h"
@@ -38,6 +38,8 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "core/view/pagelayout.h"
+
+class RulerLayer;
 
 class Widget : public QWidget, private ToolHost
 {
@@ -67,6 +69,7 @@ public:
 public:
     // Makes the canvas and puts it into the scroll area, which shows it from then on.
     explicit Widget(QScrollArea *scrollArea);
+    ~Widget() override;
 
     // The document, the selection and their undo history.
     QInkDoc::Editor &editor() override;
@@ -345,7 +348,14 @@ private:
     void rulerPageRemoved(size_t pageNum);
     std::optional<RulerPlace> m_rulerPlace;
     // Where the ruler shows, over the view; made with the canvas.
-    RulerLayer *m_rulerLayer = nullptr;
+    // A child of the viewport, beside the canvas: deleted with the canvas, which it paints from,
+    // and gone if the viewport deleted it first.
+    QPointer<RulerLayer> m_rulerLayer;
+    // While a zoom step resizes the canvas and scrolls the view, the ruler waits to be placed
+    // once, after both.
+    bool m_rulerLayerHeld = false;
+    // Places the ruler's layer over where the ruler lies now, unless it is held.
+    void placeRulerLayer();
     // A touch whose first finger landed on the ruler, which is the ruler's whole touch: where the
     // ruler lay and where its fingers were on the screen, by id, since the fingers on it last
     // changed. Each move is measured from there, so that nothing a move rounds off adds up.

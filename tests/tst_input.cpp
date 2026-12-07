@@ -15,6 +15,7 @@
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
+#include "core/editing/commands.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include <QApplication>
@@ -470,6 +471,8 @@ private slots:
     void oneCentimetreOnTheRulerIsOneOnThePage();
     void zoomWhileDrawingAlongTheEdgeKeepsToIt();
     void pageAddedWhileDraggingTheRulerKeepsItOnItsPage();
+    void pageRemovedWhileDraggingTheRulerKeepsItOnItsPage();
+    void fingerOnTheRulerOverTheDeskMovesIt();
     void pressAndHoldLendsTheEraserWhereThePenIs();
     void mouseOnTheRulerReachesTheCanvas();
     void penOnTheRulerReachesTheCanvas();
@@ -2556,6 +2559,58 @@ void TestInput::pageAddedWhileDraggingTheRulerKeepsItOnItsPage()
 
     QCOMPARE(w.canvas->rulerPlace()->pageNum, before.pageNum + 1);
     QVERIFY(QLineF(w.canvas->rulerPlace()->pagePos, before.pagePos + QPointF(30, 0)).length() < 1e-6);
+}
+
+void TestInput::pageRemovedWhileDraggingTheRulerKeepsItOnItsPage()
+{
+    // A page removed before the ruler's while a finger drags it: the ruler stays on its page, now
+    // one earlier, and goes on following the finger there.
+    Window w;
+    w.showPages(2);
+    showRuler(w);
+    w.canvas->pageAddBeginning(); // the ruler's page is the second now
+    QCoreApplication::processEvents();
+    const Widget::RulerPlace before = *w.canvas->rulerPlace();
+    QCOMPARE(before.pageNum, size_t(1));
+    QWidget *viewport = w.scrollArea()->viewport();
+    QScrollBar *bar = w.scrollArea()->verticalScrollBar();
+    bar->setValue(bar->value() + w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint().y() - viewport->height() / 2);
+    const QPoint centre = w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint();
+    QVERIFY(viewport->rect().contains(centre));
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    QTest::touchEvent(viewport, screen).press(0, centre, viewport);
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(10, 0), viewport);
+    w.canvas->editor().undoStack().push(new RemovePageCommand(&w.canvas->editor(), 0));
+    QTest::touchEvent(viewport, screen).move(0, centre + QPoint(30, 0), viewport);
+    QTest::touchEvent(viewport, screen).release(0, centre + QPoint(30, 0), viewport);
+
+    QCOMPARE(w.canvas->rulerPlace()->pageNum, size_t(0));
+    QVERIFY(QLineF(w.canvas->rulerPlace()->pagePos, before.pagePos + QPointF(30, 0)).length() < 1e-6);
+}
+
+void TestInput::fingerOnTheRulerOverTheDeskMovesIt()
+{
+    // The part of the ruler over the desk beside the page is the ruler too: a finger there moves it.
+    Window w;
+    w.showPages(1);
+    w.canvas->zoomTo(0.5);
+    QCoreApplication::processEvents();
+    showRuler(w);
+    w.canvas->setRulerPlace({0, QPointF(0.0, 200.0), 0.0}); // its middle on the page's left edge
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPoint onDesk = w.canvas->mapTo(viewport, w.canvas->ruler().centre + QPointF(-60, 0)).toPoint();
+    QVERIFY(!w.canvas->geometry().contains(onDesk));
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    QTest::touchEvent(viewport, screen).press(0, onDesk, viewport);
+    QTest::touchEvent(viewport, screen).move(0, onDesk + QPoint(0, 20), viewport);
+    QTest::touchEvent(viewport, screen).move(0, onDesk + QPoint(0, 40), viewport);
+    QTest::touchEvent(viewport, screen).release(0, onDesk + QPoint(0, 40), viewport);
+
+    // 40 pixels at half size are 80 points of the page.
+    QVERIFY2(QLineF(w.canvas->rulerPlace()->pagePos, QPointF(0.0, 280.0)).length() < 1e-6,
+             qPrintable(QStringLiteral("%1, %2").arg(w.canvas->rulerPlace()->pagePos.x()).arg(w.canvas->rulerPlace()->pagePos.y())));
 }
 
 void TestInput::pressAndHoldLendsTheEraserWhereThePenIs()

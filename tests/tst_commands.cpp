@@ -212,6 +212,9 @@ private Q_SLOTS:
     void rulerIsPaintedOverThePage();
     void rulerShowsOverTheDeskBesideThePage();
     void rulerScrollsWithItsPageLeavingNothingBehind();
+    void rulerShowsWhereItLiesAfterTheViewChanges();
+    void rulerIsPlacedOncePerZoomStep();
+    void rulerGoesWithTheCanvas();
     void rulerFollowsPagesAddedAndRemoved();
     void newDocumentHidesTheRuler();
     void pasteCutDelete();
@@ -893,6 +896,108 @@ void TestCommands::rulerScrollsWithItsPageLeavingNothingBehind()
     const QImage scrolled = viewImage(canvas);
     QCOMPARE(pixelAt(scrolled, inBody), pixelAt(page, inBody)); // white paper again
     QVERIFY(pixelAt(scrolled, inBody - QPointF(0, 200)) != pixelAt(page, inBody));
+}
+
+namespace
+{
+
+// The layer the ruler shows on: the viewport's other child, beside the canvas.
+QWidget *rulerLayer(Canvas &canvas)
+{
+    const QList<QWidget *> children = canvas.area.viewport()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+    for (QWidget *child : children) {
+        if (child != canvas.widget) {
+            return child;
+        }
+    }
+    return nullptr;
+}
+
+// The ruler shows where it lies now: its layer is over it, in the view.
+bool rulerShowsWhereItLies(Canvas &canvas)
+{
+    const QWidget *layer = rulerLayer(canvas);
+    const QRect expected = canvas.widget->rulerRect().translated(canvas.widget->pos());
+    if (!layer || !layer->isVisible() || layer->geometry() != expected) {
+        qWarning() << "layer" << (layer ? layer->geometry() : QRect()) << "ruler" << expected;
+        return false;
+    }
+    return true;
+}
+
+// Counts the moves and resizes of a widget.
+class GeometryCounter : public QObject
+{
+public:
+    int moves = 0;
+    int resizes = 0;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        moves += event->type() == QEvent::Move ? 1 : 0;
+        resizes += event->type() == QEvent::Resize ? 1 : 0;
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+}
+
+// Whatever moves the pages in the view, the ruler shows where it lies on its page: after a zoom,
+// a page before it growing, and a page before it removed.
+void TestCommands::rulerShowsWhereItLiesAfterTheViewChanges()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.area.setAlignment(Qt::AlignHCenter);
+    canvas.widget->setRulerShown(true);
+    canvas.widget->setRulerPlace({1, QPointF(300.0, 100.0), 20.0});
+    QVERIFY(rulerShowsWhereItLies(canvas));
+
+    canvas.widget->zoomTo(0.5);
+    QCoreApplication::processEvents();
+    QVERIFY(rulerShowsWhereItLies(canvas));
+
+    // Taller only: the canvas grows and does not move.
+    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(595, 1190), Qt::white));
+    QCoreApplication::processEvents();
+    QVERIFY(rulerShowsWhereItLies(canvas));
+
+    canvas.stack().push(new RemovePageCommand(&canvas.widget->editor(), 0));
+    QCoreApplication::processEvents();
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(0));
+    QVERIFY(rulerShowsWhereItLies(canvas));
+}
+
+// A zoom step moves the ruler once, not once for each thing it changes (the canvas's size, the
+// scroll bars): it is painted once at its new place.
+void TestCommands::rulerIsPlacedOncePerZoomStep()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.area.setAlignment(Qt::AlignHCenter);
+    canvas.area.verticalScrollBar()->setValue(300);
+    canvas.widget->setRulerShown(true);
+    QWidget *layer = rulerLayer(canvas);
+    QVERIFY(layer);
+    GeometryCounter counter;
+    layer->installEventFilter(&counter);
+
+    canvas.widget->zoomTo(1.5); // anchored at the middle of the view: it scrolls as well
+    QVERIFY(rulerShowsWhereItLies(canvas));
+    QCOMPARE(counter.moves, 1);
+    QCOMPARE(counter.resizes, 1);
+}
+
+// The ruler goes with its canvas: taken out of the view and deleted, it leaves nothing behind.
+void TestCommands::rulerGoesWithTheCanvas()
+{
+    Canvas canvas{QString()};
+    canvas.widget->setRulerShown(true);
+    QWidget *viewport = canvas.area.viewport();
+    delete canvas.area.takeWidget();
+    QVERIFY(viewport->findChildren<QWidget *>(Qt::FindDirectChildrenOnly).isEmpty());
+    viewport->grab(); // nothing left to paint a ruler of a canvas gone
 }
 
 // The ruler stays on the page it lies on when pages are added before it or removed, and on the last
