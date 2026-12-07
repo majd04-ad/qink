@@ -147,12 +147,6 @@ void readStroke(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
 {
     const QXmlStreamAttributes attributes = reader.attributes();
     const bool highlighter = attributes.value(QLatin1String("tool")) == u"highlighter";
-    if (attributes.hasAttribute(QLatin1String("fill")) && attributes.value(QLatin1String("fill")).toInt() != -1) {
-        losses.insert(XoppLoss::Fill);
-    }
-    if (attributes.hasAttribute(QLatin1String("capStyle")) && attributes.value(QLatin1String("capStyle")) != u"round") {
-        losses.insert(XoppLoss::LineEnds);
-    }
     if (!attributes.value(QLatin1String("fn")).isEmpty()) {
         losses.insert(XoppLoss::Audio);
     }
@@ -172,6 +166,19 @@ void readStroke(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
     stroke.color = color(attributes.value(QLatin1String("color")));
     if (highlighter) {
         stroke.color.setAlpha(highlighterAlpha);
+    }
+    const QStringView cap = attributes.value(QLatin1String("capStyle"));
+    stroke.capStyle = cap == u"butt" ? Qt::FlatCap : cap == u"square" ? Qt::SquareCap : Qt::RoundCap;
+    bool filled = false;
+    const int fill = attributes.value(QLatin1String("fill")).toInt(&filled);
+    if (filled && fill >= 0) {
+        // A filled highlighter stroke is one shape, line and fill, as see-through as the fill.
+        if (highlighter) {
+            stroke.color.setAlpha(std::min(fill, 255));
+            stroke.fill = 255;
+        } else {
+            stroke.fill = std::min(fill, 255);
+        }
     }
     stroke.pattern = linePattern(attributes.value(QLatin1String("style")), stroke.penWidth);
 
@@ -367,7 +374,15 @@ void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke)
     writer.writeAttribute(QStringLiteral("tool"), seeThrough ? QStringLiteral("highlighter") : QStringLiteral("pen"));
     writer.writeAttribute(QStringLiteral("color"), colorName(stroke.color, seeThrough ? highlighterAlpha : 255));
     writer.writeAttribute(QStringLiteral("width"), widths.join(u' '));
-    writer.writeAttribute(QStringLiteral("capStyle"), QStringLiteral("round"));
+    writer.writeAttribute(QStringLiteral("capStyle"),
+                          stroke.capStyle == Qt::FlatCap         ? QStringLiteral("butt")
+                              : stroke.capStyle == Qt::SquareCap ? QStringLiteral("square")
+                                                                 : QStringLiteral("round"));
+    // A filled highlighter stroke's fill is how see-through all of it is.
+    if (stroke.fill >= 0) {
+        const int fill = seeThrough ? qRound(stroke.color.alpha() * stroke.fill / 255.0) : stroke.fill;
+        writer.writeAttribute(QStringLiteral("fill"), QString::number(fill));
+    }
     if (!stroke.pattern.isEmpty() && stroke.pattern != solidLinePattern) {
         writer.writeAttribute(QStringLiteral("style"), styleName(stroke.pattern, stroke.penWidth));
     }

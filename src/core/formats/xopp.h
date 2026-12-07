@@ -23,8 +23,6 @@ enum class XoppLoss {
     ImageBackground, // import: pages with a picture as their background, which come in blank
     PaperStyle, // import: ruled, lined, graph, dotted or staff paper, which comes in plain
     MergedLayers, // import: pages with several layers, merged into one
-    Fill, // import: filled shapes, which come in as outlines
-    LineEnds, // import: flat or square line ends, drawn round
     Audio, // import: recordings linked to strokes or text, left out
     LatexPicture, // import: LaTeX formulas, which come in as pictures (their LaTeX is left out)
     LatexLeftOut, // import: LaTeX formulas stored in a form QInk cannot show, left out

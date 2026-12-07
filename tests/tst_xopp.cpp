@@ -142,6 +142,9 @@ private Q_SLOTS:
     void importReadsLineStyles_data();
     void importReadsLineStyles();
     void importMakesHighlighterSeeThrough();
+    void importReadsFillAndLineEnds_data();
+    void importReadsFillAndLineEnds();
+    void importKeepsWhiteout();
     void importReadsText_data();
     void importReadsText();
     void importReadsImages();
@@ -156,6 +159,7 @@ private Q_SLOTS:
     void importRejectsOtherFiles();
     void exportWritesXournalFormat();
     void exportRoundTripKeepsStrokes();
+    void exportKeepsFillAndLineEnds();
     void exportKeepsPointsWithoutPressure();
     void exportKeepsText();
     void exportKeepsPixelSizedText();
@@ -300,6 +304,64 @@ void TestXopp::importMakesHighlighterSeeThrough()
     QVERIFY(losses.empty());
 }
 
+void TestXopp::importReadsFillAndLineEnds_data()
+{
+    QTest::addColumn<QByteArray>("stroke");
+    QTest::addColumn<QColor>("color");
+    QTest::addColumn<int>("fill");
+    QTest::addColumn<int>("cap");
+
+    const QColor blue(0, 0, 255);
+    QTest::newRow("filled") << QByteArray(R"(<stroke tool="pen" color="#0000ffff" width="1" fill="128">0 0 10 0 10 10 0 0</stroke>)") << blue << 128
+                            << int(Qt::RoundCap);
+    QTest::newRow("no fill") << QByteArray(R"(<stroke tool="pen" color="#0000ffff" width="1" fill="-1">0 0 10 0</stroke>)") << blue << -1 << int(Qt::RoundCap);
+    QTest::newRow("round") << QByteArray(R"(<stroke tool="pen" color="#0000ffff" width="1" capStyle="round">0 0 10 0</stroke>)") << blue << -1
+                           << int(Qt::RoundCap);
+    QTest::newRow("butt") << QByteArray(R"(<stroke tool="pen" color="#0000ffff" width="1" capStyle="butt">0 0 10 0</stroke>)") << blue << -1
+                          << int(Qt::FlatCap);
+    QTest::newRow("square") << QByteArray(R"(<stroke tool="pen" color="#0000ffff" width="1" capStyle="square">0 0 10 0</stroke>)") << blue << -1
+                            << int(Qt::SquareCap);
+    // Xournal++ draws a filled highlighter stroke, line and fill, as one shape as see-through as
+    // its fill says.
+    QTest::newRow("filled highlighter") << QByteArray(R"(<stroke tool="highlighter" color="#ffff007f" width="8" fill="100">0 0 10 0 10 10 0 0</stroke>)")
+                                        << QColor(255, 255, 0, 100) << 255 << int(Qt::RoundCap);
+}
+
+void TestXopp::importReadsFillAndLineEnds()
+{
+    QFETCH(QByteArray, stroke);
+    QFETCH(QColor, color);
+    QFETCH(int, fill);
+    QFETCH(int, cap);
+
+    QTemporaryDir dir;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, xournal(page(layer(stroke)))), losses));
+    QVERIFY(losses.empty());
+    const Stroke *read = elementAt<Stroke>(doc, 0, 0);
+    QVERIFY(read);
+    QCOMPARE(read->color, color);
+    QCOMPARE(read->fill, fill);
+    QCOMPARE(int(read->capStyle), cap);
+}
+
+void TestXopp::importKeepsWhiteout()
+{
+    // Whiteout is a stroke of Xournal++'s eraser, drawn as a stroke in its color: white.
+    QTemporaryDir dir;
+    const QByteArray whiteout = R"(<stroke tool="eraser" color="#ffffffff" width="5.5">0 0 40 0 40 20</stroke>)";
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, xournal(page(layer(whiteout)))), losses));
+    QVERIFY(losses.empty());
+    const Stroke *read = elementAt<Stroke>(doc, 0, 0);
+    QVERIFY(read);
+    QCOMPARE(read->color, QColor(Qt::white));
+    QCOMPARE(read->penWidth, 5.5);
+    QCOMPARE(read->points.size(), 3);
+}
+
 void TestXopp::importReadsText_data()
 {
     // The font is a Pango font name: the family, then style words. The size is in points, and x
@@ -409,8 +471,6 @@ void TestXopp::importReportsWhatIsLeftOut_data()
                                       << XoppLoss::ImageBackground;
     QTest::newRow("graph paper") << page(layer({}), R"(<background type="solid" color="#ffffffff" style="graph"/>)") << XoppLoss::PaperStyle;
     QTest::newRow("ruled paper") << page(layer({}), R"(<background type="solid" color="#ffffffff" style="ruled"/>)") << XoppLoss::PaperStyle;
-    QTest::newRow("fill") << page(layer(R"(<stroke tool="pen" color="#000000ff" width="1" fill="128">0 0 10 0 10 10 0 0</stroke>)")) << XoppLoss::Fill;
-    QTest::newRow("butt ends") << page(layer(R"(<stroke tool="pen" color="#000000ff" width="1" capStyle="butt">0 0 10 0</stroke>)")) << XoppLoss::LineEnds;
     QTest::newRow("audio stroke") << page(layer(R"(<stroke tool="pen" ts="1200" fn="rec.ogg" color="#000000ff" width="1">0 0 10 0</stroke>)"))
                                   << XoppLoss::Audio;
     QTest::newRow("audio text") << page(layer(R"(<text font="Sans" size="12" x="0" y="0" color="#000000ff" ts="5" fn="rec.ogg">Hi</text>)")) << XoppLoss::Audio;
@@ -432,7 +492,7 @@ void TestXopp::importReportsWhatIsLeftOut()
     XoppLosses losses;
     QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, xournal(pages)), losses));
     QCOMPARE(losses, XoppLosses({loss}));
-    // What can be shown still comes in: the page, blank, and any stroke as an outline.
+    // What can be shown still comes in: the page, blank where its background is left out.
     QCOMPARE(doc.pages.size(), size_t(1));
     QCOMPARE(doc.pages.at(0).backgroundColor(), QColor(Qt::white));
 }
@@ -610,6 +670,50 @@ void TestXopp::exportRoundTripKeepsStrokes()
     QCOMPARE(second->pressures, custom.pressures);
     QVERIFY(exportLosses.empty());
     QVERIFY(importLosses.empty());
+}
+
+void TestXopp::exportKeepsFillAndLineEnds()
+{
+    // A filled see-through stroke is a filled highlighter stroke to Xournal++, whose fill is how
+    // see-through all of it is.
+    Document doc;
+    QInkDoc::Page &page = doc.pages.at(0);
+    const QPolygonF triangle({QPointF(0, 0), QPointF(10, 0), QPointF(10, 10), QPointF(0, 0)});
+    Stroke filled = makeStroke(triangle, {1, 1, 1, 1}, QColor(0, 0, 255), 1.0, QInkDoc::solidLinePattern);
+    filled.fill = 128;
+    filled.capStyle = Qt::FlatCap;
+    Stroke square = makeStroke(QPolygonF({QPointF(0, 20), QPointF(10, 20)}), {1, 1}, QColor(0, 0, 0), 2.0, QInkDoc::solidLinePattern);
+    square.capStyle = Qt::SquareCap;
+    Stroke highlight = makeStroke(triangle.translated(20, 0), {1, 1, 1, 1}, QColor(255, 255, 0, 100), 8.0, QInkDoc::solidLinePattern);
+    highlight.fill = 255;
+    page.appendElement(filled.clone());
+    page.appendElement(square.clone());
+    page.appendElement(highlight.clone());
+
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("filled.xopp"));
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, fileName, losses));
+    QVERIFY(losses.empty());
+    const QString xml = QString::fromUtf8(decompressedFile(fileName));
+    QVERIFY2(xml.contains(QStringLiteral(R"(<stroke tool="pen" color="#0000ffff" width="1" capStyle="butt" fill="128">)")), qPrintable(xml));
+    QVERIFY(xml.contains(QStringLiteral(R"(<stroke tool="pen" color="#000000ff" width="2" capStyle="square">)")));
+    QVERIFY(xml.contains(QStringLiteral(R"(<stroke tool="highlighter" color="#ffff007f" width="8" capStyle="round" fill="100">)")));
+
+    XoppLosses importLosses;
+    Document reloaded;
+    QVERIFY(QInkDoc::loadXopp(reloaded, fileName, importLosses));
+    QVERIFY(importLosses.empty());
+    const Stroke *stroke = elementAt<Stroke>(reloaded, 0, 0);
+    QCOMPARE(stroke->fill, 128);
+    QCOMPARE(stroke->capStyle, Qt::FlatCap);
+    QCOMPARE(stroke->color, QColor(0, 0, 255));
+    stroke = elementAt<Stroke>(reloaded, 0, 1);
+    QCOMPARE(stroke->fill, -1);
+    QCOMPARE(stroke->capStyle, Qt::SquareCap);
+    stroke = elementAt<Stroke>(reloaded, 0, 2);
+    QCOMPARE(stroke->fill, 255);
+    QCOMPARE(stroke->color, QColor(255, 255, 0, 100));
 }
 
 void TestXopp::exportKeepsPointsWithoutPressure()

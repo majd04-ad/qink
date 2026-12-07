@@ -1026,12 +1026,6 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
         case XoppLoss::MergedLayers:
             lines.append(tr("Layers: merged into one on each page."));
             break;
-        case XoppLoss::Fill:
-            lines.append(tr("Filled shapes: shown as outlines."));
-            break;
-        case XoppLoss::LineEnds:
-            lines.append(tr("Flat or square line ends: drawn round."));
-            break;
         case XoppLoss::Audio:
             lines.append(tr("Audio recordings: left out."));
             break;
