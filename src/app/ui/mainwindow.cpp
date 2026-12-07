@@ -1095,9 +1095,6 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
         case XoppLoss::ImageBackground:
             lines.append(tr("Picture backgrounds: those pages are blank."));
             break;
-        case XoppLoss::PaperStyle:
-            lines.append(tr("Ruled, lined, graph or dotted paper: shown as plain paper."));
-            break;
         case XoppLoss::MergedLayers:
             lines.append(tr("Layers: merged into one on each page."));
             break;

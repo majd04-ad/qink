@@ -94,6 +94,12 @@ To draw a straight line, put the pen or the highlighter down close to one of the
 
 The ruler is not part of the document: it is not saved, printed or exported, and starting or opening a document puts it away.
 
+**Paper**
+
+Each page has its own paper, chosen in <b>Page › Page Settings</b> under <b>Paper</b>. These are Xournal++'s papers, drawn as Xournal++ draws them: Plain, Ruled, Ruled with vertical line (on the left or on the right), Staves, Graph, Dotted, Isometric Dotted, Isometric Graph, and Graph with border (also with every fifth line bold). <b>Spacing</b> sets how far apart the lines or dots are, in millimetres, and <b>Line Color</b> their color. A paper has colors of its own for dark pages: on a page with a dark background color, the line color you choose is the one for dark pages. Check <b>Apply to all pages</b> to give every page the paper; one undo gives each page back its own.
+
+A page you add takes the paper of the page next to it. The paper is printed in exported PDFs, and kept when you open or export Xournal++ documents. <b>Snap to Grid</b> snaps to 5 mm whatever the paper, which is where the lines of Graph and the dots of Dotted are.
+
 **Status bar**
 
 The status bar at the bottom shows, from left to right: a hint while you select (which strokes the lasso takes, or the angle you turn a selection by); the tool you chose, its color, and what changes how it draws (the pen width, the line pattern unless it is solid, the pressure for the pen, the fill for a shape with an inside, the font and size for text); the page in view out of all pages, its paper (A4, Letter and the other sizes of the page settings, or its size in millimetres) and the zoom; and <b>Saved</b> or <b>Unsaved</b>. It only shows: nothing in it can be clicked. A tool a pen button lends while you hold it is not shown. <kbd>S</kbd> shows and hides it.

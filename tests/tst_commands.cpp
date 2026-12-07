@@ -2575,7 +2575,6 @@ void TestCommands::xoppLossMessageListsEveryLoss()
 
     const QList<XoppLoss> all = {XoppLoss::PdfBackground,
                                  XoppLoss::ImageBackground,
-                                 XoppLoss::PaperStyle,
                                  XoppLoss::MergedLayers,
                                  XoppLoss::Audio,
                                  XoppLoss::LatexPicture,
@@ -2589,8 +2588,8 @@ void TestCommands::xoppLossMessageListsEveryLoss()
         lines.insert(message);
     }
     QCOMPARE(lines.size(), all.size()); // each kind is told apart
-    const QString both = MainWindow::xoppLossMessage({XoppLoss::PaperStyle, XoppLoss::Audio});
-    QVERIFY(both.contains(MainWindow::xoppLossMessage({XoppLoss::PaperStyle})));
+    const QString both = MainWindow::xoppLossMessage({XoppLoss::PdfBackground, XoppLoss::Audio});
+    QVERIFY(both.contains(MainWindow::xoppLossMessage({XoppLoss::PdfBackground})));
     QVERIFY(both.contains(MainWindow::xoppLossMessage({XoppLoss::Audio})));
 }
 

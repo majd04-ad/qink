@@ -5,6 +5,7 @@
 // the way Xournal++ 1.3's SaveHandler writes them.
 
 #include "core/formats/xopp.h"
+#include "core/model/pagebackground.h"
 
 #include "core/formats/gzip.h"
 #include "core/model/image.h"
@@ -135,6 +136,11 @@ class TestXopp : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void importReadsEveryPaper_data();
+    void importReadsEveryPaper();
+    void exportWritesEveryPaper_data();
+    void exportWritesEveryPaper();
+    void exportRoundTripKeepsBackgrounds();
     void importReadsPages();
     void importReadsStrokes();
     void importReadsPressures();
@@ -469,8 +475,6 @@ void TestXopp::importReportsWhatIsLeftOut_data()
                                     << XoppLoss::PdfBackground;
     QTest::newRow("image background") << page(layer({}), R"(<background type="pixmap" domain="absolute" filename="/home/me/paper.png"/>)")
                                       << XoppLoss::ImageBackground;
-    QTest::newRow("graph paper") << page(layer({}), R"(<background type="solid" color="#ffffffff" style="graph"/>)") << XoppLoss::PaperStyle;
-    QTest::newRow("ruled paper") << page(layer({}), R"(<background type="solid" color="#ffffffff" style="ruled"/>)") << XoppLoss::PaperStyle;
     QTest::newRow("audio stroke") << page(layer(R"(<stroke tool="pen" ts="1200" fn="rec.ogg" color="#000000ff" width="1">0 0 10 0</stroke>)"))
                                   << XoppLoss::Audio;
     QTest::newRow("audio text") << page(layer(R"(<text font="Sans" size="12" x="0" y="0" color="#000000ff" ts="5" fn="rec.ogg">Hi</text>)")) << XoppLoss::Audio;
@@ -910,6 +914,77 @@ void TestXopp::exportFailsForUnwritableFile()
     Document doc;
     XoppLosses losses;
     QVERIFY(!QInkDoc::saveXopp(doc, QStringLiteral("/nonexistent-folder/note.xopp"), losses));
+}
+
+namespace
+{
+
+// Xournal++'s background element for a paper, as it writes it: config only with settings.
+QByteArray xournalBackground(const QInkDoc::PageBackground &background, const QByteArray &color = "#ffffffff")
+{
+    QByteArray element = R"(<background type="solid" color=")" + color + R"(" style=")" + background.styleName().toUtf8() + '"';
+    if (!background.configString().isEmpty()) {
+        element += R"( config=")" + background.configString().toUtf8() + '"';
+    }
+    return element + "/>";
+}
+
+}
+
+void TestXopp::importReadsEveryPaper_data()
+{
+    QTest::addColumn<QInkDoc::PageBackground>("background");
+    for (const QInkDoc::PageBackground::Entry &entry : QInkDoc::PageBackground::xournalEntries()) {
+        QTest::newRow(entry.name) << entry.background;
+    }
+    QTest::newRow("spacing and colours") << QInkDoc::PageBackground::fromXournal(u"graph", u"r1=20,f1=0xff336699,af1=0xff99aabb");
+}
+
+void TestXopp::importReadsEveryPaper()
+{
+    // Each of Xournal++'s papers comes in as it is, and nothing is reported left out.
+    QFETCH(QInkDoc::PageBackground, background);
+    QTemporaryDir dir;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, xournal(page(layer({}), xournalBackground(background, "#202020ff")))), losses));
+    QVERIFY(losses.empty());
+    QCOMPARE(doc.pages.at(0).background(), background);
+    QCOMPARE(doc.pages.at(0).backgroundColor(), QColor(0x20, 0x20, 0x20));
+}
+
+void TestXopp::exportWritesEveryPaper_data()
+{
+    importReadsEveryPaper_data();
+}
+
+void TestXopp::exportWritesEveryPaper()
+{
+    QFETCH(QInkDoc::PageBackground, background);
+    Document doc;
+    doc.pages.at(0).setBackground(background);
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("note.xopp"));
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, fileName, losses));
+    QVERIFY(losses.empty());
+    const QByteArray xml = decompressedFile(fileName);
+    QVERIFY2(xml.contains(xournalBackground(background)), xml.constData());
+}
+
+void TestXopp::exportRoundTripKeepsBackgrounds()
+{
+    Document doc;
+    doc.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(u"isograph", u"zz=1,r1=20"));
+    doc.pages.push_back(QInkDoc::Page());
+    doc.pages.at(1).setBackground(QInkDoc::PageBackground::fromXournal(u"lined", u"m1=-72"));
+    XoppLosses exportLosses;
+    XoppLosses importLosses;
+    const Document reloaded = roundTrip(doc, exportLosses, importLosses);
+    QCOMPARE(reloaded.pages.size(), size_t(2));
+    QCOMPARE(reloaded.pages.at(0).background(), doc.pages.at(0).background());
+    QCOMPARE(reloaded.pages.at(1).background(), doc.pages.at(1).background());
+    QVERIFY(importLosses.empty());
 }
 
 QTEST_MAIN(TestXopp)

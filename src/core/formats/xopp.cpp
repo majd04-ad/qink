@@ -245,10 +245,7 @@ void readBackground(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
         losses.insert(XoppLoss::ImageBackground);
     } else {
         page.setBackgroundColor(backgroundColor(attributes.value(QLatin1String("color"))));
-        const QStringView style = attributes.value(QLatin1String("style"));
-        if (!style.isEmpty() && style != u"plain") {
-            losses.insert(XoppLoss::PaperStyle);
-        }
+        page.setBackground(PageBackground::fromXournal(attributes.value(QLatin1String("style")), attributes.value(QLatin1String("config"))));
     }
     reader.skipCurrentElement();
 }
@@ -525,7 +522,10 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses)
         writer.writeEmptyElement(QStringLiteral("background"));
         writer.writeAttribute(QStringLiteral("type"), QStringLiteral("solid"));
         writer.writeAttribute(QStringLiteral("color"), colorName(page.backgroundColor(), 255));
-        writer.writeAttribute(QStringLiteral("style"), QStringLiteral("plain"));
+        writer.writeAttribute(QStringLiteral("style"), page.background().styleName());
+        if (const QString config = page.background().configString(); !config.isEmpty()) {
+            writer.writeAttribute(QStringLiteral("config"), config); // as Xournal++: only with settings
+        }
         writer.writeStartElement(QStringLiteral("layer"));
         for (const std::unique_ptr<Element> &element : page.elements()) {
             if (auto stroke = dynamic_cast<const Stroke *>(element.get())) {
