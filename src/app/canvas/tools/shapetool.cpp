@@ -174,6 +174,22 @@ void ShapeTool::updateStroke(QPointF mousePos, bool keepProportions)
         }
         break;
     }
+    case Shape::Square:
+    case Shape::Rectangle:
+    case Shape::Ellipse:
+        if (m_shape == Shape::Square || keepProportions) {
+            // A square as large as the drag's longer side, and as the page has room for in the
+            // drag's direction: it stays square at the page edge, and a circle round.
+            const QRectF page = pageRect();
+            const QPointF d = end - start;
+            const qreal roomX = d.x() < 0 ? start.x() - page.left() : page.right() - start.x();
+            const qreal roomY = d.y() < 0 ? start.y() - page.top() : page.bottom() - start.y();
+            const qreal side = std::min({std::max(std::abs(d.x()), std::abs(d.y())), roomX, roomY});
+            end = start + QPointF(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
+            break;
+        }
+        end = limitToPage(end);
+        break;
     default:
         // Its corners stop at the page edge.
         end = limitToPage(end);

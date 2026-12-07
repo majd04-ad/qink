@@ -418,6 +418,7 @@ private slots:
     void holdOnASelectionThenDragMovesIt();
     void penButtonsMenuShowsTheMapping();
     void penButtonsMenuSetsAndKeepsTheMapping();
+    void penButtonsCannotLendThePolygon();
     void mouseIsIgnoredWhileThePenIsNear();
     void mouseIsIgnoredWhileThePenIsDown();
     void mouseDrawsAfterThePenIsLifted();
@@ -1641,6 +1642,18 @@ void TestInput::penButtonsMenuShowsTheMapping()
     QCOMPARE(penButtonChoice(w.window, QStringLiteral("First Side Button")), QStringLiteral("Quick Menu"));
     QCOMPARE(penButtonChoice(w.window, QStringLiteral("Second Side Button")), QStringLiteral("Hand"));
     QCOMPARE(penButtonChoice(w.window, QStringLiteral("Press and Hold")), QStringLiteral("Quick Menu"));
+}
+
+void TestInput::penButtonsCannotLendThePolygon()
+{
+    // The polygon keeps its corners between taps for the chosen tool only: no button lends it, and
+    // every button lends the dragged shapes.
+    Window w;
+    for (const QString &button :
+         {QStringLiteral("Eraser End"), QStringLiteral("First Side Button"), QStringLiteral("Second Side Button"), QStringLiteral("Press and Hold")}) {
+        QVERIFY2(penButtonAction(w.window, button, QStringLiteral("Ellipse")), qPrintable(button));
+        QVERIFY2(!penButtonAction(w.window, button, QStringLiteral("Polygon")), qPrintable(button));
+    }
 }
 
 void TestInput::penButtonsMenuSetsAndKeepsTheMapping()

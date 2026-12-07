@@ -446,6 +446,9 @@ void MainWindow::createActions()
         const PenButtons::Button button = entry.button;
         Choices<PenButtons::Action> &choices = m_penButtonActions.at(static_cast<size_t>(button));
         for (const auto &[tool, toolAction] : m_toolActions) {
+            if (!PenButtons::canLend(tool)) {
+                continue;
+            }
             choices.emplace_back(PenButtons::Action{PenButtons::Action::Kind::LendTool, tool}, new QAction(toolAction->icon(), toolAction->text(), this));
         }
         choices.emplace_back(PenButtons::Action{PenButtons::Action::Kind::QuickMenu}, new QAction(tr("Quick Menu"), this));

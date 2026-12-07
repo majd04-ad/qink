@@ -172,7 +172,6 @@ void TestSettings::penButtonActionsRoundTrip()
                             Tool::CIRCLE,
                             Tool::TRIANGLE,
                             Tool::RIGHT_TRIANGLE,
-                            Tool::POLYGON,
                             Tool::AXES,
                             Tool::TEXT,
                             Tool::ERASER,
@@ -186,6 +185,8 @@ void TestSettings::penButtonActionsRoundTrip()
         const QString text = PenButtons::toText(action);
         QVERIFY2(PenButtons::fromText(text) == action, qPrintable(text));
     }
+    // The polygon keeps its corners between taps for the chosen tool only: no button lends it.
+    QVERIFY(!PenButtons::fromText(u"tool:polygon"));
 }
 
 void TestSettings::penButtonsDefaultToTodaysBehaviour()

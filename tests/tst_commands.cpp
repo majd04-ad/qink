@@ -222,6 +222,9 @@ private Q_SLOTS:
     void polygonNeedsThreeCornersToClose();
     void polygonShowsBetweenTaps();
     void polygonOnAnotherPageStartsAgain();
+    void polygonPendingIsUndoneWhole();
+    void squareShapesStaySquareAtThePageEdge_data();
+    void squareShapesStaySquareAtThePageEdge();
     void otherPagesStayVisibleWhileDrawing();
     void pagesFillTheirPlace();
     void shapePreviewFollowsThePen();
@@ -932,7 +935,7 @@ void TestCommands::shapesStayOnPage_data()
     QTest::newRow("arrow out of the corner") << Widget::Tool::ARROW << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
     QTest::newRow("double arrow out of the corner") << Widget::Tool::DOUBLE_ARROW << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
     QTest::newRow("rectangle out of the corner") << Widget::Tool::RECT << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 842);
-    QTest::newRow("square out of the corner") << Widget::Tool::SQUARE << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 842);
+    QTest::newRow("square out of the corner") << Widget::Tool::SQUARE << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 795);
     QTest::newRow("ellipse out of the corner") << Widget::Tool::ELLIPSE << QPointF(500, 700) << QPointF(700, 900) << QPointF(595, 771);
     QTest::newRow("circle past the bottom") << Widget::Tool::CIRCLE << QPointF(300, 800) << QPointF(300, 900) << QPointF(258, 800);
     QTest::newRow("triangle out of the corner") << Widget::Tool::TRIANGLE << QPointF(500, 700) << QPointF(700, 900) << QPointF(547.5, 700);
@@ -1136,6 +1139,65 @@ void TestCommands::polygonOnAnotherPageStartsAgain()
     canvas.widget->setCurrentTool(Widget::Tool::PEN);
     QCOMPARE(canvas.page(1).elements().size(), size_t(1));
     QCOMPARE(canvas.stroke(1, 0)->points, QPolygonF({QPointF(100, 48), QPointF(200, 48)}));
+}
+
+void TestCommands::polygonPendingIsUndoneWhole()
+{
+    // Undo while corners wait ends the polygon first and undoes it whole: the page it is on stays,
+    // and nothing waits on a page undo could take away.
+    PolygonCanvas canvas;
+    canvas.tap({100, 900}); // page 1, which the last command on the stack added
+    canvas.tap({200, 900});
+    canvas.widget->undo();
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
+    QVERIFY(canvas.page(1).elements().empty());
+    canvas.widget->undo(); // now page 1 goes
+    QCOMPARE(canvas.document().pages.size(), size_t(1));
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    // Redo, while corners wait, ends them too.
+    canvas.widget->setCurrentTool(Widget::Tool::POLYGON);
+    canvas.stack().undo();
+    canvas.tap({300, 300});
+    canvas.tap({400, 300});
+    canvas.widget->redo();
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points, QPolygonF({QPointF(300, 300), QPointF(400, 300)}));
+}
+
+void TestCommands::squareShapesStaySquareAtThePageEdge_data()
+{
+    QTest::addColumn<Widget::Tool>("tool");
+    QTest::addColumn<bool>("shift");
+    QTest::newRow("square") << Widget::Tool::SQUARE << false;
+    QTest::newRow("rectangle with shift") << Widget::Tool::RECT << true;
+    QTest::newRow("ellipse with shift") << Widget::Tool::ELLIPSE << true;
+}
+
+void TestCommands::squareShapesStaySquareAtThePageEdge()
+{
+    // Dragged past the page's corner, a square stays square and a circle round, as large as the
+    // page has room for: 95 across from x 500 to the edge at 595.
+    QFETCH(Widget::Tool, tool);
+    QFETCH(bool, shift);
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.widget->setCurrentTool(tool);
+    if (shift) {
+        QTest::keyPress(canvas.widget, Qt::Key_Shift, Qt::ShiftModifier);
+    }
+    const auto letGo = qScopeGuard([&canvas, shift] {
+        if (shift) {
+            QTest::keyRelease(canvas.widget, Qt::Key_Shift);
+        }
+    });
+    canvas.draw({QPointF(500, 700), QPointF(600, 800), QPointF(700, 900)});
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    const QRectF box = canvas.stroke(0, 0)->points.boundingRect();
+    QVERIFY2(qAbs(box.width() - 95.0) < 1e-6 && qAbs(box.height() - 95.0) < 1e-6, qPrintable(QStringLiteral("%1 x %2").arg(box.width()).arg(box.height())));
+    QVERIFY(QRectF(0, 0, 595, 842).contains(box));
 }
 
 void TestCommands::otherPagesStayVisibleWhileDrawing()

@@ -1391,7 +1391,13 @@ PenButtons::Action Widget::buttonAction(PenButtons::Button button) const
 
 void Widget::undo()
 {
-    if (m_editor.undoStack().canUndo() && (m_currentState == State::IDLE || m_currentState == State::SELECTED)) {
+    if (m_currentState != State::IDLE && m_currentState != State::SELECTED) {
+        return;
+    }
+    // What the chosen tool keeps between gestures ends first, so that undo takes it away whole and
+    // never the page it waits on: a polygon's corners.
+    canvasTool(m_currentTool)->leave();
+    if (m_editor.undoStack().canUndo()) {
         m_editor.undoStack().undo();
         m_editor.selection().updateBuffer(m_zoom);
         updateAllDirtyBuffers();
@@ -1400,7 +1406,11 @@ void Widget::undo()
 
 void Widget::redo()
 {
-    if (m_editor.undoStack().canRedo() && (m_currentState == State::IDLE || m_currentState == State::SELECTED)) {
+    if (m_currentState != State::IDLE && m_currentState != State::SELECTED) {
+        return;
+    }
+    canvasTool(m_currentTool)->leave(); // as for undo
+    if (m_editor.undoStack().canRedo()) {
         m_editor.undoStack().redo();
         m_editor.selection().updateBuffer(m_zoom);
         updateAllDirtyBuffers();

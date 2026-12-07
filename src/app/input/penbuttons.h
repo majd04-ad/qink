@@ -40,6 +40,9 @@ struct Action {
 // second lends the hand; a press and hold opens the quick menu.
 Action defaultAction(Button button);
 
+// Whether a pen button can lend this tool: every tool but the polygon.
+bool canLend(Tool tool);
+
 // "tool:<key>", "quickmenu", "undo" or "nothing". The tools' keys are fixed lower-case names, such
 // as "pen", "stroke-eraser" or "hand", which the settings file keeps whatever the tools' order.
 QString toText(const Action &action);

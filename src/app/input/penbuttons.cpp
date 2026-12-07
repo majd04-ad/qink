@@ -3,6 +3,7 @@
 
 #include "app/input/penbuttons.h"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -12,7 +13,7 @@ namespace PenButtons
 namespace
 {
 
-constexpr std::array<std::pair<Tool, const char *>, 19> ToolKeys{{
+constexpr std::array<std::pair<Tool, const char *>, 18> ToolKeys{{
     {Tool::PEN, "pen"},
     {Tool::HIGHLIGHTER, "highlighter"},
     {Tool::LINE, "ruler"}, // the Line was the Ruler: settings keep its name
@@ -24,7 +25,6 @@ constexpr std::array<std::pair<Tool, const char *>, 19> ToolKeys{{
     {Tool::CIRCLE, "circle"},
     {Tool::TRIANGLE, "triangle"},
     {Tool::RIGHT_TRIANGLE, "right-triangle"},
-    {Tool::POLYGON, "polygon"},
     {Tool::AXES, "axes"},
     {Tool::TEXT, "text"},
     {Tool::ERASER, "eraser"},
@@ -50,6 +50,14 @@ Action defaultAction(Button button)
         return {Action::Kind::LendTool, Tool::HAND};
     }
     return {};
+}
+
+bool canLend(Tool tool)
+{
+    // The polygon keeps its corners between taps for the chosen tool only, so no button lends it.
+    return std::any_of(ToolKeys.begin(), ToolKeys.end(), [tool](const auto &entry) {
+        return entry.first == tool;
+    });
 }
 
 QString toText(const Action &action)
