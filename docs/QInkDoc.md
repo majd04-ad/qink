@@ -106,7 +106,7 @@ The <img src="../artwork/toolbar/sidebar-expand-left.svg" width="20" alt="Side P
 
 Its <b>Pages</b> tab shows every page of the document, one under another, with its number. The page you are looking at is framed, and the list follows you as you scroll through the document. Tap or click a page to go to it.
 
-To move a page, drag it with the pen or the mouse to where it should go: a line shows where it will land. With a finger, press and hold the page for half a second, then drag it; a quick swipe of a finger scrolls the list instead. One undo puts the page back.
+To move a page, drag it with the pen or the mouse to where it should go: a line shows where it will land. With a finger, press and hold the page for half a second, until it is framed, then drag it; a quick swipe of a finger scrolls the list instead. Hold the page at the top or bottom of the list to scroll it on. Let go outside the list and the page stays where it was. One undo puts the page back.
 
 Right-click a page, press a button of the pen on it, or press and hold it with a finger and lift without moving, for its menu: <b>Add Page Before</b>, <b>Add Page After</b>, <b>Duplicate</b>, <b>Delete</b> (not the only page), <b>Copy Page</b>, <b>Paste Page Before</b>, <b>Paste Page After</b> and <b>Page Settings…</b>. A copied page comes whole, with its strokes, text, pictures, paper, size and color, and pastes into any QInk window, also one of another QInk you started. Each change is one undo.
 
