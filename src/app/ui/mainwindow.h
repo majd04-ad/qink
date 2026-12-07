@@ -263,7 +263,6 @@ private:
     QMenu *m_pageMenu;
     QMenu *m_pageAddMenu;
     QMenu *m_toolsMenu;
-    QMenu *m_shapesMenu;
     QMenu *m_penWidthMenu;
     QMenu *m_patternMenu;
     QMenu *m_viewMenu;

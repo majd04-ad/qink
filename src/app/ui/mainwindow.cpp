@@ -59,6 +59,20 @@ bool isShape(Widget::Tool tool)
     return std::find(ShapeTools.begin(), ShapeTools.end(), tool) != ShapeTools.end();
 }
 
+// Adds a tool's action to a menu, a shape's to the menu's Shapes submenu, which is made where the
+// first shape comes.
+void addToolAction(QMenu *menu, QMenu *&shapes, Widget::Tool tool, QAction *action)
+{
+    if (!isShape(tool)) {
+        menu->addAction(action);
+        return;
+    }
+    if (!shapes) {
+        shapes = menu->addMenu(QCoreApplication::translate("MainWindow", "Shapes"));
+    }
+    shapes->addAction(action);
+}
+
 // The action of this value, or nullptr if none chooses it.
 template<typename T>
 QAction *actionOf(const std::vector<std::pair<T, QAction *>> &choices, const T &value)
@@ -622,16 +636,9 @@ void MainWindow::createMenus()
     m_pageMenu->addAction(m_pageSettingsAct);
 
     m_toolsMenu = menuBar()->addMenu(tr("&Tools"));
-    m_shapesMenu = new QMenu(tr("Shapes"), this);
+    QMenu *shapes = nullptr;
     for (const auto &[tool, action] : m_toolActions) {
-        if (!isShape(tool)) {
-            m_toolsMenu->addAction(action);
-        } else if (m_shapesMenu->isEmpty()) {
-            m_toolsMenu->addMenu(m_shapesMenu); // where the first shape is
-        }
-        if (isShape(tool)) {
-            m_shapesMenu->addAction(action);
-        }
+        addToolAction(m_toolsMenu, shapes, tool, action);
     }
     m_toolsMenu->addSeparator();
 
@@ -657,11 +664,16 @@ void MainWindow::createMenus()
     m_penButtonsMenu->setObjectName(QStringLiteral("penButtonsMenu"));
     for (const auto &entry : penButtons) {
         QMenu *menu = m_penButtonsMenu->addMenu(tr(entry.name));
+        QMenu *shapes = nullptr;
         for (const auto &[choice, action] : m_penButtonActions.at(static_cast<size_t>(entry.button))) {
             if (choice.kind == PenButtons::Action::Kind::QuickMenu) {
                 menu->addSeparator(); // after the tools
             }
-            menu->addAction(action);
+            if (choice.kind == PenButtons::Action::Kind::LendTool) {
+                addToolAction(menu, shapes, choice.tool, action);
+            } else {
+                menu->addAction(action);
+            }
         }
     }
 

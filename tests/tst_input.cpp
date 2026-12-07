@@ -419,6 +419,8 @@ private slots:
     void penButtonsMenuShowsTheMapping();
     void penButtonsMenuSetsAndKeepsTheMapping();
     void penButtonsCannotLendThePolygon();
+    void penButtonsListTheShapesInASubmenu();
+    void polygonShowsWhileALentPenDraws();
     void mouseIsIgnoredWhileThePenIsNear();
     void mouseIsIgnoredWhileThePenIsDown();
     void mouseDrawsAfterThePenIsLifted();
@@ -1600,6 +1602,16 @@ namespace
 {
 
 // The checked choice in Tools › Pen Buttons › the button's menu.
+// A menu's actions, and those of its submenus.
+QList<QAction *> allActions(QMenu *menu)
+{
+    QList<QAction *> actions;
+    for (QAction *action : menu->actions()) {
+        actions.append(action->menu() ? allActions(action->menu()) : QList<QAction *>{action});
+    }
+    return actions;
+}
+
 QString penButtonChoice(MainWindow &window, const QString &button)
 {
     auto menu = window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));
@@ -1608,7 +1620,7 @@ QString penButtonChoice(MainWindow &window, const QString &button)
     }
     for (QAction *entry : menu->actions()) {
         if (entry->menu() && entry->text() == button) {
-            for (QAction *choice : entry->menu()->actions()) {
+            for (QAction *choice : allActions(entry->menu())) {
                 if (choice->isChecked()) {
                     return choice->text();
                 }
@@ -1623,7 +1635,7 @@ QAction *penButtonAction(MainWindow &window, const QString &button, const QStrin
     auto menu = window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));
     for (QAction *entry : menu ? menu->actions() : QList<QAction *>()) {
         if (entry->menu() && entry->text() == button) {
-            for (QAction *action : entry->menu()->actions()) {
+            for (QAction *action : allActions(entry->menu())) {
                 if (action->text() == choice) {
                     return action;
                 }
@@ -1654,6 +1666,62 @@ void TestInput::penButtonsCannotLendThePolygon()
         QVERIFY2(penButtonAction(w.window, button, QStringLiteral("Ellipse")), qPrintable(button));
         QVERIFY2(!penButtonAction(w.window, button, QStringLiteral("Polygon")), qPrintable(button));
     }
+}
+
+void TestInput::penButtonsListTheShapesInASubmenu()
+{
+    // As in the Tools menu: each button's list has the shapes in a Shapes submenu after the
+    // highlighter, the polygon left out.
+    Window w;
+    auto penButtons = w.window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));
+    QVERIFY(penButtons);
+    int buttons = 0;
+    for (QAction *entry : penButtons->actions()) {
+        QVERIFY(entry->menu());
+        ++buttons;
+        QStringList texts;
+        QMenu *shapes = nullptr;
+        for (QAction *action : entry->menu()->actions()) {
+            texts.append(action->text());
+            if (action->menu()) {
+                shapes = action->menu();
+            }
+        }
+        QVERIFY2(shapes, qPrintable(entry->text()));
+        QCOMPARE(texts.indexOf(QStringLiteral("Shapes")), texts.indexOf(QStringLiteral("Highlighter")) + 1);
+        QVERIFY(!texts.contains(QStringLiteral("Line")));
+        QStringList inShapes;
+        for (QAction *action : shapes->actions()) {
+            inShapes.append(action->text());
+        }
+        QCOMPARE(inShapes, QStringList({"Line", "Arrow", "Double Arrow", "Rectangle", "Square", "Ellipse", "Circle", "Triangle", "Right Triangle", "Axes"}));
+    }
+    QCOMPARE(buttons, 4);
+}
+
+void TestInput::polygonShowsWhileALentPenDraws()
+{
+    // A pen lent by a button draws while the polygon's corners wait: the polygon still shows where
+    // the canvas repaints around the pen.
+    Window w;
+    w.canvas->setCurrentTool(Tool::POLYGON);
+    for (const QPointF &corner : {QPointF(100, 300), QPointF(300, 300)}) {
+        w.tablet(QEvent::TabletPress, corner, 1.0);
+        w.tablet(QEvent::TabletRelease, corner, 0.0);
+    }
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::PEN});
+    const auto pen = QPointingDevice::PointerType::Pen;
+    const auto side = Qt::MiddleButton;
+    w.tablet(QEvent::TabletPress, {150, 280}, 0.0, pen, side); // the button, in the air
+    w.tablet(QEvent::TabletPress, {150, 280}, 1.0, pen, Qt::LeftButton, side);
+    w.tablet(QEvent::TabletMove, {250, 320}, 1.0, pen, Qt::LeftButton, side); // across the polygon's edge
+    QCOMPARE(w.canvas->currentState(), Widget::State::DRAWING);
+    const QImage image = w.canvas->grab().toImage();
+    w.tablet(QEvent::TabletRelease, {250, 320}, 0.0, pen, side, Qt::LeftButton);
+    w.tablet(QEvent::TabletRelease, {250, 320}, 0.0, pen, Qt::NoButton, side);
+    const qreal scale = image.devicePixelRatio();
+    const QColor page = w.canvas->editor().document().pages.at(0).backgroundColor();
+    QVERIFY(image.pixelColor((QPointF(120, 300) * scale).toPoint()) != page); // the edge, away from the pen's line
 }
 
 void TestInput::penButtonsMenuSetsAndKeepsTheMapping()

@@ -428,6 +428,7 @@ void Widget::paintEvent(QPaintEvent *event)
         // the part of its buffer that lies in the repainted area. Every page is copied, not just
         // the one being drawn on, so that a repaint while the pen is down shows all of them.
         const qreal dpr = devicePixelRatio();
+        CanvasTool *chosen = canvasTool(m_currentTool);
         qreal pageTop = 0.0;
         for (size_t i = 0; i < buffers.size(); ++i) {
             const QPixmap &buffer = buffers.at(i);
@@ -436,6 +437,11 @@ void Widget::paintEvent(QPaintEvent *event)
             if (!rectTarget.isEmpty()) {
                 const QRectF rectSource((rectTarget.topLeft() - pageRect.topLeft()) * dpr, rectTarget.size() * dpr);
                 painter.drawPixmap(rectTarget, buffer, rectSource);
+                // What the chosen tool keeps between gestures, under a pen a button lends: a
+                // polygon's corners. Other tools paint nothing here.
+                if (chosen != m_gestureTool) {
+                    chosen->paintOverPage(painter, i, pageRect, QRectF(QPointF(0.0, 0.0), buffer.size()));
+                }
             }
             pageTop += m_editor.document().pages.at(i).pixelHeight(m_zoom, 1) + QInkDoc::PageLayout::PageGap;
         }

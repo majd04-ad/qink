@@ -9,9 +9,10 @@
 #include "core/model/stroke.h"
 
 // Draws one of the Shapes menu's shapes, dragged out from where the pen goes down; or a polygon,
-// whose corners are tapped one by one and which closes on a tap at its first corner. The shape shows on the canvas's overlay while it is dragged, where each
-// move clears the outline it had and draws the one it has, and repaints only along the two, and it becomes a stroke when the pen is lifted. It stays whole on
-// the page it starts on.
+// whose corners are tapped one by one and which closes on a tap at its first corner. A dragged
+// shape shows on the canvas's overlay while it is dragged, where each move clears the outline it
+// had and draws the one it has, and repaints only along the two, and it becomes a stroke when the
+// pen is lifted. A shape stays whole on the page it starts on.
 class ShapeTool : public CanvasTool
 {
 public:
