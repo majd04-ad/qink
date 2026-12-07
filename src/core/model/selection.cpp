@@ -188,7 +188,7 @@ void Selection::updateBuffer(qreal zoom)
     Page::paint(imgPainter, upscale * zoom);
 }
 
-const QImage &Selection::buffer()
+const QImage &Selection::buffer() const
 {
     return m_buffer;
 }

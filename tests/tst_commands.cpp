@@ -198,6 +198,8 @@ private Q_SLOTS:
     void thumbnailsDrawnOnlyInSightAndWhenIdle();
     void tappingAThumbnailJumps();
     void copiedPagePastesWhole();
+    void copyPutsQInkElementsOnTheClipboard();
+    void pasteTakesElementsFromAnotherQInk();
     void pageFromAnotherQInkPastes();
     void movedPageKeepsItsBuffer();
     void rulerStaysOnItsMovedPage();
@@ -2927,6 +2929,48 @@ void TestCommands::tappingAThumbnailJumps()
     QMouseEvent release(QEvent::MouseButtonRelease, pos, w.list->mapToGlobal(pos), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(w.list, &release);
     QTRY_COMPARE(w.canvas->currentPage(), size_t(5));
+}
+
+void TestCommands::copyPutsQInkElementsOnTheClipboard()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.draw({QPointF(100, 100), QPointF(300, 300)});
+    canvas.select(QRectF(90, 90, 220, 220));
+    QGuiApplication::clipboard()->clear();
+    canvas.widget->copy();
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    QVERIFY(data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime)));
+    QVERIFY(data->hasImage());
+    QCOMPARE(QInkDoc::Clipboard::elements(*data)->elements().size(), size_t(1));
+
+    // Cut too.
+    QGuiApplication::clipboard()->clear();
+    canvas.widget->cut();
+    QVERIFY(QGuiApplication::clipboard()->mimeData()->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime)));
+}
+
+// Another QInk process copied strokes: this one pastes them as strokes, not as a picture.
+void TestCommands::pasteTakesElementsFromAnotherQInk()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    Widget::clipboard() = QInkDoc::Selection(); // nothing copied in this QInk
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(10, 10), QPointF(60, 50)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    QInkDoc::Selection other;
+    other.appendElement(stroke.clone());
+    other.appendElement(stroke.clone());
+    QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::elementsData(other, QImage()));
+    const int steps = canvas.stack().count();
+    canvas.widget->paste();
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+    QCOMPARE(canvas.widget->editor().selection().elements().size(), size_t(2));
+    QVERIFY(dynamic_cast<const QInkDoc::Stroke *>(canvas.widget->editor().selection().elements().front().get()));
+    QCOMPARE(canvas.stack().count(), steps + 1);
 }
 
 QTEST_MAIN(TestCommands)

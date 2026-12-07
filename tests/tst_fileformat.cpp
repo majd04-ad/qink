@@ -11,6 +11,7 @@
 #include "core/model/document.h"
 #include "core/model/image.h"
 #include "core/model/pagebackground.h"
+#include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "pagesummary.h"
@@ -131,6 +132,7 @@ class TestFileFormat : public QObject
 private Q_SLOTS:
     void qinkXmlRoundTrip();
     void clipboardPageRoundTrip();
+    void clipboardElementsRoundTrip();
     void loadSampleDocuments_data();
     void loadSampleDocuments();
     void qinkRoundTripPreservesSampleDocuments_data();
@@ -1004,6 +1006,42 @@ void TestFileFormat::clipboardPageRoundTrip()
     const std::optional<QInkDoc::Page> newerPage = QInkDoc::Clipboard::page(newer);
     QVERIFY(newerPage);
     QCOMPARE(newerPage->width(), 300.0);
+}
+
+void TestFileFormat::clipboardElementsRoundTrip()
+{
+    // A stroke, a text and a picture: kept with the same offsets between them, the box of them all
+    // at (0, 0).
+    QInkDoc::Page page = fullPage();
+    QInkDoc::Selection selection;
+    selection.appendElements(page.elements());
+    const auto elementsBox = [](const QInkDoc::Page &elements) {
+        QRectF box;
+        for (const auto &element : elements.elements()) {
+            box = box.united(element->boundingRect());
+        }
+        return box;
+    };
+    const QRectF box = elementsBox(selection);
+    const std::optional<QInkDoc::Selection> read = QInkDoc::Clipboard::elements(QInkDoc::Clipboard::elementsXml(selection));
+    QVERIFY(read);
+    QCOMPARE(read->elements().size(), size_t(3));
+    for (size_t i = 0; i < 3; ++i) {
+        QVERIFY2(QLineF(read->elements().at(i)->boundingRect().topLeft(), selection.elements().at(i)->boundingRect().topLeft() - box.topLeft()).length() < 0.01,
+                 qPrintable(QString::number(i)));
+        QCOMPARE(typeid(*read->elements().at(i)), typeid(*selection.elements().at(i)));
+    }
+    QVERIFY(QLineF(elementsBox(*read).topLeft(), QPointF(0, 0)).length() < 0.01);
+    QVERIFY(read->boundingRect().contains(elementsBox(*read))); // its box around them, to be pasted
+
+    std::unique_ptr<QMimeData> data(QInkDoc::Clipboard::elementsData(selection, QImage(4, 4, QImage::Format_ARGB32)));
+    QVERIFY(data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime)));
+    QVERIFY(data->hasImage());
+    QCOMPARE(QInkDoc::Clipboard::elements(*data)->elements().size(), size_t(3));
+
+    QVERIFY(!QInkDoc::Clipboard::elements(QByteArray("<QInk><broken")));
+    QVERIFY(!QInkDoc::Clipboard::elements(QInkDoc::Document().toQInkXml())); // a page without elements
+    QVERIFY(!QInkDoc::Clipboard::elements(QMimeData()));
 }
 
 QTEST_MAIN(TestFileFormat)

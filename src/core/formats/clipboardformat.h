@@ -5,8 +5,11 @@
 #define CLIPBOARDFORMAT_H
 
 #include "core/model/page.h"
+#include "core/model/selection.h"
 
 #include <QByteArray>
+#include <QByteArrayView>
+#include <QImage>
 
 #include <optional>
 
@@ -15,9 +18,10 @@ class QMimeData;
 namespace QInkDoc
 {
 
-// What QInk puts on the system clipboard for another QInk, which may be another process: a page,
-// as the XML of a one-page QInk document (Document::toQInkXml()), so that any QInk that opens the
-// document version reads it. Other applications get a picture beside it.
+// What QInk puts on the system clipboard for another QInk, which may be another process: a page, or
+// elements (strokes, text, pictures), as the XML of a one-page QInk document (Document::toQInkXml()),
+// so that any QInk that opens the document version reads it. Other applications get a picture
+// beside it.
 namespace Clipboard
 {
 
@@ -27,6 +31,18 @@ inline constexpr auto PageMime = "application/x-qink-page";
 QMimeData *pageData(const Page &page);
 // The first page of the data's QInk page, or nothing when it holds none or one QInk cannot read.
 std::optional<Page> page(const QMimeData &data);
+
+inline constexpr auto ElementsMime = "application/x-qink-elements";
+
+// Elements as a one-page document as large as the box around them, moved so that the box's top
+// left is the page's.
+QByteArray elementsXml(const Selection &elements);
+// The elements of such a document, as a selection with its box around them; nothing when it cannot
+// be read or holds no elements.
+std::optional<Selection> elements(QByteArrayView xml);
+// The elements, and picture for other applications when it is not null; the caller owns the data.
+QMimeData *elementsData(const Selection &elements, const QImage &picture);
+std::optional<Selection> elements(const QMimeData &data);
 
 }
 

@@ -3,10 +3,13 @@
 
 #include "core/formats/clipboardformat.h"
 #include "core/model/document.h"
+#include "core/model/element.h"
 
 #include <QImage>
 #include <QMimeData>
 #include <QPainter>
+
+#include <algorithm>
 
 namespace QInkDoc::Clipboard
 {
@@ -42,6 +45,53 @@ QMimeData *pageData(const Page &page)
     data->setData(pageMime(), document.toQInkXml());
     data->setImageData(picture(page));
     return data;
+}
+
+QByteArray elementsXml(const Selection &elements)
+{
+    QRectF box;
+    for (const auto &element : elements.elements()) {
+        box = box.united(element->boundingRect());
+    }
+    Page page;
+    page.setWidth(std::max(1.0, box.width()));
+    page.setHeight(std::max(1.0, box.height()));
+    for (const auto &element : elements.elements()) {
+        std::unique_ptr<Element> moved = element->clone();
+        moved->transform(QTransform::fromTranslate(-box.left(), -box.top()));
+        page.appendElement(std::move(moved));
+    }
+    Document document;
+    document.pages = {page};
+    return document.toQInkXml();
+}
+
+std::optional<Selection> elements(QByteArrayView xml)
+{
+    Document document;
+    if (!document.fromQInkXml(xml.toByteArray(), QStringLiteral("the clipboard")) || document.pages.front().elements().empty()) {
+        return std::nullopt;
+    }
+    Selection selection;
+    selection.appendElements(document.pages.front().elements());
+    selection.finalize();
+    return selection;
+}
+
+QMimeData *elementsData(const Selection &elements, const QImage &picture)
+{
+    auto *data = new QMimeData;
+    data->setData(QString::fromLatin1(ElementsMime), elementsXml(elements));
+    if (!picture.isNull()) {
+        data->setImageData(picture);
+    }
+    return data;
+}
+
+std::optional<Selection> elements(const QMimeData &data)
+{
+    const QString mime = QString::fromLatin1(ElementsMime);
+    return data.hasFormat(mime) ? elements(data.data(mime)) : std::nullopt;
 }
 
 std::optional<Page> page(const QMimeData &data)

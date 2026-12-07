@@ -62,7 +62,7 @@ public:
 
     void updateBuffer(qreal zoom);
 
-    const QImage &buffer();
+    const QImage &buffer() const;
 
     bool empty() const;
 

@@ -1654,15 +1654,7 @@ void Widget::copy()
 {
     if (m_currentState == State::SELECTED) {
         m_clipboard = m_editor.selection();
-
-        QImage selectionBuffer = m_editor.selection().buffer();
-        QImage clipboardImage = selectionBuffer;
-        clipboardImage.fill(QColor(255, 255, 255));
-        QPainter painter(&clipboardImage);
-        painter.drawImage(0, 0, selectionBuffer);
-
-        QClipboard *clipboard = QGuiApplication::clipboard();
-        clipboard->setImage(clipboardImage);
+        putOnSystemClipboard(m_clipboard);
         emit clipboardChanged();
     }
     update();
@@ -1670,7 +1662,31 @@ void Widget::copy()
 
 void Widget::paste()
 {
+    // What another QInk process copied last; this one's own copy as it was (a turned selection's
+    // box and all) while the clipboard is still its own.
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QMimeData *data = clipboard->mimeData();
+    const bool ours = clipboard->ownsClipboard() && !m_clipboard.elements().empty();
+    if (!ours && data && data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))) {
+        if (const std::optional<QInkDoc::Selection> elements = QInkDoc::Clipboard::elements(*data)) {
+            pasteSelection(*elements);
+            return;
+        }
+    }
     pasteSelection(m_clipboard);
+}
+
+void Widget::putOnSystemClipboard(const QInkDoc::Selection &elements)
+{
+    // A picture on white for other applications, beside the elements for any QInk.
+    const QImage selectionBuffer = elements.buffer();
+    QImage picture = selectionBuffer;
+    if (!picture.isNull()) {
+        picture.fill(QColor(255, 255, 255));
+        QPainter painter(&picture);
+        painter.drawImage(0, 0, selectionBuffer);
+    }
+    QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::elementsData(elements, picture));
 }
 
 void Widget::pasteSelection(const QInkDoc::Selection &elements)
@@ -1708,6 +1724,9 @@ void Widget::pasteText()
 void Widget::cut()
 {
     m_editor.cut(m_clipboard);
+    if (!m_clipboard.elements().empty()) {
+        putOnSystemClipboard(m_clipboard);
+    }
     emit clipboardChanged();
 }
 

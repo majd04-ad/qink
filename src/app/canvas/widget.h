@@ -223,6 +223,8 @@ public slots:
     void pastePage(size_t pageNum);
     // Scrolls the view to the top of the page.
     void scrollDocumentToPageNum(size_t pageNum);
+    // Puts elements on the system clipboard as QInk's elements and as a picture.
+    static void putOnSystemClipboard(const QInkDoc::Selection &elements);
 
     /*##############################################################################
     # SINGALS
