@@ -46,6 +46,9 @@ public:
     // How opaque the inside of the stroke is, from 0 to 255, filled in its color; -1 for no fill.
     // A see-through stroke and its fill are one shape: the fill does not darken the line.
     int fill = -1;
+
+private:
+    void paintFill(QPainter &painter, const QPolygonF &zoomed, const QPen &pen, qreal zoom) const;
 };
 }
 

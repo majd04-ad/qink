@@ -90,6 +90,10 @@ private Q_SLOTS:
     void strokeTransformScalesPenWidth();
     void strokeFinalizeCollapsesTinyStrokes();
     void seeThroughStrokeIsEvenlySeeThrough();
+    void filledStrokePaintsInside();
+    void filledSeeThroughStrokeIsEvenlySeeThrough();
+    void lineEndsEndAsTheyShould_data();
+    void lineEndsEndAsTheyShould();
     void imageGeometryFollowsTransform();
     void textGeometryFollowsTransform();
     void textIsMeasuredInPoints();
@@ -359,6 +363,104 @@ void TestModel::seeThroughStrokeIsEvenlySeeThrough()
     QVERIFY(alongSegment != QColor(Qt::white));
     QCOMPARE(image.pixelColor(25, 10), alongSegment); // where the segments meet
     QCOMPARE(image.pixelColor(25, 20), alongSegment);
+}
+
+namespace
+{
+Stroke strokeOf(QPolygonF points, QVector<qreal> pressures, QColor color, qreal width)
+{
+    Stroke stroke;
+    stroke.points = points;
+    stroke.pressures = pressures;
+    stroke.penWidth = width;
+    stroke.color = color;
+    stroke.pattern = QInkDoc::solidLinePattern;
+    return stroke;
+}
+
+QImage painted(Stroke &stroke)
+{
+    QImage image(60, 60, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    stroke.paint(painter, 1.0);
+    painter.end();
+    return image;
+}
+}
+
+void TestModel::filledStrokePaintsInside()
+{
+    // A filled stroke from Xournal++: its inside in its color, as opaque as the fill says, under
+    // the line.
+    const QPolygonF square({QPointF(10, 10), QPointF(50, 10), QPointF(50, 50), QPointF(10, 50), QPointF(10, 10)});
+    Stroke stroke = strokeOf(square, {1, 1, 1, 1, 1}, QColor(0, 0, 255), 2.0);
+    stroke.fill = 128;
+    const QImage image = painted(stroke);
+
+    const QColor inside = image.pixelColor(30, 30);
+    QCOMPARE(inside.blue(), 255);
+    QVERIFY2(std::abs(inside.red() - 127) <= 2, qPrintable(inside.name()));
+    QCOMPARE(image.pixelColor(10, 30), QColor(0, 0, 255)); // the line stays opaque
+
+    stroke.fill = -1;
+    QCOMPARE(painted(stroke).pixelColor(30, 30), QColor(Qt::white));
+}
+
+void TestModel::filledSeeThroughStrokeIsEvenlySeeThrough()
+{
+    // A filled highlighter stroke is one see-through shape, as in Xournal++: the line is not
+    // darker where it lies over the fill.
+    const QPolygonF square({QPointF(10, 10), QPointF(50, 10), QPointF(50, 50), QPointF(10, 50), QPointF(10, 10)});
+    Stroke stroke = strokeOf(square, {1, 1, 1, 1, 1}, QColor(255, 0, 0, 0x7f), 6.0);
+    stroke.fill = 255;
+    const QImage image = painted(stroke);
+
+    const QColor onLine = image.pixelColor(30, 10);
+    QVERIFY(onLine != QColor(Qt::white));
+    QCOMPARE(image.pixelColor(30, 30), onLine);
+    QCOMPARE(image.pixelColor(10, 30), onLine);
+}
+
+void TestModel::lineEndsEndAsTheyShould_data()
+{
+    QTest::addColumn<int>("cap");
+    QTest::addColumn<QVector<qreal>>("pressures");
+    QTest::addColumn<bool>("beyondTheEnd"); // ink half a width beyond the end, in line
+    QTest::addColumn<bool>("inTheCorner"); // ink in the corner of that square
+
+    // A segment is as wide as its two points' pressures on average: only the middle is lighter.
+    const QVector<qreal> even = {1.0, 1.0, 1.0, 1.0, 1.0};
+    const QVector<qreal> pressed = {1.0, 1.0, 0.6, 1.0, 1.0};
+    QTest::newRow("round") << int(Qt::RoundCap) << even << true << false;
+    QTest::newRow("flat") << int(Qt::FlatCap) << even << false << false;
+    QTest::newRow("square") << int(Qt::SquareCap) << even << true << true;
+    QTest::newRow("round, with pressure") << int(Qt::RoundCap) << pressed << true << false;
+    QTest::newRow("flat, with pressure") << int(Qt::FlatCap) << pressed << false << false;
+    QTest::newRow("square, with pressure") << int(Qt::SquareCap) << pressed << true << true;
+}
+
+void TestModel::lineEndsEndAsTheyShould()
+{
+    QFETCH(int, cap);
+    QFETCH(QVector<qreal>, pressures);
+    QFETCH(bool, beyondTheEnd);
+    QFETCH(bool, inTheCorner);
+
+    // A line 10 wide from x 10 to 40 at y 20: a round end reaches x 5, and so does a square end,
+    // which also fills the corners from y 15 to 25; a flat end stops at x 10. So at either end.
+    const QPolygonF line({QPointF(10, 20), QPointF(17, 20), QPointF(25, 20), QPointF(33, 20), QPointF(40, 20)});
+    Stroke stroke = strokeOf(line, pressures, Qt::black, 10.0);
+    stroke.capStyle = Qt::PenCapStyle(cap);
+    const QImage image = painted(stroke);
+
+    const QColor white(Qt::white);
+    QCOMPARE(image.pixelColor(25, 20) != white, true);
+    QCOMPARE(image.pixelColor(12, 20) != white, true);
+    QCOMPARE(image.pixelColor(7, 20) != white, beyondTheEnd);
+    QCOMPARE(image.pixelColor(42, 20) != white, beyondTheEnd);
+    QCOMPARE(image.pixelColor(5, 15) != white, inTheCorner);
+    QCOMPARE(image.pixelColor(44, 24) != white, inTheCorner);
 }
 
 void TestModel::imageGeometryFollowsTransform()

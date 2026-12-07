@@ -4,6 +4,9 @@
 #include "core/model/stroke.h"
 #include "core/geometry.h"
 
+#include <QPainterPath>
+#include <QPainterPathStroker>
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -31,17 +34,26 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
         }
         pen.setCapStyle(Qt::RoundCap);
         // A see-through stroke of one width, such as a highlighter stroke, is drawn as one line:
-        // drawn segment by segment, it would be darker where the segments overlap.
-        if (color.alpha() < 255 && !last && std::all_of(pressures.cbegin(), pressures.cend(), [this](qreal p) {
-                return p == pressures.first();
-            })) {
-            pen.setJoinStyle(Qt::RoundJoin);
-            pen.setWidthF(zoom * penWidth * pressures.first());
-            painter.setPen(pen);
-            QPolygonF zoomed;
+        // drawn segment by segment, it would be darker where the segments overlap. So is a stroke
+        // of one width with flat or square ends, which only its two ends have.
+        const bool asOneLine = !last && (color.alpha() < 255 || capStyle != Qt::RoundCap) && std::all_of(pressures.cbegin(), pressures.cend(), [this](qreal p) {
+            return p == pressures.first();
+        });
+        const bool filled = fill >= 0 && !last;
+        QPolygonF zoomed;
+        if (asOneLine || filled) {
             for (const QPointF &point : points) {
                 zoomed.append(zoom * point);
             }
+        }
+        if (filled) {
+            paintFill(painter, zoomed, pen, zoom);
+        }
+        if (asOneLine) {
+            pen.setCapStyle(capStyle);
+            pen.setJoinStyle(Qt::RoundJoin);
+            pen.setWidthF(zoom * penWidth * pressures.first());
+            painter.setPen(pen);
             painter.drawPolyline(zoomed);
             return;
         }
@@ -53,6 +65,9 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
                 pen.setDashOffset(dashOffset);
             }
             pen.setWidthF(tmpPenWidth);
+            // Round ends join the segments. The first and last segments end as the stroke does:
+            // where they meet the next, that one's round end covers the joint.
+            pen.setCapStyle(j == 1 || j == points.length() - 1 ? capStyle : Qt::RoundCap);
             painter.setPen(pen);
             if (last == false) {
                 painter.drawLine(zoom * points.at(j - 1), zoom * points.at(j));
@@ -64,6 +79,35 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
                 dashOffset += 1.0 / tmpPenWidth * (QLineF(zoom * points.at(j - 1), zoom * points.at(j))).length();
         }
     }
+}
+
+void Stroke::paintFill(QPainter &painter, const QPolygonF &zoomed, const QPen &pen, qreal zoom) const
+{
+    QColor fillColor = color;
+    fillColor.setAlphaF(color.alphaF() * fill / 255.0);
+    QPainterPath inside;
+    inside.setFillRule(Qt::WindingFill);
+    inside.addPolygon(zoomed);
+    // Under a see-through line, the fill would show through it darker: it stops where the line
+    // starts.
+    if (color.alpha() < 255) {
+        qreal widest = 0.0;
+        for (qreal pressure : pressures) {
+            widest = std::max(widest, pressure);
+        }
+        QPainterPathStroker stroker(pen);
+        stroker.setWidth(zoom * penWidth * widest);
+        stroker.setCapStyle(capStyle);
+        stroker.setJoinStyle(Qt::RoundJoin);
+        QPainterPath line;
+        line.addPolygon(zoomed);
+        inside = inside.subtracted(stroker.createStroke(line));
+    }
+    painter.save();
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fillColor);
+    painter.drawPath(inside);
+    painter.restore();
 }
 
 void Stroke::toXml(QXmlStreamWriter &writer)
