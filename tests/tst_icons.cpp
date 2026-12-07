@@ -436,6 +436,7 @@ void TestIcons::helpShowsTheWindowsIcons()
         {"select-rectangular", window.toolAction(Widget::Tool::RECT_SELECT)},
         {"transform-browse", window.toolAction(Widget::Tool::HAND)},
         {"draw-brush", window.findChild<QAction *>(QStringLiteral("pressureAction"))},
+        {"sidebar-expand-left", window.findChild<QAction *>(QStringLiteral("sidePanelAction"))},
     };
     const QSize size(32, 32);
     for (const auto &[name, action] : tools) {

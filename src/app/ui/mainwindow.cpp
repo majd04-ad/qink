@@ -633,6 +633,7 @@ void MainWindow::createActions()
 
     // The dock's own toggle, so that it follows the dock however it is closed.
     m_sidePanelAct = m_sidePanel->toggleViewAction();
+    m_sidePanelAct->setObjectName(QStringLiteral("sidePanelAction"));
     m_sidePanelAct->setIcon(Icons::themed("sidebar-expand-left"));
     m_sidePanelAct->setText(tr("Side &Panel"));
     m_sidePanelAct->setStatusTip(tr("Show or hide the Side Panel"));

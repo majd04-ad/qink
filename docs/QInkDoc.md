@@ -100,6 +100,18 @@ Each page has its own paper, chosen in <b>Page › Page Settings</b> under <b>Pa
 
 A page you add takes the paper of the page next to it. The paper is printed in exported PDFs, and kept when you open or export Xournal++ documents. <b>Snap to Grid</b> snaps to 5 mm whatever the paper. Graph and Dotted space their lines and dots 14.17 points apart, as Xournal++ does, a hair under 5 mm: snapped points stay on them to within 0.1 mm across a page, too little to see, but with another spacing they do not meet.
 
+**Side Panel**
+
+The <img src="../artwork/toolbar/sidebar-expand-left.svg" width="20" alt="Side Panel"> button at the far left of the top toolbar, <b>View › Side Panel</b> or <kbd>F9</kbd> opens the Side Panel beside the pages, and closes it again. It is on the left at first; drag it by its title to the right if you prefer, and QInk remembers where it is, how wide, and whether it is open.
+
+Its <b>Pages</b> tab shows every page of the document, one under another, with its number. The page you are looking at is framed, and the list follows you as you scroll through the document. Tap or click a page to go to it.
+
+To move a page, drag it with the pen or the mouse to where it should go: a line shows where it will land. With a finger, press and hold the page for half a second, then drag it; a quick swipe of a finger scrolls the list instead. One undo puts the page back.
+
+Right-click a page, press a button of the pen on it, or press and hold it with a finger and lift without moving, for its menu: <b>Add Page Before</b>, <b>Add Page After</b>, <b>Duplicate</b>, <b>Delete</b> (not the only page), <b>Copy Page</b>, <b>Paste Page Before</b>, <b>Paste Page After</b> and <b>Page Settings…</b>. A copied page comes whole, with its strokes, text, pictures, paper, size and color, and pastes into any QInk window, also one of another QInk you started. Each change is one undo.
+
+The eraser end of the pen does nothing in the Side Panel, and while the pen is near the screen your fingers do nothing there either. The thumbnails are drawn once you stop drawing, never while the pen is on the page.
+
 **Status bar**
 
 The status bar at the bottom shows, from left to right: a hint while you select (which strokes the lasso takes, or the angle you turn a selection by); the tool you chose, its color, and what changes how it draws (the pen width, the line pattern unless it is solid, the pressure for the pen, the fill for a shape with an inside, the font and size for text); the page in view out of all pages, its paper (A4, Letter and the other sizes of the page settings, or its size in millimetres) and the zoom; and <b>Saved</b> or <b>Unsaved</b>. It only shows: nothing in it can be clicked. A tool a pen button lends while you hold it is not shown. <kbd>S</kbd> shows and hides it.
@@ -189,4 +201,5 @@ Hold <kbd>Shift</kbd> while erasing to swap the two erasers: the Eraser then rem
 | Maximize | <kbd>M</kbd> |
 | Snap to Grid | <kbd>Shift</kbd>+<kbd>G</kbd> |
 | Ruler | <kbd>Shift</kbd>+<kbd>R</kbd> |
+| Side Panel | <kbd>F9</kbd> |
 | Help | <kbd>F1</kbd> |
