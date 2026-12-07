@@ -20,12 +20,14 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 #include <array>
 #include <tuple>
 
 #include "app/appsettings.h"
+#include "app/canvas/realsize.h"
 #include "app/canvas/tools/shapetool.h"
 #include "app/canvas/widget.h"
 #include "app/input/tabletapplication.h"
@@ -342,6 +344,12 @@ void MainWindow::createActions()
     m_zoomFitHeightAct->setShortcut(QKeySequence(Qt::Key_X));
     connect(m_zoomFitHeightAct, &QAction::triggered, this, &MainWindow::zoomFitHeight);
     this->addAction(m_zoomFitHeightAct); // add to make shortcut work if menubar is hidden
+
+    m_realSizeAct = new QAction(tr("&Real Size"), this);
+    m_realSizeAct->setStatusTip(tr("Zoom to the Paper's Real Size"));
+    m_realSizeAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    connect(m_realSizeAct, &QAction::triggered, this, &MainWindow::zoomRealSize);
+    this->addAction(m_realSizeAct); // add to make shortcut work if menubar is hidden
 
     m_pageFirstAct = new QAction(Icons::themed("go-top"), tr("First Page"), this);
     m_pageFirstAct->setStatusTip(tr("First Page"));
@@ -732,6 +740,7 @@ void MainWindow::createMenus()
     m_viewMenu->addAction(m_zoomOutAct);
     m_viewMenu->addAction(m_zoomFitWidthAct);
     m_viewMenu->addAction(m_zoomFitHeightAct);
+    m_viewMenu->addAction(m_realSizeAct);
     m_viewMenu->addSeparator();
     m_viewMenu->addAction(m_toolbarAct);
     m_viewMenu->addAction(m_statusbarAct);
@@ -1126,6 +1135,11 @@ void MainWindow::zoomFitHeight()
     m_mainWidget->zoomFitHeight();
 }
 
+void MainWindow::zoomRealSize()
+{
+    m_mainWidget->zoomTo(RealSize::zoomFor(screen()));
+}
+
 void MainWindow::undo()
 {
     m_mainWidget->undo();
@@ -1365,7 +1379,7 @@ void MainWindow::updatePageStatus()
                              .arg(pageNum + 1)
                              .arg(Npages)
                              .arg(StatusText::paperName(QSizeF(page.width(), page.height())))
-                             .arg(qRound(m_mainWidget->zoom() * 100)));
+                             .arg(qRound(m_mainWidget->zoom() / RealSize::zoomFor(screen()) * 100)));
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -1381,6 +1395,8 @@ void MainWindow::showEvent(QShowEvent *event)
     qCDebug(lcUi) << "Main window shown";
     QMainWindow::showEvent(event);
     m_mainWidget->zoomFitWidth();
+    // On another screen the page keeps its size there; the zoom shown is of that screen's real size.
+    connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::updatePageStatus, Qt::UniqueConnection);
 
     AppSettings settings;
     Widget::Cursor storedValue = static_cast<Widget::Cursor>(settings.value("cursorIcon").toInt());

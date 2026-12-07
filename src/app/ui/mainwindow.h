@@ -108,6 +108,8 @@ private slots:
     void zoomOut();
     void zoomFitWidth();
     void zoomFitHeight();
+    // Zooms to the paper's real size on the window's screen.
+    void zoomRealSize();
 
     void font();
 
@@ -205,6 +207,7 @@ private:
     QAction *m_zoomOutAct;
     QAction *m_zoomFitWidthAct;
     QAction *m_zoomFitHeightAct;
+    QAction *m_realSizeAct;
 
     QAction *m_pageFirstAct;
     QAction *m_pageLastAct;

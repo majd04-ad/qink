@@ -515,6 +515,8 @@ private slots:
     void screenDensityFallsBack_data();
     void screenDensityFallsBack();
     void calibrationIsKeptPerScreen();
+    void realSizeIsOneHundredPercent();
+    void zoomShownFollowsTheScreen();
     void toolDetailsShowWhatChangesTheDrawing_data();
     void toolDetailsShowWhatChangesTheDrawing();
     void quickMenuChoosesTools();
@@ -3356,7 +3358,11 @@ void TestInput::statusBarFollowsTheCanvas()
 
     const QString paper = StatusText::paperName(QSizeF(w.canvas->editor().document().pages.at(0).width(), w.canvas->editor().document().pages.at(0).height()));
     const auto page = [&](int number, int pages) {
-        return QStringLiteral("Page %1 / %2 · %3 · %4%").arg(number).arg(pages).arg(paper).arg(qRound(w.canvas->zoom() * 100));
+        return QStringLiteral("Page %1 / %2 · %3 · %4%")
+            .arg(number)
+            .arg(pages)
+            .arg(paper)
+            .arg(qRound(w.canvas->zoom() / RealSize::zoomFor(w.window.screen()) * 100));
     };
     // An untitled document with nothing to keep is new; saved ones say Saved (tst_commands).
     QCOMPARE(label("pageStatus"), page(1, 1));
@@ -3367,7 +3373,8 @@ void TestInput::statusBarFollowsTheCanvas()
     w.canvas->undo();
     QCOMPARE(label("pageStatus"), page(1, 1));
     QCOMPARE(label("savedStatus"), QStringLiteral("New"));
-    w.canvas->zoomTo(2.0);
+    // The zoom is of the paper's real size.
+    w.canvas->zoomTo(2.0 * RealSize::zoomFor(w.window.screen()));
     QTRY_COMPARE(label("pageStatus"), page(1, 1));
     QVERIFY(label("pageStatus").endsWith(QStringLiteral(" · 200%")));
 }
@@ -3445,11 +3452,12 @@ void TestInput::statusBarStaysPutAsNumbersChange()
     w.window.resize(1400, 800);
     auto page = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"));
     auto saved = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"));
-    w.canvas->zoomTo(10.0);
-    QTRY_VERIFY(page->text().endsWith(QStringLiteral("1000%")));
+    const qreal realSize = RealSize::zoomFor(w.window.screen());
+    w.canvas->zoomTo(MAX_ZOOM);
+    QTRY_VERIFY(page->text().endsWith(QStringLiteral(" %1%").arg(qRound(MAX_ZOOM / realSize * 100))));
     QCoreApplication::processEvents();
     const int wide = page->width();
-    w.canvas->zoomTo(0.5);
+    w.canvas->zoomTo(0.5 * realSize);
     QTRY_VERIFY(page->text().endsWith(QStringLiteral(" 50%")));
     QCoreApplication::processEvents();
     QCOMPARE(page->width(), wide);
@@ -3478,12 +3486,13 @@ void TestInput::statusBarKeepsUp()
     // Each zoom step shows at once, before the pages are drawn sharp; also where the page fits in
     // the view, and the step moves no scroll bar.
     w.window.resize(1000, 1000);
-    w.canvas->zoomTo(0.2);
+    const qreal realSize = RealSize::zoomFor(w.window.screen());
+    w.canvas->zoomTo(0.2 * realSize);
     QTRY_VERIFY(page->text().endsWith(QStringLiteral(" 20%")));
     QCOMPARE(w.window.findChild<QScrollArea *>()->verticalScrollBar()->maximum(), 0);
-    const int before = qRound(w.canvas->zoom() * 100);
+    const int before = qRound(w.canvas->zoom() / realSize * 100);
     w.canvas->zoomIn();
-    const int after = qRound(w.canvas->zoom() * 100);
+    const int after = qRound(w.canvas->zoom() / realSize * 100);
     QVERIFY(after != before);
     QVERIFY2(page->text().endsWith(QStringLiteral(" %1%").arg(after)), qPrintable(page->text()));
 
@@ -3838,6 +3847,38 @@ void TestInput::calibrationIsKeptPerScreen()
     RealSize::setCalibration(screen, 1.0);
     QCOMPARE(RealSize::calibration(screen), 1.0);
     QVERIFY(!AppSettings().childGroups().contains(QStringLiteral("realSizeCalibration")));
+}
+
+void TestInput::realSizeIsOneHundredPercent()
+{
+    // 100% is the paper at its real size; View › Real Size, Ctrl+0, zooms to it.
+    Window w;
+    QAction *realSize = w.action(QStringLiteral("&Real Size"));
+    QVERIFY(realSize);
+    QCOMPARE(realSize->shortcut(), QKeySequence(QStringLiteral("Ctrl+0")));
+    w.canvas->zoomTo(3.0);
+    realSize->trigger();
+    QCOMPARE(w.canvas->zoom(), RealSize::zoomFor(w.window.screen()));
+    QTRY_VERIFY2(w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"))->text().endsWith(QStringLiteral(" · 100%")),
+                 qPrintable(w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"))->text()));
+}
+
+void TestInput::zoomShownFollowsTheScreen()
+{
+    // On another screen the page keeps its size on the screen, and the zoom shown is of that
+    // screen's real size: here the same screen, as if another, with twice the pixels an inch.
+    Window w;
+    w.window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w.window));
+    auto page = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"));
+    QScreen *screen = w.window.screen();
+    w.canvas->zoomTo(RealSize::zoomFor(screen));
+    QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 100%")), qPrintable(page->text()));
+    const qreal zoom = w.canvas->zoom();
+    RealSize::setCalibration(screen, 2.0);
+    emit w.window.windowHandle()->screenChanged(screen);
+    QCOMPARE(w.canvas->zoom(), zoom);
+    QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 50%")), qPrintable(page->text()));
 }
 
 #include "tst_input.moc"
