@@ -143,7 +143,10 @@ bool Page::changeStrokeColor(size_t elementNum, QColor color)
     } else {
         auto stroke = dynamic_cast<Stroke *>(m_elements[elementNum].get());
         if (nullptr != stroke) {
+            // A highlight stays as see-through as it was.
+            const int alpha = stroke->color.alpha();
             stroke->color = color;
+            stroke->color.setAlpha(alpha);
             m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
             return true;
         }

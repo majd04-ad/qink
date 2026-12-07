@@ -89,6 +89,7 @@ private Q_SLOTS:
     void lassoSelection();
     void removeAndReinsertKeepsOrder();
     void changeElementProperties();
+    void changeColorKeepsHighlightsSeeThrough();
     void strokeBoundingRect();
     void strokeTransformScalesPenWidth();
     void strokeFinalizeCollapsesTinyStrokes();
@@ -307,6 +308,19 @@ void TestModel::changeElementProperties()
     QVERIFY(!page.changeStrokeColor(2, QInkDoc::red));
     QVERIFY(!page.changeStrokePattern(2, QInkDoc::dotLinePattern));
     QVERIFY(!page.changeFont(2, font));
+}
+
+void TestModel::changeColorKeepsHighlightsSeeThrough()
+{
+    // A highlight given another color stays as see-through as it was, also a filled one from
+    // Xournal++, which would otherwise cover what lies under it.
+    QInkDoc::Page page;
+    Stroke highlight = makeStroke(QPolygonF({QPointF(0, 0), QPointF(10, 0), QPointF(10, 10), QPointF(0, 0)}), 8.0);
+    highlight.color = QColor(255, 255, 0, 100);
+    highlight.fill = 255;
+    page.appendElement(highlight.clone());
+    QVERIFY(page.changeStrokeColor(0, QColor(0, 0, 255)));
+    QCOMPARE(dynamic_cast<const Stroke *>(page.elements().at(0).get())->color, QColor(0, 0, 255, 100));
 }
 
 void TestModel::strokeBoundingRect()
