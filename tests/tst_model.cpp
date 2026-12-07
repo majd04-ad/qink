@@ -14,11 +14,14 @@
 #include "core/model/text.h"
 #include "core/view/pagelayout.h"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPainter>
+#include <QPicture>
 #include <QTest>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 using QInkDoc::Page;
@@ -92,6 +95,9 @@ private Q_SLOTS:
     void seeThroughStrokeIsEvenlySeeThrough();
     void filledStrokePaintsInside();
     void filledSeeThroughStrokeIsEvenlySeeThrough();
+    void filledSeeThroughStrokeHasNoSeam();
+    void filledSeeThroughStrokeOfManyPointsPaintsQuickly();
+    void filledSeeThroughStrokePaintsOnOtherDevices();
     void lineEndsEndAsTheyShould_data();
     void lineEndsEndAsTheyShould();
     void imageGeometryFollowsTransform();
@@ -420,6 +426,73 @@ void TestModel::filledSeeThroughStrokeIsEvenlySeeThrough()
     QVERIFY(onLine != QColor(Qt::white));
     QCOMPARE(image.pixelColor(30, 30), onLine);
     QCOMPARE(image.pixelColor(10, 30), onLine);
+}
+
+void TestModel::filledSeeThroughStrokeHasNoSeam()
+{
+    // Smoothed, the line's inner edge and the fill's edge must not let the page show through
+    // between them.
+    const QPolygonF square({QPointF(10, 10), QPointF(50, 10), QPointF(50, 50), QPointF(10, 50), QPointF(10, 10)});
+    Stroke stroke = strokeOf(square, {1, 1, 1, 1, 1}, QColor(0, 0, 0, 128), 4.0);
+    stroke.fill = 255;
+    for (const qreal zoom : {1.0, 1.37}) {
+        QImage image(90, 90, QImage::Format_ARGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        stroke.paint(painter, zoom);
+        painter.end();
+        const int inside = image.pixelColor(int(30 * zoom), int(30 * zoom)).red();
+        for (int x = int(10 * zoom); x <= int(30 * zoom); ++x) {
+            const int red = image.pixelColor(x, int(30 * zoom)).red();
+            QVERIFY2(std::abs(red - inside) <= 2, qPrintable(QStringLiteral("zoom %1, x %2: %3, inside %4").arg(zoom).arg(x).arg(red).arg(inside)));
+        }
+    }
+}
+
+void TestModel::filledSeeThroughStrokeOfManyPointsPaintsQuickly()
+{
+    // Xournal++ writes a point about every unit: a large filled highlight has thousands. It is
+    // painted again whenever the pen draws over it.
+    QPolygonF loop;
+    for (int i = 0; i < 3000; ++i) {
+        const qreal angle = 2 * M_PI * i / 3000;
+        loop.append(QPointF(250 + 230 * std::cos(angle), 250 + 230 * std::sin(angle) * (1 + 0.1 * std::sin(7 * angle))));
+    }
+    Stroke stroke = strokeOf(loop, QVector<qreal>(loop.size(), 1.0), QColor(255, 255, 0, 100), 4.0);
+    stroke.fill = 255;
+    QImage image(500, 500, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QElapsedTimer timer;
+    timer.start();
+    stroke.paint(painter, 1.0);
+    painter.end();
+    QVERIFY2(timer.elapsed() < 400, qPrintable(QStringLiteral("%1 ms").arg(timer.elapsed())));
+    QVERIFY(image.pixelColor(250, 250) != QColor(Qt::white));
+}
+
+void TestModel::filledSeeThroughStrokePaintsOnOtherDevices()
+{
+    // A PDF is not painted as a screen is: there, the layer is finer than the device.
+    const QPolygonF square({QPointF(10, 10), QPointF(50, 10), QPointF(50, 50), QPointF(10, 50), QPointF(10, 10)});
+    Stroke stroke = strokeOf(square, {1, 1, 1, 1, 1}, QColor(255, 0, 0, 0x7f), 6.0);
+    stroke.fill = 255;
+    QPicture picture;
+    QPainter recorder(&picture);
+    stroke.paint(recorder, 1.0);
+    recorder.end();
+
+    QImage image(60, 60, QImage::Format_ARGB32);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    painter.drawPicture(0, 0, picture);
+    painter.end();
+    const QColor onLine = image.pixelColor(30, 10);
+    QVERIFY(onLine != QColor(Qt::white));
+    QVERIFY(std::abs(image.pixelColor(30, 30).green() - onLine.green()) <= 2);
+    QCOMPARE(image.pixelColor(5, 30), QColor(Qt::white));
 }
 
 void TestModel::lineEndsEndAsTheyShould_data()

@@ -48,7 +48,8 @@ public:
     int fill = -1;
 
 private:
-    void paintFill(QPainter &painter, const QPolygonF &zoomed, const QPen &pen, qreal zoom) const;
+    void paintFill(QPainter &painter, const QPolygonF &zoomed) const;
+    void paintSeeThroughFilled(QPainter &painter, qreal zoom) const;
 };
 }
 

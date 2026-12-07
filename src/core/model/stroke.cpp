@@ -4,8 +4,8 @@
 #include "core/model/stroke.h"
 #include "core/geometry.h"
 
-#include <QPainterPath>
-#include <QPainterPathStroker>
+#include <QImage>
+#include <QPaintEngine>
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +40,10 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
             return p == pressures.first();
         });
         const bool filled = fill >= 0 && !last;
+        if (filled && color.alpha() < 255) {
+            paintSeeThroughFilled(painter, zoom);
+            return;
+        }
         QPolygonF zoomed;
         if (asOneLine || filled) {
             for (const QPointF &point : points) {
@@ -47,7 +51,7 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
             }
         }
         if (filled) {
-            paintFill(painter, zoomed, pen, zoom);
+            paintFill(painter, zoomed);
         }
         if (asOneLine) {
             pen.setCapStyle(capStyle);
@@ -81,32 +85,69 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last)
     }
 }
 
-void Stroke::paintFill(QPainter &painter, const QPolygonF &zoomed, const QPen &pen, qreal zoom) const
+void Stroke::paintFill(QPainter &painter, const QPolygonF &zoomed) const
 {
     QColor fillColor = color;
     fillColor.setAlphaF(color.alphaF() * fill / 255.0);
-    QPainterPath inside;
-    inside.setFillRule(Qt::WindingFill);
-    inside.addPolygon(zoomed);
-    // Under a see-through line, the fill would show through it darker: it stops where the line
-    // starts.
-    if (color.alpha() < 255) {
-        qreal widest = 0.0;
-        for (qreal pressure : pressures) {
-            widest = std::max(widest, pressure);
-        }
-        QPainterPathStroker stroker(pen);
-        stroker.setWidth(zoom * penWidth * widest);
-        stroker.setCapStyle(capStyle);
-        stroker.setJoinStyle(Qt::RoundJoin);
-        QPainterPath line;
-        line.addPolygon(zoomed);
-        inside = inside.subtracted(stroker.createStroke(line));
-    }
     painter.save();
     painter.setPen(Qt::NoPen);
     painter.setBrush(fillColor);
-    painter.drawPath(inside);
+    painter.drawPolygon(zoomed, Qt::WindingFill);
+    painter.restore();
+}
+
+void Stroke::paintSeeThroughFilled(QPainter &painter, qreal zoom) const
+{
+    // As Xournal++ does: line and fill are painted opaque into a layer, which is laid on as
+    // see-through as the stroke, so that neither darkens the other or leaves a seam between them.
+    // The layer covers only what is painted; it is finer than the device where that is a printer
+    // or a PDF.
+    qreal widest = 0.0;
+    for (qreal pressure : pressures) {
+        widest = std::max(widest, pressure);
+    }
+    const qreal pad = zoom * penWidth * widest;
+    QRectF area = QRectF(zoom * boundingRectSansPenWidth().topLeft(), zoom * boundingRectSansPenWidth().bottomRight()).adjusted(-pad, -pad, pad, pad);
+    if (painter.hasClipping()) {
+        area &= painter.clipBoundingRect();
+    }
+    if (area.isEmpty()) {
+        return;
+    }
+    // Whole device pixels, so that the layer is laid on without being resampled.
+    const QTransform toDevice = painter.deviceTransform();
+    area = toDevice.inverted().mapRect(QRectF(toDevice.mapRect(area).toAlignedRect()));
+    const QPaintEngine *engine = painter.paintEngine();
+    const bool screen = engine && engine->type() == QPaintEngine::Raster;
+    const qreal scale = std::sqrt(std::abs(toDevice.determinant())) * (screen ? 1.0 : 4.0);
+    const QSize size = (area.size() * scale).toSize();
+    if (size.isEmpty()) {
+        return;
+    }
+    QImage layer(size, QImage::Format_ARGB32_Premultiplied);
+    layer.fill(Qt::transparent);
+    QPainter layerPainter(&layer);
+    layerPainter.setRenderHints(painter.renderHints());
+    layerPainter.scale(scale, scale);
+    layerPainter.translate(-area.topLeft());
+    Stroke opaque = *this;
+    opaque.color.setAlpha(255);
+    opaque.fill = -1;
+    QPolygonF zoomed;
+    for (const QPointF &point : points) {
+        zoomed.append(zoom * point);
+    }
+    QColor fillColor = opaque.color;
+    fillColor.setAlpha(fill);
+    layerPainter.setPen(Qt::NoPen);
+    layerPainter.setBrush(fillColor);
+    layerPainter.drawPolygon(zoomed, Qt::WindingFill);
+    opaque.paint(layerPainter, zoom);
+    layerPainter.end();
+
+    painter.save();
+    painter.setOpacity(painter.opacity() * color.alphaF());
+    painter.drawImage(area, layer);
     painter.restore();
 }
 
