@@ -35,6 +35,7 @@
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
+#include "app/ui/statustext.h"
 #include "core/editing/commands.h"
 #include "core/formats/qinkdoc.h"
 #include "core/logging.h"
@@ -134,20 +135,26 @@ MainWindow::MainWindow(QWidget *parent)
     loadMyGeometry();
     setCentralWidget(m_scrollArea);
 
-    QWidget *sep1 = new QWidget();
-    sep1->setFixedWidth(10);
-    QWidget *sep2 = new QWidget();
-    sep2->setFixedWidth(10);
-    QWidget *sep3 = new QWidget();
-    sep3->setFixedWidth(10);
-
+    m_toolStatus.setObjectName(QStringLiteral("toolStatus"));
+    m_colorStatus.setObjectName(QStringLiteral("colorStatus"));
+    m_toolDetailStatus.setObjectName(QStringLiteral("toolDetailStatus"));
+    m_pageStatus.setObjectName(QStringLiteral("pageStatus"));
+    m_savedStatus.setObjectName(QStringLiteral("savedStatus"));
+    const auto gap = [] {
+        auto gap = new QWidget();
+        gap->setFixedWidth(10);
+        return gap;
+    };
     statusBar()->addPermanentWidget(&m_statusStatus);
-    statusBar()->addPermanentWidget(sep1);
+    statusBar()->addPermanentWidget(gap());
+    statusBar()->addPermanentWidget(&m_toolStatus);
     statusBar()->addPermanentWidget(&m_colorStatus);
-    statusBar()->addPermanentWidget(sep2);
-    statusBar()->addPermanentWidget(&m_penWidthStatus);
-    statusBar()->addPermanentWidget(sep3);
+    statusBar()->addPermanentWidget(&m_toolDetailStatus);
+    statusBar()->addPermanentWidget(gap());
     statusBar()->addPermanentWidget(&m_pageStatus);
+    statusBar()->addPermanentWidget(gap());
+    statusBar()->addPermanentWidget(&m_savedStatus);
+    connect(m_mainWidget, &Widget::zoomSettled, this, &MainWindow::updatePageStatus);
 
     createActions();
     createMenus();
@@ -182,6 +189,7 @@ void MainWindow::setTitle()
     title.append(docName);
     title.append("[*]");
     setWindowTitle(title);
+    updateSavedStatus();
 }
 
 void MainWindow::createActions()
@@ -1187,6 +1195,7 @@ void MainWindow::font()
 void MainWindow::modified()
 {
     setWindowModified(m_mainWidget->editor().isModified());
+    updateSavedStatus();
     updatePageActions();
 }
 
@@ -1346,9 +1355,12 @@ void MainWindow::updatePageStatus()
 
     size_t Npages = m_mainWidget->editor().document().pages.size();
 
-    QString statusMsg = QString("%1 / %2").arg(QString::number(pageNum + 1), QString::number(Npages));
-
-    m_pageStatus.setText(statusMsg);
+    const QInkDoc::Page &page = m_mainWidget->editor().document().pages.at(pageNum);
+    m_pageStatus.setText(tr("Page %1 / %2 · %3 · %4%")
+                             .arg(pageNum + 1)
+                             .arg(Npages)
+                             .arg(StatusText::paperName(QSizeF(page.width(), page.height())))
+                             .arg(qRound(m_mainWidget->zoom() * 100)));
 }
 
 void MainWindow::showEvent(QShowEvent *event)
@@ -1379,12 +1391,14 @@ void MainWindow::applyShapeFill(int fill)
     }
     chosen->setChecked(true);
     m_mainWidget->setShapeFill(chosen->data().toInt());
+    updateToolStatus();
 }
 
 void MainWindow::applyPressure(bool enabled)
 {
     m_mainWidget->setPressureEnabled(enabled);
     m_pressureAct->setChecked(enabled);
+    updateToolStatus();
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -1451,6 +1465,7 @@ void MainWindow::updateToolActions()
     if (m_eraserToolButton->defaultAction() != shownEraserAct) {
         m_eraserToolButton->setDefaultAction(shownEraserAct);
     }
+    updateToolStatus();
 }
 
 void MainWindow::updatePenActions()
@@ -1466,10 +1481,25 @@ void MainWindow::updatePenActions()
         m_patternToolButton->setToolTip(patternAction->text());
     }
 
-    QPixmap pixmap(16, 16);
-    pixmap.fill(pen.color);
-    m_colorStatus.setPixmap(pixmap);
-    m_penWidthStatus.setText(QString::number(pen.width));
+    updateToolStatus();
+}
+
+void MainWindow::updateToolStatus()
+{
+    const Widget::Tool tool = m_mainWidget->chosenTool();
+    const PenStyle pen = m_mainWidget->penStyle();
+    const QAction *action = toolAction(tool);
+    m_toolStatus.setText(action ? action->text() : QString());
+    QPixmap swatch(16, 16);
+    swatch.fill(pen.color);
+    m_colorStatus.setPixmap(swatch);
+    m_colorStatus.setVisible(StatusText::usesColor(tool));
+    m_toolDetailStatus.setText(StatusText::toolDetails(tool, pen, m_mainWidget->pressureEnabled()));
+}
+
+void MainWindow::updateSavedStatus()
+{
+    m_savedStatus.setText(m_mainWidget->editor().isModified() ? tr("Unsaved") : tr("Saved"));
 }
 
 void MainWindow::updateEditActions()

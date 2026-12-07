@@ -3293,14 +3293,42 @@ void TestInput::editActionsFollowTheSelection()
 
 void TestInput::statusBarFollowsTheCanvas()
 {
-    // The status bar shows what the select tool is doing, the pen width, and the page and the
-    // number of pages.
+    // The status bar shows the tool and what changes how it draws, the page in view, its paper
+    // and the zoom, and whether the document is saved. It only shows: nothing in it can be used.
     Window w;
-    QVERIFY(w.statusShows(QStringLiteral("1.41")));
+    const auto label = [&w](const char *name) {
+        QLabel *found = w.window.statusBar()->findChild<QLabel *>(QLatin1String(name));
+        return found ? found->text() : QStringLiteral("(no %1)").arg(QLatin1String(name));
+    };
+    const auto colorShown = [&w] {
+        return !w.window.statusBar()->findChild<QLabel *>(QStringLiteral("colorStatus"))->isHidden();
+    };
+    QCOMPARE(label("toolStatus"), QStringLiteral("Pen"));
+    QCOMPARE(label("toolDetailStatus"), QStringLiteral("Medium · Pressure"));
+    QVERIFY(colorShown());
+    // A tool a pen button lends while it is held is not shown: the bar would flicker.
+    w.canvas->lendTool(Tool::ERASER);
+    QCOMPARE(label("toolStatus"), QStringLiteral("Pen"));
+    QVERIFY(colorShown());
+    w.canvas->stopLendingTool();
+    QCOMPARE(label("toolStatus"), QStringLiteral("Pen"));
     w.action(QStringLiteral("Thick"))->trigger();
-    QVERIFY(w.statusShows(QStringLiteral("2.26")));
+    QCOMPARE(label("toolDetailStatus"), QStringLiteral("Thick · Pressure"));
+    w.action(QStringLiteral("Pressure"))->trigger();
+    QCOMPARE(label("toolDetailStatus"), QStringLiteral("Thick · No Pressure"));
+    w.action(QStringLiteral("Pressure"))->trigger();
+    w.action(QStringLiteral("Ellipse"))->trigger();
+    w.action(QStringLiteral("Light Fill"))->trigger();
+    QCOMPARE(label("toolStatus"), QStringLiteral("Ellipse"));
+    QCOMPARE(label("toolDetailStatus"), QStringLiteral("Thick · Light Fill"));
+    w.action(QStringLiteral("No Fill"))->trigger();
+    AppSettings().remove(QStringLiteral("shapeFill"));
+    w.action(QStringLiteral("Stroke Eraser"))->trigger();
+    QCOMPARE(label("toolStatus"), QStringLiteral("Stroke Eraser"));
+    QCOMPARE(label("toolDetailStatus"), QString());
+    QVERIFY(!colorShown());
 
-    // Moving the lasso changes only the status text, so the window updates nothing else.
+    // Moving the lasso changes only the hint at the left, so the window updates nothing else.
     w.action(QStringLiteral("Select"))->trigger();
     w.tablet(QEvent::TabletPress, {80, 80});
     QSignalSpy tool(w.canvas, &Widget::toolChanged);
@@ -3315,11 +3343,21 @@ void TestInput::statusBarFollowsTheCanvas()
     w.tablet(QEvent::TabletRelease, {220, 120}, 0.0);
     QVERIFY(!w.statusShows(QStringLiteral("selecting all contained strokes")) && !w.statusShows(QStringLiteral("selecting all intersecting strokes")));
 
-    QVERIFY(w.statusShows(QStringLiteral("1 / 1")));
+    const QString paper = StatusText::paperName(QSizeF(w.canvas->editor().document().pages.at(0).width(), w.canvas->editor().document().pages.at(0).height()));
+    const auto page = [&](int number, int pages) {
+        return QStringLiteral("Page %1 / %2 · %3 · %4%").arg(number).arg(pages).arg(paper).arg(qRound(w.canvas->zoom() * 100));
+    };
+    QCOMPARE(label("pageStatus"), page(1, 1));
+    QCOMPARE(label("savedStatus"), QStringLiteral("Saved"));
     w.action(QStringLiteral("Add Page"))->trigger();
-    QVERIFY(w.statusShows(QStringLiteral("1 / 2")));
+    QCOMPARE(label("pageStatus"), page(1, 2));
+    QCOMPARE(label("savedStatus"), QStringLiteral("Unsaved"));
     w.canvas->undo();
-    QVERIFY(w.statusShows(QStringLiteral("1 / 1")));
+    QCOMPARE(label("pageStatus"), page(1, 1));
+    QCOMPARE(label("savedStatus"), QStringLiteral("Saved"));
+    w.canvas->zoomTo(2.0);
+    QTRY_COMPARE(label("pageStatus"), page(1, 1));
+    QVERIFY(label("pageStatus").endsWith(QStringLiteral(" · 200%")));
 }
 
 void TestInput::paperIsNamed_data()

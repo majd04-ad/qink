@@ -83,6 +83,8 @@ public:
     // The tool in use: the one chosen, or the one the eraser end or the pen's middle button lends
     // while it is down.
     Tool currentTool() const;
+    // The tool chosen, whatever a pen button lends meanwhile.
+    Tool chosenTool() const;
 
     // The pen: its colour, width, line pattern and font, for what is drawn and written next. Each
     // setter changes the selection as well, if there is one, as an undo step.

@@ -1290,6 +1290,11 @@ Widget::Tool Widget::currentTool() const
     return m_lentTool.value_or(m_currentTool);
 }
 
+Widget::Tool Widget::chosenTool() const
+{
+    return m_currentTool;
+}
+
 void Widget::setDocument(const QInkDoc::Document &newDocument)
 {
     finishEditing();

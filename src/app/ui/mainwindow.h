@@ -160,10 +160,16 @@ private:
     QString askForFileName();
     void warnAboutNewerVersion();
 
+    // The status bar, left to right: the canvas's hint; the tool, its colour and what changes how
+    // it draws; the page in view, its paper and the zoom; and whether the document is saved.
     QLabel m_statusStatus;
-    QLabel m_pageStatus;
-    QLabel m_penWidthStatus;
+    QLabel m_toolStatus;
     QLabel m_colorStatus;
+    QLabel m_toolDetailStatus;
+    QLabel m_pageStatus;
+    QLabel m_savedStatus;
+    void updateToolStatus();
+    void updateSavedStatus();
 
     // actions
     QAction *m_newWindowAct;
