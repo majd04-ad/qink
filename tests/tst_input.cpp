@@ -6,6 +6,7 @@
 // in the application.
 
 #include "app/appsettings.h"
+#include "app/canvas/realsize.h"
 #include "app/canvas/widget.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
@@ -25,6 +26,7 @@
 #include <QPlainTextEdit>
 #include <QPointingDevice>
 #include <QScopeGuard>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -510,6 +512,9 @@ private slots:
     void paperIsNamed_data();
     void paperIsNamed();
     void widthIsNamed();
+    void screenDensityFallsBack_data();
+    void screenDensityFallsBack();
+    void calibrationIsKeptPerScreen();
     void toolDetailsShowWhatChangesTheDrawing_data();
     void toolDetailsShowWhatChangesTheDrawing();
     void quickMenuChoosesTools();
@@ -537,6 +542,7 @@ void TestInput::init()
 {
     // Each test starts with the settings a new user has, whatever an earlier test or run left.
     AppSettings().remove(QStringLiteral("pressure"));
+    AppSettings().remove(QStringLiteral("realSizeCalibration"));
 }
 
 void TestInput::penDrawsWithPressure()
@@ -3793,4 +3799,45 @@ void TestInput::quickMenuChoosesColors()
 }
 
 QTEST_MAIN(TestInput)
+void TestInput::screenDensityFallsBack_data()
+{
+    QTest::addColumn<qreal>("reported");
+    QTest::addColumn<qreal>("used");
+    QTest::newRow("usual") << 96.0 << 96.0;
+    QTest::newRow("laptop") << 163.0 << 163.0;
+    QTest::newRow("lowest") << 50.0 << 50.0;
+    QTest::newRow("highest") << 500.0 << 500.0;
+    QTest::newRow("too low") << 49.0 << 96.0;
+    QTest::newRow("too high") << 501.0 << 96.0;
+    QTest::newRow("no size") << 0.0 << 96.0;
+    QTest::newRow("infinite") << qInf() << 96.0;
+    QTest::newRow("not a number") << qQNaN() << 96.0;
+}
+
+void TestInput::screenDensityFallsBack()
+{
+    // A screen that reports no believable size is taken to have the usual 96 pixels per inch.
+    QFETCH(qreal, reported);
+    QFETCH(qreal, used);
+    QCOMPARE(RealSize::pixelsPerInch(reported), used);
+}
+
+void TestInput::calibrationIsKeptPerScreen()
+{
+    // Real size is the screen's pixels per inch, corrected by its calibration, for 72 points an
+    // inch. The calibration is kept in the settings; 1 is no calibration.
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    QVERIFY(!RealSize::screenKey(screen).isEmpty());
+    const qreal reported = RealSize::pixelsPerInch(screen->physicalDotsPerInch()) / 72.0;
+    QCOMPARE(RealSize::calibration(screen), 1.0);
+    QCOMPARE(RealSize::zoomFor(screen), reported);
+    RealSize::setCalibration(screen, 1.05);
+    QCOMPARE(RealSize::calibration(screen), 1.05);
+    QCOMPARE(RealSize::zoomFor(screen), reported * 1.05);
+    QVERIFY(AppSettings().childGroups().contains(QStringLiteral("realSizeCalibration")));
+    RealSize::setCalibration(screen, 1.0);
+    QCOMPARE(RealSize::calibration(screen), 1.0);
+    QVERIFY(!AppSettings().childGroups().contains(QStringLiteral("realSizeCalibration")));
+}
+
 #include "tst_input.moc"
