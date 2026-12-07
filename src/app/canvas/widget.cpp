@@ -653,7 +653,8 @@ void Widget::handlePointer(const PointerEvent &event)
         pressure = m_pressureEnabled ? m_minWidthMultiplier + pressure * (m_maxWidthMultiplier - m_minWidthMultiplier) : 1.0;
     }
     // Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.
-    const ToolEvent toolEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};
+    // A stroke drawn along the ruler keeps to its edge.
+    const ToolEvent toolEvent = onRulerEdge({event.pos, pressure, qApp->queryKeyboardModifiers()});
 
     // A gesture goes to the tool that got its press, until the button that started it is released.
     // Other buttons pressed and released meanwhile change nothing. The button that started it
@@ -775,12 +776,30 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
         lendTool(*lent);
     }
     m_gestureTool = canvasTool(tool);
-    m_gestureTool->press(toolEvent);
+    // The pen and the highlighter put down near an edge of the ruler draw along it; nothing else
+    // does, and nothing that starts further from it.
+    m_rulerEdge.reset();
+    if (m_rulerPlace && (m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool)) {
+        m_rulerEdge = ruler().edgeNear(toolEvent.pos, RulerSnapDistance);
+    }
+    m_lastToolEvent = onRulerEdge(toolEvent);
+    m_gestureTool->press(m_lastToolEvent);
+}
+
+ToolEvent Widget::onRulerEdge(const ToolEvent &event) const
+{
+    if (!m_rulerEdge) {
+        return event;
+    }
+    ToolEvent onEdge = event;
+    onEdge.pos = Ruler::onEdge(*m_rulerEdge, event.pos);
+    return onEdge;
 }
 
 void Widget::endGesture()
 {
     m_holdTimer.stop();
+    m_rulerEdge.reset();
     if (m_gestureTool) {
         std::exchange(m_gestureTool, nullptr)->release(m_lastToolEvent);
         stopLendingTool();
@@ -804,6 +823,7 @@ void Widget::pressAndHold()
         return;
     }
     std::exchange(m_gestureTool, nullptr)->cancel(m_lastToolEvent);
+    m_rulerEdge.reset();
     stopLendingTool();
     const PenButtons::Action action = buttonAction(PenButtons::Button::PressAndHold);
     switch (action.kind) {
@@ -1298,6 +1318,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     // Tools draw straight onto the buffers, at the canvas's zoom: while one is at work, the pages
     // are drawn sharp at once.
     if (m_gestureTool) {
+        m_rulerEdge.reset(); // the ruler keeps its size on the screen while the page zooms under it
         m_gestureTool->aboutToZoom();
         preview = false;
         m_holdTimer.stop(); // what the pen drew is in the document now: a hold would leave it

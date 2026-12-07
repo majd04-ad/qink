@@ -465,6 +465,17 @@ private slots:
     void touchOnTheRulerWhileThePenIsNearDoesNothing();
     void rulerDragStopsWhenThePenComesNear();
     void thirdFingerStopsTheTurn();
+    void wobblyStrokeAlongTheEdgeComesOutStraight();
+    void oneRealCentimetreAlongTheRuler_data();
+    void oneRealCentimetreAlongTheRuler();
+    void highlighterSnapsToo();
+    void strokeAwayFromTheEdgeIsUnchanged_data();
+    void strokeAwayFromTheEdgeIsUnchanged();
+    void strokeStartedNearTheEdgeStaysOnItWhenItWandersOff();
+    void otherToolsDoNotSnap_data();
+    void otherToolsDoNotSnap();
+    void hiddenRulerDoesNotSnap();
+    void holdOnTheEdgeLeavesTheNextStrokeFree();
     void touchIsIgnoredWhileThePenIsDown();
     void pinchIsIgnoredWhileThePenIsDown();
     void touchStopsWhenThePenComesNear();
@@ -2401,6 +2412,205 @@ void TestInput::thirdFingerStopsTheTurn()
     QTest::touchEvent(viewport, screen).stationary(0).move(1, turnedAbout(left, right, 25), viewport);
     QVERIFY2(std::abs(w.canvas->rulerPlace()->angle - (turned + 5.0)) <= 0.7, qPrintable(QString::number(w.canvas->rulerPlace()->angle)));
     lift(w, screen, left, turnedAbout(left, right, 25));
+}
+
+namespace
+{
+
+// How far a page position lies from the line of a canvas edge of the ruler's page, in page units.
+qreal offEdge(Window &w, const QLineF &edge, QPointF pagePos)
+{
+    const size_t pageNum = w.canvas->rulerPlace()->pageNum;
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    const QLineF onPage(layout.toPage(edge.p1(), pageNum), layout.toPage(edge.p2(), pageNum));
+    const QPointF along = onPage.p2() - onPage.p1();
+    const QPointF off = pagePos - onPage.p1();
+    return std::abs(along.x() * off.y() - along.y() * off.x()) / onPage.length();
+}
+
+// The ruler's top edge, from its left end to its right end, on the canvas.
+QLineF topEdge(Window &w)
+{
+    const Ruler ruler = w.canvas->ruler();
+    const qreal halfLength = Ruler::LengthMm * ruler.pixelsPerMm / 2.0;
+    const qreal top = ruler.centre.y() - Ruler::WidthMm * ruler.pixelsPerMm / 2.0;
+    return QLineF(ruler.centre.x() - halfLength, top, ruler.centre.x() + halfLength, top);
+}
+
+// A pen moving along the top edge from 150 pixels left of the ruler's middle to 150 right, from
+// above it by offset, wobbling up and down by wobble.
+QList<QPointF> alongTheTop(Window &w, qreal offset, qreal wobble)
+{
+    const QLineF edge = topEdge(w);
+    const qreal middle = w.canvas->ruler().centre.x();
+    QList<QPointF> path;
+    for (int i = 0; i <= 10; ++i) {
+        path.append(QPointF(middle - 150 + 30 * i, edge.y1() - offset + (i == 0 ? 0.0 : (i % 2 ? wobble : -wobble))));
+    }
+    return path;
+}
+
+}
+
+void TestInput::wobblyStrokeAlongTheEdgeComesOutStraight()
+{
+    // A pen put down near the ruler's edge draws along it, however the hand wobbles, with the
+    // pressures it is given.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QList<qreal> pressures{0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 0.9, 0.8};
+    w.tabletStroke(alongTheTop(w, 6, 8), pressures);
+
+    QCOMPARE(w.elements().size(), size_t(1));
+    const Stroke *stroke = w.stroke(0);
+    QVERIFY(stroke->points.size() >= 11); // and where the pen lifts
+    for (const QPointF &point : stroke->points) {
+        QVERIFY2(offEdge(w, topEdge(w), point) < 1e-6, qPrintable(QStringLiteral("%1, %2").arg(point.x()).arg(point.y())));
+    }
+    for (qsizetype i = 0; i < pressures.size(); ++i) {
+        QCOMPARE(stroke->pressures.at(i), pressures.at(i) * 1.25);
+    }
+}
+
+void TestInput::oneRealCentimetreAlongTheRuler_data()
+{
+    QTest::addColumn<qreal>("zoom");
+    QTest::newRow("0.5") << 0.5;
+    QTest::newRow("1") << 1.0;
+    QTest::newRow("3") << 3.0;
+}
+
+void TestInput::oneRealCentimetreAlongTheRuler()
+{
+    // A line a centimetre long by the ruler is a real centimetre on the screen at any zoom: on the
+    // page, that centimetre divided by the zoom.
+    QFETCH(qreal, zoom);
+    Window w;
+    w.showPages(1);
+    w.canvas->zoomTo(zoom);
+    QCoreApplication::processEvents();
+    w.canvas->setRealSizeZoom(1.5);
+    w.canvas->setRulerShown(true);
+    const Ruler ruler = w.canvas->ruler();
+    const qreal centimetre = 10.0 * ruler.pixelsPerMm;
+    const QLineF edge = topEdge(w);
+    const QPointF from(ruler.centre.x() - centimetre / 2.0, edge.y1() - 5.0);
+    const QPointF to(ruler.centre.x() + centimetre / 2.0, edge.y1() + 5.0);
+    w.tabletStroke({from, (from + to) / 2.0 + QPointF(0, 5), to}, {1.0, 1.0, 1.0});
+
+    QCOMPARE(w.elements().size(), size_t(1));
+    const Stroke *stroke = w.stroke(0);
+    const qreal onCanvas = QLineF(stroke->points.first(), stroke->points.last()).length() * zoom;
+    QVERIFY2(std::abs(onCanvas - centimetre) <= 0.5, qPrintable(QStringLiteral("%1 for %2").arg(onCanvas).arg(centimetre)));
+}
+
+void TestInput::highlighterSnapsToo()
+{
+    Window w;
+    w.showPages(1);
+    w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
+    showRuler(w);
+    w.tabletStroke(alongTheTop(w, 6, 8), QList<qreal>(11, 1.0));
+
+    QCOMPARE(w.elements().size(), size_t(1));
+    for (const QPointF &point : w.stroke(0)->points) {
+        QVERIFY(offEdge(w, topEdge(w), point) < 1e-6);
+    }
+}
+
+void TestInput::strokeAwayFromTheEdgeIsUnchanged_data()
+{
+    QTest::addColumn<qreal>("offset"); // above the top edge; negative: below it, on the ruler
+    QTest::newRow("on the ruler's middle") << -37.0;
+    QTest::newRow("40 px off it") << 40.0;
+}
+
+void TestInput::strokeAwayFromTheEdgeIsUnchanged()
+{
+    // Only a stroke that starts close to an edge snaps: the ruler never catches the pen by accident.
+    QFETCH(qreal, offset);
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QList<QPointF> path = alongTheTop(w, offset, 8);
+    w.tabletStroke(path, QList<qreal>(11, 1.0));
+
+    QCOMPARE(w.elements().size(), size_t(1));
+    const Stroke *stroke = w.stroke(0);
+    QCOMPARE(stroke->points.first(), path.first());
+    QCOMPARE(stroke->points.at(1), path.at(1));
+    QCOMPARE(stroke->points.last(), path.last());
+}
+
+void TestInput::strokeStartedNearTheEdgeStaysOnItWhenItWandersOff()
+{
+    // A stroke that starts on the edge keeps to its line until the pen lifts.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QLineF edge = topEdge(w);
+    const QPointF start(w.canvas->ruler().centre.x(), edge.y1() - 5);
+    w.tabletStroke({start, start + QPointF(50, -50), start + QPointF(100, -100)}, {1.0, 1.0, 1.0});
+
+    for (const QPointF &point : w.stroke(0)->points) {
+        QVERIFY(offEdge(w, edge, point) < 1e-6);
+    }
+    QCOMPARE(w.stroke(0)->points.last().x(), start.x() + 100);
+}
+
+void TestInput::otherToolsDoNotSnap_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::newRow("lasso") << Tool::SELECT;
+    QTest::newRow("eraser") << Tool::ERASER;
+    QTest::newRow("line") << Tool::LINE;
+}
+
+void TestInput::otherToolsDoNotSnap()
+{
+    QFETCH(Tool, tool);
+    Window w;
+    w.showPages(1);
+    w.canvas->setCurrentTool(tool);
+    showRuler(w);
+    const QList<QPointF> path = alongTheTop(w, 6, 8);
+    w.tablet(QEvent::TabletPress, path.at(0));
+    w.tablet(QEvent::TabletMove, path.at(1));
+    QCOMPARE(w.canvas->m_lastToolEvent.pos, path.at(1));
+    w.tablet(QEvent::TabletRelease, path.at(1), 0.0);
+}
+
+void TestInput::hiddenRulerDoesNotSnap()
+{
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QList<QPointF> path = alongTheTop(w, 6, 8);
+    w.canvas->setRulerShown(false);
+    w.tabletStroke(path, QList<qreal>(11, 1.0));
+    QCOMPARE(w.stroke(0)->points.at(1), path.at(1));
+}
+
+void TestInput::holdOnTheEdgeLeavesTheNextStrokeFree()
+{
+    // A pen held still on the edge, which undoes, leaves the edge behind: the next stroke, away
+    // from the ruler, goes where the pen goes.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::Undo});
+    const QLineF edge = topEdge(w);
+    const QPointF onEdge(w.canvas->ruler().centre.x(), edge.y1() - 5);
+    w.tablet(QEvent::TabletPress, onEdge, 0.5);
+    QTest::qWait(700);
+    w.tablet(QEvent::TabletRelease, onEdge, 0.0);
+
+    const QList<QPointF> path = alongTheTop(w, 40, 8);
+    w.tabletStroke(path, QList<qreal>(11, 1.0));
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points.first(), path.first());
+    QCOMPARE(w.stroke(0)->points.at(1), path.at(1));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()

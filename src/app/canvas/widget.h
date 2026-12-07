@@ -361,6 +361,13 @@ private:
         QHash<int, QPointF> latest;
     };
     std::optional<RulerGrab> m_rulerGrab;
+    // How near the ruler's long edge the pen must go down to draw along it, in logical pixels.
+    static constexpr qreal RulerSnapDistance = 12.0;
+    // The edge the stroke under way draws along, on the canvas: set when the pen or highlighter
+    // goes down near one, until it lifts or the view zooms.
+    std::optional<QLineF> m_rulerEdge;
+    // The event with its position put onto that edge, if there is one.
+    ToolEvent onRulerEdge(const ToolEvent &event) const;
     // Moves or turns the ruler by the fingers of a touch that is the ruler's.
     void rulerTouch(const QTouchEvent &touch);
     qreal m_realSizeZoom;
