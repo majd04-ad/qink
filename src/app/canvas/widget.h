@@ -90,6 +90,8 @@ public:
     void setPenColor(const QColor &color);
     void setPenWidth(qreal width);
     void setPenPattern(const QVector<qreal> &pattern);
+    // How the shapes with an inside are filled, as Stroke::fill: -1 for no fill.
+    void setShapeFill(int fill);
     void setPenFont(const QFont &font);
 
     // Whether the pen's pressure sets the width of what it draws (on by default). Off, every

@@ -316,6 +316,11 @@ void Widget::setPenColor(const QColor &color)
     emit penChanged();
 }
 
+void Widget::setShapeFill(int fill)
+{
+    m_pen.fill = fill;
+}
+
 void Widget::setPenWidth(qreal width)
 {
     m_pen.width = width;

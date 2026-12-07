@@ -65,6 +65,26 @@ QPolygonF ellipse(QPointF start, QPointF end)
 
 }
 
+bool hasInside(Shape shape)
+{
+    switch (shape) {
+    case Shape::Rectangle:
+    case Shape::Square:
+    case Shape::Ellipse:
+    case Shape::Circle:
+    case Shape::Triangle:
+    case Shape::RightTriangle:
+    case Shape::Polygon:
+        return true;
+    case Shape::Line:
+    case Shape::Arrow:
+    case Shape::DoubleArrow:
+    case Shape::Axes:
+        return false;
+    }
+    return false;
+}
+
 qreal arrowHeadLength(qreal penWidth, qreal shaftLength)
 {
     return std::min(4.0 * penWidth + 6.0, shaftLength / 2.0);

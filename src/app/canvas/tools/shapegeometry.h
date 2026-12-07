@@ -27,5 +27,7 @@ enum class Shape {
 QPolygonF shapePoints(Shape shape, QPointF start, QPointF end, qreal penWidth, bool keepProportions);
 // How long an arrowhead is: 4 pen widths and 6 points, at most half the shaft.
 qreal arrowHeadLength(qreal penWidth, qreal shaftLength);
+// Whether the shape has an inside to fill; a polygon has one once it is closed.
+bool hasInside(Shape shape);
 
 #endif // SHAPEGEOMETRY_H

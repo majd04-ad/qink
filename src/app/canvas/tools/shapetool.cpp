@@ -68,6 +68,7 @@ void ShapeTool::press(const ToolEvent &event)
     m_stroke.pattern = style.pattern;
     m_stroke.penWidth = style.width;
     m_stroke.color = style.color;
+    m_stroke.fill = hasInside(m_shape) ? style.fill : -1;
 
     m_host.setCurrentState(CanvasState::SHAPING);
 
@@ -98,6 +99,7 @@ void ShapeTool::pressCorner(const ToolEvent &event)
         m_stroke.pattern = style.pattern;
         m_stroke.penWidth = style.width;
         m_stroke.color = style.color;
+        m_stroke.fill = style.fill; // once it is closed
     } else if (QLineF(layout.toCanvas(m_corners.first(), m_pageNum), event.pos).length() < CloseDistance) {
         // At the first corner: three corners or more close the polygon; fewer would only draw back
         // over the same line.
@@ -119,6 +121,8 @@ void ShapeTool::endPolygon(bool closed)
         stroke.points = m_corners;
         if (closed) {
             stroke.points.append(m_corners.first());
+        } else {
+            stroke.fill = -1;
         }
         stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
         m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, stroke.clone()));
@@ -250,6 +254,10 @@ QList<QRectF> ShapeTool::outlineCover(qreal zoom) const
         return std::min(rect.width(), rect.height()) <= thin;
     };
 
+    // A filled shape covers its inside too.
+    if (m_stroke.fill >= 0) {
+        return {padded(QRectF(zoom * m_stroke.points.boundingRect().topLeft(), zoom * m_stroke.points.boundingRect().bottomRight()))};
+    }
     QList<QRectF> cover;
     QRectF group(zoom * m_stroke.points.first(), QSizeF(0.0, 0.0));
     for (qsizetype i = 1; i < m_stroke.points.size(); ++i) {
@@ -323,6 +331,7 @@ void ShapeTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &t
             QInkDoc::Stroke stroke = m_stroke;
             stroke.points = m_corners;
             stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
+            stroke.fill = -1; // not closed yet
             painter.save();
             painter.translate(target.topLeft());
 #if !(defined(_WIN32) || defined(_WIN64)) // as the overlay: no antialiasing on windows

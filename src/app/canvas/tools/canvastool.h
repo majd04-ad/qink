@@ -68,6 +68,7 @@ struct PenStyle {
     qreal width = 0.0;
     QVector<qreal> pattern;
     QFont font;
+    int fill = -1; // of the shapes with an inside, as QInkDoc::Stroke::fill
 };
 
 // What a tool may use of the canvas it works on. The canvas implements it.

@@ -215,6 +215,9 @@ private Q_SLOTS:
     void everyShapeIsOneStrokeOfThePen_data();
     void everyShapeIsOneStrokeOfThePen();
     void shiftDrawsASquare();
+    void closedShapesTakeTheFill_data();
+    void closedShapesTakeTheFill();
+    void polygonTakesTheFillOnlyClosed();
     void polygonClosesOnTheFirstCorner();
     void polygonLeftOpenIsKeptWhenTheToolChanges();
     void polygonLeftOpenIsKeptWhenEditingFinishes();
@@ -228,6 +231,7 @@ private Q_SLOTS:
     void otherPagesStayVisibleWhileDrawing();
     void pagesFillTheirPlace();
     void shapePreviewFollowsThePen();
+    void filledShapePreviewLeavesNoFillBehind();
     void dragTheSelection();
     void turnedSelectionKeepsItsBox();
     void textGoesOnThePageItWasStartedOn();
@@ -1006,6 +1010,40 @@ void TestCommands::shiftDrawsASquare()
     QCOMPARE(canvas.stroke(0, 0)->points, shapePoints(Shape::Square, QPointF(100, 100), QPointF(200, 150), canvas.stroke(0, 0)->penWidth, false));
 }
 
+void TestCommands::closedShapesTakeTheFill_data()
+{
+    QTest::addColumn<Widget::Tool>("tool");
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("line") << Widget::Tool::LINE << false;
+    QTest::newRow("arrow") << Widget::Tool::ARROW << false;
+    QTest::newRow("double arrow") << Widget::Tool::DOUBLE_ARROW << false;
+    QTest::newRow("rectangle") << Widget::Tool::RECT << true;
+    QTest::newRow("square") << Widget::Tool::SQUARE << true;
+    QTest::newRow("ellipse") << Widget::Tool::ELLIPSE << true;
+    QTest::newRow("circle") << Widget::Tool::CIRCLE << true;
+    QTest::newRow("triangle") << Widget::Tool::TRIANGLE << true;
+    QTest::newRow("right triangle") << Widget::Tool::RIGHT_TRIANGLE << true;
+    QTest::newRow("axes") << Widget::Tool::AXES << false;
+}
+
+void TestCommands::closedShapesTakeTheFill()
+{
+    // The fill chosen fills the shapes that have an inside; lines, arrows and axes have none.
+    QFETCH(Widget::Tool, tool);
+    QFETCH(bool, closed);
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(tool);
+    canvas.widget->setShapeFill(128);
+    canvas.draw({QPointF(200, 200), QPointF(250, 225), QPointF(300, 250)});
+    canvas.widget->setShapeFill(-1);
+    canvas.draw({QPointF(200, 400), QPointF(250, 425), QPointF(300, 450)});
+
+    QCOMPARE(canvas.page(0).elements().size(), size_t(2));
+    QCOMPARE(canvas.stroke(0, 0)->fill, closed ? 128 : -1);
+    QCOMPARE(canvas.stroke(0, 1)->fill, -1);
+}
+
 void TestCommands::shapesStayOnPage()
 {
     QFETCH(Widget::Tool, tool);
@@ -1067,6 +1105,22 @@ void TestCommands::polygonClosesOnTheFirstCorner()
     canvas.tap({300, 300});
     canvas.widget->setCurrentTool(Widget::Tool::PEN);
     QVERIFY(canvas.page(0).elements().empty());
+}
+
+void TestCommands::polygonTakesTheFillOnlyClosed()
+{
+    PolygonCanvas canvas;
+    canvas.widget->setShapeFill(255);
+    canvas.tap({100, 100});
+    canvas.tap({200, 100});
+    canvas.tap({200, 200});
+    canvas.tap({103, 102}); // closes it
+    canvas.tap({300, 300});
+    canvas.tap({400, 300});
+    canvas.widget->setCurrentTool(Widget::Tool::PEN); // keeps it open
+    QCOMPARE(canvas.page(0).elements().size(), size_t(2));
+    QCOMPARE(canvas.stroke(0, 0)->fill, 255);
+    QCOMPARE(canvas.stroke(0, 1)->fill, -1);
 }
 
 void TestCommands::polygonLeftOpenIsKeptWhenTheToolChanges()
@@ -1676,6 +1730,27 @@ void TestCommands::shapePreviewFollowsThePen()
     const QColor page = canvas.page().backgroundColor();
     QVERIFY(image.pixelColor((QPointF(490, 400) * scale).toPoint()) != page); // the line, near the pen
     QCOMPARE(image.pixelColor((QPointF(300, 410) * scale).toPoint()), page); // off the line
+}
+
+void TestCommands::filledShapePreviewLeavesNoFillBehind()
+{
+    // A filled rectangle dragged large, then small: where the large one's inside was, the page
+    // shows again; the small one is filled.
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.widget->setCurrentTool(Widget::Tool::RECT);
+    canvas.widget->setShapeFill(255);
+    canvas.pen(QEvent::MouseButtonPress, {100, 300});
+    canvas.pen(QEvent::MouseMove, {300, 450});
+    canvas.pen(QEvent::MouseMove, {500, 600});
+    canvas.pen(QEvent::MouseMove, {200, 400});
+    const QImage image = canvas.widget->grab().toImage();
+    canvas.pen(QEvent::MouseButtonRelease, {200, 400});
+
+    const qreal scale = image.devicePixelRatio();
+    const QColor page = canvas.page().backgroundColor();
+    QVERIFY(image.pixelColor((QPointF(150, 350) * scale).toPoint()) != page); // inside the small one
+    QCOMPARE(image.pixelColor((QPointF(350, 500) * scale).toPoint()), page); // where only the large one was
 }
 
 void TestCommands::eraserGrowsWithZoom_data()
