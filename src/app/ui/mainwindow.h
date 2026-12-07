@@ -52,14 +52,12 @@ public:
         QAction *copy;
         QAction *paste;
         QAction *deleteSelection;
-        QAction *showGrid;
         QAction *snapToGrid;
         QAction *fullscreen;
         QAction *pressure;
     };
     QuickMenuActions quickMenuActions() const;
 
-    bool showingGrid();
     bool snappingToGrid();
 
 protected:
@@ -83,7 +81,6 @@ public slots:
     void letGoSelection();
     void quickmenuClose();
     void fullscreen();
-    void showGrid();
     void snapToGrid();
     void showRuler();
 
@@ -250,7 +247,6 @@ private:
     QAction *m_maximizeAct;
 
     // grid actions
-    QAction *m_showGridAct;
     QAction *m_snapToGridAct;
     QAction *m_rulerAct;
 

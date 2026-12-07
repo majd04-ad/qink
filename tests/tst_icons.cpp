@@ -339,7 +339,7 @@ void TestIcons::everyQuickMenuIconIsDrawn()
     QuickMenu menu(&window);
     menu.setupSignalsAndSlots(&window);
     const QList<QToolButton *> buttons = menu.findChildren<QToolButton *>();
-    QCOMPARE(buttons.size(), 27);
+    QCOMPARE(buttons.size(), 26); // Show Grid is gone: the paper is the grid now
     for (QToolButton *button : buttons) {
         QVERIFY2(opaquePixels(imageOf(button->icon())) > 0, qPrintable(button->objectName()));
     }
@@ -372,7 +372,6 @@ void TestIcons::quickMenuShowsTheWindowsIcons()
         {"copyButton", actions.copy},
         {"pasteButton", actions.paste},
         {"deleteButton", actions.deleteSelection},
-        {"showGridButton", actions.showGrid},
         {"snapToGridButton", actions.snapToGrid},
         {"fullscreenButton", actions.fullscreen},
         {"pressureButton", actions.pressure},

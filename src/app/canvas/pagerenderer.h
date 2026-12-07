@@ -13,9 +13,8 @@
 
 #include <vector>
 
-// The canvas's page buffers: each page of the document rendered into a pixmap, with its background
-// and grid, at the canvas's zoom and display scale. The canvas copies them to the screen and draws
-// strokes being made straight onto them. Pages out of view keep an empty buffer.
+// The canvas's page buffers: each page of the document rendered into a pixmap, on its paper, at the canvas's zoom and display scale. The canvas copies them to
+// the screen and draws strokes being made straight onto them. Pages out of view keep an empty buffer.
 class PageRenderer
 {
 public:
@@ -23,8 +22,6 @@ public:
     struct Settings {
         qreal zoom = 1.0;
         qreal devicePixelRatio = 1.0;
-        bool showGrid = false;
-        qreal gridWidth = 0.0; // in page units
     };
 
     static constexpr QPainter::RenderHints RenderHints = QPainter::Antialiasing | QPainter::SmoothPixmapTransform;
@@ -60,8 +57,6 @@ public:
     QPixmap emptyOverlay(size_t pageNum) const;
 
 private:
-    void paintGrid(QPainter &painter, size_t pageNum, const Settings &settings) const;
-
     QInkDoc::Document &m_document;
     std::vector<QPixmap> m_buffers;
 };

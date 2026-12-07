@@ -612,12 +612,6 @@ void MainWindow::createActions()
     this->addAction(m_maximizeAct);
 
     // grid actions
-    m_showGridAct = new QAction(Icons::themed("show-grid"), tr("show grid"), this);
-    m_showGridAct->setShortcut(QKeySequence(Qt::Key_G));
-    m_showGridAct->setCheckable(true);
-    m_showGridAct->setChecked(false);
-    connect(m_showGridAct, &QAction::triggered, this, &MainWindow::showGrid);
-    this->addAction(m_showGridAct); // add to make shortcut work if menubar is hidden
 
     m_rulerAct = new QAction(Icons::themed("tool-measure"), tr("&Ruler"), this);
     m_rulerAct->setStatusTip(tr("Show the Ruler"));
@@ -766,7 +760,6 @@ void MainWindow::createMenus()
     m_viewMenu->addAction(m_statusbarAct);
     m_viewMenu->addAction(m_fullscreenAct);
     m_viewMenu->addSeparator();
-    m_viewMenu->addAction(m_showGridAct);
     m_viewMenu->addAction(m_snapToGridAct);
     m_viewMenu->addAction(m_rulerAct);
 
@@ -830,7 +823,6 @@ void MainWindow::createToolBars()
     m_viewToolBar->addAction(m_zoomFitHeightAct);
     m_viewToolBar->addAction(m_zoomInAct);
     m_viewToolBar->addSeparator();
-    m_viewToolBar->addAction(m_showGridAct);
     m_viewToolBar->addAction(m_snapToGridAct);
     m_viewToolBar->addAction(m_rulerAct);
     m_viewToolBar->addSeparator();
@@ -1254,7 +1246,7 @@ QAction *MainWindow::toolAction(Widget::Tool tool) const
 
 MainWindow::QuickMenuActions MainWindow::quickMenuActions() const
 {
-    return {m_undoAct, m_redoAct, m_cutAct, m_copyAct, m_pasteAct, m_deleteAct, m_showGridAct, m_snapToGridAct, m_fullscreenAct, m_pressureAct};
+    return {m_undoAct, m_redoAct, m_cutAct, m_copyAct, m_pasteAct, m_deleteAct, m_snapToGridAct, m_fullscreenAct, m_pressureAct};
 }
 
 void MainWindow::font()
@@ -1392,12 +1384,6 @@ void MainWindow::fullscreen()
         menuBar()->show();
         m_fullscreenAct->setChecked(false);
     }
-}
-
-void MainWindow::showGrid()
-{
-    m_mainWidget->toggleGrid();
-    m_showGridAct->setChecked(m_mainWidget->showingGrid());
 }
 
 void MainWindow::showRuler()
@@ -1543,7 +1529,6 @@ void MainWindow::updateGUI()
 
     m_fullscreenAct->setChecked(isFullScreen());
     m_statusbarAct->setChecked(statusBar()->isVisible());
-    m_showGridAct->setChecked(m_mainWidget->showingGrid());
     m_snapToGridAct->setChecked(m_mainWidget->snappingToGrid());
     m_statusStatus.setText(m_mainWidget->statusText());
 
@@ -1706,11 +1691,6 @@ Widget::Tool MainWindow::currentTool()
 QColor MainWindow::currentColor()
 {
     return m_mainWidget->penStyle().color;
-}
-
-bool MainWindow::showingGrid()
-{
-    return m_mainWidget->showingGrid();
 }
 
 bool MainWindow::snappingToGrid()

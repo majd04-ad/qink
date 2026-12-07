@@ -148,6 +148,7 @@ private Q_SLOTS:
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
     void exportPdfWritesEveryPage();
+    void exportPdfDrawsBackgrounds();
     void gzipRoundTrip();
     void gzipKeepsEmptyDataEmpty();
     void gzipRejectsInvalidData();
@@ -703,6 +704,25 @@ void TestFileFormat::copyKeepsDocumentState()
     }
 
     QVERIFY(!Document().documentChanged());
+}
+
+void TestFileFormat::exportPdfDrawsBackgrounds()
+{
+    // The paper is in the PDF: a graph page's lines, none on a plain page.
+    Document doc; // one plain page
+    QInkDoc::Page graph;
+    graph.setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u""));
+    doc.pages.push_back(graph);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString pdf = dir.filePath(QStringLiteral("export.pdf"));
+    doc.exportPDF(pdf);
+
+    const QList<PdfPage> pages = readQtPdfPages(pdf);
+    QCOMPARE(pages.size(), 2);
+    QCOMPARE(pages.at(0).content.count(" l\n"), 0);
+    // 41 lines across and 58 down on A4, every 14.17 points.
+    QVERIFY2(pages.at(1).content.count(" l\n") >= 41 + 58, qPrintable(QString::number(pages.at(1).content.count(" l\n"))));
 }
 
 void TestFileFormat::exportPdfWritesEveryPage()

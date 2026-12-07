@@ -146,10 +146,7 @@ public:
     // pixels an inch).
     void setMaxZoom(qreal maxZoom);
 
-    void toggleGrid();
     void toggleSnapToGrid();
-
-    bool showingGrid();
     bool snappingToGrid() const override;
 
     // Turns the selection shown by angle degrees, counterclockwise; nothing without one.
@@ -441,9 +438,8 @@ private:
     // lends starts from.
     ToolEvent m_lastRawToolEvent;
 
-    bool m_showGrid;
     bool m_snapToGrid;
-    qreal m_gridWidth;
+    qreal m_gridWidth; // what snap to grid snaps to, 5 mm
 
     qreal m_minWidthMultiplier = 0.0;
     qreal m_maxWidthMultiplier = 1.25;

@@ -123,7 +123,6 @@ Widget::Widget(QScrollArea *scrollArea)
     m_pen.pattern = QInkDoc::solidLinePattern;
     m_zoom = 1.0;
 
-    m_showGrid = false;
     m_snapToGrid = false;
     m_gridWidth = 14.1732;
 
@@ -200,7 +199,7 @@ const std::vector<QPixmap> &Widget::pageBuffers() const
 
 PageRenderer::Settings Widget::renderSettings() const
 {
-    return {m_zoom, devicePixelRatio(), m_showGrid, m_gridWidth};
+    return {m_zoom, devicePixelRatio()};
 }
 
 QString Widget::statusText() const
@@ -1400,22 +1399,10 @@ void Widget::zoomFitHeight()
     zoomTo(newZoom);
 }
 
-void Widget::toggleGrid()
-{
-    m_showGrid = !m_showGrid;
-    updateAllPageBuffers(true);
-    update();
-}
-
 void Widget::toggleSnapToGrid()
 {
     m_snapToGrid = !m_snapToGrid;
     update();
-}
-
-bool Widget::showingGrid()
-{
-    return m_showGrid;
 }
 
 bool Widget::snappingToGrid() const

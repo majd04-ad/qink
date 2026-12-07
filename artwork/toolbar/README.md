@@ -14,7 +14,7 @@ All files except the four below are unchanged copies from KDE's Breeze icon them
 (breeze-icons 6.32.0), by the KDE Visual Design Group, licensed under the GNU Lesser
 General Public License, version 3 or later (`LICENSE.LGPL-3.0`, with the GNU GPL it
 extends in the top-level `LICENSE`). They come from Breeze's 24 px `actions` folder, except
-`show-grid.svg` and `highlight-pointer-spot.svg`, which Breeze has at 16 px only.
+`highlight-pointer-spot.svg`, which Breeze has at 16 px only.
 Source: <https://invent.kde.org/frameworks/breeze-icons>.
 
 ## Drawn for QInk

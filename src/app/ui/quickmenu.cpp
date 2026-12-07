@@ -38,7 +38,6 @@ void QuickMenu::showActions(const MainWindow &mainWindow)
                                                                  {ui->copyButton, actions.copy},
                                                                  {ui->pasteButton, actions.paste},
                                                                  {ui->deleteButton, actions.deleteSelection},
-                                                                 {ui->showGridButton, actions.showGrid},
                                                                  {ui->snapToGridButton, actions.snapToGrid},
                                                                  {ui->fullscreenButton, actions.fullscreen},
                                                                  {ui->pressureButton, actions.pressure}};
@@ -119,7 +118,6 @@ void QuickMenu::setupSignalsAndSlots(MainWindow *mainWindow)
         connect(ui->redoButton, &QAbstractButton::clicked, mainWindow, &MainWindow::redo);
 
         // grid buttons
-        connect(ui->showGridButton, &QAbstractButton::clicked, mainWindow, &MainWindow::showGrid);
         connect(ui->snapToGridButton, &QAbstractButton::clicked, mainWindow, &MainWindow::snapToGrid);
 
         // pen pressure: the button switches the window's action and shows its state
@@ -135,7 +133,6 @@ void QuickMenu::setupSignalsAndSlots(MainWindow *mainWindow)
         // close event
         connect(this, &QuickMenu::closed, mainWindow, &MainWindow::quickmenuClose);
 
-        ui->showGridButton->setChecked(mainWindow->showingGrid());
         ui->snapToGridButton->setChecked(mainWindow->snappingToGrid());
 
         ui->fullscreenButton->setChecked(mainWindow->isFullScreen());

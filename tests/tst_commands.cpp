@@ -200,6 +200,8 @@ private Q_SLOTS:
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
     void eraserStrokeIsOneUndoStep();
+    void pageBufferShowsTheBackground();
+    void erasedStrokeShowsTheBackgroundAgain();
     void eraserThatErasesNothingIsNoUndoStep();
     void changePageSettings();
     void pageSettingsDialogChecksTheSize();
@@ -597,6 +599,52 @@ void TestCommands::pageChangesKeepCanvasInPlace()
     check("remove");
     canvas.widget->undo();
     check("undo remove");
+}
+
+namespace
+{
+
+// The colour of a page buffer at a page position, at zoom 1.
+QColor bufferAt(Canvas &canvas, QPointF pos)
+{
+    const QImage image = canvas.widget->pageBuffers().at(0).toImage();
+    return image.pixelColor((pos * image.devicePixelRatio()).toPoint());
+}
+
+bool greyish(QColor color)
+{
+    return std::abs(color.red() - 0xbd) < 30 && std::abs(color.green() - 0xbd) < 30 && std::abs(color.blue() - 0xbd) < 30;
+}
+
+}
+
+// The page's paper is drawn into its buffer, under the ink.
+void TestCommands::pageBufferShowsTheBackground()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.page(0).setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u"lw=2"));
+    canvas.widget->updateAllPageBuffers(true);
+    QVERIFY(greyish(bufferAt(canvas, {4 * 14.17, 100})));
+    QCOMPARE(bufferAt(canvas, {4.5 * 14.17, 7.5 * 14.17}), QColor(Qt::white));
+}
+
+// Erasing a stroke draws the paper under it again.
+void TestCommands::erasedStrokeShowsTheBackgroundAgain()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.page(0).setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u"lw=2"));
+    canvas.widget->updateAllPageBuffers(true);
+    const QPointF onLine(4 * 14.17, 7.5 * 14.17);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.draw({onLine - QPointF(20, 0), onLine + QPointF(20, 0)});
+    QVERIFY(!greyish(bufferAt(canvas, onLine)));
+
+    canvas.widget->setCurrentTool(Widget::Tool::STROKE_ERASER);
+    canvas.draw({onLine - QPointF(0, 10), onLine, onLine + QPointF(0, 10)});
+    QVERIFY(canvas.page(0).elements().empty());
+    QTRY_VERIFY(greyish(bufferAt(canvas, onLine))); // when the page is drawn again where it changed
 }
 
 void TestCommands::eraserStrokeIsOneUndoStep()
@@ -2257,7 +2305,7 @@ void TestCommands::rendererKeepsBuffersForPagesInView()
     document.pages.push_back(QInkDoc::Page());
     document.pages.push_back(QInkDoc::Page());
     PageRenderer renderer(document);
-    const PageRenderer::Settings settings{1.5, 2.0, true, 14.1732};
+    const PageRenderer::Settings settings{1.5, 2.0};
 
     renderer.renderVisible(settings, 1, 1);
     QCOMPARE(renderer.buffers().size(), size_t(3));
@@ -2278,7 +2326,7 @@ void TestCommands::rendererRedrawsDirtyRegions()
 {
     QInkDoc::Document document;
     PageRenderer renderer(document);
-    const PageRenderer::Settings settings{1.0, 1.0, false, 0.0};
+    const PageRenderer::Settings settings{1.0, 1.0};
     renderer.renderVisible(settings, 0, 0);
     QCOMPARE(renderer.buffers().at(0).toImage().pixelColor(105, 102), QColor(Qt::white));
 
@@ -2297,7 +2345,7 @@ void TestCommands::rendererLeavesPagesOutOfViewAlone()
     QInkDoc::Document document;
     document.pages.push_back(document.pages.at(0));
     PageRenderer renderer(document);
-    const PageRenderer::Settings settings{1.0, 1.0, false, 0.0};
+    const PageRenderer::Settings settings{1.0, 1.0};
     renderer.renderVisible(settings, 0, 0);
     QVERIFY(renderer.buffers().at(1).isNull());
 

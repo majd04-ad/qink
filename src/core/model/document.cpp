@@ -53,10 +53,13 @@ void Document::exportPDF(QString fileName)
     painter.begin(&pdfWriter);
     painter.setRenderHint(QPainter::Antialiasing, true);
     for (size_t pageNum = 0; pageNum < pages.size(); ++pageNum) {
-        if (pages[pageNum].backgroundColor() != QColor("white")) {
+        // The paper; nothing for plain white, as the PDF page is white.
+        const Page &page = pages[pageNum];
+        if (page.background().style != PageBackground::Style::Plain || page.backgroundColor() != QColor("white")) {
             QRectF pageRect = pdfWriter.pageLayout().fullRect(QPageLayout::Point);
             pageRect.translate(-pageRect.topLeft());
-            painter.fillRect(pageRect, pages[pageNum].backgroundColor());
+            painter.fillRect(pageRect, page.backgroundColor()); // to the PDF page's edge, in whole points
+            page.paintBackground(painter, 1.0);
         }
         pages[pageNum].paint(painter, 1.0, QRect(0, 0, 0, 0));
 

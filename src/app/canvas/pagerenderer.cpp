@@ -69,9 +69,7 @@ void PageRenderer::render(size_t pageNum, const Settings &settings)
     QPainter painter;
     painter.begin(&pixmap);
     painter.setRenderHints(RenderHints);
-    if (settings.showGrid) {
-        paintGrid(painter, pageNum, settings);
-    }
+    page.paintBackground(painter, settings.zoom);
     page.paint(painter, settings.zoom);
     painter.end();
 
@@ -90,11 +88,10 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
     painter.setClipping(true);
 
     QInkDoc::Page &page = m_document.pages.at(pageNum);
-    painter.fillRect(region, page.backgroundColor());
-    if (settings.showGrid) {
-        paintGrid(painter, pageNum, settings);
-    }
-    page.paint(painter, settings.zoom, QRectF(region.topLeft() / settings.zoom, region.bottomRight() / settings.zoom));
+    painter.fillRect(region, page.backgroundColor()); // past the page's edge too, in its last pixels
+    const QRectF pageRegion(region.topLeft() / settings.zoom, region.bottomRight() / settings.zoom);
+    page.paintBackground(painter, settings.zoom, pageRegion);
+    page.paint(painter, settings.zoom, pageRegion);
     painter.end();
 }
 
@@ -158,30 +155,4 @@ QPixmap PageRenderer::emptyOverlay(size_t pageNum) const
     }
     overlay.setDevicePixelRatio(buffer.devicePixelRatio());
     return overlay;
-}
-
-void PageRenderer::paintGrid(QPainter &painter, size_t pageNum, const Settings &settings) const
-{
-    const QInkDoc::Page &page = m_document.pages.at(pageNum);
-    const qreal zoom = settings.zoom;
-    const int pixelWidth = page.pixelWidth(zoom, settings.devicePixelRatio);
-    const int pixelHeight = page.pixelHeight(zoom, settings.devicePixelRatio);
-
-    const int gridPixelWidth = static_cast<int>(zoom * settings.gridWidth * settings.devicePixelRatio);
-    const int numGridLinesX = pixelWidth / gridPixelWidth;
-    const int numGridLinesY = pixelHeight / gridPixelWidth;
-
-    QPen pen;
-    pen.setColor(QInkDoc::gridColor);
-    pen.setCapStyle(Qt::FlatCap);
-    pen.setWidthF(0.5 * settings.devicePixelRatio);
-    painter.setPen(pen);
-    for (int i = 0; i < numGridLinesY; i++) {
-        const qreal y = static_cast<qreal>(i + 1) * settings.gridWidth * zoom;
-        painter.drawLine(QLineF(0.0, y, pixelWidth, y));
-    }
-    for (int i = 0; i < numGridLinesX; i++) {
-        const qreal x = static_cast<qreal>(i + 1) * settings.gridWidth * zoom;
-        painter.drawLine(QLineF(x, 0, x, pixelHeight));
-    }
 }

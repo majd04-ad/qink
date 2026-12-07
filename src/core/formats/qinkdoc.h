@@ -22,7 +22,6 @@ const QColor orange = QColor(255, 128, 0);
 const QColor yellow = QColor(255, 255, 0);
 const QColor white = QColor(255, 255, 255);
 
-const QColor gridColor = QColor(50, 50, 50);
 
 const QVector<QString> standardColorNames = QVector<QString>() << "black"
                                                                << "blue"

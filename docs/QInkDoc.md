@@ -181,7 +181,6 @@ Hold <kbd>Shift</kbd> while erasing to swap the two erasers: the Eraser then rem
 | Toggle Statusbar | <kbd>S</kbd> |
 | Toggle Fullscreen | <kbd>F</kbd> |
 | Maximize | <kbd>M</kbd> |
-| Show Grid | <kbd>G</kbd> |
 | Snap to Grid | <kbd>Shift</kbd>+<kbd>G</kbd> |
 | Ruler | <kbd>Shift</kbd>+<kbd>R</kbd> |
 | Help | <kbd>F1</kbd> |
