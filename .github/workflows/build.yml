@@ -39,6 +39,18 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: Show the output of failed tests
+        if: failure()
+        shell: bash
+        run: |
+          failed=build/Testing/Temporary/LastTestsFailed.log
+          [ -f "$failed" ] || exit 0
+          for name in $(cut -d: -f2 "$failed" | tr -d '\r'); do
+            echo "::group::$name"
+            cat "build/test-logs/$name.txt" || echo "no log for $name"
+            echo "::endgroup::"
+          done
+
   macos:
     runs-on: macos-15
     steps:
@@ -58,6 +70,18 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      - name: Show the output of failed tests
+        if: failure()
+        shell: bash
+        run: |
+          failed=build/Testing/Temporary/LastTestsFailed.log
+          [ -f "$failed" ] || exit 0
+          for name in $(cut -d: -f2 "$failed" | tr -d '\r'); do
+            echo "::group::$name"
+            cat "build/test-logs/$name.txt" || echo "no log for $name"
+            echo "::endgroup::"
+          done
 
   windows:
     runs-on: windows-2022
@@ -83,3 +107,15 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Show the output of failed tests
+        if: failure()
+        shell: bash
+        run: |
+          failed=build/Testing/Temporary/LastTestsFailed.log
+          [ -f "$failed" ] || exit 0
+          for name in $(cut -d: -f2 "$failed" | tr -d '\r'); do
+            echo "::group::$name"
+            cat "build/test-logs/$name.txt" || echo "no log for $name"
+            echo "::endgroup::"
+          done
