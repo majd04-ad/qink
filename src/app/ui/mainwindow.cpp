@@ -155,6 +155,7 @@ MainWindow::MainWindow(QWidget *parent)
     statusBar()->addPermanentWidget(gap());
     statusBar()->addPermanentWidget(&m_savedStatus);
     connect(m_mainWidget, &Widget::zoomSettled, this, &MainWindow::updatePageStatus);
+    connect(m_mainWidget, &Widget::unsavedTextChanged, this, &MainWindow::updateSavedStatus);
 
     createActions();
     createMenus();
@@ -1499,7 +1500,14 @@ void MainWindow::updateToolStatus()
 
 void MainWindow::updateSavedStatus()
 {
-    m_savedStatus.setText(m_mainWidget->editor().isModified() ? tr("Unsaved") : tr("Saved"));
+    // Saved where it has a file; an untitled document with nothing to keep is new.
+    if (m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText()) {
+        m_savedStatus.setText(tr("Unsaved"));
+    } else if (m_mainWidget->editor().document().docName().isEmpty()) {
+        m_savedStatus.setText(tr("New"));
+    } else {
+        m_savedStatus.setText(tr("Saved"));
+    }
 }
 
 void MainWindow::updateEditActions()

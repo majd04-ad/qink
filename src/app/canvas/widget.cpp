@@ -410,6 +410,16 @@ void Widget::scrollBy(QPoint delta)
     m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value() + delta.y());
 }
 
+void Widget::editedTextChanged()
+{
+    emit unsavedTextChanged();
+}
+
+bool Widget::hasUnsavedText() const
+{
+    return m_textTool.hasUnsavedText();
+}
+
 void Widget::setStatusText(const QString &text)
 {
     m_statusText = text;

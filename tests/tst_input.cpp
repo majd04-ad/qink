@@ -502,6 +502,7 @@ private slots:
     void fillIsOneChoiceForEveryWindow();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
+    void textBeingTypedIsUnsaved();
     void paperIsNamed_data();
     void paperIsNamed();
     void widthIsNamed();
@@ -3347,17 +3348,40 @@ void TestInput::statusBarFollowsTheCanvas()
     const auto page = [&](int number, int pages) {
         return QStringLiteral("Page %1 / %2 · %3 · %4%").arg(number).arg(pages).arg(paper).arg(qRound(w.canvas->zoom() * 100));
     };
+    // An untitled document with nothing to keep is new; saved ones say Saved (tst_commands).
     QCOMPARE(label("pageStatus"), page(1, 1));
-    QCOMPARE(label("savedStatus"), QStringLiteral("Saved"));
+    QCOMPARE(label("savedStatus"), QStringLiteral("New"));
     w.action(QStringLiteral("Add Page"))->trigger();
     QCOMPARE(label("pageStatus"), page(1, 2));
     QCOMPARE(label("savedStatus"), QStringLiteral("Unsaved"));
     w.canvas->undo();
     QCOMPARE(label("pageStatus"), page(1, 1));
-    QCOMPARE(label("savedStatus"), QStringLiteral("Saved"));
+    QCOMPARE(label("savedStatus"), QStringLiteral("New"));
     w.canvas->zoomTo(2.0);
     QTRY_COMPARE(label("pageStatus"), page(1, 1));
     QVERIFY(label("pageStatus").endsWith(QStringLiteral(" · 200%")));
+}
+
+void TestInput::textBeingTypedIsUnsaved()
+{
+    // Text being typed is not in the document until the editor closes, but it is work to keep.
+    Window w;
+    const auto saved = [&w] {
+        return w.window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"))->text();
+    };
+    w.action(QStringLiteral("Text"))->trigger();
+    w.tablet(QEvent::TabletPress, {200, 200});
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+    auto edit = w.canvas->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    QCOMPARE(saved(), QStringLiteral("New")); // an empty editor holds nothing yet
+    edit->insertPlainText(QStringLiteral("Hello"));
+    QCOMPARE(saved(), QStringLiteral("Unsaved"));
+    w.action(QStringLiteral("Pen"))->trigger(); // closes the editor: the text goes on the page
+    QVERIFY(!edit->isVisible());
+    QCOMPARE(saved(), QStringLiteral("Unsaved"));
+    w.canvas->undo();
+    QCOMPARE(saved(), QStringLiteral("New"));
 }
 
 void TestInput::paperIsNamed_data()

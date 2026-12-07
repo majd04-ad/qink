@@ -31,6 +31,8 @@ public:
     // Whether a canvas position lies on the editor while it is open: the pen and fingers there are
     // the editor's, to put the cursor or select text.
     bool editorContains(QPointF canvasPos) const;
+    // Whether the editor is open with text changed from what it opened with.
+    bool hasUnsavedText() const;
 
 private:
     void startNew(QPointF mousePos);

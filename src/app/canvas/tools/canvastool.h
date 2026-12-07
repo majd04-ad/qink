@@ -100,6 +100,8 @@ public:
     virtual void scrollBy(QPoint delta) = 0;
     // Shows a line about the tool's work in the status bar, such as a selection's angle.
     virtual void setStatusText(const QString &text) = 0;
+    // The text being written changed from what the editor opened with, or the editor closed.
+    virtual void editedTextChanged() = 0;
     // Whether the canvas acts on the pen and mouse: not while a tool's editor or the quick menu is
     // open.
     virtual void setInputEnabled(bool enabled) = 0;

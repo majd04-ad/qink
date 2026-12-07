@@ -85,6 +85,8 @@ public:
     Tool currentTool() const;
     // The tool chosen, whatever a pen button lends meanwhile.
     Tool chosenTool() const;
+    // Whether text is being written that is not in the document yet.
+    bool hasUnsavedText() const;
 
     // The pen: its colour, width, line pattern and font, for what is drawn and written next. Each
     // setter changes the selection as well, if there is one, as an undo step.
@@ -195,6 +197,7 @@ signals:
     // Something was copied or cut into the clipboard, which all windows share.
     void clipboardChanged();
     void statusTextChanged(const QString &text);
+    void unsavedTextChanged();
 
     void quickmenu(QPointF pos); // pos: where the pen is, on the canvas
 
@@ -275,6 +278,7 @@ private:
     void renderDirtyPages() override;
     void scrollBy(QPoint delta) override;
     void setStatusText(const QString &text) override;
+    void editedTextChanged() override;
     void setInputEnabled(bool enabled) override;
 
     // Makes the overlay ready ahead of the pen going down while the chosen tool uses one, and lets
