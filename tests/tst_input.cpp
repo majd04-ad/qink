@@ -503,6 +503,7 @@ private slots:
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
     void textBeingTypedIsUnsaved();
+    void statusBarFitsANarrowWindow_data();
     void statusBarFitsANarrowWindow();
     void statusBarStaysPutAsNumbersChange();
     void statusBarKeepsUp();
@@ -3387,11 +3388,25 @@ void TestInput::textBeingTypedIsUnsaved()
     QCOMPARE(saved(), QStringLiteral("New"));
 }
 
+void TestInput::statusBarFitsANarrowWindow_data()
+{
+    QTest::addColumn<qreal>("fontScale");
+    QTest::newRow("font") << 1.0;
+    QTest::newRow("larger font") << 1.4;
+}
+
 void TestInput::statusBarFitsANarrowWindow()
 {
     // In a narrow window the hint keeps its words; the other parts give way, cut short with "…".
+    QFETCH(qreal, fontScale);
+    const QFont font = QApplication::font();
+    const auto restoreFont = qScopeGuard([font] {
+        QApplication::setFont(font);
+    });
+    QFont larger = font;
+    larger.setPointSizeF(font.pointSizeF() * fontScale);
+    QApplication::setFont(larger);
     Window w;
-    w.window.resize(400, 600);
     w.action(QStringLiteral("Right Triangle"))->trigger();
     w.action(QStringLiteral("Very Thick"))->trigger();
     w.action(QStringLiteral("dash dot line"))->trigger();
@@ -3402,6 +3417,11 @@ void TestInput::statusBarFitsANarrowWindow()
     QStatusBar *bar = w.window.statusBar();
     auto hint = bar->findChild<QLabel *>(QStringLiteral("hintStatus"));
     QVERIFY(hint);
+    // Narrow for any font: only a little more than every part needs at its narrowest.
+    w.window.resize(bar->minimumSizeHint().width() + 40, 600);
+    QCoreApplication::processEvents();
+    auto details = bar->findChild<QLabel *>(QStringLiteral("toolDetailStatus"));
+    QVERIFY(details->width() < details->sizeHint().width());
     QVERIFY2(hint->width() >= hint->fontMetrics().horizontalAdvance(hint->text()), qPrintable(QString::number(hint->width())));
     QVERIFY(bar->width() <= w.window.width());
     for (QLabel *label : bar->findChildren<QLabel *>()) {
