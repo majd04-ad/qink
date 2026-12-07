@@ -26,6 +26,7 @@
 #include <tuple>
 
 #include "app/appsettings.h"
+#include "app/canvas/tools/shapetool.h"
 #include "app/canvas/widget.h"
 #include "app/input/tabletapplication.h"
 #include "app/penpresets.h"
@@ -59,7 +60,7 @@ constexpr std::array ShapeTools{Widget::Tool::LINE,
 
 bool isShape(Widget::Tool tool)
 {
-    return std::find(ShapeTools.begin(), ShapeTools.end(), tool) != ShapeTools.end();
+    return shapeOf(tool).has_value();
 }
 
 // Adds a tool's action to a menu, a shape's to the menu's Shapes submenu, which is made where the

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Majd Abu Diab
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/ui/statustext.h"
+#include "app/canvas/tools/shapetool.h"
 #include "app/penpresets.h"
 
 #include <QCoreApplication>
@@ -21,23 +22,13 @@ QString translated(const char *text)
 
 bool isShape(Tool tool)
 {
-    return tool >= Tool::LINE && tool <= Tool::AXES;
+    return shapeOf(tool).has_value();
 }
 
 bool hasInside(Tool tool)
 {
-    switch (tool) {
-    case Tool::RECT:
-    case Tool::SQUARE:
-    case Tool::ELLIPSE:
-    case Tool::CIRCLE:
-    case Tool::TRIANGLE:
-    case Tool::RIGHT_TRIANGLE:
-    case Tool::POLYGON:
-        return true;
-    default:
-        return false;
-    }
+    const std::optional<Shape> shape = shapeOf(tool);
+    return shape && ::hasInside(*shape);
 }
 
 // The pattern's name in Tools › Line Pattern; nothing for a solid line.
@@ -67,7 +58,7 @@ QString paperName(QSizeF points)
                                                                      {QPageSize::A6, "A6"},
                                                                      {QPageSize::Letter, "Letter"}};
     const auto near = [](QSizeF a, QSizeF b) {
-        return std::abs(a.width() - b.width()) < 1.5 && std::abs(a.height() - b.height()) < 1.5;
+        return std::abs(a.width() - b.width()) < 1.0 && std::abs(a.height() - b.height()) < 1.0;
     };
     for (const auto &[id, name] : papers) {
         const QSizeF paper = QPageSize(id).size(QPageSize::Point);
@@ -78,7 +69,7 @@ QString paperName(QSizeF points)
     const auto millimetres = [](qreal length) {
         return QString::number(std::round(length * 25.4 / 72.0));
     };
-    return QStringLiteral("%1 × %2 mm").arg(millimetres(points.width()), millimetres(points.height()));
+    return translated(QT_TRANSLATE_NOOP("MainWindow", "%1 × %2 mm")).arg(millimetres(points.width()), millimetres(points.height()));
 }
 
 QString widthName(qreal width)
@@ -88,7 +79,7 @@ QString widthName(qreal width)
             return translated(preset.name);
         }
     }
-    return QStringLiteral("%1 pt").arg(width);
+    return translated(QT_TRANSLATE_NOOP("MainWindow", "%1 pt")).arg(width);
 }
 
 QString toolDetails(Tool tool, const PenStyle &pen, bool pressure)
@@ -104,13 +95,13 @@ QString toolDetails(Tool tool, const PenStyle &pen, bool pressure)
         }
     }
     if (tool == Tool::PEN) {
-        parts.append(pressure ? translated("Pressure") : translated("No Pressure"));
+        parts.append(pressure ? translated(QT_TRANSLATE_NOOP("MainWindow", "Pressure")) : translated(QT_TRANSLATE_NOOP("MainWindow", "No Pressure")));
     }
     if (hasInside(tool) && pen.fill >= 0) {
-        parts.append(pen.fill == 255 ? translated("Solid Fill") : translated("Light Fill"));
+        parts.append(pen.fill == 255 ? translated(QT_TRANSLATE_NOOP("MainWindow", "Solid Fill")) : translated(QT_TRANSLATE_NOOP("MainWindow", "Light Fill")));
     }
     if (tool == Tool::TEXT) {
-        parts.append(QStringLiteral("%1 %2 pt").arg(pen.font.family()).arg(pen.font.pointSizeF()));
+        parts.append(translated(QT_TRANSLATE_NOOP("MainWindow", "%1 %2 pt")).arg(pen.font.family()).arg(pen.font.pointSizeF()));
     }
     return parts.join(QStringLiteral(" · "));
 }

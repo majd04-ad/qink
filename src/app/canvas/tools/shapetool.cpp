@@ -14,6 +14,44 @@
 #include <cmath>
 #include <utility>
 
+std::optional<Shape> shapeOf(Tool tool)
+{
+    switch (tool) {
+    case Tool::LINE:
+        return Shape::Line;
+    case Tool::ARROW:
+        return Shape::Arrow;
+    case Tool::DOUBLE_ARROW:
+        return Shape::DoubleArrow;
+    case Tool::RECT:
+        return Shape::Rectangle;
+    case Tool::SQUARE:
+        return Shape::Square;
+    case Tool::ELLIPSE:
+        return Shape::Ellipse;
+    case Tool::CIRCLE:
+        return Shape::Circle;
+    case Tool::TRIANGLE:
+        return Shape::Triangle;
+    case Tool::RIGHT_TRIANGLE:
+        return Shape::RightTriangle;
+    case Tool::POLYGON:
+        return Shape::Polygon;
+    case Tool::AXES:
+        return Shape::Axes;
+    case Tool::PEN:
+    case Tool::HIGHLIGHTER:
+    case Tool::TEXT:
+    case Tool::ERASER:
+    case Tool::STROKE_ERASER:
+    case Tool::SELECT:
+    case Tool::RECT_SELECT:
+    case Tool::HAND:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 ShapeTool::ShapeTool(ToolHost &host, Shape shape)
     : m_host(host)
     , m_shape(shape)

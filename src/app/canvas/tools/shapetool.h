@@ -8,6 +8,11 @@
 #include "app/canvas/tools/shapegeometry.h"
 #include "core/model/stroke.h"
 
+#include <optional>
+
+// The shape a tool of the Shapes menu draws; none for the other tools.
+std::optional<Shape> shapeOf(Tool tool);
+
 // Draws one of the Shapes menu's shapes, dragged out from where the pen goes down; or a polygon,
 // whose corners are tapped one by one and which closes on a tap at its first corner. A dragged
 // shape shows on the canvas's overlay while it is dragged, where each move clears the outline it

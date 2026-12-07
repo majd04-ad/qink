@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/tools/shapegeometry.h"
+#include "app/canvas/tools/shapetool.h"
 
 #include <QLineF>
 #include <QPolygonF>
 #include <QTest>
 
 #include <cmath>
+#include <optional>
+#include <utility>
 
 namespace
 {
@@ -54,6 +57,7 @@ class TestShapes : public QObject
     Q_OBJECT
 
 private slots:
+    void shapeToolsAreTheirShapes();
     void line();
     void arrow();
     void doubleArrow();
@@ -218,6 +222,28 @@ void TestShapes::aDragThatDoesNotMoveHasNoNaN()
                 QVERIFY(std::isfinite(p.x()) && std::isfinite(p.y()));
             }
         }
+    }
+}
+
+void TestShapes::shapeToolsAreTheirShapes()
+{
+    // Each tool of the Shapes menu draws its shape; the other tools draw none.
+    const std::pair<Tool, Shape> pairs[] = {{Tool::LINE, Shape::Line},
+                                            {Tool::ARROW, Shape::Arrow},
+                                            {Tool::DOUBLE_ARROW, Shape::DoubleArrow},
+                                            {Tool::RECT, Shape::Rectangle},
+                                            {Tool::SQUARE, Shape::Square},
+                                            {Tool::ELLIPSE, Shape::Ellipse},
+                                            {Tool::CIRCLE, Shape::Circle},
+                                            {Tool::TRIANGLE, Shape::Triangle},
+                                            {Tool::RIGHT_TRIANGLE, Shape::RightTriangle},
+                                            {Tool::POLYGON, Shape::Polygon},
+                                            {Tool::AXES, Shape::Axes}};
+    for (const auto &[tool, shape] : pairs) {
+        QCOMPARE(shapeOf(tool), std::optional<Shape>(shape));
+    }
+    for (const Tool tool : {Tool::PEN, Tool::HIGHLIGHTER, Tool::TEXT, Tool::ERASER, Tool::STROKE_ERASER, Tool::SELECT, Tool::RECT_SELECT, Tool::HAND}) {
+        QCOMPARE(shapeOf(tool), std::nullopt);
     }
 }
 
