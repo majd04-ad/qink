@@ -129,7 +129,11 @@ namespace Icons
 
 QIcon themed(const QString &name)
 {
-    return QIcon::fromTheme(name, bundled(name));
+    // Only the theme's icon of this very name: where a theme has none, Qt takes the icon of the
+    // name without its last part, which shows draw-arrow for draw-arrow-double and go-down for
+    // go-down-add-page. QInk's own shows instead.
+    const QIcon icon = QIcon::fromTheme(name);
+    return !icon.isNull() && icon.name() == name ? icon : bundled(name);
 }
 
 QIcon bundled(const QString &name)

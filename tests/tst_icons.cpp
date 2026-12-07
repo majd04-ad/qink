@@ -18,8 +18,10 @@
 #include <QFile>
 #include <QMenu>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
 #include <QToolBar>
@@ -112,6 +114,7 @@ private slots:
     void bundledIconsTakeThePaletteAccent();
     void redBundledIconsStayRed();
     void themedIconsFallBackToBundledOnes();
+    void themedIconsAreTheThemesOnlyByTheirOwnName();
     void iconsAreSharpAtDisplayScales();
 
     void colorSwatchesShowTheirColor();
@@ -189,6 +192,37 @@ void TestIcons::themedIconsFallBackToBundledOnes()
 {
     QVERIFY(!QIcon::hasThemeIcon(QStringLiteral("draw-eraser")));
     QCOMPARE(imageOf(Icons::themed(QStringLiteral("draw-eraser"))), imageOf(Icons::bundled(QStringLiteral("draw-eraser"))));
+}
+
+void TestIcons::themedIconsAreTheThemesOnlyByTheirOwnName()
+{
+    // Qt looks for draw-arrow when a theme has no draw-arrow-double, and the single arrow would show
+    // for the double one, as go-down for adding a page: QInk's own icon shows instead.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("qink-test-theme/actions/24")));
+    QFile index(dir.filePath(QStringLiteral("qink-test-theme/index.theme")));
+    QVERIFY(index.open(QIODevice::WriteOnly));
+    index.write("[Icon Theme]\nName=qink-test-theme\nDirectories=actions/24\n\n[actions/24]\nSize=24\nType=Fixed\n");
+    index.close();
+    for (const char *name : {"draw-arrow", "go-down"}) {
+        QFile icon(dir.filePath(QStringLiteral("qink-test-theme/actions/24/%1.svg").arg(QLatin1StringView(name))));
+        QVERIFY(icon.open(QIODevice::WriteOnly));
+        icon.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><rect width=\"24\" height=\"24\" fill=\"#00ff00\"/></svg>");
+    }
+    QIcon::setThemeSearchPaths({dir.path()});
+    QIcon::setThemeName(QStringLiteral("qink-test-theme"));
+    const auto noTheme = qScopeGuard([] {
+        QIcon::setThemeSearchPaths({});
+        QIcon::setThemeName(QStringLiteral("qink-test-no-theme"));
+    });
+
+    QVERIFY(QIcon::hasThemeIcon(QStringLiteral("draw-arrow")));
+    QVERIFY(imageOf(Icons::themed(QStringLiteral("draw-arrow"))) != imageOf(Icons::bundled(QStringLiteral("draw-arrow"))));
+    for (const char *name : {"draw-arrow-double", "go-down-add-page"}) {
+        const QString own = QString::fromLatin1(name);
+        QVERIFY2(imageOf(Icons::themed(own)) == imageOf(Icons::bundled(own)), name);
+    }
 }
 
 // Icons are drawn for the display's pixels, not scaled up from a smaller picture.
