@@ -21,6 +21,8 @@ namespace
 {
 
 const QString Suffix = QStringLiteral(".qink");
+// A name's time, in milliseconds, takes this many digits.
+constexpr int TimeDigits = 15;
 
 }
 
@@ -75,10 +77,18 @@ std::optional<QString> SnippetStore::add(const QInkDoc::Selection &elements)
         return std::nullopt;
     }
     watch();
-    // The time first, so that the names sort oldest to newest; a random part for two at once.
-    const QString id = QStringLiteral("%1-%2")
-                           .arg(QDateTime::currentMSecsSinceEpoch(), 15, 10, QLatin1Char('0'))
-                           .arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
+    // The time first, so that the names sort oldest to newest: later than every name in the
+    // folder, though the clock has not moved on since the last (on Windows it moves every 15 ms or
+    // so) or was set back. A random part for two QInks at once.
+    qint64 time = QDateTime::currentMSecsSinceEpoch();
+    for (const QString &name : QDir(m_folder).entryList({QStringLiteral("*") + Suffix}, QDir::Files)) {
+        bool ok = false;
+        const qint64 named = name.left(TimeDigits).toLongLong(&ok);
+        if (ok && named >= time) {
+            time = named + 1;
+        }
+    }
+    const QString id = QStringLiteral("%1-%2").arg(time, TimeDigits, 10, QLatin1Char('0')).arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
     if (!QInkDoc::writeGzipFile(fileName(id), QInkDoc::Clipboard::elementsXml(elements))) {
         qCWarning(lcDocument) << "Could not keep the drawing in" << m_folder;
         return std::nullopt;

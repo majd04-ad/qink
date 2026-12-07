@@ -41,6 +41,8 @@ private Q_SLOTS:
     void initTestCase();
     void snippetsKeptNewestFirst();
     void snippetRemoved();
+    void snippetsKeptAtOnceStayInOrder();
+    void snippetKeptAfterAClockSetBackIsNewest();
     void anotherStoreSeesChanges();
     void storeOnAMissingFolderSeesAnothersFirstDrawing();
     void damagedSnippetSkipped();
@@ -302,6 +304,37 @@ void TestSettings::snippetRemoved()
     QVERIFY(!store.remove(a));
     QTest::qWait(200); // the folder's watcher tells nothing new
     QCOMPARE(changed.size(), 1);
+}
+
+// Kept in the same millisecond (Windows' clock moves every 15 or so): still newest first.
+void TestSettings::snippetsKeptAtOnceStayInOrder()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    QStringList added;
+    for (int i = 0; i < 40; ++i) {
+        added.prepend(*store.add(strokeSelection(100, 100)));
+    }
+    QStringList shown;
+    for (const Snippet &snippet : store.snippets()) {
+        shown << snippet.id;
+    }
+    QCOMPARE(shown, added);
+}
+
+// A drawing named later than now (a clock set back, or kept on a machine ahead): the next one kept
+// is still the newest.
+void TestSettings::snippetKeptAfterAClockSetBackIsNewest()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    const QString first = *store.add(strokeSelection(100, 100));
+    const QString future = QStringLiteral("900000000000000-00000000");
+    QVERIFY(QFile::rename(dir.path() + u'/' + first + QStringLiteral(".qink"), dir.path() + u'/' + future + QStringLiteral(".qink")));
+    QTRY_COMPARE(store.snippets().front().id, future);
+    const QString next = *store.add(strokeSelection(50, 50));
+    QCOMPARE(store.snippets().size(), 2);
+    QCOMPARE(store.snippets().front().id, next);
 }
 
 void TestSettings::anotherStoreSeesChanges()
