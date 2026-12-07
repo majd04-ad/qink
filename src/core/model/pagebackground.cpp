@@ -77,6 +77,22 @@ std::optional<qreal> leadingNumber(const QString &text)
     return number;
 }
 
+// Round dots of a diameter, each filled on its own: far quicker in Qt than one path of them all.
+void fillDots(QPainter &painter, const QList<QPointF> &centres, const QColor &color, qreal diameter)
+{
+    if (diameter <= 0.0 || centres.isEmpty()) {
+        return;
+    }
+    painter.save();
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    const qreal radius = diameter / 2.0;
+    for (const QPointF &centre : centres) {
+        painter.drawEllipse(centre, radius, radius);
+    }
+    painter.restore();
+}
+
 void strokeLines(QPainter &painter, const QPainterPath &path, const QColor &color, qreal width, Qt::PenCapStyle cap)
 {
     if (width <= 0.0 || path.isEmpty()) {
@@ -404,14 +420,13 @@ void PageBackground::paint(QPainter &painter, QSizeF pageSize, const QColor &pag
         const qreal halfLineWidth = 0.5 * lw;
         const auto [firstX, lastX] = indexBounds(minX - halfLineWidth, maxX + halfLineWidth, squareSize, halfLineWidth, pageWidth);
         const auto [firstY, lastY] = indexBounds(minY - halfLineWidth, maxY + halfLineWidth, squareSize, halfLineWidth, pageHeight);
+        QList<QPointF> dots;
         for (int i = firstX; i <= lastX; ++i) {
             for (int j = firstY; j <= lastY; ++j) {
-                path.addEllipse(QPointF(i * squareSize, j * squareSize), halfLineWidth, halfLineWidth);
+                dots.append(QPointF(i * squareSize, j * squareSize));
             }
         }
-        if (halfLineWidth > 0.0) {
-            painter.fillPath(path, foreground);
-        }
+        fillDots(painter, dots, foreground, lw);
         break;
     }
 
@@ -446,25 +461,28 @@ void PageBackground::paint(QPainter &painter, QSizeF pageSize, const QColor &pag
 
         if (style == Style::IsoDotted) {
             // IsoDottedBackgroundView::paintGrid
+            QList<QPointF> dots;
             for (int col = 0; col <= cols; ++col) {
                 const qreal x = col * xstep;
                 const bool evenCol = col % 2 == 0;
                 const qreal yoffset = evenCol ? ystep : 0.0;
                 const int rowsInCol = evenCol ? rows - 2 : rows;
                 for (int row = 0; row <= rowsInCol; row += 2) {
-                    path.addEllipse(QPointF(xOffset + x, yOffset + yoffset + row * ystep), halfLineWidth, halfLineWidth);
+                    dots.append(QPointF(xOffset + x, yOffset + yoffset + row * ystep));
                 }
             }
-            if (halfLineWidth > 0.0) {
-                painter.fillPath(path, foreground);
-            }
+            fillDots(painter, dots, foreground, lw);
             break;
         }
 
-        // IsoGraphBackgroundView::paintGrid
+        // IsoGraphBackgroundView::paintGrid. Its round caps are drawn as flat ends with a dot on
+        // each: the same, and many times quicker in Qt, whose round caps leave its fast line path.
+        QList<QPointF> ends;
         const auto drawLine = [&](qreal x1, qreal y1, qreal x2, qreal y2) {
             path.moveTo(xOffset + x1, yOffset + y1);
             path.lineTo(xOffset + x2, yOffset + y2);
+            ends.append(QPointF(xOffset + x1, yOffset + y1));
+            ends.append(QPointF(xOffset + x2, yOffset + y2));
         };
         const qreal gridWidth = cols * xstep;
         const qreal gridHeight = rows * ystep;
@@ -509,7 +527,8 @@ void PageBackground::paint(QPainter &painter, QSizeF pageSize, const QColor &pag
             }
             drawLine(x1, y1, x2, y2);
         }
-        strokeLines(painter, path, foreground, lw, Qt::RoundCap);
+        strokeLines(painter, path, foreground, lw, Qt::FlatCap);
+        fillDots(painter, ends, foreground, lw);
         break;
     }
     }

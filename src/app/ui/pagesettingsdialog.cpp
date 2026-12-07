@@ -92,7 +92,7 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
 
     spacingSpinBox = new QDoubleSpinBox(this);
     spacingSpinBox->setObjectName(QStringLiteral("spacing"));
-    spacingSpinBox->setRange(1.0, 100.0);
+    spacingSpinBox->setRange(2.0, 100.0); // closer dots, some 60000 a page, take long to draw
     spacingSpinBox->setDecimals(1);
     spacingSpinBox->setSingleStep(0.5);
     spacingSpinBox->setSuffix(tr(" mm"));

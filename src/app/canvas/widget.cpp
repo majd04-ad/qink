@@ -102,7 +102,10 @@ Widget::Widget(QScrollArea *scrollArea)
         update();
     });
     connect(&m_editor, &QInkDoc::Editor::pageChanged, this, [this](size_t pageNum) {
-        m_renderer.render(pageNum, renderSettings());
+        // A page out of view keeps its empty buffer, and is drawn when it comes into view.
+        if (pageNum < m_renderer.buffers().size() && !m_renderer.buffers().at(pageNum).isNull()) {
+            m_renderer.render(pageNum, renderSettings());
+        }
         resize(getWidgetGeometry().size());
     });
     connect(&m_editor, &QInkDoc::Editor::selectionShown, this, [this](bool shown) {

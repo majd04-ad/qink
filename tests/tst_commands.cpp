@@ -204,6 +204,7 @@ private Q_SLOTS:
     void eraserStrokeIsOneUndoStep();
     void pageBufferShowsTheBackground();
     void erasedStrokeShowsTheBackgroundAgain();
+    void pageChangedOutOfViewIsDrawnWhenItComesIntoView();
     void eraserThatErasesNothingIsNoUndoStep();
     void changePageSettings();
     void pageSettingsDialogChecksTheSize();
@@ -278,6 +279,8 @@ private Q_SLOTS:
     void cloneWithContentIsUnsaved();
     void rendererKeepsBuffersForPagesInView();
     void rendererRedrawsDirtyRegions();
+    void regionsDrawnAgainLeaveNoSeams_data();
+    void regionsDrawnAgainLeaveNoSeams();
     void rendererLeavesPagesOutOfViewAlone();
     void windowCloses();
     void windowClosesWithUndoHistory();
@@ -651,6 +654,30 @@ void TestCommands::erasedStrokeShowsTheBackgroundAgain()
     QTRY_VERIFY(greyish(bufferAt(canvas, onLine))); // when the page is drawn again where it changed
 }
 
+// A page changed out of view, as by Apply to all pages, is drawn when it comes into view, not
+// before: each page drawn costs time and memory, the more so on a paper of many lines.
+void TestCommands::pageChangedOutOfViewIsDrawnWhenItComesIntoView()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    for (int i = 0; i < 4; ++i) {
+        canvas.widget->pageAddEnd();
+    }
+    canvas.area.verticalScrollBar()->setValue(0);
+    canvas.widget->updateAllPageBuffers();
+    QVERIFY(canvas.widget->pageBuffers().at(4).isNull());
+
+    canvas.stack().push(
+        new ChangePageSettingsCommand(&canvas.widget->editor(), 4, QSizeF(595, 842), Qt::white, QInkDoc::PageBackground::fromXournal(u"graph", u"lw=2")));
+    QVERIFY(canvas.widget->pageBuffers().at(4).isNull());
+
+    canvas.area.verticalScrollBar()->setValue(canvas.area.verticalScrollBar()->maximum());
+    canvas.widget->updateAllPageBuffers();
+    const QImage image = canvas.widget->pageBuffers().at(4).toImage();
+    QVERIFY(!image.isNull());
+    QVERIFY(greyish(image.pixelColor((QPointF(4 * 14.17, 100) * image.devicePixelRatio()).toPoint())));
+}
+
 void TestCommands::eraserStrokeIsOneUndoStep()
 {
     // Everything one eraser stroke removes is undone in one step. Letting go of the pen closes
@@ -791,6 +818,7 @@ void TestCommands::pageSettingsDialogOffersXournalsPapers()
     QCOMPARE(paper->currentText(), QStringLiteral("Graph with border"));
     QCOMPARE(dialog.background(), border); // untouched, the page keeps its paper
     QVERIFY(std::abs(spacing->value() - 5.0) < 0.05);
+    QCOMPARE(spacing->minimum(), 2.0); // closer dots take too long to draw
 
     paper->setCurrentIndex(6); // Dotted
     spacing->setValue(8.0);
@@ -2396,6 +2424,47 @@ void TestCommands::rendererRedrawsDirtyRegions()
     renderer.renderDirty(settings);
     QVERIFY(document.pages[0].dirtyRect().isNull());
     QVERIFY(renderer.buffers().at(0).toImage().pixelColor(105, 102) != QColor(Qt::white));
+}
+
+void TestCommands::regionsDrawnAgainLeaveNoSeams_data()
+{
+    QTest::addColumn<QString>("style");
+    QTest::addColumn<qreal>("devicePixelRatio");
+    for (const char *style : {"ruled", "lined", "staves", "graph", "dotted", "isograph"}) {
+        for (const qreal ratio : {1.0, 1.25}) {
+            QTest::addRow("%s at %g", style, ratio) << QString::fromLatin1(style) << ratio;
+        }
+    }
+}
+
+// Regions drawn again, as where the pen lifts or the eraser passes, look as the page drawn whole:
+// no lighter notch in a line where a region ends.
+void TestCommands::regionsDrawnAgainLeaveNoSeams()
+{
+    QFETCH(QString, style);
+    QFETCH(qreal, devicePixelRatio);
+    QInkDoc::Document document;
+    document.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(style, u""));
+    PageRenderer renderer(document);
+    const PageRenderer::Settings settings{1.5, devicePixelRatio};
+    renderer.renderVisible(settings, 0, 0);
+    const QImage whole = renderer.buffers().at(0).toImage();
+
+    for (int i = 0; i < 40; ++i) {
+        // Odd sizes and places, across lines.
+        const QRectF region(37.3 + 23.7 * i, 61.9 + 29.1 * i, 13.37 + 2.1 * (i % 7), 17.71 + 1.3 * (i % 5));
+        renderer.renderRegion(0, region, settings);
+    }
+    const QImage patched = renderer.buffers().at(0).toImage();
+    int worst = 0;
+    for (int y = 0; y < whole.height(); ++y) {
+        for (int x = 0; x < whole.width(); ++x) {
+            const QColor a = whole.pixelColor(x, y);
+            const QColor b = patched.pixelColor(x, y);
+            worst = std::max({worst, std::abs(a.red() - b.red()), std::abs(a.green() - b.green()), std::abs(a.blue() - b.blue())});
+        }
+    }
+    QVERIFY2(worst <= 8, qPrintable(QStringLiteral("a pixel %1 off").arg(worst)));
 }
 
 void TestCommands::rendererLeavesPagesOutOfViewAlone()

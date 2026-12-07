@@ -81,6 +81,11 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
     if (m_buffers.at(pageNum).isNull()) {
         return; // out of view: rendered whole when it comes into view
     }
+    // Whole device pixels: a region ending partway through a pixel would fill it with the paper
+    // and draw only part of a line over it again, a lighter notch in the line.
+    const qreal dpr = settings.devicePixelRatio;
+    const QRectF pixels = QRectF(QRectF(region.topLeft() * dpr, region.bottomRight() * dpr).toAlignedRect());
+    region = QRectF(pixels.topLeft() / dpr, pixels.bottomRight() / dpr);
     QPainter painter;
     painter.begin(&m_buffers[pageNum]);
     painter.setRenderHints(RenderHints);

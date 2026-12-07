@@ -101,6 +101,8 @@ private Q_SLOTS:
     void onlyTheRegionIsDrawn();
     void zeroLineWidthDrawsNothing();
     void xournalEntriesAreItsMenu();
+    void papersDrawQuickly_data();
+    void papersDrawQuickly();
     void pageDefaults();
     void pagePixelSizeAtFractionalScale();
     void pageIgnoresNonPositiveSizes();
@@ -1341,6 +1343,35 @@ void TestModel::xournalEntriesAreItsMenu()
         QCOMPARE(entries.at(i).background.styleName(), styles.at(i));
         QCOMPARE(entries.at(i).background.configString(), configs.at(i));
     }
+}
+
+void TestModel::papersDrawQuickly_data()
+{
+    QTest::addColumn<QString>("style");
+    QTest::addColumn<QString>("config");
+    for (const char *style : {"ruled", "lined", "staves", "graph", "dotted", "isodotted", "isograph"}) {
+        QTest::newRow(style) << QString::fromLatin1(style) << QString();
+    }
+    QTest::newRow("dotted every 2 mm") << QStringLiteral("dotted") << QStringLiteral("r1=5.67"); // the least Page Settings sets
+}
+
+void TestModel::papersDrawQuickly()
+{
+    // A whole A4 page at zoom 2 on a display at 125%, as when it comes into view: well under a
+    // second whatever the paper, as the page is drawn again at every zoom.
+    QFETCH(QString, style);
+    QFETCH(QString, config);
+    QInkDoc::Page page;
+    page.setBackground(PageBackground::fromXournal(style, config));
+    QImage image(qRound(595 * 2 * 1.25), qRound(842 * 2 * 1.25), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(1.25);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QElapsedTimer timer;
+    timer.start();
+    page.paintBackground(painter, 2.0);
+    const qint64 elapsed = timer.elapsed();
+    QVERIFY2(elapsed < 400, qPrintable(QStringLiteral("%1 ms").arg(elapsed)));
 }
 
 QTEST_MAIN(TestModel)
