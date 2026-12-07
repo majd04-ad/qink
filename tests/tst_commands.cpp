@@ -23,6 +23,7 @@
 #include <QCheckBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QRegularExpression>
@@ -30,6 +31,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -1706,10 +1708,17 @@ void TestCommands::windowShowsUnsavedChanges()
     widget->deleteSlot();
     QVERIFY(window.isWindowModified());
 
+    // The status bar says so too, saved or not.
+    const auto saved = [&window] {
+        return window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"))->text();
+    };
+    QCOMPARE(saved(), QStringLiteral("Unsaved"));
     QVERIFY(window.saveFile());
     QVERIFY(!window.isWindowModified());
+    QCOMPARE(saved(), QStringLiteral("Saved"));
     widget->undo();
     QVERIFY(window.isWindowModified());
+    QCOMPARE(saved(), QStringLiteral("Unsaved"));
 }
 
 void TestCommands::shapePreviewFollowsThePen()
