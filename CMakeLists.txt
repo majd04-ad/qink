@@ -182,6 +182,8 @@ add_library(QInkApp STATIC
     src/app/canvas/realsize.h
     src/app/canvas/ruler.cpp
     src/app/canvas/ruler.h
+    src/app/canvas/rulerlayer.cpp
+    src/app/canvas/rulerlayer.h
     src/app/ui/realsizedialog.cpp
     src/app/ui/realsizedialog.h
     src/app/ui/statustext.cpp

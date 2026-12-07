@@ -471,6 +471,7 @@ private slots:
     void zoomWhileDrawingAlongTheEdgeKeepsToIt();
     void pageAddedWhileDraggingTheRulerKeepsItOnItsPage();
     void pressAndHoldLendsTheEraserWhereThePenIs();
+    void mouseOnTheRulerReachesTheCanvas();
     void highlighterSnapsToo();
     void strokeAwayFromTheEdgeIsUnchanged_data();
     void strokeAwayFromTheEdgeIsUnchanged();
@@ -2723,6 +2724,22 @@ void TestInput::lostReleaseAlongTheEdgeLeavesTheNextPressFree()
     QCOMPARE(w.stroke(0)->points.last().y(), edge.y1());
     QCOMPARE(w.stroke(1)->points.first(), away);
     QCOMPARE(w.stroke(1)->points.last(), away + QPointF(100, 20));
+}
+
+void TestInput::mouseOnTheRulerReachesTheCanvas()
+{
+    // The ruler shows over the view, but the pen and the mouse go through it to the page.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    const QPointF onRuler = w.canvas->ruler().centre + QPointF(-100, 0);
+    QWindow *window = w.window.windowHandle();
+    const QPoint from = w.canvas->mapTo(&w.window, onRuler).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseMove(window, from + QPoint(40, 10));
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, from + QPoint(40, 10));
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points.first(), QPointF(w.canvas->mapFrom(&w.window, from)));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()

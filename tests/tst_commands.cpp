@@ -210,6 +210,8 @@ private Q_SLOTS:
     void rulerMeasuresThePage();
     void rulerStaysOnItsPageWhenZoomed();
     void rulerIsPaintedOverThePage();
+    void rulerShowsOverTheDeskBesideThePage();
+    void rulerScrollsWithItsPageLeavingNothingBehind();
     void rulerFollowsPagesAddedAndRemoved();
     void newDocumentHidesTheRuler();
     void pasteCutDelete();
@@ -808,22 +810,89 @@ void TestCommands::rulerStaysOnItsPageWhenZoomed()
     QVERIFY(QLineF(canvas.widget->ruler().centre, canvas.widget->pageLayout().toCanvas(after.pagePos, after.pageNum)).length() < 1e-6);
 }
 
+namespace
+{
+
+// The view as it shows: the pages, the desk around them and the ruler over both.
+QImage viewImage(Canvas &canvas)
+{
+    return canvas.area.viewport()->grab().toImage();
+}
+
+QRgb pixelAt(const QImage &image, QPointF inView)
+{
+    return image.pixel((inView * image.devicePixelRatio()).toPoint());
+}
+
+}
+
 // The ruler is painted over the page, and nothing else changes.
 void TestCommands::rulerIsPaintedOverThePage()
 {
     Canvas canvas{QString()};
     canvas.widget->zoomTo(1.0);
-    const QPointF middle = viewMiddle(*canvas.widget, canvas.area);
+    const QPointF middle = QRectF(canvas.area.viewport()->rect()).center();
     // In its body, between the angle in the middle and the ticks of the bottom edge.
-    const QPoint inBody = (middle + QPointF(30.0, 7.0 * 72.0 / 25.4)).toPoint();
-    const QPoint outside = (middle + QPointF(0.0, 150.0)).toPoint();
-    const QImage before = canvas.widget->grab().toImage();
+    const QPointF inBody = middle + QPointF(30.0, 7.0 * 72.0 / 25.4);
+    const QPointF outside = middle + QPointF(0.0, 150.0);
+    const QImage before = viewImage(canvas);
 
     canvas.widget->setRulerShown(true);
-    const QImage after = canvas.widget->grab().toImage();
-    const qreal dpr = after.devicePixelRatio();
-    QVERIFY(before.pixel(inBody * dpr) != after.pixel(inBody * dpr));
-    QCOMPARE(after.pixel(outside * dpr), before.pixel(outside * dpr));
+    const QImage after = viewImage(canvas);
+    QVERIFY(pixelAt(before, inBody) != pixelAt(after, inBody));
+    QCOMPARE(pixelAt(after, outside), pixelAt(before, outside));
+}
+
+// The pages lie on a desk: the ruler shows whole over the desk beside the page too, not cut off
+// where the page ends. Its outline, ticks and numbers show there; its see-through body may be the
+// desk's own colour.
+void TestCommands::rulerShowsOverTheDeskBesideThePage()
+{
+    Canvas canvas{QString()};
+    canvas.area.setAlignment(Qt::AlignHCenter);
+    canvas.widget->zoomTo(0.5); // a page 298 pixels wide, in a view 800 wide
+    QCoreApplication::processEvents();
+    QVERIFY(canvas.widget->x() > 150);
+    canvas.widget->setRulerShown(true);
+    canvas.widget->setRulerPlace({0, QPointF(0.0, 200.0), 0.0}); // its middle on the page's left edge
+    QWidget *viewport = canvas.area.viewport();
+    // Its left half, 105 mm long and 25 mm across at half size, all on the desk.
+    const qreal mm = 0.5 * 72.0 / 25.4;
+    const QPointF middle = canvas.widget->mapTo(viewport, canvas.widget->ruler().centre);
+    const QRectF onDesk(middle + QPointF(-100.0 * mm, -12.5 * mm), middle + QPointF(-5.0 * mm, 12.5 * mm));
+    QVERIFY(!onDesk.intersects(canvas.widget->geometry()));
+
+    const QImage shown = viewImage(canvas);
+    canvas.widget->setRulerShown(false);
+    const QImage hidden = viewImage(canvas);
+    int changed = 0;
+    for (qreal y = onDesk.top(); y < onDesk.bottom(); y += 1.0) {
+        for (qreal x = onDesk.left(); x < onDesk.right(); x += 1.0) {
+            changed += pixelAt(shown, QPointF(x, y)) != pixelAt(hidden, QPointF(x, y)) ? 1 : 0;
+        }
+    }
+    // Ticks every millimetre on both edges, and numbers: far more than an outline alone.
+    QVERIFY2(changed > 200, qPrintable(QString::number(changed)));
+}
+
+// The ruler moves with its page as the view scrolls, and leaves nothing where it was.
+void TestCommands::rulerScrollsWithItsPageLeavingNothingBehind()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.area.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas.area));
+    const QPointF middle = QRectF(canvas.area.viewport()->rect()).center();
+    const QPointF inBody = middle + QPointF(30.0, 7.0 * 72.0 / 25.4);
+    const QImage page = viewImage(canvas);
+    canvas.widget->setRulerShown(true);
+    QVERIFY(pixelAt(viewImage(canvas), inBody) != pixelAt(page, inBody));
+
+    canvas.area.verticalScrollBar()->setValue(canvas.area.verticalScrollBar()->value() + 200);
+    QCoreApplication::processEvents();
+    const QImage scrolled = viewImage(canvas);
+    QCOMPARE(pixelAt(scrolled, inBody), pixelAt(page, inBody)); // white paper again
+    QVERIFY(pixelAt(scrolled, inBody - QPointF(0, 200)) != pixelAt(page, inBody));
 }
 
 // The ruler stays on the page it lies on when pages are added before it or removed, and on the last

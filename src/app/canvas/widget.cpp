@@ -148,6 +148,8 @@ Widget::Widget(QScrollArea *scrollArea)
     m_scrollArea->viewport()->installEventFilter(this);
     m_scrollArea->viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
     m_scrollArea->viewport()->ungrabGesture(Qt::PanGesture);
+    // Over the canvas, made after it so that it lies on top.
+    m_rulerLayer = new RulerLayer(this);
 }
 
 QInkDoc::Editor &Widget::editor()
@@ -469,7 +471,6 @@ void Widget::paintEvent(QPaintEvent *event)
             }
             pageTop += m_editor.document().pages.at(i).pixelHeight(m_zoom, 1) + QInkDoc::PageLayout::PageGap;
         }
-        paintRuler(painter, event->rect());
 
         return;
     }
@@ -510,16 +511,6 @@ void Widget::paintEvent(QPaintEvent *event)
         int pixelHeight = page.pixelHeight(m_zoom, 1);
         painter.translate(QPointF(0.0, pixelHeight + QInkDoc::PageLayout::PageGap));
     }
-    painter.resetTransform();
-    paintRuler(painter, event->rect());
-}
-
-void Widget::paintRuler(QPainter &painter, const QRect &region)
-{
-    if (!m_rulerPlace || !rulerRect().intersects(region)) {
-        return;
-    }
-    ruler().paint(painter, palette(), region);
 }
 
 void Widget::setRulerShown(bool shown)
@@ -532,9 +523,7 @@ void Widget::setRulerShown(bool shown)
         const QInkDoc::PageLayout layout = pageLayout();
         const size_t pageNum = layout.pageAt(middle.y());
         m_rulerPlace = RulerPlace{pageNum, layout.toPage(middle, pageNum), 0.0};
-        update(rulerRect());
     } else {
-        update(rulerRect());
         // Fingers on it do nothing more until they lift, as when the pen comes near.
         if (m_rulerGrab) {
             m_touchIgnored = true;
@@ -542,6 +531,7 @@ void Widget::setRulerShown(bool shown)
         }
         m_rulerPlace.reset();
     }
+    m_rulerLayer->place();
     emit rulerShownChanged(shown);
 }
 
@@ -560,10 +550,9 @@ void Widget::setRulerPlace(const RulerPlace &place)
     if (!m_rulerPlace) {
         return;
     }
-    const QRect before = rulerRect();
     m_rulerPlace = place;
     m_rulerPlace->pageNum = std::min(place.pageNum, m_editor.document().pages.size() - 1);
-    update(before | rulerRect());
+    m_rulerLayer->place();
 }
 
 Ruler Widget::ruler() const
@@ -610,6 +599,7 @@ void Widget::rulerPageRemoved(size_t pageNum)
         m_rulerGrab->start.pageNum = m_rulerPlace->pageNum;
     }
     update();
+    m_rulerLayer->place();
 }
 
 void Widget::handlePointer(const PointerEvent &event)
@@ -999,8 +989,16 @@ bool Widget::event(QEvent *p_event)
     if (p_event->type() == QEvent::NativeGesture && viewEvent(p_event)) {
         return true;
     }
-    if (p_event->type() == QEvent::PaletteChange) {
-        update(rulerRect()); // in the new colours
+    switch (p_event->type()) {
+    case QEvent::PaletteChange: // in the new colours
+    case QEvent::Move: // scrolled
+    case QEvent::Resize: // zoomed, or pages added or removed
+        if (m_rulerLayer) { // not yet while the scroll area takes the canvas
+            m_rulerLayer->place();
+        }
+        break;
+    default:
+        break;
     }
     return QWidget::event(p_event);
 }
@@ -1329,6 +1327,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     }
     m_zoom = newZoom;
     resize(getWidgetGeometry().size()); // the scroll area places it
+    m_rulerLayer->place(); // at the new zoom, even when the canvas keeps its size
     emit zoomChanged();
 
     if (anchored) {

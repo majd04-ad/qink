@@ -20,6 +20,7 @@
 
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/ruler.h"
+#include "app/canvas/rulerlayer.h"
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/erasertool.h"
 #include "app/canvas/tools/handtool.h"
@@ -160,6 +161,9 @@ public:
     void setRulerPlace(const RulerPlace &place);
     // The ruler as it lies on the canvas now; only while it is shown.
     Ruler ruler() const;
+    // The canvas pixels the ruler covers, which reach past the canvas where it lies across the
+    // edge of the pages; empty while it is put away.
+    QRect rulerRect() const;
 
     /*##############################################################################
     # PUBLIC SLOTS
@@ -336,14 +340,12 @@ private:
 
     QInkDoc::Selection &m_clipboard = clipboard();
 
-    // Paints the ruler where it meets the region repainted.
-    void paintRuler(QPainter &painter, const QRect &region);
-    // The canvas pixels the ruler covers, for repaints; empty while it is put away.
-    QRect rulerRect() const;
     // Pages inserted or removed: the ruler stays on the page it lies on, or the last one.
     void rulerPageInserted(size_t pageNum);
     void rulerPageRemoved(size_t pageNum);
     std::optional<RulerPlace> m_rulerPlace;
+    // Where the ruler shows, over the view; made with the canvas.
+    RulerLayer *m_rulerLayer = nullptr;
     // A touch whose first finger landed on the ruler, which is the ruler's whole touch: where the
     // ruler lay and where its fingers were on the screen, by id, since the fingers on it last
     // changed. Each move is measured from there, so that nothing a move rounds off adds up.
