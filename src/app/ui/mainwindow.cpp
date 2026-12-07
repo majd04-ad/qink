@@ -18,6 +18,7 @@
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QSysInfo>
+#include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -140,6 +141,16 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_mainWidget, &Widget::rulerShownChanged, this, [this](bool shown) {
         m_rulerAct->setChecked(shown);
     });
+
+    // The side panel: hidden until opened, on the left unless the user moved it.
+    m_sidePanel = new SidePanel(this);
+    m_pageList = new PageList(m_mainWidget->editor());
+    m_sidePanel->addTab(m_pageList, tr("Pages"));
+    m_pageList->setCanvasBusy([this] {
+        return m_mainWidget->gestureUnderway();
+    });
+    connect(m_pageList, &PageList::pageClicked, m_mainWidget, &Widget::scrollDocumentToPageNum);
+    addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
     m_scrollArea->setAlignment(Qt::AlignHCenter);
@@ -618,6 +629,14 @@ void MainWindow::createActions()
     connect(m_rulerAct, &QAction::triggered, this, &MainWindow::showRuler);
     this->addAction(m_rulerAct); // add to make shortcut work if menubar is hidden
 
+    // The dock's own toggle, so that it follows the dock however it is closed.
+    m_sidePanelAct = m_sidePanel->toggleViewAction();
+    m_sidePanelAct->setIcon(Icons::themed("sidebar-expand-left"));
+    m_sidePanelAct->setText(tr("Side &Panel"));
+    m_sidePanelAct->setStatusTip(tr("Show or hide the Side Panel"));
+    m_sidePanelAct->setShortcut(QKeySequence(Qt::Key_F9));
+    this->addAction(m_sidePanelAct);
+
     m_snapToGridAct = new QAction(Icons::themed("snap-grid-guide-intersections"), tr("snap to grid"), this);
     m_snapToGridAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_G));
     m_snapToGridAct->setCheckable(true);
@@ -760,6 +779,7 @@ void MainWindow::createMenus()
     m_viewMenu->addSeparator();
     m_viewMenu->addAction(m_snapToGridAct);
     m_viewMenu->addAction(m_rulerAct);
+    m_viewMenu->addAction(m_sidePanelAct);
 
     m_helpMenu = menuBar()->addMenu(tr("&Help"));
     m_helpMenu->addAction(m_helpAct);
@@ -792,6 +812,7 @@ void MainWindow::createToolBars()
         m_mainMenuButton->setMenu(m_mainMenu);
         m_fileToolBar->addWidget(m_mainMenuButton);
     }
+    m_fileToolBar->addAction(m_sidePanelAct);
     m_fileToolBar->addAction(m_newFileAct);
     m_fileToolBar->addAction(m_openFileAct);
     m_fileToolBar->addAction(m_saveFileAct);
@@ -1416,6 +1437,7 @@ void MainWindow::updatePageStatus()
     size_t Npages = m_mainWidget->editor().document().pages.size();
 
     const QInkDoc::Page &page = m_mainWidget->editor().document().pages.at(pageNum);
+    m_pageList->setCurrentPage(pageNum);
     m_pageStatus.setText(tr("Page %1 / %2 · %3 · %4%")
                              .arg(pageNum + 1)
                              .arg(Npages)
@@ -1726,6 +1748,7 @@ void MainWindow::saveMyState()
     AppSettings settings;
     settings.beginGroup("MainWindow");
     settings.setValue("windowState", saveState());
+    settings.setValue("sidePanelTab", m_sidePanel->tabs()->currentIndex());
     settings.endGroup();
 }
 
@@ -1733,6 +1756,7 @@ void MainWindow::loadMyState()
 {
     AppSettings settings;
     restoreState(settings.value("MainWindow/windowState").toByteArray());
+    m_sidePanel->tabs()->setCurrentIndex(settings.value("MainWindow/sidePanelTab", 0).toInt());
 }
 
 void MainWindow::saveMyGeometry()

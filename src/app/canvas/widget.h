@@ -130,6 +130,9 @@ public:
 
     void setCurrentState(State newState) override;
     State currentState();
+    // Whether the pen, its eraser end or the mouse is down on the canvas, drawing, erasing or
+    // moving something.
+    bool gestureUnderway() const;
 
     void setDocument(const QInkDoc::Document &newDocument);
 

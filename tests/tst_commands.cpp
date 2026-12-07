@@ -10,6 +10,8 @@
 #include "app/canvas/ruler.h"
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
+#include "app/panels/pagelist.h"
+#include "app/panels/sidepanel.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
@@ -38,6 +40,7 @@
 #include <QScrollBar>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -189,6 +192,11 @@ class TestCommands : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void sidePanelHiddenAndToggled();
+    void pageListShowsEveryPageInOrder();
+    void pageListFollowsTheView();
+    void thumbnailsDrawnOnlyInSightAndWhenIdle();
+    void tappingAThumbnailJumps();
     void copiedPagePastesWhole();
     void pageFromAnotherQInkPastes();
     void movedPageKeepsItsBuffer();
@@ -2778,6 +2786,147 @@ void TestCommands::pageFromAnotherQInkPastes()
     QVERIFY(!Widget::clipboardHasPage());
     canvas.widget->pastePage(0);
     QCOMPARE(canvas.document().pages.size(), size_t(2));
+}
+
+namespace
+{
+
+// A main window shown with its side panel open on a document of pages of the given heights.
+struct PanelWindow {
+    MainWindow window;
+    Widget *canvas;
+    SidePanel *panel;
+    PageList *list;
+
+    explicit PanelWindow(const QList<qreal> &heights)
+        : canvas(window.findChild<Widget *>())
+        , panel(window.findChild<SidePanel *>())
+        , list(window.findChild<PageList *>())
+    {
+        QInkDoc::Document document;
+        document.pages.clear();
+        for (qreal height : heights) {
+            QInkDoc::Page page;
+            page.setHeight(height);
+            document.pages.push_back(page);
+        }
+        canvas->setDocument(document);
+        window.resize(1000, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        panel->show();
+        QTRY_VERIFY(list->isVisible());
+    }
+
+    // The list's part in sight, in the list.
+    QRect sight() const
+    {
+        return list->visibleRegion().boundingRect();
+    }
+};
+
+QList<qreal> a4Pages(int count)
+{
+    return QList<qreal>(count, 842.0);
+}
+
+}
+
+void TestCommands::sidePanelHiddenAndToggled()
+{
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *panel = window.findChild<SidePanel *>();
+    QVERIFY(panel);
+    QVERIFY(!panel->isVisible());
+    QAction *toggle = actionNamed(window, u"Side &Panel");
+    QVERIFY(toggle);
+    QVERIFY(!toggle->isChecked());
+    QCOMPARE(toggle->shortcut(), QKeySequence(Qt::Key_F9));
+    // The first button of the top toolbar.
+    auto *fileToolBar = window.findChild<QToolBar *>(QStringLiteral("fileToolBar"));
+    QCOMPARE(fileToolBar->actions().first(), toggle);
+    QCOMPARE(window.dockWidgetArea(panel), Qt::LeftDockWidgetArea);
+
+    toggle->trigger();
+    QTRY_VERIFY(panel->isVisible());
+    QVERIFY(toggle->isChecked());
+    QCOMPARE(panel->tabs()->tabText(0), QStringLiteral("Pages"));
+    toggle->trigger();
+    QTRY_VERIFY(!panel->isVisible());
+    QVERIFY(!toggle->isChecked());
+}
+
+void TestCommands::pageListShowsEveryPageInOrder()
+{
+    PanelWindow w({842, 400, 1200});
+    for (size_t i = 0; i < 3; ++i) {
+        const QRectF rect = w.list->thumbnailRect(i);
+        const QInkDoc::Page &page = w.canvas->editor().document().pages.at(i);
+        QVERIFY2(qAbs(rect.height() - rect.width() * page.height() / page.width()) < 1, qPrintable(QString::number(i)));
+        QVERIFY(rect.left() >= PageList::Margin && rect.right() <= w.list->width() - PageList::Margin + 1);
+        if (i > 0) {
+            QVERIFY(rect.top() > w.list->thumbnailRect(i - 1).bottom());
+        }
+    }
+    QCOMPARE(w.list->pageAt(w.list->thumbnailRect(1).center()), std::optional<size_t>(1));
+}
+
+void TestCommands::pageListFollowsTheView()
+{
+    PanelWindow w(a4Pages(10));
+    w.canvas->scrollDocumentToPageNum(7);
+    QTRY_COMPARE(w.list->currentPage(), size_t(7));
+    QTRY_VERIFY(w.sight().contains(w.list->thumbnailRect(7).toAlignedRect()));
+    // Framed in the highlight colour.
+    const QImage image = w.list->grab().toImage();
+    const QRectF rect = w.list->thumbnailRect(7);
+    const qreal dpr = image.devicePixelRatio();
+    const QColor frame = image.pixelColor(QPointF((rect.left() - 1) * dpr, rect.center().y() * dpr).toPoint());
+    QCOMPARE(frame, w.list->palette().highlight().color());
+    const QRectF other = w.list->thumbnailRect(6);
+    QVERIFY(image.pixelColor(QPointF((other.left() - 1) * dpr, other.center().y() * dpr).toPoint()) != w.list->palette().highlight().color());
+}
+
+void TestCommands::thumbnailsDrawnOnlyInSightAndWhenIdle()
+{
+    PanelWindow w(a4Pages(1000));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    QTRY_COMPARE(w.list->currentPage(), size_t(0));
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    QVERIFY(!w.list->isThumbnailCurrent(999));
+    QVERIFY(!w.list->isThumbnailCurrent(30));
+
+    // A change while the pen is down on the canvas waits for it to lift.
+    w.canvas->setCurrentTool(Widget::Tool::PEN);
+    const QPointF onPage(100, 100);
+    QMouseEvent press(QEvent::MouseButtonPress, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &press);
+    QVERIFY(w.canvas->gestureUnderway());
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(300, 300), QPointF(400, 400)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    w.canvas->editor().undoStack().push(new AddElementCommand(&w.canvas->editor(), 0, stroke.clone()));
+    QVERIFY(!w.list->isThumbnailCurrent(0));
+    QTest::qWait(PageList::RefreshDelay * 2);
+    QVERIFY(!w.list->isThumbnailCurrent(0));
+    QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &release);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+}
+
+void TestCommands::tappingAThumbnailJumps()
+{
+    PanelWindow w(a4Pages(10));
+    const QPointF pos = w.list->thumbnailRect(5).center();
+    QMouseEvent press(QEvent::MouseButtonPress, pos, w.list->mapToGlobal(pos), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(w.list, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, pos, w.list->mapToGlobal(pos), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(w.list, &release);
+    QTRY_COMPARE(w.canvas->currentPage(), size_t(5));
 }
 
 QTEST_MAIN(TestCommands)

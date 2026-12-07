@@ -1516,6 +1516,11 @@ void Widget::pageRemove()
     }
 }
 
+bool Widget::gestureUnderway() const
+{
+    return m_gestureTool != nullptr;
+}
+
 void Widget::insertPageAt(size_t pageNum)
 {
     finishEditing();

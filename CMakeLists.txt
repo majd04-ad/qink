@@ -166,6 +166,10 @@ add_library(QInkApp STATIC
     src/app/panels/listgesture.h
     src/app/panels/panellist.cpp
     src/app/panels/panellist.h
+    src/app/panels/pagelist.cpp
+    src/app/panels/pagelist.h
+    src/app/panels/sidepanel.cpp
+    src/app/panels/sidepanel.h
     src/app/input/penproximity.h
     src/app/input/pointerinput.cpp
     src/app/input/pointerinput.h

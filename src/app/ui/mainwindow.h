@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "app/canvas/widget.h"
+#include "app/panels/pagelist.h"
+#include "app/panels/sidepanel.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/xopp.h"
 
@@ -152,6 +154,8 @@ private:
     Widget *m_mainWidget;
     QPointer<QDialog> m_helpDialog; // the manual, while it is open
     QScrollArea *m_scrollArea;
+    SidePanel *m_sidePanel;
+    PageList *m_pageList;
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
@@ -249,6 +253,7 @@ private:
     // grid actions
     QAction *m_snapToGridAct;
     QAction *m_rulerAct;
+    QAction *m_sidePanelAct; // the side panel's own toggle action
 
     // Actions that each choose a value of a setting, such as a colour. The one of the current
     // value is checked.

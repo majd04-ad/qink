@@ -12,6 +12,7 @@
 #include "app/input/pointerinput.h"
 #include "app/panels/listgesture.h"
 #include "app/panels/panellist.h"
+#include "app/panels/sidepanel.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
@@ -376,6 +377,7 @@ private slots:
     void listGestureFingerHoldWithoutMoveIsMenu();
     void listGestureCancelDoesNothing();
     void panelListReadsPenMouseAndFinger();
+    void sidePanelRememberedWithTheWindow();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
     void init();
@@ -4663,6 +4665,32 @@ void TestInput::panelListIgnoresEraserAndFingersNearThePen()
     sendFinger(&list, screen, QEvent::TouchUpdate, {70, 150});
     sendFinger(&list, screen, QEvent::TouchEnd, {70, 150});
     QCOMPARE(list.events, QStringList());
+}
+
+void TestInput::sidePanelRememberedWithTheWindow()
+{
+    const auto forget = [] {
+        AppSettings().remove(QStringLiteral("MainWindow/windowState"));
+        AppSettings().remove(QStringLiteral("MainWindow/sidePanelTab"));
+    };
+    forget();
+    auto forgetAfter = qScopeGuard(forget);
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *panel = window.findChild<SidePanel *>();
+        window.addDockWidget(Qt::RightDockWidgetArea, panel);
+        panel->show();
+        QTRY_VERIFY(panel->isVisible());
+        window.close();
+    }
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *panel = window.findChild<SidePanel *>();
+    QTRY_VERIFY(panel->isVisible());
+    QCOMPARE(window.dockWidgetArea(panel), Qt::RightDockWidgetArea);
 }
 
 QTEST_MAIN(TestInput)
