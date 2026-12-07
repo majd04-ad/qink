@@ -472,6 +472,7 @@ private slots:
     void pageAddedWhileDraggingTheRulerKeepsItOnItsPage();
     void pressAndHoldLendsTheEraserWhereThePenIs();
     void mouseOnTheRulerReachesTheCanvas();
+    void penOnTheRulerReachesTheCanvas();
     void highlighterSnapsToo();
     void strokeAwayFromTheEdgeIsUnchanged_data();
     void strokeAwayFromTheEdgeIsUnchanged();
@@ -2738,6 +2739,41 @@ void TestInput::mouseOnTheRulerReachesTheCanvas()
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
     QTest::mouseMove(window, from + QPoint(40, 10));
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, from + QPoint(40, 10));
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points.first(), QPointF(w.canvas->mapFrom(&w.window, from)));
+}
+
+void TestInput::penOnTheRulerReachesTheCanvas()
+{
+    // The pen goes through the ruler to the page too, by the window, as the system sends it: the
+    // window picks the widget under the pen, which takes another way than the mouse's.
+    Window w;
+    w.showPages(1);
+    showRuler(w);
+    QWindow *window = w.window.windowHandle();
+    const QPoint from = w.canvas->mapTo(&w.window, w.canvas->ruler().centre + QPointF(-100, 0)).toPoint();
+    const QPoint to = from + QPoint(40, 10);
+    const auto send = [&](QEvent::Type type, QPoint at, qreal pressure) {
+        const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton;
+        const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
+        QTabletEvent event(type,
+                           stylus(QPointingDevice::PointerType::Pen),
+                           QPointF(at),
+                           QPointF(window->mapToGlobal(at)),
+                           pressure,
+                           0,
+                           0,
+                           0,
+                           0,
+                           0,
+                           Qt::NoModifier,
+                           changed,
+                           buttons);
+        QCoreApplication::sendEvent(window, &event);
+    };
+    send(QEvent::TabletPress, from, 0.5);
+    send(QEvent::TabletMove, to, 0.5);
+    send(QEvent::TabletRelease, to, 0.0);
     QCOMPARE(w.elements().size(), size_t(1));
     QCOMPARE(w.stroke(0)->points.first(), QPointF(w.canvas->mapFrom(&w.window, from)));
 }
