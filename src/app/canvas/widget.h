@@ -194,6 +194,8 @@ signals:
     void stateChanged();
     // The pages in view are drawn sharp at the zoom, once zooming has stopped.
     void zoomSettled();
+    // Every zoom step, settled or not.
+    void zoomChanged();
     // Something was copied or cut into the clipboard, which all windows share.
     void clipboardChanged();
     void statusTextChanged(const QString &text);

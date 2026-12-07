@@ -115,6 +115,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     m_scrollArea = new QScrollArea(this);
     m_mainWidget = new Widget(m_scrollArea);
+    m_scrollArea->viewport()->installEventFilter(this);
 
     // Each change of the canvas updates what shows it.
     connect(m_mainWidget, &Widget::toolChanged, this, &MainWindow::updateToolActions);
@@ -156,7 +157,7 @@ MainWindow::MainWindow(QWidget *parent)
     statusBar()->addPermanentWidget(&m_pageStatus);
     statusBar()->addPermanentWidget(gap());
     statusBar()->addPermanentWidget(&m_savedStatus);
-    connect(m_mainWidget, &Widget::zoomSettled, this, &MainWindow::updatePageStatus);
+    connect(m_mainWidget, &Widget::zoomChanged, this, &MainWindow::updatePageStatus);
     connect(m_mainWidget, &Widget::unsavedTextChanged, this, &MainWindow::updateSavedStatus);
 
     createActions();
@@ -1366,6 +1367,14 @@ void MainWindow::updatePageStatus()
                              .arg(qRound(m_mainWidget->zoom() * 100)));
 }
 
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_scrollArea->viewport() && event->type() == QEvent::Resize) {
+        updatePageStatus();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void MainWindow::showEvent(QShowEvent *event)
 {
     qCDebug(lcUi) << "Main window shown";
@@ -1493,9 +1502,12 @@ void MainWindow::updateToolStatus()
     const PenStyle pen = m_mainWidget->penStyle();
     const QAction *action = toolAction(tool);
     m_toolStatus.setText(action ? action->text() : QString());
-    QPixmap swatch(16, 16);
-    swatch.fill(pen.color);
-    m_colorStatus.setPixmap(swatch);
+    if (pen.color != m_colorShown || m_colorStatus.pixmap().isNull()) {
+        QPixmap swatch(16, 16);
+        swatch.fill(pen.color);
+        m_colorStatus.setPixmap(swatch);
+        m_colorShown = pen.color;
+    }
     m_colorStatus.setVisible(StatusText::usesColor(tool));
     m_toolDetailStatus.setText(StatusText::toolDetails(tool, pen, m_mainWidget->pressureEnabled()));
 }

@@ -505,6 +505,7 @@ private slots:
     void textBeingTypedIsUnsaved();
     void statusBarFitsANarrowWindow();
     void statusBarStaysPutAsNumbersChange();
+    void statusBarKeepsUp();
     void paperIsNamed_data();
     void paperIsNamed();
     void widthIsNamed();
@@ -3432,6 +3433,43 @@ void TestInput::statusBarStaysPutAsNumbersChange()
     QCOMPARE(saved->text(), QStringLiteral("Unsaved"));
     QCoreApplication::processEvents();
     QCOMPARE(saved->width(), savedWidth);
+}
+
+void TestInput::statusBarKeepsUp()
+{
+    Window w;
+    QStatusBar *bar = w.window.statusBar();
+    auto page = bar->findChild<QLabel *>(QStringLiteral("pageStatus"));
+    auto color = bar->findChild<QLabel *>(QStringLiteral("colorStatus"));
+
+    // A pen button lending a tool and giving it back changes nothing shown: the swatch is not
+    // made again.
+    const qint64 swatch = color->pixmap().cacheKey();
+    w.canvas->lendTool(Tool::ERASER);
+    w.canvas->stopLendingTool();
+    QCOMPARE(color->pixmap().cacheKey(), swatch);
+
+    // Each zoom step shows at once, before the pages are drawn sharp; also where the page fits in
+    // the view, and the step moves no scroll bar.
+    w.window.resize(1000, 1000);
+    w.canvas->zoomTo(0.2);
+    QTRY_VERIFY(page->text().endsWith(QStringLiteral(" 20%")));
+    QCOMPARE(w.window.findChild<QScrollArea *>()->verticalScrollBar()->maximum(), 0);
+    const int before = qRound(w.canvas->zoom() * 100);
+    w.canvas->zoomIn();
+    const int after = qRound(w.canvas->zoom() * 100);
+    QVERIFY(after != before);
+    QVERIFY2(page->text().endsWith(QStringLiteral(" %1%").arg(after)), qPrintable(page->text()));
+
+    // The page in view is the one in the middle of the view: a taller window can show another.
+    w.action(QStringLiteral("Add Page"))->trigger();
+    w.canvas->zoomTo(0.25);
+    w.window.resize(1000, 400);
+    QTRY_VERIFY(w.window.findChild<QScrollArea *>()->verticalScrollBar()->maximum() > 0);
+    w.window.findChild<QScrollArea *>()->verticalScrollBar()->setValue(0);
+    QTRY_VERIFY2(page->text().startsWith(QStringLiteral("Page 1 / 2")), qPrintable(page->text()));
+    w.window.resize(1000, 1100);
+    QTRY_VERIFY2(page->text().startsWith(QStringLiteral("Page 2 / 2")), qPrintable(page->text()));
 }
 
 void TestInput::paperIsNamed_data()

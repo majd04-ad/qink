@@ -65,6 +65,8 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    // The view's resizes: another page can come to its middle without a scroll.
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 public slots:
     // Shows the window's document, canvas and settings anew, as for a new window or document.
@@ -166,6 +168,7 @@ private:
     QLabel m_statusStatus;
     StatusLabel m_toolStatus;
     QLabel m_colorStatus;
+    QColor m_colorShown; // in m_colorStatus: made again only when it changes
     StatusLabel m_toolDetailStatus;
     StatusLabel m_pageStatus{StatusLabel::Width::Widest};
     StatusLabel m_savedStatus;

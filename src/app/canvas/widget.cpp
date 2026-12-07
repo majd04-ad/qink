@@ -1128,6 +1128,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     }
     m_zoom = newZoom;
     resize(getWidgetGeometry().size()); // the scroll area places it
+    emit zoomChanged();
 
     if (anchored) {
         const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
