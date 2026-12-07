@@ -122,6 +122,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_mainWidget = new Widget(m_scrollArea);
     m_scrollArea->viewport()->installEventFilter(this);
     m_realSizeZoom = RealSize::zoomFor(screen());
+    m_mainWidget->setRealSizeZoom(m_realSizeZoom);
     m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
 
     // Each change of the canvas updates what shows it.
@@ -136,6 +137,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&m_mainWidget->editor(), &QInkDoc::Editor::modifiedChanged, this, &MainWindow::modified);
 
     connect(m_mainWidget, &Widget::quickmenu, this, &MainWindow::quickmenu);
+    // The ruler is put away with a document, as well as by its action.
+    connect(m_mainWidget, &Widget::rulerShownChanged, this, [this](bool shown) {
+        m_rulerAct->setChecked(shown);
+    });
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
     m_scrollArea->setAlignment(Qt::AlignHCenter);
@@ -615,6 +620,13 @@ void MainWindow::createActions()
     connect(m_showGridAct, &QAction::triggered, this, &MainWindow::showGrid);
     this->addAction(m_showGridAct); // add to make shortcut work if menubar is hidden
 
+    m_rulerAct = new QAction(Icons::themed("tool-measure"), tr("&Ruler"), this);
+    m_rulerAct->setStatusTip(tr("Show the Ruler"));
+    m_rulerAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_R));
+    m_rulerAct->setCheckable(true);
+    connect(m_rulerAct, &QAction::triggered, this, &MainWindow::showRuler);
+    this->addAction(m_rulerAct); // add to make shortcut work if menubar is hidden
+
     m_snapToGridAct = new QAction(Icons::themed("snap-grid-guide-intersections"), tr("snap to grid"), this);
     m_snapToGridAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_G));
     m_snapToGridAct->setCheckable(true);
@@ -757,6 +769,7 @@ void MainWindow::createMenus()
     m_viewMenu->addSeparator();
     m_viewMenu->addAction(m_showGridAct);
     m_viewMenu->addAction(m_snapToGridAct);
+    m_viewMenu->addAction(m_rulerAct);
 
     m_helpMenu = menuBar()->addMenu(tr("&Help"));
     m_helpMenu->addAction(m_helpAct);
@@ -820,6 +833,7 @@ void MainWindow::createToolBars()
     m_viewToolBar->addSeparator();
     m_viewToolBar->addAction(m_showGridAct);
     m_viewToolBar->addAction(m_snapToGridAct);
+    m_viewToolBar->addAction(m_rulerAct);
     m_viewToolBar->addSeparator();
     // A click adds a page after the current one; the arrow opens the menu with the other places.
     m_pageAddMenu = new QMenu(this);
@@ -1161,6 +1175,7 @@ void MainWindow::followScreen(QScreen *screen)
 void MainWindow::updateRealSize()
 {
     m_realSizeZoom = RealSize::zoomFor(screen());
+    m_mainWidget->setRealSizeZoom(m_realSizeZoom); // the ruler's millimetres
     // Real size can always be reached, even above the usual largest zoom.
     m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
     updatePageStatus();
@@ -1385,6 +1400,11 @@ void MainWindow::showGrid()
 {
     m_mainWidget->toggleGrid();
     m_showGridAct->setChecked(m_mainWidget->showingGrid());
+}
+
+void MainWindow::showRuler()
+{
+    m_mainWidget->setRulerShown(m_rulerAct->isChecked());
 }
 
 void MainWindow::snapToGrid()

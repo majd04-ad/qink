@@ -100,7 +100,8 @@ QPixmap Ruler::render(qreal devicePixelRatio, const QPalette &palette, QPointF *
 
     const qreal mm = pixelsPerMm;
     const QRectF body(-length() / 2.0, -width() / 2.0, length(), width());
-    QColor surface = palette.color(QPalette::Base);
+    // The window colour: the base colour is the paper's white in a light theme.
+    QColor surface = palette.color(QPalette::Window);
     surface.setAlphaF(0.8);
     const QColor ink = palette.color(QPalette::Text);
     QPen pen(ink, 1.0);

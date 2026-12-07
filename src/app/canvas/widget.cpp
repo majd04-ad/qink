@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/widget.h"
+#include "app/canvas/realsize.h"
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
@@ -86,12 +87,14 @@ Widget::Widget(QScrollArea *scrollArea)
 
     // What the undo commands change in the editor, the canvas shows.
     connect(&m_editor, &QInkDoc::Editor::pageInserted, this, [this](size_t pageNum) {
+        rulerPageInserted(pageNum);
         m_renderer.insertPage(pageNum);
         m_renderer.render(pageNum, renderSettings());
         resize(getWidgetGeometry().size()); // the scroll area places it
         update();
     });
     connect(&m_editor, &QInkDoc::Editor::pageRemoved, this, [this](size_t pageNum) {
+        rulerPageRemoved(pageNum);
         m_renderer.removePage(pageNum);
         updateAllPageBuffers(); // the next page moves into view, and may have no buffer yet
         resize(getWidgetGeometry().size());
@@ -118,6 +121,8 @@ Widget::Widget(QScrollArea *scrollArea)
     m_pen.width = PenPresets::defaultWidth();
     m_pen.pattern = QInkDoc::solidLinePattern;
     m_zoom = 1.0;
+
+    m_realSizeZoom = RealSize::zoomFor(screen());
 
     m_showGrid = false;
     m_snapToGrid = false;
@@ -467,6 +472,7 @@ void Widget::paintEvent(QPaintEvent *event)
             }
             pageTop += m_editor.document().pages.at(i).pixelHeight(m_zoom, 1) + QInkDoc::PageLayout::PageGap;
         }
+        paintRuler(painter, event->rect());
 
         return;
     }
@@ -507,6 +513,124 @@ void Widget::paintEvent(QPaintEvent *event)
         int pixelHeight = page.pixelHeight(m_zoom, 1);
         painter.translate(QPointF(0.0, pixelHeight + QInkDoc::PageLayout::PageGap));
     }
+    painter.resetTransform();
+    paintRuler(painter, event->rect());
+}
+
+void Widget::paintRuler(QPainter &painter, const QRect &region)
+{
+    if (!m_rulerPlace || !rulerRect().intersects(region)) {
+        return;
+    }
+    if (m_rulerPicture.isNull() || m_rulerPicture.devicePixelRatio() != devicePixelRatio()) {
+        updateRulerPicture();
+    }
+    painter.drawPixmap(ruler().centre + m_rulerPictureOffset, m_rulerPicture);
+}
+
+void Widget::setRulerShown(bool shown)
+{
+    if (shown == rulerShown()) {
+        return;
+    }
+    if (shown) {
+        const QPointF middle = mapFrom(m_scrollArea->viewport(), middleOfView());
+        const QInkDoc::PageLayout layout = pageLayout();
+        const size_t pageNum = layout.pageAt(middle.y());
+        m_rulerPlace = RulerPlace{pageNum, layout.toPage(middle, pageNum), 0.0};
+        updateRulerPicture();
+    } else {
+        update(rulerRect());
+        m_rulerPlace.reset();
+        m_rulerPicture = QPixmap();
+    }
+    emit rulerShownChanged(shown);
+}
+
+bool Widget::rulerShown() const
+{
+    return m_rulerPlace.has_value();
+}
+
+const std::optional<Widget::RulerPlace> &Widget::rulerPlace() const
+{
+    return m_rulerPlace;
+}
+
+void Widget::setRulerPlace(const RulerPlace &place)
+{
+    if (!m_rulerPlace) {
+        return;
+    }
+    const QRect before = rulerRect();
+    const bool turned = place.angle != m_rulerPlace->angle;
+    m_rulerPlace = place;
+    m_rulerPlace->pageNum = std::min(place.pageNum, m_editor.document().pages.size() - 1);
+    if (turned) {
+        m_rulerPicture = QPixmap(); // painted again at the next repaint, which this asks for
+    }
+    update(before | rulerRect());
+}
+
+Ruler Widget::ruler() const
+{
+    Ruler shown;
+    if (m_rulerPlace) {
+        shown.centre = pageLayout().toCanvas(m_rulerPlace->pagePos, m_rulerPlace->pageNum);
+        shown.angle = m_rulerPlace->angle;
+    }
+    shown.pixelsPerMm = m_realSizeZoom * 72.0 / 25.4;
+    return shown;
+}
+
+void Widget::setRealSizeZoom(qreal zoom)
+{
+    if (zoom == m_realSizeZoom) {
+        return;
+    }
+    const QRect before = rulerRect();
+    m_realSizeZoom = zoom;
+    if (m_rulerPlace) {
+        update(before);
+        updateRulerPicture();
+    }
+}
+
+QRect Widget::rulerRect() const
+{
+    if (!m_rulerPlace) {
+        return QRect();
+    }
+    return ruler().outline().boundingRect().toAlignedRect().adjusted(-3, -3, 3, 3);
+}
+
+void Widget::updateRulerPicture()
+{
+    if (!m_rulerPlace) {
+        return;
+    }
+    m_rulerPicture = ruler().render(devicePixelRatio(), palette(), &m_rulerPictureOffset);
+    update(rulerRect());
+}
+
+void Widget::rulerPageInserted(size_t pageNum)
+{
+    if (m_rulerPlace && pageNum <= m_rulerPlace->pageNum) {
+        ++m_rulerPlace->pageNum;
+    }
+}
+
+void Widget::rulerPageRemoved(size_t pageNum)
+{
+    if (!m_rulerPlace) {
+        return;
+    }
+    if (pageNum < m_rulerPlace->pageNum) {
+        --m_rulerPlace->pageNum;
+    }
+    // Its own page gone, it lies on the page that took its place, or the last one.
+    m_rulerPlace->pageNum = std::min(m_rulerPlace->pageNum, m_editor.document().pages.size() - 1);
+    update();
 }
 
 void Widget::handlePointer(const PointerEvent &event)
@@ -869,6 +993,9 @@ bool Widget::event(QEvent *p_event)
     if (p_event->type() == QEvent::NativeGesture && viewEvent(p_event)) {
         return true;
     }
+    if (p_event->type() == QEvent::PaletteChange) {
+        updateRulerPicture(); // in the new colours
+    }
     return QWidget::event(p_event);
 }
 
@@ -1061,6 +1188,7 @@ QInkDoc::PageLayout Widget::pageLayout() const
 void Widget::newFile()
 {
     finishEditing();
+    setRulerShown(false);
 
     m_editor.setDocument(QInkDoc::Document());
     m_renderer.clear();
@@ -1321,6 +1449,7 @@ Widget::Tool Widget::chosenTool() const
 void Widget::setDocument(const QInkDoc::Document &newDocument)
 {
     finishEditing();
+    setRulerShown(false);
     m_editor.setDocument(newDocument);
     m_renderer.clear();
     m_zoom = 0.0; // otherwise zoomTo() doesn't do anything if zoom == newZoom

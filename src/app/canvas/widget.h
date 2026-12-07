@@ -19,6 +19,7 @@
 #include <optional>
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/ruler.h"
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/erasertool.h"
 #include "app/canvas/tools/handtool.h"
@@ -50,6 +51,13 @@ public:
     enum class Cursor {
         PENCIL,
         DOT
+    };
+    // Where the ruler lies: on a page, its centre over a page point, turned by an angle (degrees,
+    // clockwise on the screen).
+    struct RulerPlace {
+        size_t pageNum = 0;
+        QPointF pagePos;
+        qreal angle = 0.0;
     };
 
     /*##############################################################################
@@ -143,6 +151,19 @@ public:
     // Turns the selection shown by angle degrees, counterclockwise; nothing without one.
     void rotateSelection(qreal angle);
 
+    // The ruler: shown at the middle of the view, level, or put away. It lies on a page, and its
+    // millimetres are the screen's real ones at any zoom. Not part of the document.
+    void setRulerShown(bool shown);
+    bool rulerShown() const;
+    const std::optional<RulerPlace> &rulerPlace() const;
+    // Puts the ruler shown elsewhere.
+    void setRulerPlace(const RulerPlace &place);
+    // The ruler as it lies on the canvas now; only while it is shown.
+    Ruler ruler() const;
+    // The zoom at which the screen shows paper at its real size (RealSize::zoomFor), which gives
+    // the ruler its millimetres; the canvas's screen's until the main window says otherwise.
+    void setRealSizeZoom(qreal zoom);
+
     /*##############################################################################
     # PUBLIC SLOTS
     ##############################################################################*/
@@ -205,6 +226,8 @@ signals:
     void unsavedTextChanged();
 
     void quickmenu(QPointF pos); // pos: where the pen is, on the canvas
+    // The ruler was shown or put away.
+    void rulerShownChanged(bool shown);
 
     /*******************************************************************************
      * PROTECTED FUNCTIONS
@@ -315,6 +338,21 @@ private:
     Cursor m_penCursorChoice = Cursor::PENCIL;
 
     QInkDoc::Selection &m_clipboard = clipboard();
+
+    // Paints the ruler where it meets the region repainted.
+    void paintRuler(QPainter &painter, const QRect &region);
+    // The canvas pixels the ruler covers, for repaints; empty while it is put away.
+    QRect rulerRect() const;
+    // Paints the ruler's picture again, as when its angle, the display scale or its millimetres
+    // change, and repaints where it lies.
+    void updateRulerPicture();
+    // Pages inserted or removed: the ruler stays on the page it lies on, or the last one.
+    void rulerPageInserted(size_t pageNum);
+    void rulerPageRemoved(size_t pageNum);
+    std::optional<RulerPlace> m_rulerPlace;
+    qreal m_realSizeZoom;
+    QPixmap m_rulerPicture;
+    QPointF m_rulerPictureOffset; // the picture's top left from the ruler's centre
 
     QScrollArea *m_scrollArea;
 

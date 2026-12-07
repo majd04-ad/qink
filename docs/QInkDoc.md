@@ -86,6 +86,10 @@ With a mouse, hold <kbd>Ctrl</kbd> and turn the wheel to zoom around the pointer
 
 At 100%, a page shows at its paper's real size: an A4 page is as wide on the screen as a sheet of A4. QInk reads the size of the screen from your system. If a ruler held against the screen disagrees, choose <b>View › Calibrate Real Size…</b> and move the slider until the line is 10 cm long by the ruler; QInk remembers this for each screen. <b>View › Real Size</b> zooms to 100%.
 
+**Ruler**
+
+<b>View › Ruler</b> (<kbd>Shift</kbd>+<kbd>R</kbd>) lays a ruler on the page in the middle of the view; choose it again to put the ruler away. The ruler lies on its page: it scrolls with the page, and a zoom keeps it on the same spot. Its centimetres are real centimetres on the screen at any zoom, so a line from 0 to 1 along it is 1 cm long on the screen, as a ruler held against the screen shows (if not, calibrate real size, above). Its angle is shown in the middle. The ruler is not part of the document: it is not saved, printed or exported, and starting or opening a document puts it away.
+
 **Status bar**
 
 The status bar at the bottom shows, from left to right: a hint while you select (which strokes the lasso takes, or the angle you turn a selection by); the tool you chose, its color, and what changes how it draws (the pen width, the line pattern unless it is solid, the pressure for the pen, the fill for a shape with an inside, the font and size for text); the page in view out of all pages, its paper (A4, Letter and the other sizes of the page settings, or its size in millimetres) and the zoom; and <b>Saved</b> or <b>Unsaved</b>. It only shows: nothing in it can be clicked. A tool a pen button lends while you hold it is not shown. <kbd>S</kbd> shows and hides it.
@@ -175,4 +179,5 @@ Hold <kbd>Shift</kbd> while erasing to swap the two erasers: the Eraser then rem
 | Maximize | <kbd>M</kbd> |
 | Show Grid | <kbd>G</kbd> |
 | Snap to Grid | <kbd>Shift</kbd>+<kbd>G</kbd> |
+| Ruler | <kbd>Shift</kbd>+<kbd>R</kbd> |
 | Help | <kbd>F1</kbd> |

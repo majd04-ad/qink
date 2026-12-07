@@ -85,6 +85,7 @@ public slots:
     void fullscreen();
     void showGrid();
     void snapToGrid();
+    void showRuler();
 
     // Saves the document as <its name>.qink in its folder (an opened .moj or .xoj file is left as
     // it is), or asks for a file name if it has none yet.
@@ -251,6 +252,7 @@ private:
     // grid actions
     QAction *m_showGridAct;
     QAction *m_snapToGridAct;
+    QAction *m_rulerAct;
 
     // Actions that each choose a value of a setting, such as a colour. The one of the current
     // value is checked.

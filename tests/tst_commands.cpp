@@ -7,6 +7,8 @@
 // on an editor alone.
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/realsize.h"
+#include "app/canvas/ruler.h"
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
 #include "app/ui/mainwindow.h"
@@ -204,6 +206,14 @@ private Q_SLOTS:
     void pageSettingsDialogChecksTheSize();
     void pageSettingsApplyToAllPages();
     void pageSettingsKeepCanvasInPlace();
+    void rulerShowsAtTheMiddleOfTheView();
+    void rulerIsRealSizeAtAnyZoom_data();
+    void rulerIsRealSizeAtAnyZoom();
+    void rulerStaysOnItsPageWhenZoomed();
+    void rulerFollowsRealSizeChanges();
+    void rulerIsPaintedOverThePage();
+    void rulerFollowsPagesAddedAndRemoved();
+    void newDocumentHidesTheRuler();
     void pasteCutDelete();
     void undoAllRestoresDocument();
     void textEditorShowsTextColors();
@@ -720,6 +730,151 @@ void TestCommands::pageSettingsKeepCanvasInPlace()
     canvas.stack().undo();
     QCOMPARE(canvas.widget->pos(), centered);
     QCOMPARE(canvas.area.verticalScrollBar()->value(), 300);
+}
+
+namespace
+{
+
+QAction *actionNamed(const MainWindow &window, QStringView text)
+{
+    for (QAction *action : window.findChildren<QAction *>()) {
+        if (action->text() == text) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+// The middle of the canvas's view, on the canvas.
+QPointF viewMiddle(const Widget &widget, const QScrollArea &area)
+{
+    return widget.mapFrom(area.viewport(), QRectF(area.viewport()->rect()).center());
+}
+
+}
+
+// View › Ruler shows the ruler at the middle of the view, level, in the screen's real millimetres,
+// and hides it again.
+void TestCommands::rulerShowsAtTheMiddleOfTheView()
+{
+    MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto widget = window.findChild<Widget *>();
+    QAction *ruler = actionNamed(window, u"&Ruler");
+    QVERIFY(ruler && ruler->isCheckable());
+    QVERIFY(!widget->rulerShown());
+
+    ruler->trigger();
+    QVERIFY(widget->rulerShown());
+    QVERIFY(ruler->isChecked());
+    QCOMPARE(widget->rulerPlace()->angle, 0.0);
+    const QPointF middle = viewMiddle(*widget, *widget->scrollArea());
+    QVERIFY(QLineF(widget->ruler().centre, middle).length() <= 1.0);
+    QVERIFY(qFuzzyCompare(widget->ruler().pixelsPerMm, RealSize::zoomFor(window.screen()) * 72.0 / 25.4));
+
+    ruler->trigger();
+    QVERIFY(!widget->rulerShown());
+    QVERIFY(!ruler->isChecked());
+}
+
+void TestCommands::rulerIsRealSizeAtAnyZoom_data()
+{
+    QTest::addColumn<qreal>("zoom");
+    QTest::newRow("0.5") << 0.5;
+    QTest::newRow("1.5") << 1.5;
+    QTest::newRow("4") << 4.0;
+}
+
+// The ruler's millimetres are the screen's real ones, whatever the zoom.
+void TestCommands::rulerIsRealSizeAtAnyZoom()
+{
+    QFETCH(qreal, zoom);
+    Canvas canvas;
+    canvas.widget->setRealSizeZoom(1.5);
+    canvas.widget->setRulerShown(true);
+    canvas.widget->zoomTo(zoom);
+    QCOMPARE(canvas.widget->zoom(), zoom);
+    QVERIFY(qFuzzyCompare(canvas.widget->ruler().pixelsPerMm, 1.5 * 72.0 / 25.4));
+}
+
+// The ruler lies on its page: a zoom keeps it on the same page point.
+void TestCommands::rulerStaysOnItsPageWhenZoomed()
+{
+    Canvas canvas;
+    canvas.widget->setRulerShown(true);
+    const Widget::RulerPlace before = *canvas.widget->rulerPlace();
+    canvas.widget->zoomTo(2.0);
+    const Widget::RulerPlace after = *canvas.widget->rulerPlace();
+    QCOMPARE(after.pageNum, before.pageNum);
+    QCOMPARE(after.pagePos, before.pagePos);
+    QVERIFY(QLineF(canvas.widget->ruler().centre, canvas.widget->pageLayout().toCanvas(after.pagePos, after.pageNum)).length() < 1e-6);
+}
+
+// A screen of another density, or a new calibration, gives the ruler its new millimetres.
+void TestCommands::rulerFollowsRealSizeChanges()
+{
+    Canvas canvas;
+    canvas.widget->setRulerShown(true);
+    canvas.widget->setRealSizeZoom(2.0);
+    QVERIFY(qFuzzyCompare(canvas.widget->ruler().pixelsPerMm, 2.0 * 72.0 / 25.4));
+}
+
+// The ruler is painted over the page, and nothing else changes.
+void TestCommands::rulerIsPaintedOverThePage()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setRealSizeZoom(1.0);
+    const QPointF middle = viewMiddle(*canvas.widget, canvas.area);
+    // In its body, between the ticks and the angle in the middle.
+    const QPoint inBody = (middle + QPointF(30.0, 9.0 * 72.0 / 25.4)).toPoint();
+    const QPoint outside = (middle + QPointF(0.0, 150.0)).toPoint();
+    const QImage before = canvas.widget->grab().toImage();
+
+    canvas.widget->setRulerShown(true);
+    const QImage after = canvas.widget->grab().toImage();
+    const qreal dpr = after.devicePixelRatio();
+    QVERIFY(before.pixel(inBody * dpr) != after.pixel(inBody * dpr));
+    QCOMPARE(after.pixel(outside * dpr), before.pixel(outside * dpr));
+}
+
+// The ruler stays on the page it lies on when pages are added before it or removed, and on the last
+// page when its own goes.
+void TestCommands::rulerFollowsPagesAddedAndRemoved()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 2));
+    canvas.widget->setRulerShown(true);
+    canvas.widget->setRulerPlace({1, QPointF(100, 200), 30.0});
+
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 0));
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(2));
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 4));
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(2));
+    canvas.stack().push(new RemovePageCommand(&canvas.widget->editor(), 0));
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(1));
+    while (canvas.document().pages.size() > 1) {
+        canvas.stack().push(new RemovePageCommand(&canvas.widget->editor(), canvas.document().pages.size() - 1));
+    }
+    QCOMPARE(canvas.widget->rulerPlace()->pageNum, size_t(0));
+    QCOMPARE(canvas.widget->rulerPlace()->pagePos, QPointF(100, 200));
+    QCOMPARE(canvas.widget->rulerPlace()->angle, 30.0);
+}
+
+// Another document in the window puts the ruler away.
+void TestCommands::newDocumentHidesTheRuler()
+{
+    MainWindow window;
+    auto widget = window.findChild<Widget *>();
+    QAction *ruler = actionNamed(window, u"&Ruler");
+    QVERIFY(ruler);
+    ruler->trigger();
+    QVERIFY(widget->rulerShown());
+    actionNamed(window, u"&New file")->trigger();
+    QVERIFY(!widget->rulerShown());
+    QVERIFY(!ruler->isChecked());
 }
 
 void TestCommands::pasteCutDelete()
