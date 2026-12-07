@@ -131,6 +131,10 @@ void SelectionTransformTool::press(const ToolEvent &event)
     if (grabZone == GrabZone::Move) {
         m_transform = Transform::Move;
         m_previousPagePos = snapped(layout.toPage(event.pos, layout.pageAt(event.pos.y())));
+        m_pressPagePos = m_previousPagePos;
+        m_startPageNum = m_host.editor().selection().pageNum();
+        m_moved = QPointF();
+        m_out = false;
         m_host.setCurrentState(CanvasState::MOVING_SELECTION);
         return;
     }
@@ -171,6 +175,10 @@ void SelectionTransformTool::release(const ToolEvent &event)
     case Transform::None:
         return;
     case Transform::Move:
+        if (m_out) {
+            m_out = false;
+            m_host.dragSelectionOut(ToolHost::DragOut::Dropped, event.pos);
+        }
         break;
     case Transform::Rotate: {
         rotateTo(event.pos);
@@ -199,8 +207,45 @@ void SelectionTransformTool::release(const ToolEvent &event)
     m_host.setCurrentState(CanvasState::SELECTED);
 }
 
+void SelectionTransformTool::cancel(const ToolEvent &event)
+{
+    if (m_transform == Transform::Move && m_out) {
+        m_out = false;
+        m_transform = Transform::None;
+        m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, event.pos);
+        m_host.setCurrentState(CanvasState::SELECTED);
+        return;
+    }
+    release(event);
+}
+
+void SelectionTransformTool::putBack()
+{
+    if (m_moved.isNull() && m_host.editor().selection().pageNum() == m_startPageNum) {
+        return;
+    }
+    // Merged into the move, which then does nothing and is no undo step.
+    m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), m_startPageNum, QTransform::fromTranslate(-m_moved.x(), -m_moved.y())));
+    m_moved = QPointF();
+}
+
 void SelectionTransformTool::moveTo(QPointF mousePos)
 {
+    // Out of the view the selection is dragged over the window, from where it was.
+    if (!m_host.isInView(mousePos)) {
+        if (!m_out) {
+            putBack();
+            m_out = true;
+        }
+        m_host.dragSelectionOut(ToolHost::DragOut::Moved, mousePos);
+        return;
+    }
+    if (m_out) {
+        // Back in the view: moved by how far the pen went since it went down.
+        m_out = false;
+        m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, mousePos);
+        m_previousPagePos = m_pressPagePos;
+    }
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     const size_t pageNum = layout.pageAt(mousePos.y());
     const QPointF pagePos = snapped(layout.toPage(mousePos, pageNum));
@@ -210,6 +255,7 @@ void SelectionTransformTool::moveTo(QPointF mousePos)
     transform.translate(delta.x(), delta.y());
     m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), pageNum, transform));
 
+    m_moved += delta;
     m_previousPagePos = pagePos;
 }
 

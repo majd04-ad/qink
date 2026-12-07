@@ -44,6 +44,7 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    void cancel(const ToolEvent &event) override;
 
 private:
     enum class Transform {
@@ -54,6 +55,8 @@ private:
     };
 
     void moveTo(QPointF mousePos);
+    // Puts the selection back where the move started, as if it had not moved.
+    void putBack();
     void rotateTo(QPointF mousePos);
     void resizeTo(QPointF mousePos);
     QPointF snapped(QPointF pagePos) const;
@@ -63,6 +66,12 @@ private:
     QInkDoc::Selection::GrabZone m_grabZone = QInkDoc::Selection::GrabZone::None;
     QPointF m_previousPagePos;
     qreal m_angle = 0.0;
+    // A move: where it started, how far the selection moved since, and whether the pen is out of
+    // the view, dragging the selection over the window (the selection is back where it started).
+    QPointF m_pressPagePos;
+    size_t m_startPageNum = 0;
+    QPointF m_moved;
+    bool m_out = false;
 };
 
 #endif // SELECTTOOL_H

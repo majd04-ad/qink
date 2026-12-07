@@ -105,6 +105,16 @@ public:
     // Whether the canvas acts on the pen and mouse: not while a tool's editor or the quick menu is
     // open.
     virtual void setInputEnabled(bool enabled) = 0;
+    // Whether a canvas position is in the view, the part of the canvas on the screen.
+    virtual bool isInView(QPointF canvasPos) const = 0;
+    // The selection, moved out of the view, is dragged over the window: the pen moved to, or was
+    // lifted at, a canvas position, or the gesture was cancelled.
+    enum class DragOut {
+        Moved,
+        Dropped,
+        Cancelled
+    };
+    virtual void dragSelectionOut(DragOut phase, QPointF canvasPos) = 0;
 
 protected:
     ~ToolHost() = default;

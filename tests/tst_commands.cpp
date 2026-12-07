@@ -201,6 +201,7 @@ private Q_SLOTS:
     void savedTabShowsItemsNewestFirst();
     void savedItemCopiedPastes();
     void savedItemDeletedAfterAsking();
+    void saveToSidePanelKeepsAndShows();
     void pageListShowsEveryPageInOrder();
     void pageListFollowsTheView();
     void thumbnailsDrawnOnlyInSightAndWhenIdle();
@@ -3112,6 +3113,50 @@ void TestCommands::savedItemDeletedAfterAsking()
     answer(QMessageBox::Yes);
     w.choose("Delete…");
     QCOMPARE(w.store.snippets().size(), 0);
+}
+
+void TestCommands::saveToSidePanelKeepsAndShows()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    MainWindow window(store);
+    window.resize(1000, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *panel = window.findChild<SidePanel *>();
+    panel->hide();
+    panel->tabs()->setCurrentIndex(0);
+    auto *canvas = window.findChild<Widget *>();
+    auto *action = window.findChild<QAction *>(QStringLiteral("saveToSidePanelAction"));
+    QVERIFY(action);
+    QVERIFY(!action->isEnabled());
+
+    QInkDoc::Selection elements = savedStroke(Qt::red);
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("Hi");
+    text.m_color = QInkDoc::black;
+    text.m_font = QFont(QStringLiteral("Sans Serif"), 12);
+    text.m_transform = QTransform::fromTranslate(60, 0);
+    elements.appendElement(text.clone());
+    QImage picture(20, 10, QImage::Format_ARGB32);
+    picture.fill(Qt::blue);
+    elements.appendElement(QInkDoc::Editor::imageSelection(picture).elements().front()->clone());
+    elements.finalize();
+    canvas->editor().paste(elements, 0, QPointF(50, 50));
+    QTRY_VERIFY(action->isEnabled());
+    const QRectF box = canvas->editor().selection().boundingRect();
+
+    action->trigger();
+    QCOMPARE(store.snippets().size(), 1);
+    QCOMPARE(store.snippets().front().elements.elements().size(), size_t(3));
+    QTRY_VERIFY(panel->isVisible());
+    QCOMPARE(panel->tabs()->currentIndex(), 1);
+    // The selection stays where it is.
+    QVERIFY(canvas->editor().isSelectionShown());
+    QCOMPARE(canvas->editor().selection().boundingRect(), box);
+
+    canvas->editor().releaseSelection();
+    QTRY_VERIFY(!action->isEnabled());
 }
 
 QTEST_MAIN(TestCommands)

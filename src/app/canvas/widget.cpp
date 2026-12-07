@@ -1714,6 +1714,28 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
     m_editor.paste(elements, pageNum, offset);
 }
 
+bool Widget::isInView(QPointF canvasPos) const
+{
+    const QWidget *viewport = m_scrollArea->viewport();
+    return QRectF(viewport->rect()).contains(viewport->mapFrom(this, canvasPos));
+}
+
+void Widget::dragSelectionOut(DragOut phase, QPointF canvasPos)
+{
+    const QPoint globalPos = mapToGlobal(canvasPos).toPoint();
+    switch (phase) {
+    case DragOut::Moved:
+        emit selectionDragMoved(globalPos);
+        break;
+    case DragOut::Dropped:
+        emit selectionDragEnded(globalPos);
+        break;
+    case DragOut::Cancelled:
+        emit selectionDragCancelled();
+        break;
+    }
+}
+
 void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvasPos)
 {
     if (elements.empty() || m_currentState == State::TEXTING) {

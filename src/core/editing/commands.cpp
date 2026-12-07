@@ -212,6 +212,8 @@ bool TransformSelectionCommand::mergeWith(const QUndoCommand *other)
         return false;
     transform *= static_cast<const TransformSelectionCommand *>(other)->transform;
     pageNum = static_cast<const TransformSelectionCommand *>(other)->pageNum;
+    // Moved and moved back: nothing to undo.
+    setObsolete(transform.isIdentity() && pageNum == selection.pageNum());
 
     return true;
 }

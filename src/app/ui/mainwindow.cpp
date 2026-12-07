@@ -18,6 +18,7 @@
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QSysInfo>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
@@ -154,7 +155,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     connect(m_pageList, &PageList::pageMoveRequested, m_mainWidget, &Widget::movePage);
     connect(m_pageList, &PageList::pageMenuRequested, this, &MainWindow::showPageMenu);
     m_savedList = new SavedList(m_store);
-    m_sidePanel->addTab(m_savedList, tr("Saved"));
+    m_savedArea = m_sidePanel->addTab(m_savedList, tr("Saved"));
     connect(m_savedList, &SavedList::itemMenuRequested, this, &MainWindow::showSavedMenu);
     m_dragPicture = new DragPicture(this);
     connect(m_savedList, &SavedList::itemDragStarted, this, &MainWindow::savedDragStarted);
@@ -163,6 +164,14 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     });
     connect(m_savedList, &SavedList::itemDropped, this, &MainWindow::savedDropped);
     connect(m_savedList, &SavedList::itemDragCancelled, m_dragPicture, &QWidget::hide);
+    connect(m_mainWidget, &Widget::selectionDragMoved, this, &MainWindow::selectionDragMoved);
+    connect(m_mainWidget, &Widget::selectionDragEnded, this, &MainWindow::selectionDragEnded);
+    connect(m_mainWidget, &Widget::selectionDragCancelled, this, &MainWindow::endSelectionDrag);
+    m_tabSwitchTimer.setSingleShot(true);
+    m_tabSwitchTimer.setInterval(TabSwitchMilliseconds);
+    connect(&m_tabSwitchTimer, &QTimer::timeout, this, [this] {
+        m_sidePanel->tabs()->setCurrentWidget(m_savedArea);
+    });
     addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
@@ -310,6 +319,11 @@ void MainWindow::createActions()
     disconnect(m_redoAct, &QAction::triggered, nullptr, nullptr);
     connect(m_redoAct, &QAction::triggered, m_mainWidget, &Widget::redo);
     this->addAction(m_redoAct); // add to make shortcut work if menubar is hidden
+
+    m_saveToPanelAct = new QAction(tr("Save to Si&de Panel"), this);
+    m_saveToPanelAct->setObjectName(QStringLiteral("saveToSidePanelAction"));
+    m_saveToPanelAct->setStatusTip(tr("Keep the selection in the Side Panel's Saved tab"));
+    connect(m_saveToPanelAct, &QAction::triggered, this, &MainWindow::saveToSidePanel);
 
     m_selectAllAct = new QAction(tr("Select &All"), this);
     m_selectAllAct->setShortcut(QKeySequence(Qt::Modifier::CTRL | Qt::Key_A));
@@ -718,6 +732,7 @@ void MainWindow::createMenus()
     m_editMenu->addAction(m_pasteAct);
     m_editMenu->addAction(m_pasteImageAct);
     m_editMenu->addAction(m_pasteTextAct);
+    m_editMenu->addAction(m_saveToPanelAct);
     m_editMenu->addSeparator();
     m_editMenu->addAction(m_selectAllAct);
     m_editMenu->addAction(m_toTheBackAct);
@@ -1625,7 +1640,7 @@ void MainWindow::updateSavedStatus()
 void MainWindow::updateEditActions()
 {
     const bool selected = m_mainWidget->currentState() == Widget::State::SELECTED;
-    for (QAction *action : {m_cutAct, m_copyAct, m_deleteAct, m_toTheBackAct, m_rotateAct}) {
+    for (QAction *action : {m_cutAct, m_copyAct, m_deleteAct, m_toTheBackAct, m_rotateAct, m_saveToPanelAct}) {
         action->setEnabled(selected);
     }
     m_pasteAct->setEnabled(!Widget::clipboard().empty());
@@ -1833,6 +1848,66 @@ void MainWindow::savedDropped(const QString &id, QPoint globalPos)
     if (snippet && view->rect().contains(view->mapFromGlobal(globalPos))) {
         m_mainWidget->pasteSelectionAt(snippet->elements, m_mainWidget->mapFromGlobal(QPointF(globalPos)));
     }
+}
+
+void MainWindow::selectionDragMoved(QPoint globalPos)
+{
+    if (!m_selectionDragged) {
+        m_selectionDragged = true;
+        const QInkDoc::Selection &selection = m_mainWidget->editor().selection();
+        const QRectF box = SavedList::box(selection);
+        qreal zoom = m_mainWidget->zoom();
+        if (!box.isEmpty()) {
+            zoom = std::min({zoom, width() / box.width(), height() / box.height()});
+        }
+        m_dragPicture->showAt(SavedList::picture(selection, zoom, devicePixelRatioF()), mapFromGlobal(globalPos));
+    } else {
+        m_dragPicture->moveTo(mapFromGlobal(globalPos));
+    }
+    // Resting on the Saved tab shows it.
+    QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
+    const int savedTab = m_sidePanel->tabs()->indexOf(m_savedArea);
+    const bool overSavedTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == savedTab && tabBar->currentIndex() != savedTab;
+    if (!overSavedTab) {
+        m_tabSwitchTimer.stop();
+    } else if (!m_tabSwitchTimer.isActive()) {
+        m_tabSwitchTimer.start();
+    }
+}
+
+void MainWindow::selectionDragEnded(QPoint globalPos)
+{
+    endSelectionDrag();
+    QWidget *listView = m_savedArea->viewport();
+    if (m_savedList->isVisible() && listView->rect().contains(listView->mapFromGlobal(globalPos))) {
+        keepSelection();
+    }
+}
+
+void MainWindow::endSelectionDrag()
+{
+    m_selectionDragged = false;
+    m_tabSwitchTimer.stop();
+    m_dragPicture->hide();
+}
+
+bool MainWindow::keepSelection()
+{
+    if (!m_store.add(m_mainWidget->editor().selection())) {
+        m_statusStatus.setText(tr("Could not save the drawing"));
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::saveToSidePanel()
+{
+    if (m_mainWidget->currentState() != Widget::State::SELECTED || !keepSelection()) {
+        return;
+    }
+    m_sidePanel->show();
+    m_sidePanel->raise();
+    m_sidePanel->tabs()->setCurrentWidget(m_savedArea);
 }
 
 void MainWindow::pageSettingsOf(size_t pageNum)

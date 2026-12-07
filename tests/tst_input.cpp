@@ -47,6 +47,7 @@
 #include <QSlider>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabletEvent>
 #include <QTemporaryDir>
 #include <QTest>
@@ -400,6 +401,10 @@ private slots:
     void heldFingerDragsASavedItem();
     void savedItemDroppedOutsideTheViewDoesNothing();
     void savedItemDroppedOnTheDeskLandsOnTheNearestPage();
+    void selectionDraggedOntoSavedIsKept();
+    void selectionDraggedOverTheSavedTabSwitches();
+    void selectionDraggedOutAndBackMoves();
+    void selectionDraggedOutWithTheDockClosedGoesBack();
     void pageMenuActsOnThatPage();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
@@ -5196,6 +5201,157 @@ void TestInput::savedItemDroppedOnTheDeskLandsOnTheNearestPage()
     QVERIFY(w.shown());
     QCOMPARE(w.canvas->editor().selection().pageNum(), size_t(0));
     QVERIFY(QLineF(w.selectionBox().center(), QPointF(400, 100)).length() <= 1);
+}
+
+namespace
+{
+
+// A main window with a store of its own and a stroke selected on its first page, at zoom 1.
+struct KeepWindow {
+    QTemporaryDir dir;
+    SnippetStore store{dir.path()};
+    MainWindow window{store};
+    Widget *canvas;
+    SidePanel *panel;
+    SavedList *list;
+    QRectF box; // the selection's, in page units
+    int steps = 0; // undo steps, the selection made
+
+    explicit KeepWindow(std::optional<int> tab)
+        : canvas(window.findChild<Widget *>())
+        , panel(window.findChild<SidePanel *>())
+        , list(window.findChild<SavedList *>())
+    {
+        window.resize(1000, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        if (tab) {
+            panel->show();
+            panel->tabs()->setCurrentIndex(*tab);
+            QTRY_VERIFY(panel->isVisible());
+        } else {
+            panel->hide();
+        }
+        canvas->zoomTo(1.0);
+        canvas->scrollDocumentToPageNum(0);
+        canvas->setCurrentTool(Widget::Tool::PEN);
+        const QPointF from = canvasPos(viewport(), viewport()->rect().center()) - QPointF(50, 0);
+        tablet(QEvent::TabletPress, from);
+        tablet(QEvent::TabletMove, from + QPointF(50, 0));
+        tablet(QEvent::TabletMove, from + QPointF(100, 20));
+        tablet(QEvent::TabletRelease, from + QPointF(100, 20));
+        canvas->selectAll();
+        QCOMPARE(canvas->currentState(), Widget::State::SELECTED);
+        box = canvas->editor().selection().boundingRect();
+        steps = canvas->editor().undoStack().count();
+    }
+
+    QWidget *viewport() const
+    {
+        return window.findChild<QScrollArea *>()->viewport();
+    }
+
+    // A position in a widget, on the canvas.
+    QPointF canvasPos(QWidget *widget, QPointF pos) const
+    {
+        return canvas->mapFromGlobal(widget->mapToGlobal(pos));
+    }
+
+    // The middle of the selection, on the canvas.
+    QPointF selectionMiddle() const
+    {
+        return canvas->pageLayout().toCanvas(canvas->editor().selection().boundingRect().center(), 0);
+    }
+
+    void tablet(QEvent::Type type, QPointF pos) const
+    {
+        const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
+        const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
+        QTabletEvent
+            event(type, stylus(QPointingDevice::PointerType::Pen), pos, canvas->mapToGlobal(pos), 1.0, 0, 0, 0, 0, 0, Qt::NoModifier, changed, buttons);
+        QApplication::sendEvent(canvas, &event);
+    }
+
+    // Presses the pen in the middle of the selection and starts moving it.
+    QPointF grab() const
+    {
+        const QPointF middle = selectionMiddle();
+        tablet(QEvent::TabletPress, middle);
+        tablet(QEvent::TabletMove, middle + QPointF(5, 0));
+        return middle;
+    }
+
+    QPointF overList() const
+    {
+        return canvasPos(list, QPointF(list->width() / 2.0, 40));
+    }
+};
+
+}
+
+void TestInput::selectionDraggedOntoSavedIsKept()
+{
+    KeepWindow w(1);
+    w.grab();
+    w.tablet(QEvent::TabletMove, w.overList());
+    QVERIFY(w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, w.overList());
+    QCOMPARE(w.store.snippets().size(), 1);
+    QCOMPARE(w.store.snippets().front().elements.elements().size(), size_t(1));
+    QVERIFY(qAbs(SavedList::box(w.store.snippets().front().elements).width() - w.box.width()) <= 1);
+    QVERIFY(w.canvas->editor().isSelectionShown());
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+    QCOMPARE(w.canvas->editor().undoStack().count(), w.steps);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+}
+
+void TestInput::selectionDraggedOverTheSavedTabSwitches()
+{
+    KeepWindow w(0);
+    QTabBar *tabBar = w.panel->tabs()->tabBar();
+    const QPointF overTab = w.canvasPos(tabBar, tabBar->tabRect(1).center());
+    w.grab();
+    w.tablet(QEvent::TabletMove, overTab);
+    for (int i = 0; i < 6; ++i) {
+        QTest::qWait(100);
+        w.tablet(QEvent::TabletMove, overTab);
+    }
+    QTRY_COMPARE(w.panel->tabs()->currentIndex(), 1);
+    w.tablet(QEvent::TabletMove, w.overList());
+    w.tablet(QEvent::TabletRelease, w.overList());
+    QCOMPARE(w.store.snippets().size(), 1);
+}
+
+void TestInput::selectionDraggedOutAndBackMoves()
+{
+    KeepWindow w(1);
+    const QPointF from = w.grab();
+    w.tablet(QEvent::TabletMove, w.overList());
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box); // put back while out
+    const QPointF to = from + QPointF(40, 60);
+    w.tablet(QEvent::TabletMove, to);
+    w.tablet(QEvent::TabletRelease, to);
+    QCOMPARE(w.store.snippets().size(), 0);
+    const QRectF moved = w.canvas->editor().selection().boundingRect();
+    QVERIFY(QLineF(moved.topLeft(), w.box.topLeft() + QPointF(40, 60)).length() < 0.01);
+    QCOMPARE(w.canvas->editor().undoStack().count(), w.steps + 1);
+}
+
+void TestInput::selectionDraggedOutWithTheDockClosedGoesBack()
+{
+    KeepWindow w(std::nullopt);
+    auto *toolBar = w.window.findChild<QToolBar *>();
+    const QPointF overToolBar = w.canvasPos(toolBar, toolBar->rect().center());
+    w.grab();
+    w.tablet(QEvent::TabletMove, overToolBar);
+    w.tablet(QEvent::TabletRelease, overToolBar);
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+    QCOMPARE(w.canvas->editor().selection().boxAngle(), 0.0);
+    QCOMPARE(w.canvas->editor().undoStack().count(), w.steps);
+    QCOMPARE(w.store.snippets().size(), 0);
+    QVERIFY(!w.panel->isVisible());
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
 }
 
 void TestInput::pageMenuActsOnThatPage()

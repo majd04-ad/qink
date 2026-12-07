@@ -254,6 +254,12 @@ signals:
     void quickmenu(QPointF pos); // pos: where the pen is, on the canvas
     // The ruler was shown or put away.
     void rulerShownChanged(bool shown);
+    // The selection, moved out of the view, is dragged over the window: the pen is at a position
+    // on the screen, or was lifted there; or the drag ended where it was (back in the view, or
+    // cancelled). The selection stays where it was all along.
+    void selectionDragMoved(QPoint globalPos);
+    void selectionDragEnded(QPoint globalPos);
+    void selectionDragCancelled();
 
     /*******************************************************************************
      * PROTECTED FUNCTIONS
@@ -334,6 +340,8 @@ private:
     void setStatusText(const QString &text) override;
     void editedTextChanged() override;
     void setInputEnabled(bool enabled) override;
+    bool isInView(QPointF canvasPos) const override;
+    void dragSelectionOut(DragOut phase, QPointF canvasPos) override;
 
     // Makes the overlay ready ahead of the pen going down while the chosen tool uses one, and lets
     // go of it otherwise.

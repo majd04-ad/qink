@@ -9,6 +9,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QScrollArea>
+#include <QTimer>
 #include <QToolButton>
 
 #include <array>
@@ -29,6 +30,9 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
+    // How long a dragged selection rests on the Saved tab before it shows, in milliseconds.
+    static constexpr int TabSwitchMilliseconds = 500;
+
     // Shows the drawings kept in store in its side panel.
     explicit MainWindow(SnippetStore &store = SnippetStore::shared(), QWidget *parent = nullptr);
     ~MainWindow() override;
@@ -141,6 +145,14 @@ private slots:
     // pasted there.
     void savedDragStarted(const QString &id, QPoint globalPos);
     void savedDropped(const QString &id, QPoint globalPos);
+    // The selection dragged out of the view: its picture follows; resting on the Saved tab shows
+    // it; let go over the Saved list, it is kept.
+    void selectionDragMoved(QPoint globalPos);
+    void selectionDragEnded(QPoint globalPos);
+    void endSelectionDrag();
+    // Keeps the selection shown in the Saved tab; false, saying so, when it could not be written.
+    bool keepSelection();
+    void saveToSidePanel();
 
     void rotate();
 
@@ -171,7 +183,11 @@ private:
     PageList *m_pageList;
     SnippetStore &m_store;
     SavedList *m_savedList;
+    QScrollArea *m_savedArea; // the Saved tab
     DragPicture *m_dragPicture;
+    bool m_selectionDragged = false;
+    QTimer m_tabSwitchTimer; // runs while a dragged selection rests on the Saved tab
+    QAction *m_saveToPanelAct;
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
