@@ -43,6 +43,7 @@ Q_SIGNALS:
     void dragStarted(QPointF pos); // where the press was
     void dragMoved(QPointF pos);
     void dropped(QPointF pos);
+    void dragCancelled(); // a drag under way ended by cancel()
     void scrolled(QPointF delta); // a finger's move, to scroll the list by
 
 private:

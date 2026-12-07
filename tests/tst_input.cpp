@@ -11,10 +11,12 @@
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
 #include "app/panels/listgesture.h"
+#include "app/panels/pagelist.h"
 #include "app/panels/panellist.h"
 #include "app/panels/sidepanel.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/mainwindow.h"
+#include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
@@ -22,9 +24,11 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QNativeGestureEvent>
 #include <QPaintEvent>
@@ -378,6 +382,16 @@ private slots:
     void listGestureCancelDoesNothing();
     void panelListReadsPenMouseAndFinger();
     void sidePanelRememberedWithTheWindow();
+    void penDragsAPageToANewPlace();
+    void mouseDragsAPage();
+    void quickFingerScrollsTheList();
+    void heldFingerDragsAPage();
+    void fingerDoesNothingWhileThePenIsNear();
+    void heldFingerOpensThePageMenu();
+    void penSideButtonOpensThePageMenu();
+    void rightClickOpensThePageMenu();
+    void eraserEndDoesNothingInTheList();
+    void pageMenuActsOnThatPage();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
     void init();
@@ -4691,6 +4705,316 @@ void TestInput::sidePanelRememberedWithTheWindow()
     auto *panel = window.findChild<SidePanel *>();
     QTRY_VERIFY(panel->isVisible());
     QCOMPARE(window.dockWidgetArea(panel), Qt::RightDockWidgetArea);
+}
+
+namespace
+{
+
+// A main window with its Pages list open on pages told apart by their widths (101, 102, …).
+struct PagesWindow {
+    MainWindow window;
+    Widget *canvas;
+    PageList *list;
+
+    explicit PagesWindow(int count)
+        : canvas(window.findChild<Widget *>())
+        , list(window.findChild<PageList *>())
+    {
+        QInkDoc::Document document;
+        document.pages.clear();
+        for (int i = 0; i < count; ++i) {
+            QInkDoc::Page page;
+            page.setWidth(101 + i);
+            page.setHeight(150);
+            document.pages.push_back(page);
+        }
+        canvas->setDocument(document);
+        window.resize(1000, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<SidePanel *>()->show();
+        QTRY_VERIFY(list->isVisible());
+    }
+
+    QList<int> order() const
+    {
+        QList<int> widths;
+        for (const QInkDoc::Page &page : canvas->editor().document().pages) {
+            widths.append(qRound(page.width()) - 101);
+        }
+        return widths;
+    }
+
+    QPointF centre(size_t pageNum) const
+    {
+        return list->thumbnailRect(pageNum).center();
+    }
+
+    // A point in the gap before the page (or after the last one).
+    QPointF gap(size_t gapNum) const
+    {
+        if (gapNum == 0) {
+            return list->thumbnailRect(0).topLeft() + QPointF(20, -PageList::Margin / 2.0);
+        }
+        return list->thumbnailRect(gapNum - 1).bottomLeft() + QPointF(20, 4);
+    }
+
+    // The menu the list opened, if any.
+    QMenu *menu() const
+    {
+        for (QMenu *menu : window.findChildren<QMenu *>()) {
+            if (menu->isVisible() && menu->objectName() == QStringLiteral("pageMenu")) {
+                return menu;
+            }
+        }
+        return nullptr;
+    }
+
+    QStringList menuTexts() const
+    {
+        QStringList texts;
+        if (QMenu *shown = menu()) {
+            for (QAction *action : shown->actions()) {
+                texts << (action->isSeparator() ? QStringLiteral("-") : action->text());
+            }
+        }
+        return texts;
+    }
+
+    // Chooses a menu entry, which closes the menu as a click does.
+    void choose(const QString &text) const
+    {
+        QMenu *shown = menu();
+        QVERIFY(shown);
+        QAction *action = menuAction(text);
+        QVERIFY(action);
+        shown->close();
+        action->trigger();
+    }
+
+    QAction *menuAction(const QString &text) const
+    {
+        if (QMenu *shown = menu()) {
+            for (QAction *action : shown->actions()) {
+                if (action->text() == text) {
+                    return action;
+                }
+            }
+        }
+        return nullptr;
+    }
+};
+
+const QStringList pageMenuTexts =
+    {"Add Page Before", "Add Page After", "Duplicate", "Delete", "-", "Copy Page", "Paste Page Before", "Paste Page After", "-", "Page Settings…"};
+
+}
+
+void TestInput::penDragsAPageToANewPlace()
+{
+    PagesWindow w(4);
+    QCOMPARE(w.list->dropIndexAt(w.gap(3)), size_t(3));
+    const int steps = w.canvas->editor().undoStack().count();
+    sendTablet(w.list, QEvent::TabletPress, w.centre(0));
+    sendTablet(w.list, QEvent::TabletMove, w.centre(1));
+    sendTablet(w.list, QEvent::TabletMove, w.gap(3));
+    sendTablet(w.list, QEvent::TabletRelease, w.gap(3));
+    QCOMPARE(w.order(), QList<int>({1, 2, 0, 3}));
+    QCOMPARE(w.canvas->editor().undoStack().count(), steps + 1);
+    // Dropped back where it was: nothing.
+    sendTablet(w.list, QEvent::TabletPress, w.centre(1));
+    sendTablet(w.list, QEvent::TabletMove, w.centre(1) + QPointF(0, 20));
+    sendTablet(w.list, QEvent::TabletRelease, w.gap(2));
+    QCOMPARE(w.order(), QList<int>({1, 2, 0, 3}));
+    QCOMPARE(w.canvas->editor().undoStack().count(), steps + 1);
+}
+
+void TestInput::mouseDragsAPage()
+{
+    PagesWindow w(4);
+    sendMouse(w.list, QEvent::MouseButtonPress, w.centre(2));
+    sendMouse(w.list, QEvent::MouseMove, w.centre(1));
+    sendMouse(w.list, QEvent::MouseMove, w.gap(0));
+    sendMouse(w.list, QEvent::MouseButtonRelease, w.gap(0));
+    QCOMPARE(w.order(), QList<int>({2, 0, 1, 3}));
+    // To the end.
+    sendMouse(w.list, QEvent::MouseButtonPress, w.centre(0));
+    sendMouse(w.list, QEvent::MouseMove, w.gap(4));
+    sendMouse(w.list, QEvent::MouseButtonRelease, w.gap(4));
+    QCOMPARE(w.order(), QList<int>({0, 1, 3, 2}));
+}
+
+void TestInput::quickFingerScrollsTheList()
+{
+    PagesWindow w(20);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    auto *bar = w.window.findChild<SidePanel *>()->findChild<QScrollArea *>()->verticalScrollBar();
+    QVERIFY(bar->maximum() > 200);
+    bar->setValue(0);
+    const QPointF start = w.centre(1);
+    sendFinger(w.list, screen, QEvent::TouchBegin, start);
+    // One finger swipes up 200 pixels on the screen; the list moves under it.
+    const QPointF globalStart = w.list->mapToGlobal(start);
+    for (int i = 1; i <= 10; ++i) {
+        const QPointF global = globalStart - QPointF(0, 20.0 * i);
+        QTouchEvent event(QEvent::TouchUpdate, screen, Qt::NoModifier, {QEventPoint(0, QEventPoint::State::Updated, global, global)});
+        QApplication::sendEvent(w.list, &event);
+    }
+    const QPointF globalEnd = globalStart - QPointF(0, 200);
+    QTouchEvent end(QEvent::TouchEnd, screen, Qt::NoModifier, {QEventPoint(0, QEventPoint::State::Released, globalEnd, globalEnd)});
+    QApplication::sendEvent(w.list, &end);
+    QCOMPARE(bar->value(), 200);
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}));
+}
+
+void TestInput::heldFingerDragsAPage()
+{
+    PagesWindow w(4);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(3));
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    sendFinger(w.list, screen, QEvent::TouchUpdate, w.centre(1));
+    sendFinger(w.list, screen, QEvent::TouchUpdate, w.gap(0));
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.gap(0));
+    QCOMPARE(w.order(), QList<int>({3, 0, 1, 2}));
+    QVERIFY(!w.menu());
+}
+
+void TestInput::fingerDoesNothingWhileThePenIsNear()
+{
+    PagesWindow w(4);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    auto farAgain = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    Window::proximity(true);
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(3));
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    sendFinger(w.list, screen, QEvent::TouchUpdate, w.gap(0));
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.gap(0));
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(2));
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(2));
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
+    QVERIFY(!w.menu());
+}
+
+void TestInput::heldFingerOpensThePageMenu()
+{
+    PagesWindow w(1);
+    QGuiApplication::clipboard()->clear();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(0));
+    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(0));
+    QTRY_VERIFY(w.menu());
+    QCOMPARE(w.menuTexts(), pageMenuTexts);
+    QVERIFY(!w.menuAction("Delete")->isEnabled()); // the only page
+    QVERIFY(!w.menuAction("Paste Page Before")->isEnabled());
+    QVERIFY(!w.menuAction("Paste Page After")->isEnabled());
+    w.menu()->close();
+}
+
+void TestInput::penSideButtonOpensThePageMenu()
+{
+    PagesWindow w(2);
+    sendTablet(w.list, QEvent::TabletPress, w.centre(1), QPointingDevice::PointerType::Pen, Qt::RightButton);
+    sendTablet(w.list, QEvent::TabletRelease, w.centre(1), QPointingDevice::PointerType::Pen, Qt::RightButton);
+    QTRY_VERIFY(w.menu());
+    QCOMPARE(w.menuTexts(), pageMenuTexts);
+    QVERIFY(w.menuAction("Delete")->isEnabled());
+    w.menu()->close();
+    // Beside the pages: no menu.
+    const QPointF below = w.list->thumbnailRect(1).bottomLeft() + QPointF(0, 60);
+    sendTablet(w.list, QEvent::TabletPress, below, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    sendTablet(w.list, QEvent::TabletRelease, below, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    QTest::qWait(50);
+    QVERIFY(!w.menu());
+}
+
+void TestInput::rightClickOpensThePageMenu()
+{
+    PagesWindow w(2);
+    sendMouse(w.list, QEvent::MouseButtonPress, w.centre(0), Qt::RightButton);
+    sendMouse(w.list, QEvent::MouseButtonRelease, w.centre(0), Qt::RightButton);
+    QTRY_VERIFY(w.menu());
+    QCOMPARE(w.menuTexts(), pageMenuTexts);
+    w.menu()->close();
+}
+
+void TestInput::eraserEndDoesNothingInTheList()
+{
+    PagesWindow w(4);
+    w.canvas->scrollDocumentToPageNum(0);
+    const auto eraser = QPointingDevice::PointerType::Eraser;
+    sendTablet(w.list, QEvent::TabletPress, w.centre(2), eraser);
+    sendTablet(w.list, QEvent::TabletMove, w.gap(0), eraser);
+    sendTablet(w.list, QEvent::TabletRelease, w.gap(0), eraser);
+    sendTablet(w.list, QEvent::TabletPress, w.centre(3), eraser);
+    sendTablet(w.list, QEvent::TabletRelease, w.centre(3), eraser);
+    sendTablet(w.list, QEvent::TabletPress, w.centre(3), eraser, Qt::RightButton);
+    sendTablet(w.list, QEvent::TabletRelease, w.centre(3), eraser, Qt::RightButton);
+    QTest::qWait(50);
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
+    QCOMPARE(w.canvas->currentPage(), size_t(0));
+    QVERIFY(!w.menu());
+}
+
+void TestInput::pageMenuActsOnThatPage()
+{
+    PagesWindow w(4);
+    QInkDoc::Stroke stroke;
+    stroke.points = QPolygonF({QPointF(10, 10), QPointF(50, 50)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    w.canvas->editor().undoStack().push(new AddElementCommand(&w.canvas->editor(), 2, stroke.clone()));
+    const auto openMenu = [&w](size_t pageNum) {
+        sendMouse(w.list, QEvent::MouseButtonPress, w.centre(pageNum), Qt::RightButton);
+        sendMouse(w.list, QEvent::MouseButtonRelease, w.centre(pageNum), Qt::RightButton);
+        QTRY_VERIFY(w.menu());
+    };
+    openMenu(2);
+    w.choose("Duplicate");
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 2, 3}));
+    QCOMPARE(w.canvas->editor().document().pages.at(3).elements().size(), size_t(1));
+
+    openMenu(2);
+    w.choose("Copy Page");
+    openMenu(0);
+    QVERIFY(w.menuAction("Paste Page Before")->isEnabled());
+    w.choose("Paste Page Before");
+    QCOMPARE(w.order(), QList<int>({2, 0, 1, 2, 2, 3}));
+    QCOMPARE(w.canvas->editor().document().pages.at(0).elements().size(), size_t(1));
+
+    openMenu(5);
+    w.choose("Paste Page After");
+    QCOMPARE(w.order(), QList<int>({2, 0, 1, 2, 2, 3, 2}));
+
+    openMenu(1);
+    w.choose("Delete");
+    QCOMPARE(w.order(), QList<int>({2, 1, 2, 2, 3, 2}));
+
+    openMenu(0);
+    w.choose("Add Page Before");
+    QCOMPARE(w.canvas->editor().document().pages.size(), size_t(7));
+    QCOMPARE(w.canvas->editor().document().pages.at(0).elements().size(), size_t(0));
+    openMenu(6);
+    w.choose("Add Page After");
+    QCOMPARE(w.canvas->editor().document().pages.size(), size_t(8));
+    QCOMPARE(w.canvas->editor().document().pages.at(7).elements().size(), size_t(0));
+
+    // Page Settings of that page, not of the page in view.
+    w.canvas->scrollDocumentToPageNum(0);
+    openMenu(5); // the only page 104 wide
+    QSizeF shownSize;
+    QTimer::singleShot(0, [&shownSize] {
+        auto *dialog = qobject_cast<PageSettingsDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        shownSize = dialog->currentPageSize;
+        dialog->reject();
+    });
+    w.choose("Page Settings…");
+    QCOMPARE(shownSize, QSizeF(104, 150));
 }
 
 QTEST_MAIN(TestInput)

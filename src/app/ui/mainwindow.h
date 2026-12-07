@@ -128,6 +128,10 @@ private slots:
     void maximize();
 
     void pageSettings();
+    // Page Settings for that page.
+    void pageSettingsOf(size_t pageNum);
+    // The menu of a page in the side panel, at a position on the screen.
+    void showPageMenu(size_t pageNum, QPoint globalPos);
 
     void rotate();
 

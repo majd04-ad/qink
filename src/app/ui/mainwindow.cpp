@@ -150,6 +150,8 @@ MainWindow::MainWindow(QWidget *parent)
         return m_mainWidget->gestureUnderway();
     });
     connect(m_pageList, &PageList::pageClicked, m_mainWidget, &Widget::scrollDocumentToPageNum);
+    connect(m_pageList, &PageList::pageMoveRequested, m_mainWidget, &Widget::movePage);
+    connect(m_pageList, &PageList::pageMenuRequested, this, &MainWindow::showPageMenu);
     addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
@@ -1717,8 +1719,62 @@ bool MainWindow::snappingToGrid()
 
 void MainWindow::pageSettings()
 {
+    pageSettingsOf(m_mainWidget->currentPage());
+}
+
+void MainWindow::showPageMenu(size_t pageNum, QPoint globalPos)
+{
+    const size_t pageCount = m_mainWidget->editor().document().pages.size();
+    if (pageNum >= pageCount) {
+        return;
+    }
+    auto *menu = new QMenu(this);
+    menu->setObjectName(QStringLiteral("pageMenu"));
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    // Each acts on the page when chosen, unless the page is gone by then.
+    const auto add = [this, menu, pageNum](const QString &text, auto act) {
+        QAction *action = menu->addAction(text);
+        connect(action, &QAction::triggered, this, [this, pageNum, act] {
+            if (pageNum < m_mainWidget->editor().document().pages.size()) {
+                act(pageNum);
+            }
+        });
+        return action;
+    };
+    Widget *canvas = m_mainWidget;
+    add(tr("Add Page Before"), [canvas](size_t page) {
+        canvas->insertPageAt(page);
+    });
+    add(tr("Add Page After"), [canvas](size_t page) {
+        canvas->insertPageAt(page + 1);
+    });
+    add(tr("Duplicate"), [canvas](size_t page) {
+        canvas->duplicatePage(page);
+    });
+    add(tr("Delete"), [canvas](size_t page) {
+        canvas->removePageAt(page);
+    })->setEnabled(pageCount > 1);
+    menu->addSeparator();
+    add(tr("Copy Page"), [canvas](size_t page) {
+        canvas->copyPage(page);
+    });
+    const bool canPaste = Widget::clipboardHasPage();
+    add(tr("Paste Page Before"), [canvas](size_t page) {
+        canvas->pastePage(page);
+    })->setEnabled(canPaste);
+    add(tr("Paste Page After"), [canvas](size_t page) {
+        canvas->pastePage(page + 1);
+    })->setEnabled(canPaste);
+    menu->addSeparator();
+    add(tr("Page Settings…"), [this](size_t page) {
+        pageSettingsOf(page);
+    });
+    menu->popup(globalPos);
+}
+
+void MainWindow::pageSettingsOf(size_t pageNum)
+{
     m_mainWidget->finishEditing();
-    size_t pageNum = m_mainWidget->currentPage();
     qreal width = m_mainWidget->editor().document().pages[pageNum].width();
     qreal height = m_mainWidget->editor().document().pages[pageNum].height();
     const QInkDoc::Page &page = m_mainWidget->editor().document().pages[pageNum];

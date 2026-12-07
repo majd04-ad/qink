@@ -54,6 +54,16 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     });
     connect(&m_editor, &QInkDoc::Editor::pageChanged, this, changed);
 
+    connect(&gesture(), &ListGesture::dragStarted, this, [this](QPointF globalPos) {
+        m_dragged = pageAt(mapFromGlobal(globalPos));
+    });
+    connect(&gesture(), &ListGesture::dragMoved, this, &PageList::dragTo);
+    connect(&gesture(), &ListGesture::dropped, this, &PageList::drop);
+    connect(&gesture(), &ListGesture::dragCancelled, this, [this] {
+        m_dragged.reset();
+        update();
+    });
+    connect(&gesture(), &ListGesture::menuRequested, this, &PageList::menuAt);
     connect(&gesture(), &ListGesture::tapped, this, [this](QPointF globalPos) {
         if (const std::optional<size_t> pageNum = pageAt(mapFromGlobal(globalPos))) {
             Q_EMIT pageClicked(*pageNum);
@@ -122,7 +132,66 @@ QSize PageList::sizeHint() const
 
 void PageList::menuAt(QPointF globalPos)
 {
-    Q_UNUSED(globalPos)
+    if (const std::optional<size_t> pageNum = pageAt(mapFromGlobal(globalPos))) {
+        Q_EMIT pageMenuRequested(*pageNum, globalPos.toPoint());
+    }
+}
+
+size_t PageList::dropIndexAt(QPointF pos) const
+{
+    for (size_t i = 0; i < m_rects.size(); ++i) {
+        if (pos.y() < m_rects.at(i).center().y()) {
+            return i;
+        }
+    }
+    return m_rects.size();
+}
+
+qreal PageList::gapY(size_t gapNum) const
+{
+    if (m_rects.empty()) {
+        return Margin / 2.0;
+    }
+    if (gapNum == 0) {
+        return m_rects.front().top() - Margin / 2.0;
+    }
+    return m_rects.at(gapNum - 1).bottom() + labelHeight() + Margin / 2.0;
+}
+
+void PageList::dragTo(QPointF globalPos)
+{
+    if (!m_dragged) {
+        return;
+    }
+    const QPointF pos = mapFromGlobal(globalPos);
+    m_dropGap = dropIndexAt(pos);
+    // Near the top or bottom of the view, the list scrolls on.
+    if (QAbstractScrollArea *area = scrollArea()) {
+        const QPoint inView = area->viewport()->mapFromGlobal(globalPos.toPoint());
+        QScrollBar *bar = area->verticalScrollBar();
+        if (inView.y() < ScrollEdge) {
+            bar->setValue(bar->value() - ScrollEdge);
+        } else if (inView.y() > area->viewport()->height() - ScrollEdge) {
+            bar->setValue(bar->value() + ScrollEdge);
+        }
+    }
+    update();
+}
+
+void PageList::drop(QPointF globalPos)
+{
+    if (!m_dragged) {
+        return;
+    }
+    const size_t from = *m_dragged;
+    const size_t gap = dropIndexAt(mapFromGlobal(globalPos));
+    m_dragged.reset();
+    update();
+    // The gaps just before and after the page leave it where it is.
+    const size_t to = gap > from ? gap - 1 : gap;
+    if (to != from) {
+        Q_EMIT pageMoveRequested(from, to);
+    }
 }
 
 int PageList::labelHeight() const
@@ -226,6 +295,11 @@ void PageList::paintEvent(QPaintEvent *event)
         painter.setPen(palette().color(QPalette::WindowText));
         painter.drawText(label, Qt::AlignCenter, QString::number(i + 1));
     }
+    if (m_dragged) {
+        const qreal y = gapY(m_dropGap);
+        painter.setPen(QPen(palette().highlight(), 2));
+        painter.drawLine(QPointF(Margin, y), QPointF(width() - Margin, y));
+    }
 }
 
 void PageList::resizeEvent(QResizeEvent *event)
@@ -237,6 +311,12 @@ void PageList::resizeEvent(QResizeEvent *event)
         showCurrentPage();
     }
     scheduleRefresh();
+}
+
+void PageList::hideEvent(QHideEvent *event)
+{
+    m_dragged.reset();
+    PanelList::hideEvent(event);
 }
 
 void PageList::showEvent(QShowEvent *event)

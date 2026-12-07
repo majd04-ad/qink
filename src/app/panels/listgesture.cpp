@@ -94,7 +94,11 @@ void ListGesture::release(QPointF pos)
 void ListGesture::cancel()
 {
     m_holdTimer.stop();
+    const bool wasDragging = m_state == State::Dragging;
     m_state = State::Idle;
+    if (wasDragging) {
+        Q_EMIT dragCancelled();
+    }
 }
 
 bool ListGesture::dragging() const
