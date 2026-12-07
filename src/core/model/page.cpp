@@ -5,6 +5,8 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 
+#include <QPainter>
+
 #include <cmath>
 #include <memory>
 
@@ -28,6 +30,7 @@ Page::Page(const Page &page)
     m_width = page.width();
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
+    m_background = page.m_background;
 }
 
 Page &Page::operator=(Page const &page)
@@ -40,6 +43,7 @@ Page &Page::operator=(Page const &page)
     m_width = page.width();
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
+    m_background = page.m_background;
     return *this;
 }
 
@@ -94,6 +98,24 @@ void Page::setBackgroundColor(QColor backgroundColor)
 QColor Page::backgroundColor() const
 {
     return m_backgroundColor;
+}
+
+void Page::setBackground(const PageBackground &background)
+{
+    m_background = background;
+}
+
+const PageBackground &Page::background() const
+{
+    return m_background;
+}
+
+void Page::paintBackground(QPainter &painter, qreal zoom, QRectF region) const
+{
+    painter.save();
+    painter.scale(zoom, zoom);
+    m_background.paint(painter, QSizeF(m_width, m_height), m_backgroundColor, region);
+    painter.restore();
 }
 
 const QRectF &Page::dirtyRect() const

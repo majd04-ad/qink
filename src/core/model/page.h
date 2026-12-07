@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "core/model/element.h"
+#include "core/model/pagebackground.h"
 
 namespace QInkDoc
 {
@@ -34,6 +35,13 @@ public:
 
     void setBackgroundColor(QColor backgroundColor);
     QColor backgroundColor(void) const;
+
+    // The paper: Xournal++'s style and settings, drawn over the background colour.
+    void setBackground(const PageBackground &background);
+    const PageBackground &background() const;
+    // Fills the page colour and draws the paper, the page scaled by zoom; only within region (page
+    // units), or all of the page for a null region.
+    void paintBackground(QPainter &painter, qreal zoom, QRectF region = QRectF()) const;
 
     const QRectF &dirtyRect() const;
     void clearDirtyRect();
@@ -73,6 +81,7 @@ protected:
 
 private:
     QColor m_backgroundColor;
+    PageBackground m_background;
 
     qreal m_width; // post script units
     qreal m_height; // post script units

@@ -9,6 +9,7 @@
 #include "core/geometry.h"
 #include "core/model/image.h"
 #include "core/model/page.h"
+#include "core/model/pagebackground.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
@@ -79,6 +80,27 @@ class TestModel : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void backgroundIsPlainByDefault();
+    void copyKeepsTheBackground();
+    void configReadsAndWritesXournalsString_data();
+    void configReadsAndWritesXournalsString();
+    void settingAValueKeepsTheRest();
+    void badValuesFallBackToXournalsDefaults_data();
+    void badValuesFallBackToXournalsDefaults();
+    void unknownStyleIsPlain();
+    void ruledLinesStartBelowTheHeader();
+    void linedHasItsMarginLine();
+    void graphLinesEveryStep();
+    void graphWithBorderStopsAtTheMargin();
+    void graphBoldEveryFifth();
+    void dottedDots();
+    void stavesDrawFiveLines();
+    void isometricDrawsSomething_data();
+    void isometricDrawsSomething();
+    void darkPageUsesTheAltColours();
+    void onlyTheRegionIsDrawn();
+    void zeroLineWidthDrawsNothing();
+    void xournalEntriesAreItsMenu();
     void pageDefaults();
     void pagePixelSizeAtFractionalScale();
     void pageIgnoresNonPositiveSizes();
@@ -1011,6 +1033,314 @@ void TestModel::layoutRoundsPageHeightsUp()
     const QInkDoc::PageLayout layout(document, 1.25);
     QCOMPARE(layout.pageTop(1), 1053.0 + 10.0);
     QCOMPARE(layout.canvasSize().height(), 1053 * 2 + 10);
+}
+
+namespace
+{
+
+using QInkDoc::PageBackground;
+
+// A page of 200 × 300 points with a background, drawn at four pixels a point so that its thinnest
+// lines cover whole pixels.
+constexpr qreal Scale = 4.0;
+
+QInkDoc::Page backgroundPage(const QString &style, const QString &config = QString(), QColor color = Qt::white)
+{
+    QInkDoc::Page page;
+    page.setWidth(200);
+    page.setHeight(300);
+    page.setBackgroundColor(color);
+    page.setBackground(PageBackground::fromXournal(style, config));
+    return page;
+}
+
+QImage drawn(const QInkDoc::Page &page, QRectF region = QRectF())
+{
+    QImage image(qRound(page.width() * Scale), qRound(page.height() * Scale), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    page.paintBackground(painter, Scale, region);
+    return image;
+}
+
+// The colour at a page position (points).
+QColor at(const QImage &image, qreal x, qreal y)
+{
+    return image.pixelColor(static_cast<int>(x * Scale), static_cast<int>(y * Scale));
+}
+
+bool near(QColor a, QColor b)
+{
+    return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue()) < 30 && a.alpha() == 255;
+}
+
+// How many pixels of a row, between two page x positions, are not the page's white.
+int inkAlongRow(const QImage &image, qreal y, qreal fromX, qreal toX)
+{
+    int ink = 0;
+    for (int x = static_cast<int>(fromX * Scale); x < static_cast<int>(toX * Scale); ++x) {
+        ink += image.pixelColor(x, static_cast<int>(y * Scale)) != QColor(Qt::white) ? 1 : 0;
+    }
+    return ink;
+}
+
+}
+
+void TestModel::backgroundIsPlainByDefault()
+{
+    const QInkDoc::Page page;
+    QCOMPARE(page.background().style, PageBackground::Style::Plain);
+    QCOMPARE(page.background().styleName(), QStringLiteral("plain"));
+    QCOMPARE(page.background().configString(), QString());
+}
+
+void TestModel::copyKeepsTheBackground()
+{
+    const QInkDoc::Page page = backgroundPage(QStringLiteral("graph"), QStringLiteral("m1=40,rm=1"));
+    const QInkDoc::Page copy(page);
+    QCOMPARE(copy.background(), page.background());
+    QInkDoc::Page assigned;
+    assigned = page;
+    QCOMPARE(assigned.background(), page.background());
+}
+
+void TestModel::configReadsAndWritesXournalsString_data()
+{
+    QTest::addColumn<QString>("config");
+    QTest::newRow("empty") << QString();
+    QTest::newRow("border") << QStringLiteral("m1=40,rm=1");
+    QTest::newRow("bold") << QStringLiteral("m1=20,rm=1,bli=5,blw=1");
+    QTest::newRow("right") << QStringLiteral("m1=-72");
+    QTest::newRow("colour") << QStringLiteral("r1=20,f1=0xff112233");
+    QTest::newRow("unknown key first") << QStringLiteral("zz=1,r1=10");
+}
+
+void TestModel::configReadsAndWritesXournalsString()
+{
+    // What QInk reads it writes back as it was, keys it does not know included.
+    QFETCH(QString, config);
+    QCOMPARE(PageBackground::fromXournal(QStringLiteral("graph"), config).configString(), config);
+}
+
+void TestModel::settingAValueKeepsTheRest()
+{
+    PageBackground background = PageBackground::fromXournal(QStringLiteral("graph"), QStringLiteral("zz=1,r1=10,m1=20"));
+    background.setSpacing(20);
+    QCOMPARE(background.configString(), QStringLiteral("zz=1,r1=20,m1=20"));
+    QCOMPARE(background.spacing(), 20.0);
+
+    background = PageBackground::fromXournal(QStringLiteral("graph"), QStringLiteral("zz=1"));
+    background.setLineColor(QColor(0x11, 0x22, 0x33), Qt::white);
+    QCOMPARE(background.configString(), QStringLiteral("zz=1,f1=0xff112233"));
+    QCOMPARE(background.lineColor(Qt::white), QColor(0x11, 0x22, 0x33));
+    // On a dark page the colour is the one for dark pages.
+    background.setLineColor(QColor(0x44, 0x55, 0x66), QColor(0x20, 0x20, 0x20));
+    QCOMPARE(background.configString(), QStringLiteral("zz=1,f1=0xff112233,af1=0xff445566"));
+    QCOMPARE(background.lineColor(QColor(0x20, 0x20, 0x20)), QColor(0x44, 0x55, 0x66));
+}
+
+void TestModel::badValuesFallBackToXournalsDefaults_data()
+{
+    QTest::addColumn<QString>("config");
+    QTest::newRow("r1=0") << QStringLiteral("r1=0");
+    QTest::newRow("r1=-5") << QStringLiteral("r1=-5");
+    QTest::newRow("r1=nan") << QStringLiteral("r1=nan");
+    QTest::newRow("r1=inf") << QStringLiteral("r1=inf");
+    QTest::newRow("r1=x") << QStringLiteral("r1=x");
+    QTest::newRow("r1=0.01") << QStringLiteral("r1=0.01");
+    QTest::newRow("bli=-1") << QStringLiteral("bli=-1");
+    QTest::newRow("lw=-1") << QStringLiteral("lw=-1");
+    QTest::newRow("f1=zz") << QStringLiteral("f1=zz");
+    QTest::newRow("no value") << QStringLiteral("r1");
+    QTest::newRow("empty parts") << QStringLiteral("==,,");
+}
+
+void TestModel::badValuesFallBackToXournalsDefaults()
+{
+    QFETCH(QString, config);
+    const PageBackground background = PageBackground::fromXournal(QStringLiteral("graph"), config);
+    QCOMPARE(background.spacing(), 14.17);
+    QCOMPARE(background.boldInterval(), 0);
+    QCOMPARE(background.lineWidth(), 0.5);
+    QCOMPARE(background.lineColor(Qt::white), QColor(0xbd, 0xbd, 0xbd));
+    drawn(backgroundPage(QStringLiteral("graph"), config)); // and drawing it ends
+    drawn(backgroundPage(QStringLiteral("dotted"), config));
+    drawn(backgroundPage(QStringLiteral("isograph"), config));
+}
+
+void TestModel::unknownStyleIsPlain()
+{
+    QCOMPARE(PageBackground::fromXournal(QStringLiteral("nonsense"), QString()).style, PageBackground::Style::Plain);
+}
+
+void TestModel::ruledLinesStartBelowTheHeader()
+{
+    // Every 24 points from 80, to no lower than 60 above the bottom: 80, 104, … 224.
+    const QImage image = drawn(backgroundPage(QStringLiteral("ruled")));
+    const QColor blue(0x40, 0xa0, 0xff);
+    QVERIFY(near(at(image, 100, 80), blue));
+    QVERIFY(near(at(image, 100, 104), blue));
+    QVERIFY(near(at(image, 1, 224), blue)); // across the whole page
+    QCOMPARE(at(image, 100, 92), QColor(Qt::white));
+    QCOMPARE(at(image, 100, 60), QColor(Qt::white));
+    for (qreal y = 226; y < 300; y += 0.25) {
+        QCOMPARE(inkAlongRow(image, y, 0, 200), 0);
+    }
+}
+
+void TestModel::linedHasItsMarginLine()
+{
+    const QColor pink(0xff, 0x00, 0x80);
+    QVERIFY(near(at(drawn(backgroundPage(QStringLiteral("lined"))), 72, 40), pink));
+    QVERIFY(near(at(drawn(backgroundPage(QStringLiteral("lined"))), 72, 299), pink)); // top to bottom
+    QVERIFY(near(at(drawn(backgroundPage(QStringLiteral("lined"), QStringLiteral("m1=-72"))), 128, 40), pink));
+}
+
+void TestModel::graphLinesEveryStep()
+{
+    const QImage image = drawn(backgroundPage(QStringLiteral("graph")));
+    const QColor grey(0xbd, 0xbd, 0xbd);
+    QVERIFY(near(at(image, 100, 14.17), grey));
+    QVERIFY(near(at(image, 14.17, 100), grey));
+    QVERIFY(near(at(image, 13 * 14.17, 100), grey));
+    QCOMPARE(at(image, 7, 7), QColor(Qt::white));
+    // None on the edge, where it would be cut in half.
+    QCOMPARE(at(image, 0, 100), QColor(Qt::white));
+    QCOMPARE(at(image, 100, 0), QColor(Qt::white));
+}
+
+void TestModel::graphWithBorderStopsAtTheMargin()
+{
+    // Margin 40, rounded to the grid: lines from 3 × 14.17 to 11 × 14.17 across.
+    const QImage image = drawn(backgroundPage(QStringLiteral("graph"), QStringLiteral("m1=40,rm=1")));
+    QCOMPARE(at(image, 20, 20), QColor(Qt::white));
+    QCOMPARE(at(image, 20, 3 * 14.17), QColor(Qt::white));
+    QVERIFY(at(image, 100, 3 * 14.17) != QColor(Qt::white));
+    QVERIFY(at(image, 3 * 14.17, 100) != QColor(Qt::white));
+    QCOMPARE(at(image, 2 * 14.17, 100), QColor(Qt::white));
+    QCOMPARE(at(image, 12 * 14.17, 100), QColor(Qt::white));
+}
+
+void TestModel::graphBoldEveryFifth()
+{
+    const QImage image = drawn(backgroundPage(QStringLiteral("graph"), QStringLiteral("bli=5,blw=2")));
+    const int thin = inkAlongRow(image, 100.5 + 3, 14.17 - 3, 14.17 + 3);
+    const int bold = inkAlongRow(image, 100.5 + 3, 5 * 14.17 - 3, 5 * 14.17 + 3);
+    QVERIFY2(thin > 0 && bold >= 3 * thin, qPrintable(QStringLiteral("%1 and %2").arg(thin).arg(bold)));
+}
+
+void TestModel::dottedDots()
+{
+    const QImage image = drawn(backgroundPage(QStringLiteral("dotted")));
+    QVERIFY(near(at(image, 14.17, 14.17), QColor(0xbd, 0xbd, 0xbd)));
+    QVERIFY(near(at(image, 14 * 14.17, 20 * 14.17), QColor(0xbd, 0xbd, 0xbd)));
+    QCOMPARE(at(image, 7, 7), QColor(Qt::white));
+    QCOMPARE(at(image, 14.17, 7), QColor(Qt::white));
+    QCOMPARE(at(image, 100, 14.17), QColor(Qt::white)); // dots, not lines
+}
+
+void TestModel::stavesDrawFiveLines()
+{
+    // A staff of five lines 5 apart from 80, from x 50 to 150, closed at both ends.
+    const QImage image = drawn(backgroundPage(QStringLiteral("staves")));
+    for (int line = 0; line < 5; ++line) {
+        QVERIFY(near(at(image, 100, 80 + 5 * line), Qt::black));
+    }
+    QCOMPARE(at(image, 100, 82.5), QColor(Qt::white));
+    QCOMPARE(at(image, 30, 80), QColor(Qt::white));
+    QVERIFY(near(at(image, 50, 82.5), Qt::black));
+    QVERIFY(near(at(image, 150, 82.5), Qt::black));
+    QCOMPARE(at(image, 100, 110), QColor(Qt::white));
+    // The next staff: 40 + (0.5 + 20) + 4 × 0.5 = 62.5 below.
+    QVERIFY(near(at(image, 100, 80 + 62.5), Qt::black));
+}
+
+void TestModel::isometricDrawsSomething_data()
+{
+    QTest::addColumn<QString>("style");
+    QTest::newRow("isodotted") << QStringLiteral("isodotted");
+    QTest::newRow("isograph") << QStringLiteral("isograph");
+}
+
+void TestModel::isometricDrawsSomething()
+{
+    // Centred on the page, a triangle's side (14.17) from its edges at least.
+    QFETCH(QString, style);
+    const QImage image = drawn(backgroundPage(style));
+    QVERIFY(inkAlongRow(image, 150, 0, 200) > 0 || inkAlongRow(image, 151, 0, 200) > 0);
+    for (qreal y = 0; y < 300; y += 0.5) {
+        QCOMPARE(inkAlongRow(image, y, 0, 13), 0);
+        QCOMPARE(inkAlongRow(image, y, 187, 200), 0);
+    }
+    QCOMPARE(inkAlongRow(image, 5, 0, 200), 0);
+    QCOMPARE(inkAlongRow(image, 295, 0, 200), 0);
+}
+
+void TestModel::darkPageUsesTheAltColours()
+{
+    const QImage image = drawn(backgroundPage(QStringLiteral("graph"), QString(), QColor(0x20, 0x20, 0x20)));
+    QVERIFY(near(at(image, 100, 14.17), QColor(0x43, 0x43, 0x43)));
+    QVERIFY(near(at(image, 7, 7), QColor(0x20, 0x20, 0x20)));
+}
+
+void TestModel::onlyTheRegionIsDrawn()
+{
+    const QImage image = drawn(backgroundPage(QStringLiteral("ruled")), QRectF(0, 0, 200, 90));
+    QVERIFY(near(at(image, 100, 80), QColor(0x40, 0xa0, 0xff)));
+    QCOMPARE(at(image, 100, 92).alpha(), 0); // not even the paper
+    QCOMPARE(at(image, 100, 104).alpha(), 0);
+}
+
+void TestModel::zeroLineWidthDrawsNothing()
+{
+    const QImage image = drawn(backgroundPage(QStringLiteral("graph"), QStringLiteral("lw=0")));
+    for (qreal y = 0; y < 300; y += 1.0) {
+        QCOMPARE(inkAlongRow(image, y, 0, 200), 0);
+    }
+}
+
+void TestModel::xournalEntriesAreItsMenu()
+{
+    const QList<PageBackground::Entry> &entries = PageBackground::xournalEntries();
+    const QStringList names{QStringLiteral("Plain"),
+                            QStringLiteral("Ruled"),
+                            QStringLiteral("Ruled with vertical line"),
+                            QStringLiteral("Ruled with vertical line on the right"),
+                            QStringLiteral("Staves"),
+                            QStringLiteral("Graph"),
+                            QStringLiteral("Dotted"),
+                            QStringLiteral("Isometric Dotted"),
+                            QStringLiteral("Isometric Graph"),
+                            QStringLiteral("Graph with border"),
+                            QStringLiteral("Graph with border (bold every 5th)")};
+    const QStringList styles{QStringLiteral("plain"),
+                             QStringLiteral("ruled"),
+                             QStringLiteral("lined"),
+                             QStringLiteral("lined"),
+                             QStringLiteral("staves"),
+                             QStringLiteral("graph"),
+                             QStringLiteral("dotted"),
+                             QStringLiteral("isodotted"),
+                             QStringLiteral("isograph"),
+                             QStringLiteral("graph"),
+                             QStringLiteral("graph")};
+    const QStringList configs{QString(),
+                              QString(),
+                              QString(),
+                              QStringLiteral("m1=-72"),
+                              QString(),
+                              QString(),
+                              QString(),
+                              QString(),
+                              QString(),
+                              QStringLiteral("m1=40,rm=1"),
+                              QStringLiteral("m1=20,rm=1,bli=5,blw=1")};
+    QCOMPARE(entries.size(), qsizetype(11));
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        QCOMPARE(QString::fromUtf8(entries.at(i).name), names.at(i));
+        QCOMPARE(entries.at(i).background.styleName(), styles.at(i));
+        QCOMPARE(entries.at(i).background.configString(), configs.at(i));
+    }
 }
 
 QTEST_MAIN(TestModel)
