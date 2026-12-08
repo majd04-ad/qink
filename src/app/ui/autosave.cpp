@@ -118,7 +118,7 @@ void Autosave::save(const QString &fileName)
         const std::optional<QByteArray> data = m_canvas.snapshot().qinkFileData();
         const bool ok = data && QInkDoc::writeFileSafely(fileName, *data);
         m_saving.pop_back();
-        emit saveFinished(fileName, ok);
+        emit saveFinished(fileName, ok, true);
     }
 }
 
@@ -157,7 +157,7 @@ void Autosave::saveDone()
                 editor.undoStack().resetClean();
             }
         }
-        emit saveFinished(result.fileName, result.ok);
+        emit saveFinished(result.fileName, result.ok, saving.document == m_document);
     }
 }
 

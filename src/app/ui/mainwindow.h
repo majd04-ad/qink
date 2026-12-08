@@ -13,6 +13,7 @@
 #include <QToolButton>
 
 #include <array>
+#include <deque>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -34,6 +35,12 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
+    // Whether a save returns once the file is written, or at once, the file written on the
+    // window's writer thread (ADR 0033).
+    enum class SaveWait {
+        No,
+        Yes
+    };
     // How long a dragged selection rests on the Saved tab before it shows, in milliseconds.
     static constexpr int TabSwitchMilliseconds = 500;
     // How long a message such as a failure to keep a drawing shows in the status bar.
@@ -116,11 +123,15 @@ public slots:
     void showRuler();
 
     // Saves the document as <its name>.qink in its folder (an opened .moj or .xoj file is left as
-    // it is), or asks for a file name if it has none yet.
-    bool saveFile();
+    // it is), or asks for a file name if it has none yet. False: not saved (with SaveWait::No,
+    // not started).
+    bool saveFile(SaveWait wait = SaveWait::No);
     bool saveFileAs();
-    // Saves the document as fileName, which it is named after from then on.
-    bool saveAs(const QString &fileName);
+    // Saves the document as fileName, which it is named after from then on (given back if the
+    // save fails).
+    bool saveAs(const QString &fileName, SaveWait wait = SaveWait::No);
+    // Returns once the saves under way are written, their outcome shown.
+    void waitForSaves();
 
 private slots:
     void newWindow();
@@ -219,6 +230,9 @@ private:
     bool m_discardAsked = false; // Discard was chosen for the document about to go
     std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
     quint64 m_restoredStamp = 0; // the copy holding it
+    // The saves under way, in order: the file, and the name the document had before.
+    std::deque<std::pair<QString, QString>> m_savesUnderWay;
+    bool m_lastSaveOk = false;
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
@@ -228,6 +242,7 @@ private:
     void discardIfAsked();
     // Removes the leftover this window restored, once it holds nothing the window lacks.
     void forgetRestored();
+    void saveFinished(const QString &fileName, bool ok, bool shown);
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPressure(bool enabled);

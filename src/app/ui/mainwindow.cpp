@@ -256,6 +256,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
             forgetRestored();
         }
     });
+    connect(m_autosave, &Autosave::saveFinished, this, &MainWindow::saveFinished);
     m_autosave->documentShown();
 
     updateGUI();
@@ -338,7 +339,9 @@ void MainWindow::createActions()
     m_saveFileAct = new QAction(Icons::themed("document-save"), tr("&Save file"), this);
     m_saveFileAct->setShortcuts(QKeySequence::Save);
     m_saveFileAct->setStatusTip(tr("Save File"));
-    connect(m_saveFileAct, &QAction::triggered, this, &MainWindow::saveFile);
+    connect(m_saveFileAct, &QAction::triggered, this, [this]() {
+        saveFile();
+    });
     this->addAction(m_saveFileAct);
 
     m_saveFileAsAct = new QAction(tr("&Save file as"), this);
@@ -1081,17 +1084,50 @@ QString MainWindow::askForFileName()
     return fileName;
 }
 
-bool MainWindow::saveAs(const QString &fileName)
+bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
 {
-    m_mainWidget->finishEditing();
-    if (!m_mainWidget->editor().document().saveQInk(fileName)) {
-        return false;
-    }
-    m_mainWidget->editor().setSaved(); // tells modified()
-    m_autosave->saved(fileName);
-    forgetRestored();
+    m_mainWidget->finishEditing(); // the text being written and the selection go into the file
+    QInkDoc::Document &document = m_mainWidget->editor().document();
+    const QString before = document.docName().isEmpty() ? QString() : QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink"));
+    // Named after the file at once, as Save will write there again; given back if it fails.
+    document.setFileName(fileName);
+    m_savesUnderWay.emplace_back(fileName, before);
+    m_autosave->save(fileName);
     setTitle();
-    return true;
+    if (wait == SaveWait::No) {
+        return true;
+    }
+    waitForSaves();
+    return m_lastSaveOk;
+}
+
+void MainWindow::waitForSaves()
+{
+    m_autosave->finishSaves();
+}
+
+void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown)
+{
+    QString before;
+    if (!m_savesUnderWay.empty()) {
+        before = m_savesUnderWay.front().second;
+        m_savesUnderWay.pop_front();
+    }
+    m_lastSaveOk = ok;
+    if (ok) {
+        if (shown) {
+            forgetRestored();
+        }
+    } else {
+        QInkDoc::Document &document = m_mainWidget->editor().document();
+        // Unless a later save named it again, the document keeps the name it had.
+        if (shown && QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink")) == fileName) {
+            document.setFileName(before);
+        }
+        QMessageBox::warning(this, tr("Save"), tr("Couldn't save %1.").arg(QDir::toNativeSeparators(fileName)));
+    }
+    setTitle();
+    modified();
 }
 
 bool MainWindow::saveFileAs()
@@ -1105,7 +1141,7 @@ bool MainWindow::saveFileAs()
     return saveAs(fileName);
 }
 
-bool MainWindow::saveFile()
+bool MainWindow::saveFile(SaveWait wait)
 {
     QString dir;
     QString fileName;
@@ -1123,7 +1159,7 @@ bool MainWindow::saveFile()
         return false;
     }
 
-    return saveAs(fileName);
+    return saveAs(fileName, wait);
 }
 
 void MainWindow::exportPDF()
@@ -1622,6 +1658,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
 bool MainWindow::maybeSave()
 {
     m_discardAsked = false;
+    // Ctrl+S just before: its outcome decides whether there is anything to ask.
+    waitForSaves();
     if (m_mainWidget->editor().isModified()) {
         QMessageBox::StandardButton ret;
         ret = QMessageBox::warning(this,
@@ -1630,7 +1668,7 @@ bool MainWindow::maybeSave()
                                       "Do you want to save your changes?"),
                                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
         if (ret == QMessageBox::Save) {
-            return saveFile();
+            return saveFile(SaveWait::Yes);
         } else if (ret == QMessageBox::Cancel) {
             return false;
         }
@@ -1720,7 +1758,9 @@ void MainWindow::updateToolStatus()
 void MainWindow::updateSavedStatus()
 {
     // Saved where it has a file; an untitled document with nothing to keep is new.
-    if (m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText()) {
+    if (m_autosave && m_autosave->isSaving()) {
+        m_savedStatus.setText(tr("Saving…"));
+    } else if (m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText()) {
         m_savedStatus.setText(tr("Unsaved"));
     } else if (m_mainWidget->editor().document().docName().isEmpty()) {
         m_savedStatus.setText(tr("New"));

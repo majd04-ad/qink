@@ -71,8 +71,9 @@ signals:
     // A copy holding the changes up to stamp is written.
     void written(quint64 stamp);
     void failed(const QString &message);
-    // A save asked for is finished: written, or not (ok false).
-    void saveFinished(const QString &fileName, bool ok);
+    // A save asked for is finished: written, or not (ok false). shown: the document saved is still
+    // the one on the canvas.
+    void saveFinished(const QString &fileName, bool ok, bool shown);
 
 private:
     struct Saving {
