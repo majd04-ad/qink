@@ -4,6 +4,7 @@
 #include "core/model/image.h"
 #include "core/geometry.h"
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QImageReader>
 #include <QtMath>
 
@@ -33,17 +34,17 @@ void Image::paint(QPainter &painter, qreal zoom, bool last)
 
 void Image::toXml(QXmlStreamWriter &writer)
 {
-    QByteArray ba = m_data;
-    if (ba.isEmpty()) {
-        QBuffer buffer(&ba);
-        buffer.open(QIODevice::WriteOnly);
-        m_image.save(&buffer, "PNG");
-    }
-
     writer.writeStartElement("image");
     writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
-    writer.writeCDATA(ba.toBase64());
+    writer.writeCDATA(fileData().toBase64());
     writer.writeEndElement();
+}
+
+void Image::toXml(QXmlStreamWriter &writer, const QString &entryName) const
+{
+    writer.writeEmptyElement("image");
+    writer.writeAttribute(QXmlStreamAttribute("src", entryName));
+    writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
 }
 
 void Image::fromXml(QXmlStreamReader &reader)
@@ -51,9 +52,32 @@ void Image::fromXml(QXmlStreamReader &reader)
     QXmlStreamAttributes attributes = reader.attributes();
     QString elementText = reader.readElementText();
     loadFromData(QByteArray::fromBase64(elementText.toUtf8()));
+    readPlacement(attributes);
+}
 
-    QString matrixString = attributes.value("", "matrix").toString();
-    m_transform = QInk::stringToTransform(matrixString);
+void Image::readPlacement(const QXmlStreamAttributes &attributes)
+{
+    m_transform = QInk::stringToTransform(attributes.value("", "matrix").toString());
+}
+
+const QByteArray &Image::fileData()
+{
+    if (m_data.isEmpty() && !m_image.isNull()) {
+        QBuffer buffer(&m_data);
+        buffer.open(QIODevice::WriteOnly);
+        m_image.save(&buffer, "PNG");
+    }
+    return m_data;
+}
+
+QString Image::entryName()
+{
+    const QByteArray &data = fileData();
+    if (data.isEmpty()) {
+        return QString();
+    }
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+    return QStringLiteral("images/") + hash + (data.startsWith("\xff\xd8\xff") ? QStringLiteral(".jpg") : QStringLiteral(".png"));
 }
 
 bool Image::loadFromData(const QByteArray &data)

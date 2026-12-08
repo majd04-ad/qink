@@ -19,6 +19,7 @@
 #include "version.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -184,6 +185,9 @@ private Q_SLOTS:
     void readerRefusesTooManyEntries();
     void readerStopsAtTheEntryLimit();
     void readerStopsAtTheTotalLimit();
+    void pastedPictureKeepsItsName();
+    void photoKeepsItsBytesAndName();
+    void emptyPictureHasNoName();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -1218,6 +1222,54 @@ void TestFileFormat::readerStopsAtTheTotalLimit()
     QCOMPARE(reader->read(QStringLiteral("one")), std::optional<QByteArray>(zeros));
     QCOMPARE(reader->read(QStringLiteral("one")), std::optional<QByteArray>(zeros));
     QCOMPARE(reader->read(QStringLiteral("two")), std::nullopt);
+}
+
+namespace
+{
+
+QByteArray jpegOf(const QImage &picture)
+{
+    QByteArray jpeg;
+    QBuffer buffer(&jpeg);
+    buffer.open(QIODevice::WriteOnly);
+    picture.save(&buffer, "JPG", 50);
+    return jpeg;
+}
+
+}
+
+// A pasted picture is encoded as PNG once, and keeps that data and the name it gives.
+void TestFileFormat::pastedPictureKeepsItsName()
+{
+    QInkDoc::Image image(QPointF(10, 10));
+    image.m_image = sharpPicture(false);
+    QVERIFY(image.m_data.isEmpty());
+    const QString name = image.entryName();
+    QVERIFY2(QRegularExpression(QStringLiteral("^images/[0-9a-f]{64}\\.png$")).match(name).hasMatch(), qPrintable(name));
+    QVERIFY(!image.m_data.isEmpty());
+    QCOMPARE(image.entryName(), name);
+    const std::unique_ptr<QInkDoc::Element> copy = image.clone();
+    auto *copied = dynamic_cast<QInkDoc::Image *>(copy.get());
+    QCOMPARE(copied->m_data, image.m_data);
+    QCOMPARE(copied->entryName(), name);
+}
+
+// A photo keeps the bytes it was read from, and is named by them.
+void TestFileFormat::photoKeepsItsBytesAndName()
+{
+    const QByteArray jpeg = jpegOf(sharpPicture(false));
+    QInkDoc::Image image(QPointF(0, 0));
+    QVERIFY(image.loadFromData(jpeg));
+    QCOMPARE(image.fileData(), jpeg);
+    QCOMPARE(image.entryName(),
+             QStringLiteral("images/") + QString::fromLatin1(QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".jpg"));
+}
+
+void TestFileFormat::emptyPictureHasNoName()
+{
+    QInkDoc::Image image(QPointF(0, 0));
+    QVERIFY(image.fileData().isEmpty());
+    QVERIFY(image.entryName().isEmpty());
 }
 
 QTEST_MAIN(TestFileFormat)

@@ -27,11 +27,23 @@ public:
     // Reads the picture from file data in a format Qt reads; false, changing nothing, if it cannot.
     bool loadFromData(const QByteArray &data);
 
+    // The picture as a file: m_data, or, for a picture without it (pasted, dropped), PNG encoded
+    // once and kept in m_data, so that later saves reuse it. Empty for a picture with no pixels.
+    const QByteArray &fileData();
+    // Its name in a .qink container: "images/" and the SHA-256 of fileData() in hex, with ".jpg"
+    // for JPEG data and ".png" otherwise. A picture never changes, so its name never does.
+    // Empty for a picture with no pixels.
+    QString entryName();
+    // <image src="..." matrix="..."/>: the picture named, its data written as entryName.
+    void toXml(QXmlStreamWriter &writer, const QString &entryName) const;
+    // Its matrix, from the attributes of an <image> element.
+    void readPlacement(const QXmlStreamAttributes &attributes);
+
     QImage m_image;
     QTransform m_transform;
     // The PNG or JPEG data the picture was read from, saved as it is, so that saving never
-    // compresses it again. Empty for other pictures, such as pasted ones: they are saved as PNG,
-    // which keeps every pixel.
+    // compresses it again. Empty at first for other pictures, such as pasted ones: they are encoded
+    // as PNG, which keeps every pixel, when first saved (fileData()), and keep that data.
     QByteArray m_data;
 };
 
