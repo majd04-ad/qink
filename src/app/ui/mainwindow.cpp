@@ -50,6 +50,7 @@
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
 #include "core/formats/qinkdoc.h"
+#include "core/formats/recovery.h"
 #include "core/logging.h"
 #include "version.h"
 
@@ -222,11 +223,38 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     createToolBars();
     loadMyState(); // where the user left the toolbars
 
+    m_autosave = new Autosave(*m_mainWidget, QInkDoc::Recovery::defaultFolder(), this);
+    // A failed copy is told once, until a copy is written again.
+    connect(m_autosave, &Autosave::failed, this, [this](const QString &message) {
+        if (!m_copyFailureShown) {
+            m_copyFailureShown = true;
+            statusBar()->showMessage(message);
+        }
+    });
+    connect(m_autosave, &Autosave::written, this, [this]() {
+        m_copyFailureShown = false;
+    });
+    m_autosave->documentShown();
+
     updateGUI();
 }
 
 MainWindow::~MainWindow()
 {
+}
+
+Autosave &MainWindow::autosave()
+{
+    return *m_autosave;
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    // Away from the window: whatever was changed is kept now.
+    if (event->type() == QEvent::ActivationChange && !isActiveWindow()) {
+        m_autosave->writeNow();
+    }
+    QMainWindow::changeEvent(event);
 }
 
 void MainWindow::addFillActions(QMenu *shapes)
@@ -974,6 +1002,7 @@ void MainWindow::newFile()
     m_mainWidget->finishEditing(); // so that maybeSave() knows of the text being written
     if (maybeSave()) {
         m_mainWidget->newFile();
+        m_autosave->documentShown();
         updateGUI();
     } else {
         // ignore
@@ -1038,6 +1067,7 @@ bool MainWindow::saveFileAs()
 
     if (m_mainWidget->editor().document().saveQInk(fileName)) {
         m_mainWidget->editor().setSaved(); // tells modified()
+        m_autosave->saved(fileName);
         setTitle();
         return true;
     } else {
@@ -1067,6 +1097,7 @@ bool MainWindow::saveFile()
 
     if (m_mainWidget->editor().document().saveQInk(fileName)) {
         m_mainWidget->editor().setSaved(); // tells modified()
+        m_autosave->saved(fileName);
         setTitle();
         return true;
     } else {
@@ -1546,6 +1577,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     settings.setValue("cursorIcon", static_cast<int>(m_mainWidget->penCursor()));
     m_mainWidget->finishEditing();
     if (maybeSave()) {
+        m_autosave->finish();
         event->accept();
         saveMyGeometry();
         saveMyState();
@@ -1571,10 +1603,12 @@ bool MainWindow::maybeSave()
                                    tr("The document has been modified.\n"
                                       "Do you want to save your changes?"),
                                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (ret == QMessageBox::Save)
+        if (ret == QMessageBox::Save) {
             return saveFile();
-        else if (ret == QMessageBox::Cancel)
+        } else if (ret == QMessageBox::Cancel) {
             return false;
+        }
+        m_autosave->discard();
     }
     return true;
 }
@@ -1694,6 +1728,7 @@ void MainWindow::cloneWindow()
     window->m_mainWidget->update();
     window->updateGUI();
     window->modified(); // a copy with content is unsaved
+    window->m_autosave->documentShown();
 
     static_cast<TabletApplication *>(qApp)->mainWindows.append(window);
 }
@@ -1727,6 +1762,7 @@ bool MainWindow::loadFile(const QString &fileName)
 void MainWindow::showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses)
 {
     m_mainWidget->setDocument(document);
+    m_autosave->documentShown();
     setTitle();
     modified();
     if (document.isFromNewerVersion()) {

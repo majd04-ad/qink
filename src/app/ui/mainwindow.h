@@ -22,6 +22,7 @@
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
+#include "app/ui/autosave.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/xopp.h"
 
@@ -38,6 +39,9 @@ public:
     // Shows the drawings kept in store in its side panel.
     explicit MainWindow(SnippetStore &store = SnippetStore::shared(), QWidget *parent = nullptr);
     ~MainWindow() override;
+
+    // What keeps a copy of the window's unsaved work.
+    Autosave &autosave();
 
     void setTitle();
     // Opens a QInk document (.qink, or .moj from before the rename), or imports a Xournal (.xoj) or
@@ -74,6 +78,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     // The view's resizes: another page can come to its middle without a scroll.
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -184,6 +189,8 @@ private:
     SidePanel *m_sidePanel;
     PageList *m_pageList;
     SnippetStore &m_store;
+    Autosave *m_autosave;
+    bool m_copyFailureShown = false;
     SavedList *m_savedList;
     QScrollArea *m_savedArea; // the Saved tab
     DragPicture *m_dragPicture;

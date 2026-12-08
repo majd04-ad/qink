@@ -199,6 +199,8 @@ add_library(QInkApp STATIC
     src/app/ui/helpbrowser.h
     src/app/ui/icons.cpp
     src/app/ui/icons.h
+    src/app/ui/autosave.cpp
+    src/app/ui/autosave.h
     src/app/ui/mainwindow.cpp
     src/app/ui/mainwindow.h
     src/app/ui/pagesettingsdialog.cpp

@@ -71,11 +71,25 @@ QString cleanPath(const QString &path)
     return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }
 
+QString &folderSet()
+{
+    static QString folder;
+    return folder;
+}
+
 }
 
 QString defaultFolder()
 {
+    if (!folderSet().isEmpty()) {
+        return folderSet();
+    }
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/recovery");
+}
+
+void setDefaultFolder(const QString &folder)
+{
+    folderSet() = folder;
 }
 
 std::optional<Fingerprint> fingerprint(const QString &path)

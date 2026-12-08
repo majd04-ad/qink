@@ -9,6 +9,7 @@
 #include "app/panels/snippetstore.h"
 #include "core/formats/clipboardformat.h"
 #include "core/formats/gzip.h"
+#include "core/formats/recovery.h"
 #include "core/model/document.h"
 #include "core/model/stroke.h"
 
@@ -71,6 +72,9 @@ private:
 void TestSettings::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
+    // Recovery copies of the windows made here go into a folder of this run's own.
+    static QTemporaryDir recovery;
+    QInkDoc::Recovery::setDefaultFolder(recovery.path());
     QCoreApplication::setApplicationName(QStringLiteral("QInk"));
 
     // These tests delete settings files: make sure they are the test ones, in test mode's folder

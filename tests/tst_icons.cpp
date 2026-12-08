@@ -12,6 +12,7 @@
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
 #include "core/formats/qinkdoc.h"
+#include "core/formats/recovery.h"
 
 #include <QApplication>
 #include <QDir>
@@ -133,6 +134,9 @@ void TestIcons::initTestCase()
 {
     // Keeps settings away from the user's real configuration.
     QStandardPaths::setTestModeEnabled(true);
+    // Recovery copies of the windows made here go into a folder of this run's own.
+    static QTemporaryDir recovery;
+    QInkDoc::Recovery::setDefaultFolder(recovery.path());
     // No icon theme, wherever the tests run.
     QIcon::setThemeSearchPaths({});
     QIcon::setFallbackSearchPaths({});

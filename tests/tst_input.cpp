@@ -24,6 +24,7 @@
 #include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
 #include "core/editing/commands.h"
+#include "core/formats/recovery.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include <QApplication>
@@ -632,6 +633,9 @@ void TestInput::initTestCase()
 {
     // Keeps settings away from the user's real configuration.
     QStandardPaths::setTestModeEnabled(true);
+    // Recovery copies of the windows made here go into a folder of this run's own.
+    static QTemporaryDir recovery;
+    QInkDoc::Recovery::setDefaultFolder(recovery.path());
 }
 
 void TestInput::init()

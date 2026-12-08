@@ -26,8 +26,11 @@ class Document;
 namespace Recovery
 {
 
-// The data folder's recovery/.
+// Where windows keep their copies: the data folder's recovery/, or the folder set.
 QString defaultFolder();
+// Sets the folder defaultFolder() gives, as tests do so as not to share one; empty: the data
+// folder's again.
+void setDefaultFolder(const QString &folder);
 
 // What a file was when a copy was made of it: a copy is never restored over a file that changed.
 struct Fingerprint {
