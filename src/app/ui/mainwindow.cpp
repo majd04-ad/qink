@@ -190,6 +190,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         }
     }
     m_dragPicture = new DragPicture(this);
+    m_mainWidget->setDropArea(m_sidePanel);
     connect(m_savedList, &SavedList::itemDragStarted, this, &MainWindow::savedDragStarted);
     connect(m_savedList, &SavedList::itemDragMoved, this, [this](QPoint globalPos) {
         m_dragPicture->moveTo(mapFromGlobal(globalPos));
@@ -2088,8 +2089,10 @@ void MainWindow::savedDropped(const QString &id, QPoint globalPos)
     }
 }
 
-void MainWindow::selectionDragMoved(QPoint globalPos)
+void MainWindow::selectionDragMoved(QPoint globalPos, QRect seen)
 {
+    // The picture stays where the selection is seen, its middle where the selection's is.
+    const QPoint pictureAt = mapFromGlobal(seen.center());
     if (!m_selectionDragged) {
         m_selectionDragged = true;
         const QInkDoc::Selection &selection = m_mainWidget->editor().selection();
@@ -2098,9 +2101,9 @@ void MainWindow::selectionDragMoved(QPoint globalPos)
         if (!box.isEmpty()) {
             zoom = std::min({zoom, width() / box.width(), height() / box.height()});
         }
-        m_dragPicture->showAt(SavedList::picture(selection, zoom, devicePixelRatioF()), mapFromGlobal(globalPos));
+        m_dragPicture->showAt(SavedList::picture(selection, zoom, devicePixelRatioF()), pictureAt);
     } else {
-        m_dragPicture->moveTo(mapFromGlobal(globalPos));
+        m_dragPicture->moveTo(pictureAt);
     }
     // Resting on the Saved tab shows it.
     QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
@@ -2115,13 +2118,17 @@ void MainWindow::selectionDragMoved(QPoint globalPos)
     }
 }
 
-void MainWindow::selectionDragEnded(QPoint globalPos)
+void MainWindow::selectionDragEnded(QPoint globalPos, QRect seen)
 {
+    // Where the picture was seen, not only the pen, as it is what was dragged.
+    const QRect picture(mapToGlobal(m_dragPicture->pos()), m_dragPicture->size());
+    const bool pictureShown = m_dragPicture->isVisible();
     endSelectionDrag();
-    // Let go over the Saved list, or over the Saved tab's name.
+    // Let go with the pen or the picture over the Saved list, or the pen over the Saved tab's name.
     QWidget *listView = m_savedArea->viewport();
     QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
-    const bool overList = m_savedList->isVisible() && listView->rect().contains(listView->mapFromGlobal(globalPos));
+    const QRect listOnScreen(listView->mapToGlobal(QPoint()), listView->size());
+    const bool overList = m_savedList->isVisible() && (listOnScreen.contains(globalPos) || listOnScreen.intersects(pictureShown ? picture : seen));
     const bool overTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == m_sidePanel->tabs()->indexOf(m_savedArea);
     if (overList || overTab) {
         keepSelection();

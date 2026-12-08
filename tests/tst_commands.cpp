@@ -415,6 +415,7 @@ class TestCommands : public QObject
 
 private Q_SLOTS:
     void sidePanelHiddenAndToggled();
+    void sidePanelNeverCoversThePages();
     void savedTabShowsItemsNewestFirst();
     void savedItemCopiedPastes();
     void savedItemDeletedAfterAsking();
@@ -3131,6 +3132,27 @@ QList<qreal> a4Pages(int count)
     return QList<qreal>(count, 842.0);
 }
 
+}
+
+// In a narrow window (a 2-in-1 turned upright) the open panel sits beside the pages, never over
+// them: what lies under it is out of the view.
+void TestCommands::sidePanelNeverCoversThePages()
+{
+    MainWindow window;
+    window.resize(1200, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *panel = window.findChild<SidePanel *>();
+    actionNamed(window, u"Side &Panel")->trigger();
+    QTRY_VERIFY(panel->isVisible());
+    for (const int width : {1200, 800, 600, 500, 400, 300}) {
+        window.resize(width, 900);
+        QTRY_COMPARE(window.width(), std::max(width, window.minimumSizeHint().width()));
+        QWidget *viewport = window.findChild<Widget *>()->parentWidget(); // the pages' view
+        const QRect viewRect(viewport->mapTo(&window, QPoint()), viewport->size());
+        const QRect panelRect(panel->mapTo(&window, QPoint()), panel->size());
+        QVERIFY2(!viewRect.intersects(panelRect), qPrintable(QStringLiteral("width %1").arg(width)));
+    }
 }
 
 void TestCommands::sidePanelHiddenAndToggled()

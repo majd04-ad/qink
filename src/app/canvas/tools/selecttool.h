@@ -59,6 +59,8 @@ private:
     void putBack();
     void rotateTo(QPointF mousePos);
     void resizeTo(QPointF mousePos);
+    // Where the selection is seen with the pen at mousePos, on the canvas.
+    QRectF seenAt(QPointF mousePos) const;
     QPointF snapped(QPointF pagePos) const;
 
     ToolHost &m_host;
@@ -69,6 +71,8 @@ private:
     // A move: where it started, how far the selection moved since, and whether the pen is out of
     // the view, dragging the selection over the window (the selection is back where it started).
     QPointF m_pressPagePos;
+    QPointF m_pressCanvasPos;
+    QRectF m_startBox; // the selection's, on the canvas, when the move started
     size_t m_startPageNum = 0;
     QPointF m_moved;
     bool m_out = false;

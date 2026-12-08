@@ -132,7 +132,10 @@ void SelectionTransformTool::press(const ToolEvent &event)
         m_transform = Transform::Move;
         m_previousPagePos = snapped(layout.toPage(event.pos, layout.pageAt(event.pos.y())));
         m_pressPagePos = m_previousPagePos;
+        m_pressCanvasPos = event.pos;
         m_startPageNum = m_host.editor().selection().pageNum();
+        const QRectF box = m_host.editor().selection().boundingRect();
+        m_startBox = QRectF(layout.toCanvas(box.topLeft(), m_startPageNum), layout.toCanvas(box.bottomRight(), m_startPageNum));
         m_moved = QPointF();
         m_out = false;
         m_host.setCurrentState(CanvasState::MOVING_SELECTION);
@@ -177,7 +180,7 @@ void SelectionTransformTool::release(const ToolEvent &event)
     case Transform::Move:
         if (m_out) {
             m_out = false;
-            m_host.dragSelectionOut(ToolHost::DragOut::Dropped, event.pos);
+            m_host.dragSelectionOut(ToolHost::DragOut::Dropped, event.pos, seenAt(event.pos));
         }
         break;
     case Transform::Rotate: {
@@ -212,7 +215,7 @@ void SelectionTransformTool::cancel(const ToolEvent &event)
     if (m_transform == Transform::Move && m_out) {
         m_out = false;
         m_transform = Transform::None;
-        m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, event.pos);
+        m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, event.pos, seenAt(event.pos));
         m_host.setCurrentState(CanvasState::SELECTED);
         return;
     }
@@ -229,21 +232,28 @@ void SelectionTransformTool::putBack()
     m_moved = QPointF();
 }
 
+QRectF SelectionTransformTool::seenAt(QPointF mousePos) const
+{
+    return m_startBox.translated(mousePos - m_pressCanvasPos);
+}
+
 void SelectionTransformTool::moveTo(QPointF mousePos)
 {
-    // Out of the view the selection is dragged over the window, from where it was.
-    if (!m_host.isInView(mousePos)) {
+    // Out of the view, or seen reaching the side panel, the selection is dragged over the window,
+    // from where it was.
+    const QRectF seen = seenAt(mousePos);
+    if (!m_host.isInView(mousePos) || m_host.touchesDropArea(seen)) {
         if (!m_out) {
             putBack();
             m_out = true;
         }
-        m_host.dragSelectionOut(ToolHost::DragOut::Moved, mousePos);
+        m_host.dragSelectionOut(ToolHost::DragOut::Moved, mousePos, seen);
         return;
     }
     if (m_out) {
         // Back in the view: moved by how far the pen went since it went down.
         m_out = false;
-        m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, mousePos);
+        m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, mousePos, seen);
         m_previousPagePos = m_pressPagePos;
     }
     const QInkDoc::PageLayout layout = m_host.pageLayout();

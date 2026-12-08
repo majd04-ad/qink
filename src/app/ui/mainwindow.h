@@ -180,8 +180,8 @@ private slots:
     void savedDropped(const QString &id, QPoint globalPos);
     // The selection dragged out of the view: its picture follows; resting on the Saved tab shows
     // it; let go over the Saved list, it is kept.
-    void selectionDragMoved(QPoint globalPos);
-    void selectionDragEnded(QPoint globalPos);
+    void selectionDragMoved(QPoint globalPos, QRect seen);
+    void selectionDragEnded(QPoint globalPos, QRect seen);
     void endSelectionDrag();
     // Keeps the selection shown in the Saved tab; false, saying so, when it could not be written.
     bool keepSelection();

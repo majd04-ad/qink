@@ -109,14 +109,18 @@ public:
     virtual void setInputEnabled(bool enabled) = 0;
     // Whether a canvas position is in the view, the part of the canvas on the screen.
     virtual bool isInView(QPointF canvasPos) const = 0;
-    // The selection, moved out of the view, is dragged over the window: the pen moved to, or was
-    // lifted at, a canvas position, or the gesture was cancelled.
+    // Whether a canvas rectangle reaches where a selection can be dropped off the page: the side
+    // panel, when it is open.
+    virtual bool touchesDropArea(QRectF canvasRect) const = 0;
+    // The selection, moved out of the view or onto the drop area, is dragged over the window: the
+    // pen moved to, or was lifted at, a canvas position, the selection seen at a canvas rectangle;
+    // or the gesture was cancelled.
     enum class DragOut {
         Moved,
         Dropped,
         Cancelled
     };
-    virtual void dragSelectionOut(DragOut phase, QPointF canvasPos) = 0;
+    virtual void dragSelectionOut(DragOut phase, QPointF canvasPos, QRectF seen) = 0;
 
 protected:
     ~ToolHost() = default;

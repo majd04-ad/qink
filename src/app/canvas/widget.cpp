@@ -1769,19 +1769,35 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
 
 bool Widget::isInView(QPointF canvasPos) const
 {
+    // The canvas is the view's child: mapped from it to the view (mapFrom takes a parent only).
     const QWidget *viewport = m_scrollArea->viewport();
-    return QRectF(viewport->rect()).contains(viewport->mapFrom(this, canvasPos));
+    return QRectF(viewport->rect()).contains(mapTo(viewport, canvasPos));
 }
 
-void Widget::dragSelectionOut(DragOut phase, QPointF canvasPos)
+bool Widget::touchesDropArea(QRectF canvasRect) const
+{
+    if (!m_dropArea || !m_dropArea->isVisible()) {
+        return false;
+    }
+    const QRectF onScreen(mapToGlobal(canvasRect.topLeft()), canvasRect.size());
+    return QRectF(m_dropArea->mapToGlobal(QPointF()), m_dropArea->size()).intersects(onScreen);
+}
+
+void Widget::setDropArea(QWidget *area)
+{
+    m_dropArea = area;
+}
+
+void Widget::dragSelectionOut(DragOut phase, QPointF canvasPos, QRectF seen)
 {
     const QPoint globalPos = mapToGlobal(canvasPos).toPoint();
+    const QRect seenOnScreen = QRectF(mapToGlobal(seen.topLeft()), seen.size()).toAlignedRect();
     switch (phase) {
     case DragOut::Moved:
-        emit selectionDragMoved(globalPos);
+        emit selectionDragMoved(globalPos, seenOnScreen);
         break;
     case DragOut::Dropped:
-        emit selectionDragEnded(globalPos);
+        emit selectionDragEnded(globalPos, seenOnScreen);
         break;
     case DragOut::Cancelled:
         emit selectionDragCancelled();

@@ -103,6 +103,8 @@ public:
     bool hasUnsavedText() const;
     // Whether a stroke, shape, lasso, drag or erasing is under way: the pen is down on the canvas.
     bool gestureUnderWay() const;
+    // A selection dragged onto area (the side panel) leaves the page, as it does out of the view.
+    void setDropArea(QWidget *area);
     // A copy of the document as it is being edited: with the selection's elements on their page and
     // the text being written on its page, while the canvas goes on as it is.
     QInkDoc::Document snapshot() const;
@@ -268,8 +270,9 @@ signals:
     // The selection, moved out of the view, is dragged over the window: the pen is at a position
     // on the screen, or was lifted there; or the drag ended where it was (back in the view, or
     // cancelled). The selection stays where it was all along.
-    void selectionDragMoved(QPoint globalPos);
-    void selectionDragEnded(QPoint globalPos);
+    // seen: where the selection is seen, on the screen.
+    void selectionDragMoved(QPoint globalPos, QRect seen);
+    void selectionDragEnded(QPoint globalPos, QRect seen);
     void selectionDragCancelled();
     // The canvas may no longer be busy: a gesture ended, the fingers lifted, the zoom settled or
     // the state changed.
@@ -356,7 +359,8 @@ private:
     void gestureEnded() override;
     void setInputEnabled(bool enabled) override;
     bool isInView(QPointF canvasPos) const override;
-    void dragSelectionOut(DragOut phase, QPointF canvasPos) override;
+    bool touchesDropArea(QRectF canvasRect) const override;
+    void dragSelectionOut(DragOut phase, QPointF canvasPos, QRectF seen) override;
 
     // Makes the overlay ready ahead of the pen going down while the chosen tool uses one, and lets
     // go of it otherwise.
@@ -427,6 +431,7 @@ private:
     void rulerTouch(const QTouchEvent &touch);
 
     QScrollArea *m_scrollArea;
+    QPointer<QWidget> m_dropArea; // where a selection dragged leaves the page
 
     qreal m_zoom;
     qreal m_maxZoom = MAX_ZOOM;

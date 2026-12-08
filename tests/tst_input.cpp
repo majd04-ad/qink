@@ -413,6 +413,10 @@ private slots:
     void selectionDraggedOntoSavedIsKept();
     void selectionDraggedOverTheSavedTabSwitches();
     void selectionDraggedOutAndBackMoves();
+    void selectionDraggedOntoSavedInANarrowWindow();
+    void selectionOverThePanelLeavesAScrolledPage();
+    void selectionTouchingThePanelGoesToIt();
+    void selectionTouchingThePanelAndBackMoves();
     void selectionDraggedOutWithTheDockClosedGoesBack();
     void selectionDroppedOnTheSavedTabIsKept();
     void sweepingOverTheSavedTabDoesNotSwitch();
@@ -5344,12 +5348,13 @@ struct KeepWindow {
     QRectF box; // the selection's, in page units
     int steps = 0; // undo steps, the selection made
 
-    explicit KeepWindow(std::optional<int> tab)
+    // across: how far the page is scrolled across, at zoom.
+    explicit KeepWindow(std::optional<int> tab, int width = 1000, qreal zoom = 1.0, int across = 0)
         : canvas(window.findChild<Widget *>())
         , panel(window.findChild<SidePanel *>())
         , list(window.findChild<SavedList *>())
     {
-        window.resize(1000, 800);
+        window.resize(width, 800);
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         if (tab) {
@@ -5359,8 +5364,11 @@ struct KeepWindow {
         } else {
             panel->hide();
         }
-        canvas->zoomTo(1.0);
+        canvas->zoomTo(zoom);
         canvas->scrollDocumentToPageNum(0);
+        if (across > 0) {
+            window.findChild<QScrollArea *>()->horizontalScrollBar()->setValue(across);
+        }
         canvas->setCurrentTool(Widget::Tool::PEN);
         const QPointF from = canvasPos(viewport(), viewport()->rect().center()) - QPointF(50, 0);
         tablet(QEvent::TabletPress, from);
@@ -5414,6 +5422,82 @@ struct KeepWindow {
     }
 };
 
+}
+
+// The bug seen on a 2-in-1 turned upright: zoomed in, the page scrolled across, the pen over the
+// panel was taken for a pen over the page, and the selection went under the panel.
+void TestInput::selectionOverThePanelLeavesAScrolledPage()
+{
+    KeepWindow w(1, 520, 2.0, 400);
+    QCOMPARE(w.canvas->geometry().x(), -400); // scrolled across
+    const QPointF middle = w.grab();
+    const QPointF target(w.overList().x(), middle.y()); // straight across onto the list
+    for (int i = 1; i <= 10; ++i) {
+        w.tablet(QEvent::TabletMove, middle + (target - middle) * (i / 10.0));
+    }
+    QVERIFY(w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, target);
+    QCOMPARE(w.store.snippets().size(), 1);
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+}
+
+// A narrow window (a 2-in-1 turned upright): the page is wider than its view and goes on behind the
+// panel. Dragged across the view's edge onto the panel, the selection leaves the page.
+void TestInput::selectionDraggedOntoSavedInANarrowWindow()
+{
+    KeepWindow w(1, 520);
+    const QPointF middle = w.grab();
+    // Across the edge of the view, a step at a time, as a pen goes.
+    const QPointF target = w.overList();
+    for (int i = 1; i <= 10; ++i) {
+        w.tablet(QEvent::TabletMove, middle + (target - middle) * (i / 10.0));
+    }
+    w.tablet(QEvent::TabletRelease, target);
+    QCOMPARE(w.store.snippets().size(), 1);
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+}
+
+namespace
+{
+// Just inside the left edge of the pages' view, level with the selection, on the canvas.
+QPointF insideTheViewsEdge(const KeepWindow &w)
+{
+    QWidget *view = w.canvas->parentWidget();
+    return QPointF(w.canvas->mapFrom(view, QPoint(3, 0)).x(), w.selectionMiddle().y());
+}
+}
+
+// What is seen decides: a selection whose picture reaches the panel goes to it, though the pen is
+// still over the page.
+void TestInput::selectionTouchingThePanelGoesToIt()
+{
+    KeepWindow w(1, 520);
+    const QPointF middle = w.grab();
+    const QPointF edge = insideTheViewsEdge(w);
+    QVERIFY(w.canvas->parentWidget()->rect().contains(w.canvas->mapTo(w.canvas->parentWidget(), edge.toPoint())));
+    for (int i = 1; i <= 5; ++i) {
+        w.tablet(QEvent::TabletMove, middle + (edge - middle) * (i / 5.0));
+    }
+    QVERIFY(w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, edge);
+    QCOMPARE(w.store.snippets().size(), 1);
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+    QCOMPARE(w.canvas->editor().undoStack().count(), w.steps);
+}
+
+// Pulled back off the panel, it moves on the page again, as far as the pen went.
+void TestInput::selectionTouchingThePanelAndBackMoves()
+{
+    KeepWindow w(1, 520);
+    const QPointF middle = w.grab();
+    w.tablet(QEvent::TabletMove, insideTheViewsEdge(w));
+    QVERIFY(w.window.findChild<DragPicture *>()->isVisible());
+    const QPointF back = middle + QPointF(0, 30);
+    w.tablet(QEvent::TabletMove, back);
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, back);
+    QVERIFY(w.store.snippets().empty());
+    QVERIFY(QLineF(w.canvas->editor().selection().boundingRect().center(), w.box.center() + QPointF(0, 30)).length() <= 1);
 }
 
 void TestInput::selectionDraggedOntoSavedIsKept()
