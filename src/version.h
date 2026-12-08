@@ -34,6 +34,8 @@
 // 5: a page's background has Xournal++'s paper: its style (plain, ruled, lined, staves, graph,
 //    dotted, isodotted, isograph) and config (its settings, "k=v,k=v", left out when empty)
 //    attributes. Older files wrote style="plain" and are plain.
-#define DOC_VERSION 5
+// 6: the file is a ZIP container (mimetype, document.xml, images/); a picture is an entry in images/,
+//    named by <image src>, its matrix as before. Older files are gzipped XML with pictures inline.
+#define DOC_VERSION 6
 
 #endif // VERSION_H

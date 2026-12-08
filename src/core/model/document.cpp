@@ -8,6 +8,7 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 
+#include "core/formats/container.h"
 #include "core/formats/gzip.h"
 #include "version.h"
 
@@ -176,9 +177,33 @@ bool Document::loadXOJ(QString fileName)
 
 bool Document::loadQInk(QString fileName)
 {
-    const std::optional<QByteArray> xml = readXml(fileName);
-    if (!xml || !fromQInkXml(*xml, fileName)) {
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) {
         return false;
+    }
+    QByteArray content = file.readAll();
+    file.close();
+    if (Container::isZip(content)) {
+        const std::unique_ptr<Container::Reader> reader = Container::Reader::open(std::move(content));
+        if (!reader) {
+            return false;
+        }
+        // Not needed, as another tool may leave it out; but if present, it names QInk's documents.
+        if (reader->contains(QStringLiteral("mimetype")) && reader->read(QStringLiteral("mimetype")) != QByteArray(Container::MimeType)) {
+            qCDebug(lcDocument) << fileName << "is a ZIP archive but not a QInk document";
+            return false;
+        }
+        const std::optional<QByteArray> xml = reader->read(QStringLiteral("document.xml"));
+        if (!xml || !fromQInkXml(*xml, fileName, [&reader](const QString &name) {
+                return reader->read(name);
+            })) {
+            return false;
+        }
+    } else {
+        const std::optional<QByteArray> xml = content.startsWith("\x1f\x8b") ? gzipDecompress(content) : std::optional<QByteArray>(content);
+        if (!xml || !fromQInkXml(*xml, fileName)) {
+            return false;
+        }
     }
     const QFileInfo fileInfo(fileName);
     m_path = fileInfo.absolutePath();
@@ -186,7 +211,7 @@ bool Document::loadQInk(QString fileName)
     return true;
 }
 
-bool Document::fromQInkXml(const QByteArray &xml, const QString &source)
+bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const EntryLookup &entries)
 {
     QXmlStreamReader reader(xml);
 
@@ -237,7 +262,19 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source)
         }
         if (image) {
             Image newImage(QPointF(0, 0));
-            newImage.fromXml(reader);
+            const QXmlStreamAttributes attributes = reader.attributes();
+            if (attributes.hasAttribute(QStringLiteral("src"))) {
+                // In an entry of the container, since docversion 6.
+                const QString name = attributes.value(QStringLiteral("src")).toString();
+                const std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
+                if (!data || !newImage.loadFromData(*data)) {
+                    qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
+                    return false;
+                }
+                newImage.readPlacement(attributes);
+            } else {
+                newImage.fromXml(reader);
+            }
             loaded.back().appendElement(newImage.clone());
         }
         if (text) {
@@ -268,8 +305,19 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source)
 
 bool Document::saveQInk(QString fileName)
 {
-    const QByteArray uncompressedData = toQInkXml();
-    if (uncompressedData.isEmpty() || !writeGzipFile(fileName, uncompressedData)) {
+    PictureEntries pictures;
+    const QByteArray xml = toQInkXml(&pictures);
+    if (xml.isEmpty()) {
+        return false;
+    }
+    // The mimetype first and stored, so that the file's type shows in its first bytes; pictures
+    // stored, as they are compressed already.
+    std::vector<Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(Container::MimeType), false}, {QStringLiteral("document.xml"), xml, true}};
+    for (const auto &[name, data] : pictures) {
+        entries.push_back({name, data, false});
+    }
+    const std::optional<QByteArray> archive = Container::build(entries);
+    if (!archive || !writeFileSafely(fileName, *archive)) {
         return false;
     }
     setDocumentChanged(false);
@@ -279,7 +327,7 @@ bool Document::saveQInk(QString fileName)
     return true;
 }
 
-QByteArray Document::toQInkXml() const
+QByteArray Document::toQInkXml(PictureEntries *pictures) const
 {
     QByteArray uncompressedData;
 
@@ -314,6 +362,18 @@ QByteArray Document::toQInkXml() const
         writer.writeStartElement("layer");
 
         for (auto &element : pages[i].elements()) {
+            if (auto *image = dynamic_cast<Image *>(element.get())) {
+                const QString name = image->entryName();
+                if (name.isEmpty()) {
+                    qCWarning(lcDocument) << "A picture with no pixels is left out";
+                    continue;
+                }
+                if (pictures) {
+                    pictures->try_emplace(name, image->fileData());
+                    image->toXml(writer, name);
+                    continue;
+                }
+            }
             element->toXml(writer);
         }
 

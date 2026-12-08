@@ -6,8 +6,17 @@
 
 #include "core/model/page.h"
 
+#include <functional>
+#include <map>
+#include <optional>
+
 namespace QInkDoc
 {
+
+// The pictures of a .qink container, by entry name (images/...), sorted.
+using PictureEntries = std::map<QString, QByteArray>;
+// An entry of a .qink container by name, or std::nullopt.
+using EntryLookup = std::function<std::optional<QByteArray>(const QString &name)>;
 
 class Document
 {
@@ -22,20 +31,26 @@ public:
     // documents instead (xopp.h).
     bool loadXOJ(QString fileName);
 
-    // Opens a QInk document (.qink, or .moj from MrWriter).
+    // Opens a QInk document (.qink, or .moj from MrWriter): a ZIP container since docversion 6,
+    // gzipped or plain XML before.
     // Both loaders return false, leaving the document as it was, for a file that cannot be read or
     // that they could not have written: one without pages, or with elements outside a page.
     bool loadQInk(QString fileName);
     // True after loadQInk read a file whose docversion is higher than DOC_VERSION: it may hold
     // content that this version does not show and would drop when saving.
     bool isFromNewerVersion() const;
+    // Saves it as a ZIP container: mimetype, document.xml and each picture once in images/.
     bool saveQInk(QString fileName);
 
-    // The XML of a QInk document, as in a .qink file before it is compressed; empty if it could not
-    // be written. Reading it replaces the pages (not the name or path), or, for XML QInk cannot
-    // read, changes nothing and returns false. source names it in messages.
-    QByteArray toQInkXml() const;
-    bool fromQInkXml(const QByteArray &xml, const QString &source = QString());
+    // The XML of a QInk document, as in a .qink file's document.xml; empty if it could not be
+    // written. Without pictures, each picture is written in it (base64), as on the clipboard;
+    // with it, each is named (<image src="images/...">) and its data added to pictures once. A
+    // picture with no pixels is left out. Reading it replaces the pages (not the name or path),
+    // or, for XML QInk cannot read, changes nothing and returns false. A named picture is read
+    // through entries; without them, or if a picture is missing or cannot be decoded, reading
+    // fails. source names it in messages.
+    QByteArray toQInkXml(PictureEntries *pictures = nullptr) const;
+    bool fromQInkXml(const QByteArray &xml, const QString &source = QString(), const EntryLookup &entries = {});
 
     bool setDocName(QString docName);
     QString docName();

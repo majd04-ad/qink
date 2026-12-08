@@ -25,6 +25,11 @@ constexpr qsizetype MaxDecompressedSize = qsizetype(1024) * 1024 * 1024;
 // incomplete, or if it unpacks to more than maxSize bytes.
 std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize = MaxDecompressedSize);
 
+// Writes data to a file. The file is replaced only once all of it is written, so that a save that
+// fails, as on a full disk, leaves the file as it was; where no file can be made beside it, it is
+// written in place. False if it could not be written.
+bool writeFileSafely(const QString &fileName, const QByteArray &data);
+
 // Writes data, gzipped, to a file. The file is replaced only once all of it is written, so that a
 // save that fails, as on a full disk, leaves the file as it was. False if it could not be written.
 bool writeGzipFile(const QString &fileName, const QByteArray &data);

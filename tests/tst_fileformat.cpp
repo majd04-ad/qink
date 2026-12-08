@@ -30,6 +30,8 @@
 
 #include <zip.h>
 
+#include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -50,13 +52,54 @@ const Stroke *strokeAt(Document &doc, size_t page, size_t element)
     return dynamic_cast<const Stroke *>(doc.pages.at(page).elements().at(element).get());
 }
 
-QByteArray decompressedFile(const QString &fileName)
+// The XML of a saved .qink: its container's document.xml, or, for an older file, the file unzipped.
+QByteArray savedXml(const QString &fileName)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
-    return QInkDoc::gzipDecompress(file.readAll()).value_or(QByteArray());
+    const QByteArray content = file.readAll();
+    if (QInkDoc::Container::isZip(content)) {
+        const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(content);
+        return reader ? reader->read(QStringLiteral("document.xml")).value_or(QByteArray()) : QByteArray();
+    }
+    return QInkDoc::gzipDecompress(content).value_or(QByteArray());
+}
+
+// The entries of a saved .qink's container, by name.
+std::map<QString, QByteArray> savedEntries(const QString &fileName)
+{
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QByteArray content = file.readAll();
+    zip_error_t error;
+    zip_error_init(&error);
+    zip_source_t *source = zip_source_buffer_create(content.constData(), zip_uint64_t(content.size()), 0, &error);
+    zip_t *zip = source ? zip_open_from_source(source, ZIP_RDONLY, &error) : nullptr;
+    zip_error_fini(&error);
+    std::map<QString, QByteArray> entries;
+    if (!zip) {
+        if (source) {
+            zip_source_free(source);
+        }
+        return entries;
+    }
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(content);
+    for (zip_int64_t i = 0; i < zip_get_num_entries(zip, 0); ++i) {
+        const QString name = QString::fromUtf8(zip_get_name(zip, zip_uint64_t(i), 0));
+        entries[name] = reader->read(name).value_or(QByteArray());
+    }
+    zip_discard(zip);
+    return entries;
+}
+
+bool writeFile(const QString &fileName, const QByteArray &content)
+{
+    QFile file(fileName);
+    return file.open(QIODevice::WriteOnly) && file.write(content) == content.size();
 }
 
 Stroke makeStroke(QPolygonF points, QVector<qreal> pressures, QColor color, qreal penWidth, QVector<qreal> pattern)
@@ -188,6 +231,13 @@ private Q_SLOTS:
     void pastedPictureKeepsItsName();
     void photoKeepsItsBytesAndName();
     void emptyPictureHasNoName();
+    void qinkSavesAContainer();
+    void picturesAreEntries();
+    void damagedContainersAreRefused_data();
+    void damagedContainersAreRefused();
+    void rezippedContainerOpens();
+    void sameEntryNamedTwiceIsReadOnce();
+    void emptyPictureIsLeftOut();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -283,9 +333,9 @@ void TestFileFormat::qinkSaveIsStable()
     QVERIFY(reloaded.loadQInk(first));
     QVERIFY(reloaded.saveQInk(second));
 
-    const QByteArray firstXml = decompressedFile(first);
+    const QByteArray firstXml = savedXml(first);
     QVERIFY(!firstXml.isEmpty());
-    QCOMPARE(decompressedFile(second), firstXml);
+    QCOMPARE(savedXml(second), firstXml);
 }
 
 void TestFileFormat::qinkDocumentVersion_data()
@@ -306,9 +356,10 @@ void TestFileFormat::qinkDocumentVersion_data()
     QTest::newRow("QInk, docversion 2, renamed") << qink << QStringLiteral(" docversion=\"2\"") << false;
     QTest::newRow("QInk, docversion 3, text in points") << qink << QStringLiteral(" docversion=\"3\"") << false;
     QTest::newRow("QInk, docversion 4, fills") << qink << QStringLiteral(" docversion=\"4\"") << false;
-    QTest::newRow("QInk, docversion 5, now") << qink << QStringLiteral(" docversion=\"5\"") << false;
-    QTest::newRow("QInk, docversion 6, newer") << qink << QStringLiteral(" docversion=\"6\"") << true;
-    QTest::newRow("MrWriter, docversion 6, newer") << mrWriter << QStringLiteral(" docversion=\"6\"") << true;
+    QTest::newRow("QInk, docversion 5, papers") << qink << QStringLiteral(" docversion=\"5\"") << false;
+    QTest::newRow("QInk, docversion 6, now") << qink << QStringLiteral(" docversion=\"6\"") << false;
+    QTest::newRow("QInk, docversion 7, newer") << qink << QStringLiteral(" docversion=\"7\"") << true;
+    QTest::newRow("MrWriter, docversion 7, newer") << mrWriter << QStringLiteral(" docversion=\"7\"") << true;
 }
 
 void TestFileFormat::qinkDocumentVersion()
@@ -351,9 +402,9 @@ void TestFileFormat::qinkSaveWritesDocumentVersion()
     const QString saved = dir.filePath(QStringLiteral("saved.moj"));
     QVERIFY(doc.saveQInk(saved));
 
-    const QByteArray xml = decompressedFile(saved);
+    const QByteArray xml = savedXml(saved);
     QVERIFY(xml.contains("<QInk version="));
-    QVERIFY(xml.contains("docversion=\"5\""));
+    QVERIFY(xml.contains("docversion=\"6\""));
     QVERIFY(xml.contains("</QInk>"));
     QVERIFY(!xml.contains("MrWriter"));
     Document reloaded;
@@ -423,7 +474,7 @@ void TestFileFormat::qinkSaveWritesAppVersion()
 
     // The QInk version that saved the file, as major.minor.patch.
     const QString expected = QStringLiteral("version=\"%1.%2.%3\"").arg(MAJOR_VERSION).arg(MINOR_VERSION).arg(PATCH_VERSION);
-    QVERIFY2(decompressedFile(saved).contains(expected.toUtf8()), qPrintable(expected));
+    QVERIFY2(savedXml(saved).contains(expected.toUtf8()), qPrintable(expected));
 }
 
 void TestFileFormat::qinkRoundTripPreservesAllElementTypes()
@@ -511,7 +562,7 @@ void TestFileFormat::qinkKeepsFillAndLineEnds()
     const QString saved = dir.filePath(QStringLiteral("ends.qink"));
     QVERIFY(doc.saveQInk(saved));
 
-    const QByteArray xml = decompressedFile(saved);
+    const QByteArray xml = savedXml(saved);
     QCOMPARE(xml.count("capStyle=\"butt\""), 1);
     QCOMPARE(xml.count("capStyle=\"square\""), 1);
     QCOMPARE(xml.count("capStyle="), 2);
@@ -704,7 +755,9 @@ void TestFileFormat::picturesKeepTheirFileData()
     Document doc;
     QVERIFY(doc.loadQInk(fileName));
     QVERIFY(doc.saveQInk(fileName));
-    QVERIFY(decompressedFile(fileName).contains(jpeg.toBase64()));
+    const QString name =
+        QStringLiteral("images/") + QString::fromLatin1(QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".jpg");
+    QCOMPARE(savedEntries(fileName)[name], jpeg);
 }
 
 // A save that cannot be written says so, and leaves the file as it was.
@@ -918,7 +971,7 @@ void TestFileFormat::qinkWritesBackgroundsAsXournal()
     QVERIFY(dir.isValid());
     const QString saved = dir.filePath(QStringLiteral("saved.qink"));
     QVERIFY(doc.saveQInk(saved));
-    const QByteArray xml = decompressedFile(saved);
+    const QByteArray xml = savedXml(saved);
     QVERIFY(xml.contains("<background type=\"solid\" color=\"#ffffffff\" style=\"graph\" config=\"m1=40,rm=1\"/>"));
     QVERIFY(xml.contains("<background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/>"));
 }
@@ -1270,6 +1323,207 @@ void TestFileFormat::emptyPictureHasNoName()
     QInkDoc::Image image(QPointF(0, 0));
     QVERIFY(image.fileData().isEmpty());
     QVERIFY(image.entryName().isEmpty());
+}
+
+// A .qink is saved as a ZIP container: its mimetype, and the pages in document.xml.
+void TestFileFormat::qinkSavesAContainer()
+{
+    Document doc;
+    QVERIFY(doc.loadQInk(dataFile(QStringLiteral("MrWriter.moj"))));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString saved = dir.filePath(QStringLiteral("saved.qink"));
+    QVERIFY(doc.saveQInk(saved));
+    QFile file(saved);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(QInkDoc::Container::isZip(file.readAll()));
+    std::map<QString, QByteArray> entries = savedEntries(saved);
+    QCOMPARE(entries[QStringLiteral("mimetype")], QByteArray("application/x-qink"));
+    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"6\""));
+    QCOMPARE(entries.size(), size_t(2));
+}
+
+namespace
+{
+
+const QInkDoc::Image *imageAt(const Document &doc, size_t element)
+{
+    return dynamic_cast<const QInkDoc::Image *>(doc.pages.at(0).elements().at(element).get());
+}
+
+}
+
+// Each picture is an entry of its own, stored as it is and named by its content: the same picture
+// twice is one entry. The XML names them, and they come back as they were.
+void TestFileFormat::picturesAreEntries()
+{
+    const QByteArray jpeg = jpegOf(sharpPicture(false));
+    Document doc;
+    for (int i = 0; i < 2; ++i) {
+        QInkDoc::Image pasted(QPointF(10 + 100 * i, 10));
+        pasted.m_image = sharpPicture(true);
+        doc.pages[0].appendElement(pasted.clone());
+    }
+    QInkDoc::Image photo(QPointF(0, 300));
+    QVERIFY(photo.loadFromData(jpeg));
+    photo.transform(QTransform().rotate(30));
+    doc.pages[0].appendElement(photo.clone());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString saved = dir.filePath(QStringLiteral("pictures.qink"));
+    QVERIFY(doc.saveQInk(saved));
+
+    std::map<QString, QByteArray> entries = savedEntries(saved);
+    QStringList pictures;
+    for (const auto &[name, data] : entries) {
+        if (name.startsWith(QStringLiteral("images/"))) {
+            pictures << name;
+        }
+    }
+    QCOMPARE(pictures.size(), 2);
+    const QString photoName =
+        QStringLiteral("images/") + QString::fromLatin1(QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".jpg");
+    QCOMPARE(entries[photoName], jpeg);
+    QFile file(saved);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray archive = file.readAll();
+    for (const QString &name : std::as_const(pictures)) {
+        QCOMPARE(compressionMethod(archive, name.toUtf8().constData()), ZIP_CM_STORE);
+    }
+    const QByteArray xml = entries[QStringLiteral("document.xml")];
+    QCOMPARE(xml.count("<image src=\"images/"), 3);
+    QVERIFY(!xml.contains("CDATA"));
+
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(saved));
+    QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(3));
+    for (size_t i = 0; i < 3; ++i) {
+        QCOMPARE(imageAt(reloaded, i)->m_image.convertToFormat(QImage::Format_ARGB32), imageAt(doc, i)->m_image.convertToFormat(QImage::Format_ARGB32));
+        // Written as text with six significant digits: the same to within that.
+        const QTransform loaded = imageAt(reloaded, i)->m_transform;
+        const QTransform before = imageAt(doc, i)->m_transform;
+        for (const auto &[got, want] : {std::pair{loaded.m11(), before.m11()},
+                                        {loaded.m12(), before.m12()},
+                                        {loaded.m21(), before.m21()},
+                                        {loaded.m22(), before.m22()},
+                                        {loaded.dx(), before.dx()},
+                                        {loaded.dy(), before.dy()}}) {
+            QVERIFY2(std::abs(got - want) < 1e-3, qPrintable(QStringLiteral("%1 != %2").arg(got).arg(want)));
+        }
+    }
+    QCOMPARE(imageAt(reloaded, 2)->m_data, jpeg);
+}
+
+namespace
+{
+
+const QByteArray PictureXml =
+    "<QInk docversion=\"6\"><page width=\"595\" height=\"842\"><layer><image src=\"images/x.png\" matrix=\"1 0 0 0 1 0 10 10 1\"/></layer></page></QInk>";
+
+QByteArray pngOf(const QImage &picture)
+{
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    picture.save(&buffer, "PNG");
+    return png;
+}
+
+QByteArray containerOf(const std::vector<QInkDoc::Container::Entry> &entries)
+{
+    return QInkDoc::Container::build(entries).value_or(QByteArray());
+}
+
+}
+
+void TestFileFormat::damagedContainersAreRefused_data()
+{
+    using QInkDoc::Container::Entry;
+    QTest::addColumn<QByteArray>("content");
+    const Entry mimetype{QStringLiteral("mimetype"), QByteArray("application/x-qink"), false};
+    const Entry xml{QStringLiteral("document.xml"), PictureXml, true};
+    const Entry picture{QStringLiteral("images/x.png"), pngOf(sharpPicture(false)), false};
+    const QByteArray good = containerOf({mimetype, xml, picture});
+    QTest::newRow("no document.xml") << containerOf({mimetype, picture});
+    QTest::newRow("document.xml not XML") << containerOf({mimetype, {QStringLiteral("document.xml"), "not XML", true}, picture});
+    QTest::newRow("missing picture") << containerOf({mimetype, xml});
+    QTest::newRow("picture not decodable") << containerOf({mimetype, xml, {QStringLiteral("images/x.png"), "not a picture", false}});
+    QTest::newRow("other mimetype") << containerOf({{QStringLiteral("mimetype"), "application/vnd.oasis.opendocument.text", false}, xml, picture});
+    QTest::newRow("truncated") << good.left(good.size() / 2);
+}
+
+// A container QInk cannot read whole is refused, and the document is left as it was.
+void TestFileFormat::damagedContainersAreRefused()
+{
+    QFETCH(QByteArray, content);
+    QVERIFY(!content.isEmpty());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fileName = dir.filePath(QStringLiteral("damaged.qink"));
+    QVERIFY(writeFile(fileName, content));
+
+    Document doc;
+    QVERIFY(doc.loadQInk(dataFile(QStringLiteral("MrWriter.moj"))));
+    const size_t pages = doc.pages.size();
+    const size_t elements = doc.pages.at(0).elements().size();
+    QVERIFY(!doc.loadQInk(fileName));
+    QCOMPARE(doc.pages.size(), pages);
+    QCOMPARE(doc.pages.at(0).elements().size(), elements);
+    QCOMPARE(doc.docName(), QStringLiteral("MrWriter"));
+}
+
+// An archive another tool made of a .qink, without the mimetype, in another order, with its
+// pictures compressed, still opens.
+void TestFileFormat::rezippedContainerOpens()
+{
+    const QImage picture = sharpPicture(false);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fileName = dir.filePath(QStringLiteral("rezipped.qink"));
+    QVERIFY(writeFile(fileName, containerOf({{QStringLiteral("images/x.png"), pngOf(picture), true}, {QStringLiteral("document.xml"), PictureXml, true}})));
+    Document doc;
+    QVERIFY(doc.loadQInk(fileName));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(imageAt(doc, 0)->m_image.convertToFormat(QImage::Format_ARGB32), picture.convertToFormat(QImage::Format_ARGB32));
+    QCOMPARE(imageAt(doc, 0)->m_transform, QTransform::fromTranslate(10, 10));
+}
+
+// A picture named twice is one entry, read once, and two pictures.
+void TestFileFormat::sameEntryNamedTwiceIsReadOnce()
+{
+    QByteArray xml = PictureXml;
+    xml.replace("</layer>", "<image src=\"images/x.png\" matrix=\"1 0 0 0 1 0 200 10 1\"/></layer>");
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fileName = dir.filePath(QStringLiteral("twice.qink"));
+    QVERIFY(
+        writeFile(fileName, containerOf({{QStringLiteral("document.xml"), xml, true}, {QStringLiteral("images/x.png"), pngOf(sharpPicture(false)), false}})));
+    Document doc;
+    QVERIFY(doc.loadQInk(fileName));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(2));
+    QCOMPARE(imageAt(doc, 1)->m_image.size(), QSize(64, 48));
+}
+
+// A picture with no pixels, as an older file with broken picture data opens with, is left out when
+// saving: it shows nothing, and written it would make a file that does not open.
+void TestFileFormat::emptyPictureIsLeftOut()
+{
+    const QByteArray xml =
+        "<QInk docversion=\"5\"><page width=\"595\" height=\"842\"><layer><image matrix=\"1 0 0 0 1 0 10 10 1\"><![CDATA[]]></image>"
+        "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"1\" pressures=\"1 1\">1 2 3 4</stroke></layer></page></QInk>";
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fileName = dir.filePath(QStringLiteral("empty.qink"));
+    QVERIFY(writeFile(fileName, QInkDoc::gzipCompress(xml)));
+    Document doc;
+    QVERIFY(doc.loadQInk(fileName));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(2));
+    QVERIFY(doc.saveQInk(fileName));
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(fileName));
+    QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(1));
+    QVERIFY(strokeAt(reloaded, 0, 0));
 }
 
 QTEST_MAIN(TestFileFormat)
