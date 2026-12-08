@@ -1606,7 +1606,8 @@ void TestFileFormat::setFileNameSetsPathAndName()
 {
     Document doc;
     doc.setFileName(QStringLiteral("/a/b/note.qink"));
-    QCOMPARE(doc.path(), QStringLiteral("/a/b"));
+    // On Windows an absolute path starts with the drive as well.
+    QCOMPARE(doc.path(), QFileInfo(QStringLiteral("/a/b")).absoluteFilePath());
     QCOMPARE(doc.docName(), QStringLiteral("note"));
     doc.setFileName(QString());
     QVERIFY(doc.path().isEmpty());

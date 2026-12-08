@@ -162,6 +162,7 @@ void TestRecovery::writtenCopyOpensAsTheSnapshot()
     QFile json(baseOf(copy.path()) + QStringLiteral(".json"));
     QVERIFY(json.open(QIODevice::ReadOnly));
     const std::optional<Recovery::Info> read = Recovery::Info::fromJson(json.readAll());
+    json.close(); // Windows replaces no file that is open
     QVERIFY(read);
     QCOMPARE(read->docName, info.docName);
     QCOMPARE(read->original, info.original);
