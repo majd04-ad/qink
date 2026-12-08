@@ -211,9 +211,7 @@ bool Document::loadQInk(QString fileName)
             return false;
         }
     }
-    const QFileInfo fileInfo(fileName);
-    m_path = fileInfo.absolutePath();
-    m_docName = fileInfo.completeBaseName();
+    setFileName(fileName);
     return true;
 }
 
@@ -319,12 +317,12 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
     return true;
 }
 
-bool Document::saveQInk(QString fileName)
+std::optional<QByteArray> Document::qinkFileData() const
 {
     PictureEntries pictures;
     const QByteArray xml = toQInkXml(&pictures);
     if (xml.isEmpty()) {
-        return false;
+        return std::nullopt;
     }
     // The mimetype first and stored, so that the file's type shows in its first bytes; pictures
     // stored, as they are compressed already.
@@ -332,14 +330,17 @@ bool Document::saveQInk(QString fileName)
     for (const auto &[name, data] : pictures) {
         entries.push_back({name, data, false});
     }
-    const std::optional<QByteArray> archive = Container::build(entries);
+    return Container::build(entries);
+}
+
+bool Document::saveQInk(QString fileName)
+{
+    const std::optional<QByteArray> archive = qinkFileData();
     if (!archive || !writeFileSafely(fileName, *archive)) {
         return false;
     }
     setDocumentChanged(false);
-    const QFileInfo fileInfo(fileName);
-    m_path = fileInfo.absolutePath();
-    m_docName = fileInfo.completeBaseName();
+    setFileName(fileName);
     return true;
 }
 
@@ -413,12 +414,24 @@ bool Document::setDocName(QString docName)
     return true;
 }
 
-QString Document::docName()
+QString Document::docName() const
 {
     return m_docName;
 }
 
-QString Document::path()
+void Document::setFileName(const QString &fileName)
+{
+    if (fileName.isEmpty()) {
+        m_path.clear();
+        m_docName.clear();
+        return;
+    }
+    const QFileInfo fileInfo(fileName);
+    m_path = fileInfo.absolutePath();
+    m_docName = fileInfo.completeBaseName();
+}
+
+QString Document::path() const
 {
     return m_path;
 }

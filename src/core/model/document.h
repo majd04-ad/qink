@@ -41,6 +41,8 @@ public:
     bool isFromNewerVersion() const;
     // Saves it as a ZIP container: mimetype, document.xml and each picture once in images/.
     bool saveQInk(QString fileName);
+    // The bytes saveQInk writes, or std::nullopt; the document stays as it is.
+    std::optional<QByteArray> qinkFileData() const;
 
     // The XML of a QInk document, as in a .qink file's document.xml; empty if it could not be
     // written. Without pictures, each picture is written in it (base64), as on the clipboard;
@@ -53,9 +55,12 @@ public:
     bool fromQInkXml(const QByteArray &xml, const QString &source = QString(), const EntryLookup &entries = {});
 
     bool setDocName(QString docName);
-    QString docName();
+    QString docName() const;
 
-    QString path();
+    // The folder of its file; empty for a document never saved.
+    QString path() const;
+    // Its path and name from the file it is kept in; an empty fileName clears both.
+    void setFileName(const QString &fileName);
 
     // Changed outside of its undo history: imported, or read from a file QInk saves differently,
     // and not saved since. Edits are tracked by the undo stack (Editor::isModified()).

@@ -240,6 +240,8 @@ private Q_SLOTS:
     void sameEntryNamedTwiceIsReadOnce();
     void emptyPictureIsLeftOut();
     void clipboardKeepsPicturesInline();
+    void fileDataMatchesSavedFile();
+    void setFileNameSetsPathAndName();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -1569,6 +1571,46 @@ void TestFileFormat::clipboardKeepsPicturesInline()
     const std::optional<QInkDoc::Selection> pasted = QInkDoc::Clipboard::elements(xml);
     QVERIFY(pasted);
     QCOMPARE(pasted->elements().size(), size_t(1));
+}
+
+void TestFileFormat::fileDataMatchesSavedFile()
+{
+    Document doc;
+    doc.pages[0].appendElement(makeStroke(QPolygonF({QPointF(10, 10), QPointF(50, 60)}), {1.0, 1.0}, Qt::black, 2.0, {}).clone());
+    QInkDoc::Image pasted(QPointF(100, 100));
+    pasted.m_image = sharpPicture(true);
+    doc.pages[0].appendElement(pasted.clone());
+    doc.setDocumentChanged(true);
+
+    const std::optional<QByteArray> data = doc.qinkFileData();
+    QVERIFY(data);
+    // Building the file changes nothing about the document.
+    QVERIFY(doc.documentChanged());
+    QVERIFY(doc.path().isEmpty());
+    QVERIFY(doc.docName().isEmpty());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString built = dir.filePath(QStringLiteral("built.qink"));
+    QFile file(built);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(*data);
+    file.close();
+    const QString saved = dir.filePath(QStringLiteral("saved.qink"));
+    QVERIFY(doc.saveQInk(saved));
+    // The same entries (the archives' times may differ by a second).
+    QCOMPARE(savedEntries(built), savedEntries(saved));
+}
+
+void TestFileFormat::setFileNameSetsPathAndName()
+{
+    Document doc;
+    doc.setFileName(QStringLiteral("/a/b/note.qink"));
+    QCOMPARE(doc.path(), QStringLiteral("/a/b"));
+    QCOMPARE(doc.docName(), QStringLiteral("note"));
+    doc.setFileName(QString());
+    QVERIFY(doc.path().isEmpty());
+    QVERIFY(doc.docName().isEmpty());
 }
 
 QTEST_MAIN(TestFileFormat)
