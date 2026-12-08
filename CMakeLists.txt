@@ -69,6 +69,8 @@ set(CMAKE_AUTOUIC ON)
 # (ADR 0017).
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Core Gui Svg)
 find_package(ZLIB REQUIRED)
+# Reads and writes .qink files, which are ZIP archives (ADR 0031).
+find_package(libzip CONFIG REQUIRED)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -99,6 +101,8 @@ add_library(QInkCore STATIC
     src/core/formats/gzip.h
     src/core/formats/clipboardformat.cpp
     src/core/formats/clipboardformat.h
+    src/core/formats/container.cpp
+    src/core/formats/container.h
     src/core/formats/qinkdoc.cpp
     src/core/formats/qinkdoc.h
     src/core/formats/xopp.cpp
@@ -128,7 +132,7 @@ add_library(QInkCore STATIC
     src/version.h
     )
 target_include_directories(QInkCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(QInkCore PUBLIC Qt6::Core Qt6::Gui PRIVATE ZLIB::ZLIB)
+target_link_libraries(QInkCore PUBLIC Qt6::Core Qt6::Gui PRIVATE ZLIB::ZLIB libzip::zip)
 qink_target_defaults(QInkCore)
 
 # Application: widgets, input handling and dialogs. Everything but

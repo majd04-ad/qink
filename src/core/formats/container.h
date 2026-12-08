@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#ifndef CONTAINER_H
+#define CONTAINER_H
+
+#include "core/formats/gzip.h"
+
+#include <QByteArray>
+#include <QByteArrayView>
+#include <QHash>
+#include <QString>
+
+#include <memory>
+#include <optional>
+#include <vector>
+
+struct zip;
+
+// ZIP archives in memory, as .qink files are since docversion 6 (ADR 0031): built from named
+// entries, and read entry by entry with limits, so that a crafted file cannot fill the memory.
+namespace QInkDoc::Container
+{
+
+// The content of a .qink file's first entry, "mimetype".
+inline constexpr char MimeType[] = "application/x-qink";
+// The most entries an archive may have to be read.
+inline constexpr qsizetype MaxEntries = 10000;
+
+struct Entry {
+    QString name;
+    QByteArray data;
+    // Deflated; otherwise stored as it is, as for pictures, which are compressed already.
+    bool compressed = false;
+};
+
+// A ZIP archive of the entries, in their order; std::nullopt if libzip fails. An entry stored
+// without compression has no extra field, so that the first entry's name and content sit at fixed
+// offsets (30 and 30 + its name's length).
+std::optional<QByteArray> build(const std::vector<Entry> &entries);
+
+// True if data starts with a ZIP local file header, "PK\x03\x04".
+bool isZip(QByteArrayView data);
+
+// Reads entries out of an archive in memory. What it unpacks counts against one limit, the same
+// as each entry's own, counted while unpacking: an archive's own sizes are not trusted.
+class Reader
+{
+public:
+    // nullptr if data is not an archive libzip opens, or has more than MaxEntries entries.
+    static std::unique_ptr<Reader> open(QByteArray data, qsizetype limit = MaxDecompressedSize);
+    ~Reader();
+    Reader(const Reader &) = delete;
+    Reader &operator=(const Reader &) = delete;
+
+    bool contains(const QString &name) const;
+    // The entry unpacked; std::nullopt if it is missing, damaged, or goes past the limit. An entry
+    // read before is returned again without being unpacked or counted again.
+    std::optional<QByteArray> read(const QString &name);
+
+private:
+    Reader(QByteArray data, qsizetype limit);
+
+    QByteArray m_data; // libzip reads from these bytes: kept as long as the archive is open
+    zip *m_zip = nullptr;
+    qsizetype m_left; // what may still be unpacked, of all entries
+    qsizetype m_limit; // what one entry may unpack to
+    QHash<QString, QByteArray> m_read;
+};
+
+}
+
+#endif // CONTAINER_H

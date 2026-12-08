@@ -19,7 +19,7 @@ function(qink_add_test name)
   set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
 
-qink_add_test(tst_fileformat QInkCore)
+qink_add_test(tst_fileformat QInkCore libzip::zip) # libzip to look into the archives it writes
 qink_add_test(tst_model QInkCore)
 qink_add_test(tst_xopp QInkCore)
 qink_add_test(tst_editor QInkCore)

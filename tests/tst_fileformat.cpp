@@ -6,6 +6,7 @@
 // behavior so that later changes cannot silently break existing documents.
 
 #include "core/formats/clipboardformat.h"
+#include "core/formats/container.h"
 #include "core/formats/gzip.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
@@ -25,6 +26,12 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <zip.h>
+
+#include <memory>
+#include <optional>
+#include <vector>
 
 using QInkDoc::Document;
 using QInkDoc::Stroke;
@@ -169,6 +176,14 @@ private Q_SLOTS:
     void gzipKeepsEmptyDataEmpty();
     void gzipRejectsInvalidData();
     void gzipStopsAtTheSizeLimit();
+    void containerRoundTrip();
+    void containerLayout();
+    void containerIsZip();
+    void readerRefusesNonZip_data();
+    void readerRefusesNonZip();
+    void readerRefusesTooManyEntries();
+    void readerStopsAtTheEntryLimit();
+    void readerStopsAtTheTotalLimit();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -1055,6 +1070,154 @@ void TestFileFormat::clipboardElementsRoundTrip()
     QVERIFY(!QInkDoc::Clipboard::elements(QByteArray("<QInk><broken")));
     QVERIFY(!QInkDoc::Clipboard::elements(QInkDoc::Document().toQInkXml())); // a page without elements
     QVERIFY(!QInkDoc::Clipboard::elements(QMimeData()));
+}
+
+namespace
+{
+
+using QInkDoc::Container::Entry;
+
+std::vector<Entry> sampleEntries()
+{
+    QByteArray picture(100 * 1024, '\0');
+    for (qsizetype i = 0; i < picture.size(); ++i) {
+        picture[i] = char((i * 7919) % 251);
+    }
+    return {
+        {QStringLiteral("mimetype"), QByteArray(QInkDoc::Container::MimeType), false},
+        {QStringLiteral("document.xml"), QByteArray("<QInk docversion=\"6\"></QInk>").repeated(50), true},
+        {QStringLiteral("images/a.png"), picture, false},
+    };
+}
+
+// The compression method libzip reports for an entry, or -1.
+int compressionMethod(const QByteArray &archive, const char *name)
+{
+    zip_error_t error;
+    zip_error_init(&error);
+    zip_source_t *source = zip_source_buffer_create(archive.constData(), zip_uint64_t(archive.size()), 0, &error);
+    zip_t *zip = source ? zip_open_from_source(source, ZIP_RDONLY, &error) : nullptr;
+    int method = -1;
+    zip_stat_t stat;
+    if (zip && zip_stat(zip, name, 0, &stat) == 0) {
+        method = stat.comp_method;
+    }
+    if (zip) {
+        zip_discard(zip);
+    } else if (source) {
+        zip_source_free(source);
+    }
+    zip_error_fini(&error);
+    return method;
+}
+
+quint16 littleEndian16(const QByteArray &data, qsizetype at)
+{
+    return quint16(quint8(data.at(at)) | quint8(data.at(at + 1)) << 8);
+}
+
+}
+
+// What is put into an archive comes out of it as it was.
+void TestFileFormat::containerRoundTrip()
+{
+    const std::vector<Entry> entries = sampleEntries();
+    const std::optional<QByteArray> archive = QInkDoc::Container::build(entries);
+    QVERIFY(archive);
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive);
+    QVERIFY(reader);
+    for (const Entry &entry : entries) {
+        QVERIFY(reader->contains(entry.name));
+        QCOMPARE(reader->read(entry.name), std::optional<QByteArray>(entry.data));
+    }
+    QVERIFY(!reader->contains(QStringLiteral("nope")));
+    QCOMPARE(reader->read(QStringLiteral("nope")), std::nullopt);
+}
+
+// The mimetype comes first, stored and without an extra field, so that its name and content sit at
+// fixed offsets, as in ODF and EPUB; the XML is compressed and pictures are stored.
+void TestFileFormat::containerLayout()
+{
+    const std::optional<QByteArray> archive = QInkDoc::Container::build(sampleEntries());
+    QVERIFY(archive);
+    QVERIFY(archive->startsWith("PK\x03\x04"));
+    QCOMPARE(littleEndian16(*archive, 8), quint16(0)); // stored
+    QCOMPARE(littleEndian16(*archive, 26), quint16(8)); // name length
+    QCOMPARE(littleEndian16(*archive, 28), quint16(0)); // extra field length
+    QCOMPARE(archive->mid(30, 8), QByteArray("mimetype"));
+    QCOMPARE(archive->mid(38, 18), QByteArray("application/x-qink"));
+    QCOMPARE(compressionMethod(*archive, "document.xml"), ZIP_CM_DEFLATE);
+    QCOMPARE(compressionMethod(*archive, "images/a.png"), ZIP_CM_STORE);
+}
+
+void TestFileFormat::containerIsZip()
+{
+    const std::optional<QByteArray> archive = QInkDoc::Container::build(sampleEntries());
+    QVERIFY(archive);
+    QVERIFY(QInkDoc::Container::isZip(*archive));
+    QVERIFY(!QInkDoc::Container::isZip(QInkDoc::gzipCompress("<QInk/>")));
+    QVERIFY(!QInkDoc::Container::isZip("<QInk"));
+    QVERIFY(!QInkDoc::Container::isZip(QByteArray()));
+}
+
+void TestFileFormat::readerRefusesNonZip_data()
+{
+    QTest::addColumn<QByteArray>("data");
+    const std::optional<QByteArray> archive = QInkDoc::Container::build(sampleEntries());
+    QTest::newRow("empty") << QByteArray();
+    QTest::newRow("gzip") << QInkDoc::gzipCompress("<QInk/>");
+    QTest::newRow("xml") << QByteArray("<QInk docversion=\"6\"></QInk>");
+    QTest::newRow("truncated") << archive.value_or(QByteArray()).left(archive.value_or(QByteArray()).size() / 2);
+}
+
+// Data that is not a whole archive gives no reader, or nothing to read.
+void TestFileFormat::readerRefusesNonZip()
+{
+    QFETCH(QByteArray, data);
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(data);
+    if (reader) {
+        QCOMPARE(reader->read(QStringLiteral("document.xml")), std::nullopt);
+    }
+}
+
+void TestFileFormat::readerRefusesTooManyEntries()
+{
+    std::vector<Entry> entries;
+    for (qsizetype i = 0; i <= QInkDoc::Container::MaxEntries; ++i) {
+        entries.push_back({QString::number(i), QByteArray(), false});
+    }
+    const std::optional<QByteArray> archive = QInkDoc::Container::build(entries);
+    QVERIFY(archive);
+    QVERIFY(!QInkDoc::Container::Reader::open(*archive));
+    entries.pop_back();
+    QVERIFY(QInkDoc::Container::Reader::open(*QInkDoc::Container::build(entries)));
+}
+
+// An entry that unpacks past the limit is not read, whatever the archive says its size is.
+void TestFileFormat::readerStopsAtTheEntryLimit()
+{
+    const qsizetype limit = 1024 * 1024;
+    const std::optional<QByteArray> archive =
+        QInkDoc::Container::build({{QStringLiteral("big"), QByteArray(2 * limit, '\0'), true}, {QStringLiteral("small"), QByteArray(limit, '\0'), true}});
+    QVERIFY(archive);
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive, limit);
+    QVERIFY(reader);
+    QCOMPARE(reader->read(QStringLiteral("big")), std::nullopt);
+    QCOMPARE(reader->read(QStringLiteral("small")), std::optional<QByteArray>(QByteArray(limit, '\0')));
+}
+
+// What the entries read unpack to counts against one limit; an entry read again is not counted again.
+void TestFileFormat::readerStopsAtTheTotalLimit()
+{
+    const qsizetype limit = 1024 * 1024;
+    const QByteArray zeros(600 * 1024, '\0');
+    const std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("one"), zeros, true}, {QStringLiteral("two"), zeros, true}});
+    QVERIFY(archive);
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive, limit);
+    QVERIFY(reader);
+    QCOMPARE(reader->read(QStringLiteral("one")), std::optional<QByteArray>(zeros));
+    QCOMPARE(reader->read(QStringLiteral("one")), std::optional<QByteArray>(zeros));
+    QCOMPARE(reader->read(QStringLiteral("two")), std::nullopt);
 }
 
 QTEST_MAIN(TestFileFormat)
