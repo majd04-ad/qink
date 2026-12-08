@@ -125,6 +125,7 @@ What you copy or cut pastes into any QInk window as strokes, text and pictures y
 **Status bar**
 
 The status bar at the bottom shows, from left to right: a hint while you select (which strokes the lasso takes, or the angle you turn a selection by); the tool you chose, its color, and what changes how it draws (the pen width, the line pattern unless it is solid, the pressure for the pen, the fill for a shape with an inside, the font and size for text); the page in view out of all pages, its paper (A4, Letter and the other sizes of the page settings, or its size in millimetres) and the zoom; and <b>Saved</b> or <b>Unsaved</b>. It only shows: nothing in it can be clicked. A tool a pen button lends while you hold it is not shown. <kbd>S</kbd> shows and hides it.
+
 **Files**
 
 QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture is a file of its own beside them, kept exactly as it came in and stored once, however often you paste it. QInk opens `.qink` files saved by older versions, and MrWriter's `.moj` files, and saves them in the new form. QInk 0.3 and older cannot open files saved by this version.
