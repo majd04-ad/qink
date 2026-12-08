@@ -15,14 +15,16 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 namespace QInkDoc::Recovery
 {
 
-// Writes one window's recovery copy on a thread of its own, so that turning a document into a file
-// never holds up the pen. Jobs run in the order they are asked for. Snapshots wait in one slot: a
-// newer one replaces the one waiting, so only the newest is written and at most two documents (one
-// being written, one waiting) are held.
+// Writes one window's recovery copy, and the files it saves, on a thread of its own, so that turning
+// a document into a file never holds up the pen. Jobs run in the order they are asked for, so a
+// copy removed after a save goes only once the file is written. Copies' snapshots wait in one slot:
+// a newer one replaces the one waiting, so only the newest is written and at most two documents
+// (one being written, one waiting) are held. Every save asked for is written.
 class Writer : public QObject
 {
     Q_OBJECT
@@ -49,6 +51,17 @@ public:
     // Returns once everything asked so far is done.
     void finish();
 
+    struct SaveResult {
+        QString fileName;
+        quint64 stamp = 0;
+        bool ok = false;
+    };
+    // Writes the snapshot as the file fileName, as Document::saveQInk does. Copies' remove,
+    // discard and begin do not drop it.
+    void save(Document snapshot, const QString &fileName, quint64 stamp);
+    // The saves done since last asked, in the order they were asked for.
+    std::vector<SaveResult> takeSaveResults();
+
     // For tests: the thread, a job run on it in order with the others, the stamp of the snapshot
     // waiting (0 for none), and how many jobs are posted and not yet started.
     QThread *workThread();
@@ -60,6 +73,8 @@ signals:
     // The copy holds the snapshot stamped stamp.
     void written(quint64 stamp);
     void failed(const QString &message);
+    // A save is done: takeSaveResults() has it, unless it was taken already.
+    void saveDone();
 
 private:
     struct Waiting {
@@ -82,6 +97,7 @@ private:
     std::optional<Waiting> m_waiting;
     quint64 m_generation = 0;
     std::atomic<int> m_posted = 0;
+    std::vector<SaveResult> m_saveResults;
 
     // Used on the thread only.
     std::unique_ptr<Copy> m_copy;

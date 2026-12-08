@@ -132,6 +132,11 @@ private slots:
     void leftoverForFollowsLinks();
     void pruneTidiesOrphans();
     void writtenSnapshotIsFreedOnTheMainThread();
+    void saveWritesTheFile();
+    void saveRunsInOrderWithCopyJobs();
+    void saveOutlivesRemoveAndBegin();
+    void failedSaveIsReported();
+    void savedSnapshotIsFreedOnTheMainThread();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -607,6 +612,128 @@ void TestRecovery::writtenSnapshotIsFreedOnTheMainThread()
         pasted.m_image = QImage(pixels, 4, 4, QImage::Format_ARGB32, recordFreeing, nullptr);
         doc.pages[0].appendElement(pasted.clone());
         writer.write(std::move(doc), 1);
+    }
+    QVERIFY(!freedOn); // the writer holds the last of it
+    writer.finish();
+    QTRY_VERIFY(freedOn);
+    QCOMPARE(freedOn, QThread::currentThreadId());
+}
+
+// Save writes the document's file on the writer's thread and keeps the outcome for the main thread.
+void TestRecovery::saveWritesTheFile()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    int done = 0;
+    QObject context;
+    QObject::connect(&writer, &Recovery::Writer::saveDone, &context, [&done]() {
+        ++done;
+    });
+    Qt::HANDLE savedOn = nullptr;
+    Blocker blocker;
+    blocker.block(writer);
+    writer.save(documentWithStrokes(3), fileName, 7);
+    writer.runOnThread([&savedOn, fileName]() {
+        if (QFile::exists(fileName)) {
+            savedOn = QThread::currentThreadId();
+        }
+    });
+    QVERIFY(!QFile::exists(fileName));
+    blocker.release.release();
+    writer.finish();
+    QVERIFY(savedOn && savedOn != QThread::currentThreadId());
+    QCOMPARE(strokesIn(fileName), size_t(3));
+    const std::vector<Recovery::Writer::SaveResult> results = writer.takeSaveResults();
+    QCOMPARE(results.size(), size_t(1));
+    QCOMPARE(results[0].fileName, fileName);
+    QCOMPARE(results[0].stamp, quint64(7));
+    QVERIFY(results[0].ok);
+    QVERIFY(writer.takeSaveResults().empty());
+    QTRY_COMPARE(done, 1);
+}
+
+// A save asked before a remove is on disk before the copy goes: the work is always somewhere.
+void TestRecovery::saveRunsInOrderWithCopyJobs()
+{
+    QTemporaryDir dir;
+    const QString folder = dir.filePath(QStringLiteral("recovery"));
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Recovery::Writer writer(folder);
+    writer.begin(QStringLiteral("saved"), QString());
+    writer.write(documentWithStrokes(1), 1);
+    writer.finish();
+    QCOMPARE(copiesIn(folder).size(), 1);
+    Blocker blocker;
+    blocker.block(writer);
+    writer.save(documentWithStrokes(2), fileName, 2);
+    bool savedThen = false;
+    bool copyThen = false;
+    writer.runOnThread([&]() {
+        savedThen = QFile::exists(fileName);
+        copyThen = !copiesIn(folder).isEmpty();
+    });
+    writer.remove();
+    blocker.release.release();
+    writer.finish();
+    QVERIFY(savedThen);
+    QVERIFY(copyThen);
+    QVERIFY(copiesIn(folder).isEmpty());
+}
+
+// Starting a new copy or removing the old one never drops a save asked for before.
+void TestRecovery::saveOutlivesRemoveAndBegin()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    Blocker blocker;
+    blocker.block(writer);
+    writer.save(documentWithStrokes(2), fileName, 1);
+    writer.remove();
+    writer.begin(QStringLiteral("other"), QString());
+    writer.discard();
+    blocker.release.release();
+    writer.finish();
+    QCOMPARE(strokesIn(fileName), size_t(2));
+    QCOMPARE(writer.takeSaveResults().size(), size_t(1));
+}
+
+void TestRecovery::failedSaveIsReported()
+{
+    QTemporaryDir dir;
+    const QString notAFolder = dir.filePath(QStringLiteral("file"));
+    QFile file(notAFolder);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    const QString fileName = notAFolder + QStringLiteral("/saved.qink");
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    Told told(writer);
+    writer.save(documentWithStrokes(1), fileName, 5);
+    writer.finish();
+    const std::vector<Recovery::Writer::SaveResult> results = writer.takeSaveResults();
+    QCOMPARE(results.size(), size_t(1));
+    QCOMPARE(results[0].fileName, fileName);
+    QCOMPARE(results[0].stamp, quint64(5));
+    QVERIFY(!results[0].ok);
+    QVERIFY(!QFile::exists(fileName));
+    // A save is not a copy: its failure is told with its result only.
+    QCoreApplication::processEvents();
+    QVERIFY(told.failed.isEmpty());
+}
+
+void TestRecovery::savedSnapshotIsFreedOnTheMainThread()
+{
+    freedOn = nullptr;
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    static uchar pixels[4 * 4 * 4] = {};
+    {
+        Document doc;
+        Image pasted(QPointF(10, 10));
+        pasted.m_image = QImage(pixels, 4, 4, QImage::Format_ARGB32, recordFreeing, nullptr);
+        doc.pages[0].appendElement(pasted.clone());
+        writer.save(std::move(doc), dir.filePath(QStringLiteral("picture.qink")), 1);
     }
     QVERIFY(!freedOn); // the writer holds the last of it
     writer.finish();

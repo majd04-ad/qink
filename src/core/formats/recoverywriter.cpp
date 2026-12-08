@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/recoverywriter.h"
+#include "core/formats/gzip.h"
 #include "core/logging.h"
 
 #include <QDir>
 #include <QFileInfo>
+
+#include <utility>
 
 namespace QInkDoc::Recovery
 {
@@ -141,6 +144,37 @@ void Writer::finish()
     if (m_thread.isRunning()) {
         QMetaObject::invokeMethod(m_work, []() { }, Qt::BlockingQueuedConnection);
     }
+}
+
+void Writer::save(Document snapshot, const QString &fileName, quint64 stamp)
+{
+    // Held by a shared_ptr so that the job can be copied, as std::function wants.
+    auto held = std::make_shared<Document>(std::move(snapshot));
+    post([this, held = std::move(held), fileName, stamp]() mutable {
+        const std::optional<QByteArray> data = held->qinkFileData();
+        const bool ok = data && writeFileSafely(fileName, *data);
+        if (!ok) {
+            qCWarning(lcDocument) << "Could not save" << fileName;
+        }
+        // Freed where it was made: its pictures and fonts are the main thread's.
+        QMetaObject::invokeMethod(
+            this,
+            [snapshot = std::move(held)]() {
+                Q_UNUSED(snapshot)
+            },
+            Qt::QueuedConnection);
+        {
+            const std::lock_guard lock(m_mutex);
+            m_saveResults.push_back(SaveResult{fileName, stamp, ok});
+        }
+        emit saveDone();
+    });
+}
+
+std::vector<Writer::SaveResult> Writer::takeSaveResults()
+{
+    const std::lock_guard lock(m_mutex);
+    return std::exchange(m_saveResults, {});
 }
 
 QThread *Writer::workThread()
