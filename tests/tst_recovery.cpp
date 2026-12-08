@@ -5,12 +5,15 @@
 // the thread that writes them.
 
 #include "core/formats/recovery.h"
+#include "core/formats/recoverywriter.h"
 #include "core/model/document.h"
+#include "core/model/image.h"
 #include "core/model/stroke.h"
 #include <QDir>
 #include <QFile>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -63,6 +66,41 @@ Recovery::Info infoFor(const QString &docName, const QString &original = {})
     return info;
 }
 
+QStringList copiesIn(const QString &folder)
+{
+    return QDir(folder).entryList({QStringLiteral("*.qink")}, QDir::Files);
+}
+
+// What a writer told, recorded on the main thread (a QSignalSpy records on the writer's).
+struct Told {
+    QObject context;
+    std::vector<quint64> written;
+    QStringList failed;
+    explicit Told(Recovery::Writer &writer)
+    {
+        QObject::connect(&writer, &Recovery::Writer::written, &context, [this](quint64 stamp) {
+            written.push_back(stamp);
+        });
+        QObject::connect(&writer, &Recovery::Writer::failed, &context, [this](const QString &message) {
+            failed << message;
+        });
+    }
+};
+
+// Holds the writer's thread until released, so that work can be queued behind it.
+struct Blocker {
+    QSemaphore started;
+    QSemaphore release;
+    void block(Recovery::Writer &writer)
+    {
+        writer.runOnThread([this]() {
+            started.release();
+            release.acquire();
+        });
+        started.acquire();
+    }
+};
+
 }
 
 class TestRecovery : public QObject
@@ -80,6 +118,15 @@ private slots:
     void discardMovesToDiscarded();
     void pruneRemovesOnlyOldDiscarded();
     void leftoverForFindsByOriginal();
+    void writerWritesOnItsThread();
+    void newestWriteWins();
+    void waitingSnapshotIsReplaced();
+    void removeAfterWriteLeavesNothing();
+    void writeAfterRemoveIsKept();
+    void writerFinishesQueuedWorkBeforeItGoes();
+    void beginStartsANewCopy();
+    void failedWriteIsReported();
+    void writesPicturesWhileTheyAreShared();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -276,6 +323,195 @@ void TestRecovery::leftoverForFindsByOriginal()
     QVERIFY(Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), dir.path() + QStringLiteral("/./doc.qink")));
     QVERIFY(!Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), dir.filePath(QStringLiteral("other.qink"))));
     QVERIFY(!Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), QString()));
+}
+
+void TestRecovery::writerWritesOnItsThread()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    Told told(writer);
+    QThread *ranOn = nullptr;
+    writer.runOnThread([&ranOn]() {
+        ranOn = QThread::currentThread();
+    });
+    writer.begin(QStringLiteral("notes"), QString());
+    writer.write(documentWithStrokes(2), 7);
+    writer.finish();
+    QVERIFY(ranOn);
+    QVERIFY(ranOn != QThread::currentThread());
+    QCOMPARE(ranOn, writer.workThread());
+    const QStringList copies = copiesIn(dir.path());
+    QCOMPARE(copies.size(), 1);
+    QVERIFY(copies[0].contains(QStringLiteral(" notes ")));
+    QCOMPARE(strokesIn(dir.filePath(copies[0])), size_t(2));
+    QTRY_COMPARE(told.written, std::vector<quint64>{7});
+}
+
+void TestRecovery::newestWriteWins()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    Told told(writer);
+    writer.begin(QStringLiteral("notes"), QString());
+    Blocker blocker;
+    blocker.block(writer);
+    writer.write(documentWithStrokes(1), 1);
+    writer.write(documentWithStrokes(2), 2);
+    writer.write(documentWithStrokes(3), 3);
+    blocker.release.release();
+    writer.finish();
+    QTRY_COMPARE(told.written, std::vector<quint64>{3});
+    QCOMPARE(strokesIn(dir.filePath(copiesIn(dir.path()).value(0))), size_t(3));
+}
+
+void TestRecovery::waitingSnapshotIsReplaced()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    writer.begin(QStringLiteral("notes"), QString());
+    Blocker blocker;
+    blocker.block(writer);
+    writer.write(documentWithStrokes(1), 1);
+    writer.write(documentWithStrokes(2), 2);
+    writer.write(documentWithStrokes(3), 3);
+    QCOMPARE(writer.waitingStamp(), quint64(3));
+    QCOMPARE(writer.postedJobs(), 1);
+    blocker.release.release();
+    writer.finish();
+    QCOMPARE(writer.waitingStamp(), quint64(0));
+    QCOMPARE(writer.postedJobs(), 0);
+}
+
+void TestRecovery::removeAfterWriteLeavesNothing()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    Told told(writer);
+    writer.begin(QStringLiteral("notes"), QString());
+    writer.write(documentWithStrokes(1), 1);
+    writer.finish();
+    QCOMPARE(copiesIn(dir.path()).size(), 1);
+    Blocker blocker;
+    blocker.block(writer);
+    writer.write(documentWithStrokes(2), 2);
+    writer.remove();
+    blocker.release.release();
+    writer.finish();
+    QVERIFY(copiesIn(dir.path()).isEmpty());
+    QVERIFY(QDir(dir.path()).entryList(QDir::Files).isEmpty());
+    QTRY_COMPARE(told.written, std::vector<quint64>{1});
+}
+
+void TestRecovery::writeAfterRemoveIsKept()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    writer.begin(QStringLiteral("notes"), QString());
+    Blocker blocker;
+    blocker.block(writer);
+    writer.write(documentWithStrokes(1), 1);
+    writer.remove();
+    writer.write(documentWithStrokes(2), 2);
+    blocker.release.release();
+    writer.finish();
+    QCOMPARE(copiesIn(dir.path()).size(), 1);
+    QCOMPARE(strokesIn(dir.filePath(copiesIn(dir.path())[0])), size_t(2));
+}
+
+void TestRecovery::writerFinishesQueuedWorkBeforeItGoes()
+{
+    QTemporaryDir dir;
+    {
+        Recovery::Writer writer(dir.path());
+        writer.begin(QStringLiteral("notes"), QString());
+        writer.write(documentWithStrokes(40), 1);
+    }
+    QCOMPARE(copiesIn(dir.path()).size(), 1);
+    QCOMPARE(strokesIn(dir.filePath(copiesIn(dir.path())[0])), size_t(40));
+    // The window is gone: its copy is a leftover now.
+    QCOMPARE(Recovery::leftovers(dir.path()).size(), size_t(1));
+}
+
+void TestRecovery::beginStartsANewCopy()
+{
+    QTemporaryDir dir;
+    const QString original = dir.filePath(QStringLiteral("talk.qink"));
+    QVERIFY(documentWithStrokes(1).saveQInk(original));
+    Recovery::Writer writer(dir.path() + QStringLiteral("/recovery"));
+    writer.begin(QStringLiteral("first"), QString());
+    writer.write(documentWithStrokes(1), 1);
+    writer.finish(); // a snapshot still waiting at begin() is dropped
+    writer.begin(QStringLiteral("talk"), original);
+    writer.write(documentWithStrokes(2), 2);
+    writer.finish();
+    const QStringList copies = copiesIn(dir.path() + QStringLiteral("/recovery"));
+    QCOMPARE(copies.size(), 2);
+    QVERIFY(copies[0] != copies[1]);
+    // The first copy was let go of: a leftover. The second belongs to the writer.
+    const std::vector<Recovery::Leftover> leftovers = Recovery::leftovers(dir.path() + QStringLiteral("/recovery"));
+    QCOMPARE(leftovers.size(), size_t(1));
+    QCOMPARE(leftovers[0].info.docName, QStringLiteral("first"));
+    writer.remove(); // the second
+    writer.finish();
+    QCOMPARE(copiesIn(dir.path() + QStringLiteral("/recovery")).size(), 1);
+    // The description of the second had the file's fingerprint.
+    writer.write(documentWithStrokes(3), 3);
+    writer.finish();
+    QFile json(dir.path() + QStringLiteral("/recovery/")
+               + copiesIn(dir.path() + QStringLiteral("/recovery")).filter(QStringLiteral(" talk ")).value(0).chopped(5) + QStringLiteral(".json"));
+    QVERIFY(json.open(QIODevice::ReadOnly));
+    const std::optional<Recovery::Info> info = Recovery::Info::fromJson(json.readAll());
+    QVERIFY(info);
+    QCOMPARE(info->original, original);
+    QCOMPARE(info->fingerprint, Recovery::fingerprint(original));
+}
+
+void TestRecovery::failedWriteIsReported()
+{
+    QTemporaryDir dir;
+    const QString notAFolder = dir.filePath(QStringLiteral("file"));
+    QFile file(notAFolder);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    Recovery::Writer writer(notAFolder);
+    Told told(writer);
+    writer.begin(QStringLiteral("notes"), QString());
+    writer.write(documentWithStrokes(1), 1);
+    writer.finish();
+    QTRY_COMPARE(told.failed.size(), 1);
+    QVERIFY(!told.failed[0].isEmpty());
+    QVERIFY(told.written.empty());
+}
+
+void TestRecovery::writesPicturesWhileTheyAreShared()
+{
+    QImage pixels(400, 300, QImage::Format_ARGB32);
+    for (int y = 0; y < pixels.height(); ++y) {
+        for (int x = 0; x < pixels.width(); ++x) {
+            pixels.setPixel(x, y, qRgba(x % 256, y % 256, (x * y) % 256, 255));
+        }
+    }
+    Document doc;
+    Image pasted(QPointF(10, 10));
+    pasted.m_image = pixels;
+    doc.pages[0].appendElement(pasted.clone());
+    const auto *original = dynamic_cast<const Image *>(doc.pages[0].elements()[0].get());
+    QVERIFY(original);
+
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    writer.begin(QStringLiteral("picture"), QString());
+    writer.write(doc, 1);
+    // Encoded here at the same time as there.
+    const QByteArray png = original->fileData();
+    writer.finish();
+
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(dir.filePath(copiesIn(dir.path()).value(0))));
+    const auto *restored = dynamic_cast<const Image *>(reloaded.pages[0].elements()[0].get());
+    QVERIFY(restored);
+    QCOMPARE(restored->fileData(), png);
+    QCOMPARE(restored->entryName(), original->entryName());
 }
 
 QTEST_GUILESS_MAIN(TestRecovery)

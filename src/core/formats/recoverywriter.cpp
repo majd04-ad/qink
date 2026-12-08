@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/formats/recoverywriter.h"
+#include "core/logging.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+namespace QInkDoc::Recovery
+{
+
+Writer::Writer(QString folder, QObject *parent)
+    : QObject(parent)
+    , m_folder(std::move(folder))
+    , m_work(new QObject)
+{
+    m_thread.setObjectName(QStringLiteral("recovery copy"));
+    m_work->moveToThread(&m_thread);
+    m_thread.start(QThread::LowPriority);
+}
+
+Writer::~Writer()
+{
+    finish();
+    m_thread.quit();
+    m_thread.wait();
+    delete m_work;
+}
+
+void Writer::post(std::function<void()> job)
+{
+    ++m_posted;
+    QMetaObject::invokeMethod(
+        m_work,
+        [this, job = std::move(job)]() {
+            --m_posted;
+            job();
+        },
+        Qt::QueuedConnection);
+}
+
+void Writer::newGeneration()
+{
+    const std::lock_guard lock(m_mutex);
+    m_waiting.reset();
+    ++m_generation;
+}
+
+void Writer::begin(const QString &docName, const QString &original)
+{
+    newGeneration();
+    post([this, docName, original]() {
+        m_copy = std::make_unique<Copy>(m_folder, docName, QDateTime::currentDateTime());
+        m_docName = docName;
+        m_original = original;
+        m_fingerprint = fingerprint(original);
+    });
+}
+
+void Writer::setOriginal(const QString &original)
+{
+    post([this, original]() {
+        m_docName = QFileInfo(original).completeBaseName();
+        m_original = original;
+        m_fingerprint = fingerprint(original);
+    });
+}
+
+void Writer::write(Document snapshot, quint64 stamp)
+{
+    quint64 generation = 0;
+    bool wasWaiting = false;
+    {
+        const std::lock_guard lock(m_mutex);
+        generation = m_generation;
+        wasWaiting = m_waiting.has_value();
+        // The snapshot it replaces is freed here, on the main thread, as it was made.
+        m_waiting = Waiting{std::move(snapshot), stamp, generation};
+    }
+    if (!wasWaiting) {
+        post([this, generation]() {
+            writeWaiting(generation);
+        });
+    }
+}
+
+void Writer::writeWaiting(quint64 generation)
+{
+    std::optional<Waiting> waiting;
+    {
+        const std::lock_guard lock(m_mutex);
+        if (!m_waiting || m_waiting->generation != generation) {
+            return;
+        }
+        waiting.swap(m_waiting);
+    }
+    if (!m_copy) {
+        m_copy = std::make_unique<Copy>(m_folder, m_docName, QDateTime::currentDateTime());
+    }
+    const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc()};
+    if (m_copy->write(waiting->snapshot, info)) {
+        emit written(waiting->stamp);
+    } else {
+        qCWarning(lcDocument) << "Could not write the recovery copy" << m_copy->path();
+        emit failed(tr("Could not keep a copy of unsaved changes in %1").arg(QDir::toNativeSeparators(m_folder)));
+    }
+}
+
+void Writer::remove()
+{
+    newGeneration();
+    post([this]() {
+        if (m_copy) {
+            m_copy->remove();
+        }
+    });
+}
+
+void Writer::discard()
+{
+    newGeneration();
+    post([this]() {
+        if (m_copy) {
+            m_copy->discard();
+        }
+    });
+}
+
+void Writer::finish()
+{
+    if (m_thread.isRunning()) {
+        QMetaObject::invokeMethod(m_work, []() { }, Qt::BlockingQueuedConnection);
+    }
+}
+
+QThread *Writer::workThread()
+{
+    return &m_thread;
+}
+
+void Writer::runOnThread(std::function<void()> job)
+{
+    post(std::move(job));
+}
+
+quint64 Writer::waitingStamp() const
+{
+    const std::lock_guard lock(m_mutex);
+    return m_waiting ? m_waiting->stamp : 0;
+}
+
+int Writer::postedJobs() const
+{
+    return m_posted;
+}
+
+}

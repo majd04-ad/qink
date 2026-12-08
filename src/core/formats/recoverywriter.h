@@ -1,0 +1,93 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#ifndef RECOVERYWRITER_H
+#define RECOVERYWRITER_H
+
+#include "core/formats/recovery.h"
+#include "core/model/document.h"
+
+#include <QObject>
+#include <QThread>
+
+#include <atomic>
+#include <functional>
+#include <mutex>
+
+namespace QInkDoc::Recovery
+{
+
+// Writes one window's recovery copy on a thread of its own, so that turning a document into a file
+// never holds up the pen. Jobs run in the order they are asked for. Snapshots wait in one slot: a
+// newer one replaces the one waiting, so only the newest is written and at most two documents (one
+// being written, one waiting) are held.
+class Writer : public QObject
+{
+    Q_OBJECT
+
+public:
+    // Starts the thread; copies go into folder.
+    explicit Writer(QString folder, QObject *parent = nullptr);
+    // Waits for what was asked, then stops the thread. A copy left is a leftover.
+    ~Writer() override;
+
+    // Copies of a document from now on: a new copy, its description naming original (empty for a
+    // document never saved), whose fingerprint is taken on the thread. The copy before is left as
+    // it is: remove or discard it first.
+    void begin(const QString &docName, const QString &original);
+    // The document was saved as original: its new name, file and fingerprint for the next
+    // descriptions. The copy keeps its name.
+    void setOriginal(const QString &original);
+    // Writes the snapshot, unless a newer one is asked for before this one starts.
+    void write(Document snapshot, quint64 stamp);
+    // Deletes the copy.
+    void remove();
+    // Moves the copy to discarded/.
+    void discard();
+    // Returns once everything asked so far is done.
+    void finish();
+
+    // For tests: the thread, a job run on it in order with the others, the stamp of the snapshot
+    // waiting (0 for none), and how many jobs are posted and not yet started.
+    QThread *workThread();
+    void runOnThread(std::function<void()> job);
+    quint64 waitingStamp() const;
+    int postedJobs() const;
+
+signals:
+    // The copy holds the snapshot stamped stamp.
+    void written(quint64 stamp);
+    void failed(const QString &message);
+
+private:
+    struct Waiting {
+        Document snapshot;
+        quint64 stamp = 0;
+        quint64 generation = 0;
+    };
+
+    void post(std::function<void()> job);
+    // Lets go of the snapshot waiting: what was asked before a remove, discard or begin is not
+    // written after it.
+    void newGeneration();
+    void writeWaiting(quint64 generation);
+
+    QString m_folder;
+    QThread m_thread;
+    QObject *m_work; // lives on m_thread
+
+    mutable std::mutex m_mutex;
+    std::optional<Waiting> m_waiting;
+    quint64 m_generation = 0;
+    std::atomic<int> m_posted = 0;
+
+    // Used on the thread only.
+    std::unique_ptr<Copy> m_copy;
+    QString m_docName;
+    QString m_original;
+    std::optional<Fingerprint> m_fingerprint;
+};
+
+}
+
+#endif // RECOVERYWRITER_H
