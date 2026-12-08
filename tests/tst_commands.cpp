@@ -544,6 +544,10 @@ private Q_SLOTS:
     void writerStopsWhenTheWindowCloses();
     void focusLossWritesACopy();
     void saveAsNamesTheNewFile();
+    void backgroundSaveMarksSavedOnceWritten();
+    void changesDuringSaveStayUnsaved();
+    void failedBackgroundSaveStaysUnsaved();
+    void saveOfADocumentGoneTouchesNothing();
     void discardOnNewMovesTheCopy();
     void cloneWindowWritesACopy();
     void closeWaitsForTheWrite();
@@ -4295,6 +4299,122 @@ void TestCommands::saveAsNamesTheNewFile()
     QCOMPARE(QFileInfo(info->original), QFileInfo(fileName));
     QCOMPARE(info->docName, QStringLiteral("named"));
     QCOMPARE(info->fingerprint, QInkDoc::Recovery::fingerprint(fileName));
+}
+
+namespace
+{
+size_t elementsInFile(const QString &fileName)
+{
+    QInkDoc::Document saved;
+    return saved.loadQInk(fileName) ? saved.pages.at(0).elements().size() : 0;
+}
+}
+
+// Save is written on the writer's thread: until the file is written the document is unsaved, its
+// copy kept; then it is saved and the copy goes.
+void TestCommands::backgroundSaveMarksSavedOnceWritten()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Window w;
+    w.draw(100);
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    QStringList finished;
+    QObject::connect(&w.window.autosave(), &Autosave::saveFinished, &w.window, [&finished](const QString &file, bool ok) {
+        finished << (ok ? file : QString());
+    });
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    w.window.autosave().save(fileName);
+    QVERIFY(w.window.autosave().isSaving());
+    QVERIFY(w.widget->editor().isModified());
+    QVERIFY(!QFile::exists(fileName));
+    blocker.release.release();
+    QTRY_VERIFY(!w.window.autosave().isSaving());
+    QVERIFY(!w.widget->editor().isModified());
+    QCOMPARE(finished, QStringList{fileName});
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+    w.window.autosave().finish();
+    QVERIFY(recoveryCopies(folder).isEmpty());
+}
+
+// What is drawn while the file is written is not in it: the document stays unsaved, and undoing
+// back to what was written does not claim the file has it.
+void TestCommands::changesDuringSaveStayUnsaved()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Window w;
+    w.draw(100);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    w.window.autosave().save(fileName);
+    w.draw(200);
+    blocker.release.release();
+    QTRY_VERIFY(!w.window.autosave().isSaving());
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+    QVERIFY(w.widget->editor().isModified());
+    // Back to before the first stroke, where the undo history was clean: the file has the stroke.
+    w.widget->undo();
+    w.widget->undo();
+    QVERIFY(w.widget->editor().isModified());
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+}
+
+void TestCommands::failedBackgroundSaveStaysUnsaved()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    QFile notAFolder(dir.filePath(QStringLiteral("file")));
+    QVERIFY(notAFolder.open(QIODevice::WriteOnly));
+    notAFolder.close();
+    const QString fileName = notAFolder.fileName() + QStringLiteral("/saved.qink");
+    Window w;
+    w.draw(100);
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    QStringList failed;
+    QObject::connect(&w.window.autosave(), &Autosave::saveFinished, &w.window, [&failed](const QString &file, bool ok) {
+        if (!ok) {
+            failed << file;
+        }
+    });
+    w.window.autosave().save(fileName);
+    w.window.autosave().finishSaves();
+    QCOMPARE(failed, QStringList{fileName});
+    QVERIFY(!w.window.autosave().isSaving());
+    QVERIFY(w.widget->editor().isModified());
+    w.window.autosave().finish();
+    QCOMPARE(recoveryCopies(folder).size(), 1);
+}
+
+// A save finished after another document took the canvas says how it went and nothing more.
+void TestCommands::saveOfADocumentGoneTouchesNothing()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Window w;
+    w.draw(100);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    w.window.autosave().save(fileName);
+    w.widget->newFile();
+    w.window.autosave().documentShown();
+    blocker.release.release();
+    w.window.autosave().finishSaves();
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+    QCOMPARE(w.widget->editor().document().docName(), QString());
+    // The new document's copy names no file: the one saved was the other document's.
+    w.draw(300);
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    w.window.autosave().finish();
+    QFile json(QDir(folder).filePath(recoveryCopies(folder).first().chopped(5) + QStringLiteral(".json")));
+    QVERIFY(json.open(QIODevice::ReadOnly));
+    const std::optional<QInkDoc::Recovery::Info> info = QInkDoc::Recovery::Info::fromJson(json.readAll());
+    QVERIFY(info);
+    QVERIFY(info->original.isEmpty());
 }
 
 void TestCommands::discardOnNewMovesTheCopy()

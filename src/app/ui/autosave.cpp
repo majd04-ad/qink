@@ -3,6 +3,7 @@
 
 #include "app/ui/autosave.h"
 #include "app/canvas/widget.h"
+#include "core/formats/gzip.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -23,6 +24,7 @@ Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
         emit written(stamp);
     });
     connect(m_writer.get(), &QInkDoc::Recovery::Writer::failed, this, &Autosave::failed);
+    connect(m_writer.get(), &QInkDoc::Recovery::Writer::saveDone, this, &Autosave::saveDone);
 
     QInkDoc::Editor &editor = m_canvas.editor();
     connect(&editor.undoStack(), &QUndoStack::indexChanged, this, &Autosave::changed);
@@ -45,6 +47,7 @@ void Autosave::documentShown(const QString &file)
     if (!m_writer) {
         return;
     }
+    ++m_document;
     const QInkDoc::Document &document = m_canvas.editor().document();
     m_writer->begin(document.docName(), file.isEmpty() ? originalFile() : QFileInfo(file).absoluteFilePath());
     m_idle.stop();
@@ -98,11 +101,64 @@ void Autosave::finish()
 void Autosave::stop()
 {
     m_idle.stop();
-    finish();
+    finishSaves();
     disconnect(&m_canvas, nullptr, this, nullptr);
     disconnect(&m_canvas.editor(), nullptr, this, nullptr);
     disconnect(&m_canvas.editor().undoStack(), nullptr, this, nullptr);
     m_writer.reset(); // its thread ends
+}
+
+void Autosave::save(const QString &fileName)
+{
+    m_saving.push_back(Saving{fileName, m_changes, m_document});
+    if (m_writer) {
+        m_writer->save(m_canvas.snapshot(), fileName, m_changes);
+    } else {
+        // Stopped: the window is closing, nothing waits for a thread.
+        const std::optional<QByteArray> data = m_canvas.snapshot().qinkFileData();
+        const bool ok = data && QInkDoc::writeFileSafely(fileName, *data);
+        m_saving.pop_back();
+        emit saveFinished(fileName, ok);
+    }
+}
+
+bool Autosave::isSaving() const
+{
+    return !m_saving.empty();
+}
+
+void Autosave::finishSaves()
+{
+    if (m_writer) {
+        m_writer->finish();
+    }
+    saveDone();
+}
+
+void Autosave::saveDone()
+{
+    if (!m_writer) {
+        return;
+    }
+    for (const QInkDoc::Recovery::Writer::SaveResult &result : m_writer->takeSaveResults()) {
+        if (m_saving.empty()) {
+            break;
+        }
+        const Saving saving = m_saving.front();
+        m_saving.pop_front();
+        if (result.ok && saving.document == m_document) {
+            QInkDoc::Editor &editor = m_canvas.editor();
+            m_writer->setOriginal(result.fileName);
+            if (saving.stamp == m_changes && !m_canvas.hasUnsavedText()) {
+                editor.setSaved(); // the copy goes, after the save on the writer's thread
+            } else {
+                // The file has less than the canvas: no point of the undo history is what it holds
+                // but the one written, which the undo stack cannot be told of.
+                editor.undoStack().resetClean();
+            }
+        }
+        emit saveFinished(result.fileName, result.ok);
+    }
 }
 
 bool Autosave::isProtected() const

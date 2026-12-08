@@ -10,6 +10,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include <deque>
 #include <memory>
 
 class Widget;
@@ -18,6 +19,7 @@ class Widget;
 // seconds after the last change, and during long work at least every so often, always between
 // strokes. The canvas gives a snapshot; a Recovery::Writer writes it on its own thread. Saving
 // removes the copy, as does undoing back to what was saved; Discard keeps it in discarded/.
+// Saves are written on the same thread, so the copy goes only once the file has it.
 class Autosave : public QObject
 {
     Q_OBJECT
@@ -47,6 +49,15 @@ public:
     // Writes what was asked, then no more copies: the window closed.
     void stop();
 
+    // Saves the document as fileName on the writer's thread; the canvas must have no text or
+    // selection open. Once written, the document is saved unless it changed since; a document
+    // put on the canvas since is left as it is.
+    void save(const QString &fileName);
+    // Whether a save asked for has not finished.
+    bool isSaving() const;
+    // Waits for the saves asked for and finishes them now.
+    void finishSaves();
+
     // Whether the copy holds every change.
     bool isProtected() const;
     // Whether copies are still written: not once stopped.
@@ -60,13 +71,22 @@ signals:
     // A copy holding the changes up to stamp is written.
     void written(quint64 stamp);
     void failed(const QString &message);
+    // A save asked for is finished: written, or not (ok false).
+    void saveFinished(const QString &fileName, bool ok);
 
 private:
+    struct Saving {
+        QString fileName;
+        quint64 stamp = 0;
+        quint64 document = 0;
+    };
+
     void changed();
     void modifiedChanged();
     // Writes if a copy is due, needed, and no gesture is under way.
     void writeIfDue();
     void write();
+    void saveDone();
     bool hasUnsavedChanges() const;
     QString originalFile() const;
 
@@ -79,6 +99,8 @@ private:
     quint64 m_changes = 0; // goes up with every change
     quint64 m_asked = 0; // the changes in the last copy asked for
     quint64 m_protected = 0; // the changes in the copy written
+    quint64 m_document = 0; // goes up with every document shown
+    std::deque<Saving> m_saving; // asked for, in order, not yet finished
 };
 
 #endif // AUTOSAVE_H
