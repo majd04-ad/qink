@@ -4,6 +4,7 @@
 #ifndef CLIPBOARDFORMAT_H
 #define CLIPBOARDFORMAT_H
 
+#include "core/model/document.h"
 #include "core/model/page.h"
 #include "core/model/selection.h"
 
@@ -37,7 +38,8 @@ inline constexpr auto ElementsMime = "application/x-qink-elements";
 inline constexpr int PictureMax = 4096;
 
 // Elements as a one-page document as large as the box around them, moved so that the box's top
-// left is the page's.
+// left is the page's, and that document's XML with its pictures in it.
+Document elementsDocument(const Selection &elements);
 QByteArray elementsXml(const Selection &elements);
 // The elements of such a document, as a selection with its box around them; nothing when it cannot
 // be read or holds no elements.

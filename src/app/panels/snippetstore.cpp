@@ -3,7 +3,6 @@
 
 #include "app/panels/snippetstore.h"
 #include "core/formats/clipboardformat.h"
-#include "core/formats/gzip.h"
 #include "core/logging.h"
 #include "core/model/document.h"
 
@@ -89,7 +88,7 @@ std::optional<QString> SnippetStore::add(const QInkDoc::Selection &elements)
         }
     }
     const QString id = QStringLiteral("%1-%2").arg(time, TimeDigits, 10, QLatin1Char('0')).arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
-    if (!QInkDoc::writeGzipFile(fileName(id), QInkDoc::Clipboard::elementsXml(elements))) {
+    if (!QInkDoc::Clipboard::elementsDocument(elements).saveQInk(fileName(id))) {
         qCWarning(lcDocument) << "Could not keep the drawing in" << m_folder;
         return std::nullopt;
     }

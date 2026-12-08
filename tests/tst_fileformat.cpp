@@ -238,6 +238,7 @@ private Q_SLOTS:
     void rezippedContainerOpens();
     void sameEntryNamedTwiceIsReadOnce();
     void emptyPictureIsLeftOut();
+    void clipboardKeepsPicturesInline();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -1524,6 +1525,22 @@ void TestFileFormat::emptyPictureIsLeftOut()
     QVERIFY(reloaded.loadQInk(fileName));
     QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(1));
     QVERIFY(strokeAt(reloaded, 0, 0));
+}
+
+// The clipboard carries pictures in its XML, so that it is one piece of data.
+void TestFileFormat::clipboardKeepsPicturesInline()
+{
+    QInkDoc::Image image(QPointF(10, 10));
+    image.m_image = sharpPicture(false);
+    QInkDoc::Selection selection;
+    selection.appendElement(image.clone());
+    selection.finalize();
+    const QByteArray xml = QInkDoc::Clipboard::elementsXml(selection);
+    QVERIFY(xml.contains("<![CDATA["));
+    QVERIFY(!xml.contains("src="));
+    const std::optional<QInkDoc::Selection> pasted = QInkDoc::Clipboard::elements(xml);
+    QVERIFY(pasted);
+    QCOMPARE(pasted->elements().size(), size_t(1));
 }
 
 QTEST_MAIN(TestFileFormat)

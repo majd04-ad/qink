@@ -48,7 +48,7 @@ QMimeData *pageData(const Page &page)
     return data;
 }
 
-QByteArray elementsXml(const Selection &elements)
+Document elementsDocument(const Selection &elements)
 {
     QRectF box;
     for (const auto &element : elements.elements()) {
@@ -64,7 +64,12 @@ QByteArray elementsXml(const Selection &elements)
     }
     Document document;
     document.pages = {page};
-    return document.toQInkXml();
+    return document;
+}
+
+QByteArray elementsXml(const Selection &elements)
+{
+    return elementsDocument(elements).toQInkXml();
 }
 
 std::optional<Selection> elements(QByteArrayView xml)

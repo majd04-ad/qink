@@ -7,6 +7,8 @@
 #include "app/appsettings.h"
 #include "app/input/penbuttons.h"
 #include "app/panels/snippetstore.h"
+#include "core/formats/clipboardformat.h"
+#include "core/formats/gzip.h"
 #include "core/model/document.h"
 #include "core/model/stroke.h"
 
@@ -48,6 +50,8 @@ private Q_SLOTS:
     void damagedSnippetSkipped();
     void unwritableFolderAddFails();
     void savedItemOpensAsADocument();
+    void savedItemIsAContainer();
+    void olderSavedItemStillShows();
     void init();
     void cleanup();
     void settingsFileIsInAppConfigLocation();
@@ -407,6 +411,28 @@ void TestSettings::savedItemOpensAsADocument()
     QVERIFY(document.loadQInk(dir.path() + u'/' + id + QStringLiteral(".qink")));
     QCOMPARE(document.pages.size(), size_t(1));
     QCOMPARE(document.pages.front().elements().size(), size_t(1));
+}
+
+// A drawing is kept as a .qink file, which is a ZIP container.
+void TestSettings::savedItemIsAContainer()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    const QString id = *store.add(strokeSelection(100, 100));
+    QFile file(dir.path() + u'/' + id + QStringLiteral(".qink"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.read(4) == QByteArray("PK\x03\x04"));
+}
+
+// A drawing kept before, as gzipped XML, still shows.
+void TestSettings::olderSavedItemStillShows()
+{
+    QTemporaryDir dir;
+    QVERIFY(QInkDoc::writeGzipFile(dir.path() + QStringLiteral("/0000000000002-0000beef.qink"),
+                                   QInkDoc::Clipboard::elementsXml(strokeSelection(100, 100, Qt::red))));
+    SnippetStore store(dir.path());
+    QCOMPARE(store.snippets().size(), 1);
+    QCOMPARE(colorOf(store.snippets().front()), QColor(Qt::red));
 }
 
 QTEST_GUILESS_MAIN(TestSettings)
