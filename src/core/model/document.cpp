@@ -77,17 +77,22 @@ namespace
 {
 
 // The XML of a QInk or Xournal file, unpacked if it is gzipped; nothing if it cannot be read.
+// The XML in a file's content: unzipped if it is gzipped, as it is.
+std::optional<QByteArray> readXml(const QByteArray &content)
+{
+    if (content.startsWith("\x1f\x8b")) {
+        return gzipDecompress(content);
+    }
+    return content;
+}
+
 std::optional<QByteArray> readXml(const QString &fileName)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
         return std::nullopt;
     }
-    const QByteArray content = file.readAll();
-    if (content.startsWith("\x1f\x8b")) {
-        return gzipDecompress(content);
-    }
-    return content;
+    return readXml(file.readAll());
 }
 
 bool isStart(const QXmlStreamReader &reader, QStringView name)
@@ -201,7 +206,7 @@ bool Document::loadQInk(QString fileName)
             return false;
         }
     } else {
-        const std::optional<QByteArray> xml = content.startsWith("\x1f\x8b") ? gzipDecompress(content) : std::optional<QByteArray>(content);
+        const std::optional<QByteArray> xml = readXml(content);
         if (!xml || !fromQInkXml(*xml, fileName)) {
             return false;
         }

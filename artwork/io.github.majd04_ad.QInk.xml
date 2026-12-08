@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- QInk's own documents, for shared-mime-info: .qink, and .moj from before QInk was renamed from MrWriter.
      A .qink is also known by its content: a ZIP archive whose first entry, "mimetype", holds
-     application/x-qink, at a fixed offset as in ODF documents. -->
+     application/x-qink, at a fixed offset as in ODF documents, and so a kind of ZIP file, as ODF
+     documents are (older .qink and .moj files are gzipped XML, but are read by QInk alone). -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-qink">
     <comment>QInk document</comment>
+    <sub-class-of type="application/zip"/>
     <glob pattern="*.qink"/>
     <glob pattern="*.moj"/>
     <magic priority="60">

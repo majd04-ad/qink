@@ -32,7 +32,8 @@ if command -v sha256sum > /dev/null; then
 else
   echo "$LIBZIP_SHA256  $archive" | shasum -a 256 -c -
 fi
-tar -xf "$archive" -C "$work"
+# CMake unpacks .tar.xz itself, also on Windows, where Git's tar may lack xz.
+(cd "$work" && cmake -E tar xf "$archive")
 source="$work/libzip-$LIBZIP_VERSION"
 
 cmake -S "$source" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \

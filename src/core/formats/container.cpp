@@ -25,6 +25,10 @@ std::optional<QByteArray> sourceBytes(zip_source_t *source)
         return std::nullopt;
     }
     QByteArray bytes;
+    zip_stat_t stat;
+    if (zip_source_stat(source, &stat) == 0 && (stat.valid & ZIP_STAT_SIZE) && stat.size <= zip_uint64_t(MaxDecompressedSize)) {
+        bytes.reserve(qsizetype(stat.size));
+    }
     std::array<char, ChunkSize> chunk;
     zip_int64_t got = 0;
     while ((got = zip_source_read(source, chunk.data(), chunk.size())) > 0) {
