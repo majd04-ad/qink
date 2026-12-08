@@ -569,6 +569,25 @@ you paste it. QInk opens <code>.qink</code> files saved by older
 versions, and MrWriter's <code>.moj</code> files, and saves them in the
 new form. QInk 0.3 and older cannot open files saved by this
 version.</p>
+<p><strong>Unsaved work is kept</strong></p>
+<p>While a document has changes you have not saved, QInk keeps a copy of
+it a few seconds after you stop writing, and at least every 45 seconds
+while you keep going. Your own file changes only when you save. If QInk
+closes without saving, because it crashed, was killed or the computer
+lost power, QInk lists the documents at its next start:
+<strong>Restore</strong> opens each in a window, unsaved, and
+<strong>Later</strong> keeps them for next time. Opening a file that has
+such a copy offers the copy first. A restored document keeps its file if
+the file is as it was; if the file changed since, Save asks where to
+save, so that the newer file is not overwritten. Saving removes the
+copy.</p>
+<p>The copies are in QInk's data folder, in <code>recovery</code>:
+<code>~/.local/share/QInk/recovery</code> on Linux,
+<code>~/Library/Application Support/QInk/recovery</code> on macOS,
+<code>%APPDATA%\QInk\recovery</code> on Windows. When you close a
+document with <strong>Discard</strong>, or discard a copy QInk offers,
+the copy moves to <code>recovery/discarded</code> and is deleted a week
+later: if you discarded something by mistake, open it from there.</p>
 <h2 id="keyboard-shortcuts">Keyboard shortcuts</h2>
 <p>QInk makes heavy use of keyboard shortcuts; these tables list all of
 them. On macOS, press <kbd>Cmd</kbd> where they say <kbd>Ctrl</kbd>.</p>

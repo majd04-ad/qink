@@ -130,6 +130,12 @@ The status bar at the bottom shows, from left to right: a hint while you select 
 
 QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture is a file of its own beside them, kept exactly as it came in and stored once, however often you paste it. QInk opens `.qink` files saved by older versions, and MrWriter's `.moj` files, and saves them in the new form. QInk 0.3 and older cannot open files saved by this version.
 
+**Unsaved work is kept**
+
+While a document has changes you have not saved, QInk keeps a copy of it a few seconds after you stop writing, and at least every 45 seconds while you keep going. Your own file changes only when you save. If QInk closes without saving, because it crashed, was killed or the computer lost power, QInk lists the documents at its next start: **Restore** opens each in a window, unsaved, and **Later** keeps them for next time. Opening a file that has such a copy offers the copy first. A restored document keeps its file if the file is as it was; if the file changed since, Save asks where to save, so that the newer file is not overwritten. Saving removes the copy.
+
+The copies are in QInk's data folder, in `recovery`: `~/.local/share/QInk/recovery` on Linux, `~/Library/Application Support/QInk/recovery` on macOS, `%APPDATA%\QInk\recovery` on Windows. When you close a document with **Discard**, or discard a copy QInk offers, the copy moves to `recovery/discarded` and is deleted a week later: if you discarded something by mistake, open it from there.
+
 ## Keyboard shortcuts
 
 QInk makes heavy use of keyboard shortcuts; these tables list all of them. On macOS, press <kbd>Cmd</kbd> where they say <kbd>Ctrl</kbd>.
