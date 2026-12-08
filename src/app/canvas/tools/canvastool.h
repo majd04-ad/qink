@@ -109,8 +109,8 @@ public:
     virtual void setInputEnabled(bool enabled) = 0;
     // Whether a canvas position is in the view, the part of the canvas on the screen.
     virtual bool isInView(QPointF canvasPos) const = 0;
-    // Whether a canvas rectangle reaches where a selection can be dropped off the page: the side
-    // panel, when it is open.
+    // Whether a canvas rectangle reaches where a selection can be dropped off the page: the Saved
+    // list, when it is showing.
     virtual bool touchesDropArea(QRectF canvasRect) const = 0;
     // The selection, moved out of the view or onto the drop area, is dragged over the window: the
     // pen moved to, or was lifted at, a canvas position, the selection seen at a canvas rectangle;

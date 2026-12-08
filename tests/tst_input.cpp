@@ -417,6 +417,9 @@ private slots:
     void selectionOverThePanelLeavesAScrolledPage();
     void selectionTouchingThePanelGoesToIt();
     void selectionTouchingThePanelAndBackMoves();
+    void selectionNearTheViewsEdgeMovesWithThePanelClosed();
+    void selectionStartingAtThePanelMoves();
+    void selectionTouchingThePanelOnPagesMoves();
     void selectionDraggedOutWithTheDockClosedGoesBack();
     void selectionDroppedOnTheSavedTabIsKept();
     void sweepingOverTheSavedTabDoesNotSwitch();
@@ -5472,13 +5475,19 @@ QPointF insideTheViewsEdge(const KeepWindow &w)
 void TestInput::selectionTouchingThePanelGoesToIt()
 {
     KeepWindow w(1, 520);
-    const QPointF middle = w.grab();
-    const QPointF edge = insideTheViewsEdge(w);
+    // Held right of its middle: the picture stays where the selection is, not centred on the pen.
+    const QPointF held = w.selectionMiddle() + QPointF(20, 0);
+    w.tablet(QEvent::TabletPress, held);
+    w.tablet(QEvent::TabletMove, held + QPointF(5, 0));
+    const QPointF edge = insideTheViewsEdge(w) + QPointF(20, 0);
     QVERIFY(w.canvas->parentWidget()->rect().contains(w.canvas->mapTo(w.canvas->parentWidget(), edge.toPoint())));
     for (int i = 1; i <= 5; ++i) {
-        w.tablet(QEvent::TabletMove, middle + (edge - middle) * (i / 5.0));
+        w.tablet(QEvent::TabletMove, held + (edge - held) * (i / 5.0));
     }
-    QVERIFY(w.window.findChild<DragPicture *>()->isVisible());
+    auto *picture = w.window.findChild<DragPicture *>();
+    QVERIFY(picture->isVisible());
+    const QPointF seenMiddle = w.canvas->mapToGlobal(edge - QPointF(20, 0));
+    QVERIFY(QLineF(QPointF(picture->mapToGlobal(picture->rect().center())), seenMiddle).length() <= 2);
     w.tablet(QEvent::TabletRelease, edge);
     QCOMPARE(w.store.snippets().size(), 1);
     QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
@@ -5498,6 +5507,55 @@ void TestInput::selectionTouchingThePanelAndBackMoves()
     w.tablet(QEvent::TabletRelease, back);
     QVERIFY(w.store.snippets().empty());
     QVERIFY(QLineF(w.canvas->editor().selection().boundingRect().center(), w.box.center() + QPointF(0, 30)).length() <= 1);
+}
+
+// With the panel closed only the view counts: near its edge, on a page scrolled across, the pen is
+// over the page and the selection moves.
+void TestInput::selectionNearTheViewsEdgeMovesWithThePanelClosed()
+{
+    KeepWindow w(std::nullopt, 520, 2.0, 600);
+    QCOMPARE(w.canvas->geometry().x(), -600);
+    const QPointF middle = w.grab();
+    QWidget *view = w.canvas->parentWidget();
+    const QPointF nearEdge(w.canvas->mapFrom(view, QPoint(10, 0)).x(), middle.y());
+    w.tablet(QEvent::TabletMove, nearEdge);
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, nearEdge);
+    QVERIFY(w.canvas->editor().selection().boundingRect().center().x() < w.box.center().x() - 50);
+}
+
+// A selection already reaching under the panel when the pen goes down moves as any other: only the
+// pen going over the panel takes it there.
+void TestInput::selectionStartingAtThePanelMoves()
+{
+    KeepWindow w(1, 520, 2.0, 400);
+    QWidget *view = w.canvas->parentWidget();
+    QScrollBar *across = w.window.findChild<QScrollArea *>()->horizontalScrollBar();
+    across->setValue(across->value() + w.canvas->mapTo(view, w.selectionMiddle().toPoint()).x() - 20);
+    QVERIFY(w.canvas->mapTo(view, w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0).toPoint()).x() < 0);
+    const QPointF middle = w.grab();
+    // A nudge away from the panel: still reaching under it.
+    QVERIFY(w.canvas->mapToGlobal(w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0)).x() + 15 < w.panel->mapToGlobal(QPoint(w.panel->width(), 0)).x());
+    w.tablet(QEvent::TabletMove, middle + QPointF(10, 0));
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, middle + QPointF(10, 0));
+    QVERIFY(w.store.snippets().empty());
+    // 10 pixels at zoom 2.
+    QVERIFY(qAbs(w.canvas->editor().selection().boundingRect().center().x() - (w.box.center().x() + 5)) < 0.5);
+}
+
+// With the Pages tab showing nothing is dropped on the panel: a selection reaching it moves.
+void TestInput::selectionTouchingThePanelOnPagesMoves()
+{
+    KeepWindow w(0, 520);
+    const QPointF middle = w.grab();
+    const QPointF edge = insideTheViewsEdge(w);
+    w.tablet(QEvent::TabletMove, edge);
+    QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
+    w.tablet(QEvent::TabletRelease, edge);
+    QVERIFY(w.store.snippets().empty());
+    QVERIFY(QLineF(w.canvas->editor().selection().boundingRect().center(), w.box.center()).length() > 50);
+    Q_UNUSED(middle)
 }
 
 void TestInput::selectionDraggedOntoSavedIsKept()

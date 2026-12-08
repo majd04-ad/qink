@@ -132,10 +132,9 @@ void SelectionTransformTool::press(const ToolEvent &event)
         m_transform = Transform::Move;
         m_previousPagePos = snapped(layout.toPage(event.pos, layout.pageAt(event.pos.y())));
         m_pressPagePos = m_previousPagePos;
-        m_pressCanvasPos = event.pos;
         m_startPageNum = m_host.editor().selection().pageNum();
-        const QRectF box = m_host.editor().selection().boundingRect();
-        m_startBox = QRectF(layout.toCanvas(box.topLeft(), m_startPageNum), layout.toCanvas(box.bottomRight(), m_startPageNum));
+        m_startBox = m_host.editor().selection().boundingRect();
+        m_startedAtDropArea = m_host.touchesDropArea(seenAt(event.pos));
         m_moved = QPointF();
         m_out = false;
         m_host.setCurrentState(CanvasState::MOVING_SELECTION);
@@ -234,7 +233,14 @@ void SelectionTransformTool::putBack()
 
 QRectF SelectionTransformTool::seenAt(QPointF mousePos) const
 {
-    return m_startBox.translated(mousePos - m_pressCanvasPos);
+    // Moved as moveTo moves it: by the snapped travel, from page to page; worked out at the zoom of
+    // now, which a pinch may have changed since the pen went down.
+    const QInkDoc::PageLayout layout = m_host.pageLayout();
+    const size_t pageNum = layout.pageAt(mousePos.y());
+    const QPointF pen = layout.toCanvas(snapped(layout.toPage(mousePos, pageNum)), pageNum);
+    const QPointF travel = pen - layout.toCanvas(m_pressPagePos, m_startPageNum);
+    const QRectF start(layout.toCanvas(m_startBox.topLeft(), m_startPageNum), layout.toCanvas(m_startBox.bottomRight(), m_startPageNum));
+    return start.translated(travel);
 }
 
 void SelectionTransformTool::moveTo(QPointF mousePos)
@@ -242,7 +248,7 @@ void SelectionTransformTool::moveTo(QPointF mousePos)
     // Out of the view, or seen reaching the side panel, the selection is dragged over the window,
     // from where it was.
     const QRectF seen = seenAt(mousePos);
-    if (!m_host.isInView(mousePos) || m_host.touchesDropArea(seen)) {
+    if (!m_host.isInView(mousePos) || (!m_startedAtDropArea && m_host.touchesDropArea(seen))) {
         if (!m_out) {
             putBack();
             m_out = true;

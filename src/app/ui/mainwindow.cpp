@@ -190,7 +190,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         }
     }
     m_dragPicture = new DragPicture(this);
-    m_mainWidget->setDropArea(m_sidePanel);
+    m_mainWidget->setDropArea(m_savedArea->viewport());
     connect(m_savedList, &SavedList::itemDragStarted, this, &MainWindow::savedDragStarted);
     connect(m_savedList, &SavedList::itemDragMoved, this, [this](QPoint globalPos) {
         m_dragPicture->moveTo(mapFromGlobal(globalPos));
@@ -2091,8 +2091,9 @@ void MainWindow::savedDropped(const QString &id, QPoint globalPos)
 
 void MainWindow::selectionDragMoved(QPoint globalPos, QRect seen)
 {
-    // The picture stays where the selection is seen, its middle where the selection's is.
-    const QPoint pictureAt = mapFromGlobal(seen.center());
+    // The picture stays where the selection is seen, its middle where the visible part's is.
+    const QRect inWindow = seen & QRect(mapToGlobal(QPoint()), size());
+    const QPoint pictureAt = mapFromGlobal(inWindow.isEmpty() ? globalPos : inWindow.center());
     if (!m_selectionDragged) {
         m_selectionDragged = true;
         const QInkDoc::Selection &selection = m_mainWidget->editor().selection();
@@ -2120,15 +2121,13 @@ void MainWindow::selectionDragMoved(QPoint globalPos, QRect seen)
 
 void MainWindow::selectionDragEnded(QPoint globalPos, QRect seen)
 {
-    // Where the picture was seen, not only the pen, as it is what was dragged.
-    const QRect picture(mapToGlobal(m_dragPicture->pos()), m_dragPicture->size());
-    const bool pictureShown = m_dragPicture->isVisible();
     endSelectionDrag();
-    // Let go with the pen or the picture over the Saved list, or the pen over the Saved tab's name.
+    // Let go with the pen or the selection over the Saved list (as when it left the page), or the
+    // pen over the Saved tab's name.
     QWidget *listView = m_savedArea->viewport();
     QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
     const QRect listOnScreen(listView->mapToGlobal(QPoint()), listView->size());
-    const bool overList = m_savedList->isVisible() && (listOnScreen.contains(globalPos) || listOnScreen.intersects(pictureShown ? picture : seen));
+    const bool overList = m_savedList->isVisible() && (listOnScreen.contains(globalPos) || listOnScreen.intersects(seen));
     const bool overTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == m_sidePanel->tabs()->indexOf(m_savedArea);
     if (overList || overTab) {
         keepSelection();

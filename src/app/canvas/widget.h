@@ -103,7 +103,7 @@ public:
     bool hasUnsavedText() const;
     // Whether a stroke, shape, lasso, drag or erasing is under way: the pen is down on the canvas.
     bool gestureUnderWay() const;
-    // A selection dragged onto area (the side panel) leaves the page, as it does out of the view.
+    // A selection dragged onto area (the Saved list) leaves the page, as it does out of the view.
     void setDropArea(QWidget *area);
     // A copy of the document as it is being edited: with the selection's elements on their page and
     // the text being written on its page, while the canvas goes on as it is.
