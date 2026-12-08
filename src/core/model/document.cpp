@@ -14,6 +14,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QPageSize>
 #include <QPdfWriter>
 #include <QXmlStreamReader>
@@ -221,6 +222,8 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
     // Files without a docversion are upstream MrWriter's, which wrote 0 or 1.
     int docVersion = 0;
     bool fromNewerVersion = false;
+    // The pictures named so far (<image src>), by name.
+    QHash<QString, Image> decoded;
 
     while (!reader.atEnd()) {
         reader.readNext();
@@ -265,11 +268,19 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
             const QXmlStreamAttributes attributes = reader.attributes();
             if (attributes.hasAttribute(QStringLiteral("src"))) {
                 // In an entry of the container, since docversion 6.
+                // Decoded once however often it is named: the copies share its pixels and data, so
+                // that a small file naming one picture many times cannot fill the memory.
                 const QString name = attributes.value(QStringLiteral("src")).toString();
-                const std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
-                if (!data || !newImage.loadFromData(*data)) {
-                    qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
-                    return false;
+                if (const auto it = decoded.constFind(name); it != decoded.constEnd()) {
+                    newImage.m_image = it->m_image;
+                    newImage.m_data = it->m_data;
+                } else {
+                    const std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
+                    if (!data || !newImage.loadFromData(*data)) {
+                        qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
+                        return false;
+                    }
+                    decoded.insert(name, newImage);
                 }
                 newImage.readPlacement(attributes);
             } else {

@@ -1490,7 +1490,7 @@ void TestFileFormat::rezippedContainerOpens()
     QCOMPARE(imageAt(doc, 0)->m_transform, QTransform::fromTranslate(10, 10));
 }
 
-// A picture named twice is one entry, read once, and two pictures.
+// A picture named twice is one entry, read and decoded once, and two pictures.
 void TestFileFormat::sameEntryNamedTwiceIsReadOnce()
 {
     QByteArray xml = PictureXml;
@@ -1504,6 +1504,10 @@ void TestFileFormat::sameEntryNamedTwiceIsReadOnce()
     QVERIFY(doc.loadQInk(fileName));
     QCOMPARE(doc.pages.at(0).elements().size(), size_t(2));
     QCOMPARE(imageAt(doc, 1)->m_image.size(), QSize(64, 48));
+    // Decoded once too: the two share their pixels and data, so that naming one picture many
+    // times cannot fill the memory.
+    QCOMPARE(imageAt(doc, 0)->m_image.constBits(), imageAt(doc, 1)->m_image.constBits());
+    QCOMPARE(imageAt(doc, 0)->m_data.constData(), imageAt(doc, 1)->m_data.constData());
 }
 
 // A picture with no pixels, as an older file with broken picture data opens with, is left out when
