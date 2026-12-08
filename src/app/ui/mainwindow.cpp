@@ -1081,6 +1081,19 @@ QString MainWindow::askForFileName()
     return fileName;
 }
 
+bool MainWindow::saveAs(const QString &fileName)
+{
+    m_mainWidget->finishEditing();
+    if (!m_mainWidget->editor().document().saveQInk(fileName)) {
+        return false;
+    }
+    m_mainWidget->editor().setSaved(); // tells modified()
+    m_autosave->saved(fileName);
+    forgetRestored();
+    setTitle();
+    return true;
+}
+
 bool MainWindow::saveFileAs()
 {
     QString fileName = askForFileName();
@@ -1089,17 +1102,7 @@ bool MainWindow::saveFileAs()
         return false;
     }
 
-    m_mainWidget->finishEditing();
-
-    if (m_mainWidget->editor().document().saveQInk(fileName)) {
-        m_mainWidget->editor().setSaved(); // tells modified()
-        m_autosave->saved(fileName);
-        forgetRestored();
-        setTitle();
-        return true;
-    } else {
-        return false;
-    }
+    return saveAs(fileName);
 }
 
 bool MainWindow::saveFile()
@@ -1120,17 +1123,7 @@ bool MainWindow::saveFile()
         return false;
     }
 
-    m_mainWidget->finishEditing();
-
-    if (m_mainWidget->editor().document().saveQInk(fileName)) {
-        m_mainWidget->editor().setSaved(); // tells modified()
-        m_autosave->saved(fileName);
-        forgetRestored();
-        setTitle();
-        return true;
-    } else {
-        return false;
-    }
+    return saveAs(fileName);
 }
 
 void MainWindow::exportPDF()

@@ -119,6 +119,8 @@ public slots:
     // it is), or asks for a file name if it has none yet.
     bool saveFile();
     bool saveFileAs();
+    // Saves the document as fileName, which it is named after from then on.
+    bool saveAs(const QString &fileName);
 
 private slots:
     void newWindow();

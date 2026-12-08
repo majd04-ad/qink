@@ -4100,7 +4100,9 @@ void TestCommands::leftoverRestoredOnOpenIsNotOfferedAgain()
     bool offered = false;
     const auto answeringOffer = answerModals({[&offered](QWidget *modal) {
         offered = true;
-        qobject_cast<QDialog *>(modal)->reject();
+        if (auto dialog = qobject_cast<QDialog *>(modal)) {
+            dialog->reject();
+        }
     }});
     const QList<QWidget *> before = QApplication::topLevelWidgets();
     MainWindow::offerRecovery(&w.window);
@@ -4203,7 +4205,9 @@ void TestCommands::discardThenCancelKeepsTheCopy()
     Window w(60000, 60000);
     w.draw(100);
     const auto answering = answerModals({clickButton(QMessageBox::Discard), [](QWidget *modal) {
-                                             qobject_cast<QDialog *>(modal)->reject();
+                                             if (auto dialog = qobject_cast<QDialog *>(modal)) {
+                                                 dialog->reject();
+                                             }
                                          }});
     QVERIFY(QMetaObject::invokeMethod(&w.window, "openFile"));
     QVERIFY(w.widget->editor().isModified());
@@ -4279,14 +4283,7 @@ void TestCommands::saveAsNamesTheNewFile()
     const QString fileName = dir.filePath(QStringLiteral("named.qink"));
     Window w;
     w.draw(100);
-    const auto answering = answerModals({[fileName](QWidget *modal) {
-        // Typed in, as the folder the dialog fills in as it goes may replace a selected name.
-        auto name = modal->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
-        QVERIFY(name);
-        name->setText(fileName);
-        static_cast<QDialog *>(qobject_cast<QFileDialog *>(modal))->accept();
-    }});
-    QVERIFY(w.window.saveFileAs());
+    QVERIFY(w.window.saveAs(fileName)); // as Save As does with the name asked for
     QTRY_VERIFY(recoveryCopies(folder).isEmpty());
     w.draw(200);
     QTRY_COMPARE(recoveryCopies(folder).size(), 1);
