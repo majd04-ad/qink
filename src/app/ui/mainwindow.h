@@ -24,6 +24,7 @@
 #include "app/panels/snippetstore.h"
 #include "app/ui/autosave.h"
 #include "app/ui/statuslabel.h"
+#include "core/formats/recovery.h"
 #include "core/formats/xopp.h"
 
 class MainWindow : public QMainWindow
@@ -47,7 +48,18 @@ public:
     // Opens a QInk document (.qink, or .moj from before the rename), or imports a Xournal (.xoj) or
     // Xournal++ (.xopp) document, chosen by the file's extension. False if the file could not be
     // read or has another extension.
+    // A file with a copy of unsaved changes to it (a leftover) offers the copy first; declined,
+    // the copy goes to discarded/.
     bool loadFile(const QString &fileName);
+
+    // Shows a leftover copy of unsaved work, unsaved: with its file if that is as it was when the
+    // copy was made, otherwise without one, so that Save asks where. The leftover is removed once
+    // the window has a copy of its own. False if it cannot be read.
+    bool restore(const QInkDoc::Recovery::Leftover &leftover);
+    // Offers the leftovers at the start of QInk, after deleting what was discarded a week ago: the
+    // first restored goes into first if it shows a new, empty document, the others into windows of
+    // their own.
+    static void offerRecovery(MainWindow *first);
 
     // Tells what a Xournal++ import or export changed or left out, a line for each kind; empty if
     // nothing.

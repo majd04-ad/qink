@@ -203,6 +203,8 @@ add_library(QInkApp STATIC
     src/app/ui/autosave.h
     src/app/ui/mainwindow.cpp
     src/app/ui/mainwindow.h
+    src/app/ui/recoverydialog.cpp
+    src/app/ui/recoverydialog.h
     src/app/ui/pagesettingsdialog.cpp
     src/app/ui/statuslabel.cpp
     src/app/ui/statuslabel.h

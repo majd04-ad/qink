@@ -44,9 +44,13 @@ void Autosave::documentShown()
     m_writer->begin(document.docName(), originalFile());
     m_idle.stop();
     m_unprotectedSince.invalidate();
+    m_due = false;
     m_asked = m_protected = m_changes;
-    m_due = hasUnsavedChanges();
-    writeIfDue();
+    if (hasUnsavedChanges()) {
+        // Restored, cloned or imported: nothing of it is kept anywhere yet.
+        ++m_changes;
+        write();
+    }
 }
 
 void Autosave::saved(const QString &fileName)

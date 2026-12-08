@@ -13,6 +13,7 @@
 #include <QFontDialog>
 #include <QInputDialog>
 #include <QLineF>
+#include <QLocale>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -27,6 +28,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWindow>
+
+#include <memory>
 
 #include <algorithm>
 #include <array>
@@ -46,6 +49,7 @@
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
+#include "app/ui/recoverydialog.h"
 #include "app/ui/statustext.h"
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
@@ -1030,11 +1034,7 @@ void MainWindow::openFile()
         return;
     }
 
-    QInkDoc::Document openDocument;
-
-    if (openDocument.loadQInk(fileName)) {
-        showDocument(openDocument, {});
-    } else {
+    if (!loadFile(fileName)) {
         QMessageBox errMsgBox;
         errMsgBox.setText("Couldn't open file");
         errMsgBox.exec();
@@ -1740,6 +1740,19 @@ void MainWindow::maximize()
 
 bool MainWindow::loadFile(const QString &fileName)
 {
+    const QString folder = QInkDoc::Recovery::defaultFolder();
+    if (const std::optional<QInkDoc::Recovery::Leftover> leftover = QInkDoc::Recovery::leftoverFor(folder, fileName)) {
+        const QString when = QLocale().toString(leftover->info.written.toLocalTime(), QLocale::ShortFormat);
+        const QMessageBox::StandardButton answer = QMessageBox::question(this,
+                                                                         tr("Unsaved Changes"),
+                                                                         tr("QInk has unsaved changes to this file from %1. Open them?").arg(when),
+                                                                         QMessageBox::Yes | QMessageBox::No,
+                                                                         QMessageBox::Yes);
+        if (answer == QMessageBox::Yes && restore(*leftover)) {
+            return true;
+        }
+        QInkDoc::Recovery::discardLeftover(folder, *leftover);
+    }
     // Read into a document of its own, so that a file that cannot be read changes nothing.
     QInkDoc::Document document;
     QInkDoc::XoppLosses losses;
@@ -1757,6 +1770,55 @@ bool MainWindow::loadFile(const QString &fileName)
     }
     showDocument(document, losses);
     return true;
+}
+
+bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
+{
+    QInkDoc::Document document;
+    if (!document.loadQInk(leftover.copyPath)) {
+        return false;
+    }
+    const QString &original = leftover.info.original;
+    const bool fileAsItWas = !original.isEmpty() && QInkDoc::Recovery::fingerprint(original) == leftover.info.fingerprint;
+    document.setFileName(fileAsItWas ? original : QString());
+    document.setDocumentChanged(true);
+    // Removed once the window's own copy holds it all.
+    auto removeLeftover = std::make_shared<QMetaObject::Connection>();
+    *removeLeftover = connect(m_autosave, &Autosave::written, this, [leftover, removeLeftover]() {
+        QInkDoc::Recovery::removeLeftover(leftover);
+        QObject::disconnect(*removeLeftover);
+    });
+    showDocument(document, {});
+    return true;
+}
+
+void MainWindow::offerRecovery(MainWindow *first)
+{
+    const QString folder = QInkDoc::Recovery::defaultFolder();
+    QInkDoc::Recovery::pruneDiscarded(folder, QDateTime::currentDateTimeUtc());
+    std::vector<QInkDoc::Recovery::Leftover> leftovers = QInkDoc::Recovery::leftovers(folder);
+    if (leftovers.empty()) {
+        return;
+    }
+    RecoveryDialog dialog(folder, std::move(leftovers), first);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QInkDoc::Editor &editor = first->m_mainWidget->editor();
+    bool firstFree = editor.document().docName().isEmpty() && !editor.isModified() && !first->m_mainWidget->hasUnsavedText();
+    for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
+        MainWindow *window = first;
+        if (!firstFree) {
+            window = new MainWindow();
+            if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
+                app->mainWindows.append(window);
+            }
+            window->show();
+        }
+        firstFree = false;
+        window->restore(leftover);
+        window->updateGUI();
+    }
 }
 
 void MainWindow::showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses)

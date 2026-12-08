@@ -34,6 +34,7 @@ int main(int argc, char *argv[])
     }
     w->show();
     w->updateGUI();
+    MainWindow::offerRecovery(w);
 
     return a.exec();
 }
