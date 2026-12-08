@@ -1,0 +1,247 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/formats/recovery.h"
+#include "core/formats/gzip.h"
+#include "core/logging.h"
+#include "core/model/document.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QRandomGenerator>
+#include <QStandardPaths>
+
+#include <algorithm>
+
+namespace QInkDoc::Recovery
+{
+
+namespace
+{
+
+const QString CopySuffix = QStringLiteral(".qink");
+const QString InfoSuffix = QStringLiteral(".json");
+const QString LockSuffix = QStringLiteral(".lock");
+const QString Discarded = QStringLiteral("discarded");
+constexpr int InfoVersion = 1;
+
+// A lock no age makes stale: a window keeps its copy as long as it lives. One whose process is
+// gone is stale.
+std::unique_ptr<QLockFile> lockFor(const QString &base)
+{
+    auto lock = std::make_unique<QLockFile>(base + LockSuffix);
+    lock->setStaleLockTime(0);
+    return lock;
+}
+
+// Moves base's copy and description into folder's discarded/, dated now so that they are pruned a
+// week from now.
+void moveToDiscarded(const QString &folder, const QString &base)
+{
+    const QString discarded = folder + QLatin1Char('/') + Discarded;
+    if (!QDir().mkpath(discarded)) {
+        qCWarning(lcDocument) << "Could not make" << discarded;
+        return;
+    }
+    for (const QString &suffix : {CopySuffix, InfoSuffix}) {
+        const QString from = base + suffix;
+        if (!QFile::exists(from)) {
+            continue;
+        }
+        const QString to = discarded + QLatin1Char('/') + QFileInfo(from).fileName();
+        QFile::remove(to);
+        if (!QFile::rename(from, to)) {
+            qCWarning(lcDocument) << "Could not move" << from << "to" << discarded;
+            continue;
+        }
+        QFile file(to);
+        if (file.open(QIODevice::ReadWrite)) {
+            file.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
+        }
+    }
+}
+
+QString cleanPath(const QString &path)
+{
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
+}
+
+QString defaultFolder()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/recovery");
+}
+
+std::optional<Fingerprint> fingerprint(const QString &path)
+{
+    QFile file(path);
+    if (path.isEmpty() || !file.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file)) {
+        return std::nullopt;
+    }
+    const QFileInfo info(file);
+    return Fingerprint{info.size(), info.lastModified(QTimeZone::UTC), hash.result()};
+}
+
+QByteArray Info::toJson() const
+{
+    QJsonObject object{
+        {QStringLiteral("version"), InfoVersion},
+        {QStringLiteral("docName"), docName},
+        {QStringLiteral("original"), original},
+        {QStringLiteral("written"), written.toUTC().toString(Qt::ISODateWithMs)},
+    };
+    if (fingerprint) {
+        object.insert(QStringLiteral("size"), fingerprint->size);
+        object.insert(QStringLiteral("modified"), fingerprint->modified.toUTC().toString(Qt::ISODateWithMs));
+        object.insert(QStringLiteral("sha256"), QString::fromLatin1(fingerprint->sha256.toHex()));
+    }
+    return QJsonDocument(object).toJson();
+}
+
+std::optional<Info> Info::fromJson(const QByteArray &json)
+{
+    const QJsonDocument document = QJsonDocument::fromJson(json);
+    if (!document.isObject()) {
+        return std::nullopt;
+    }
+    const QJsonObject object = document.object();
+    Info info;
+    info.docName = object.value(QStringLiteral("docName")).toString();
+    info.original = object.value(QStringLiteral("original")).toString();
+    info.written = QDateTime::fromString(object.value(QStringLiteral("written")).toString(), Qt::ISODateWithMs);
+    if (object.contains(QStringLiteral("sha256"))) {
+        info.fingerprint = Fingerprint{object.value(QStringLiteral("size")).toInteger(-1),
+                                       QDateTime::fromString(object.value(QStringLiteral("modified")).toString(), Qt::ISODateWithMs),
+                                       QByteArray::fromHex(object.value(QStringLiteral("sha256")).toString().toLatin1())};
+    }
+    return info;
+}
+
+std::vector<Leftover> leftovers(const QString &folder)
+{
+    std::vector<Leftover> found;
+    const QDir dir(folder);
+    for (const QFileInfo &json : dir.entryInfoList({QLatin1Char('*') + InfoSuffix}, QDir::Files)) {
+        const QString base = json.absolutePath() + QLatin1Char('/') + json.completeBaseName();
+        if (!QFile::exists(base + CopySuffix)) {
+            continue;
+        }
+        // Free only if no window holds it: taken for a moment, then let go.
+        std::unique_ptr<QLockFile> lock = lockFor(base);
+        if (!lock->tryLock(0)) {
+            continue;
+        }
+        lock->unlock();
+        QFile file(json.absoluteFilePath());
+        if (!file.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        if (std::optional<Info> info = Info::fromJson(file.readAll())) {
+            found.push_back({base + CopySuffix, *info});
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Leftover &a, const Leftover &b) {
+        return a.info.written > b.info.written;
+    });
+    return found;
+}
+
+std::optional<Leftover> leftoverFor(const QString &folder, const QString &original)
+{
+    if (original.isEmpty()) {
+        return std::nullopt;
+    }
+    const QString wanted = cleanPath(original);
+    for (Leftover &leftover : leftovers(folder)) {
+        if (!leftover.info.original.isEmpty() && cleanPath(leftover.info.original) == wanted) {
+            return std::move(leftover);
+        }
+    }
+    return std::nullopt;
+}
+
+void discardLeftover(const QString &folder, const Leftover &leftover)
+{
+    moveToDiscarded(folder, leftover.copyPath.chopped(CopySuffix.size()));
+}
+
+void removeLeftover(const Leftover &leftover)
+{
+    const QString base = leftover.copyPath.chopped(CopySuffix.size());
+    QFile::remove(base + CopySuffix);
+    QFile::remove(base + InfoSuffix);
+}
+
+void pruneDiscarded(const QString &folder, const QDateTime &now, int days)
+{
+    const QDateTime oldest = now.addDays(-days);
+    const QDir dir(folder + QLatin1Char('/') + Discarded);
+    for (const QFileInfo &file : dir.entryInfoList(QDir::Files)) {
+        if (file.lastModified() < oldest) {
+            QFile::remove(file.absoluteFilePath());
+        }
+    }
+}
+
+Copy::Copy(QString folder, const QString &docName, const QDateTime &sessionStart)
+    : m_folder(std::move(folder))
+{
+    const QString name = docName.isEmpty() ? QStringLiteral("Untitled") : docName;
+    const QString random = QStringLiteral("%1").arg(QRandomGenerator::system()->generate(), 8, 16, QLatin1Char('0'));
+    m_base = m_folder + QLatin1Char('/') + sessionStart.toString(QStringLiteral("yyyy-MM-ddTHH-mm-ss")) + QLatin1Char(' ') + name + QLatin1Char(' ') + random;
+}
+
+Copy::~Copy() = default;
+
+bool Copy::write(const Document &snapshot, const Info &info)
+{
+    if (!m_lock) {
+        if (!QDir().mkpath(m_folder)) {
+            qCWarning(lcDocument) << "Could not make" << m_folder;
+            return false;
+        }
+        std::unique_ptr<QLockFile> lock = lockFor(m_base);
+        if (!lock->tryLock(0)) {
+            qCWarning(lcDocument) << "Could not lock" << m_base + LockSuffix;
+            return false;
+        }
+        m_lock = std::move(lock);
+    }
+    const std::optional<QByteArray> data = snapshot.qinkFileData();
+    return data && writeFileSafely(m_base + CopySuffix, *data) && writeFileSafely(m_base + InfoSuffix, info.toJson());
+}
+
+void Copy::remove()
+{
+    QFile::remove(m_base + CopySuffix);
+    QFile::remove(m_base + InfoSuffix);
+    m_lock.reset();
+}
+
+void Copy::discard()
+{
+    moveToDiscarded(m_folder, m_base);
+    m_lock.reset();
+}
+
+QString Copy::path() const
+{
+    return m_base + CopySuffix;
+}
+
+bool Copy::exists() const
+{
+    return QFile::exists(m_base + CopySuffix);
+}
+
+}

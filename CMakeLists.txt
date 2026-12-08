@@ -103,6 +103,8 @@ add_library(QInkCore STATIC
     src/core/formats/clipboardformat.h
     src/core/formats/container.cpp
     src/core/formats/container.h
+    src/core/formats/recovery.cpp
+    src/core/formats/recovery.h
     src/core/formats/qinkdoc.cpp
     src/core/formats/qinkdoc.h
     src/core/formats/xopp.cpp

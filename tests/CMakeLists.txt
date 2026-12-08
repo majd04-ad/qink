@@ -23,6 +23,7 @@ qink_add_test(tst_fileformat QInkCore libzip::zip) # libzip to look into the arc
 qink_add_test(tst_model QInkCore)
 qink_add_test(tst_xopp QInkCore)
 qink_add_test(tst_editor QInkCore)
+qink_add_test(tst_recovery QInkCore)
 qink_add_test(tst_commands QInkApp)
 qink_add_test(tst_settings QInkApp)
 qink_add_test(tst_input QInkApp)
