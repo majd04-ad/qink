@@ -17,9 +17,11 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QStatusBar>
 #include <QSysInfo>
 #include <QTabBar>
@@ -29,10 +31,9 @@
 #include <QVBoxLayout>
 #include <QWindow>
 
-#include <memory>
-
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <tuple>
 
 #include "app/appsettings.h"
@@ -42,6 +43,7 @@
 #include "app/input/tabletapplication.h"
 #include "app/panels/listgesture.h"
 #include "app/penpresets.h"
+#include "app/ui/autosave.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/helpbrowser.h"
 #include "app/ui/icons.h"
@@ -123,6 +125,18 @@ void checkCurrent(const std::vector<std::pair<T, QAction *>> &choices, const T &
     for (const auto &[choice, action] : choices) {
         action->setChecked(choice == current);
     }
+}
+
+}
+
+namespace
+{
+
+// The copies restored by this QInk and not yet removed: never offered again meanwhile.
+QSet<QString> &restoredCopies()
+{
+    static QSet<QString> copies;
+    return copies;
 }
 
 }
@@ -235,8 +249,12 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
             statusBar()->showMessage(message);
         }
     });
-    connect(m_autosave, &Autosave::written, this, [this]() {
+    connect(m_autosave, &Autosave::written, this, [this](quint64 stamp) {
         m_copyFailureShown = false;
+        // The window's own copy holds the restored leftover now.
+        if (m_restored && stamp >= m_restoredStamp) {
+            forgetRestored();
+        }
     });
     m_autosave->documentShown();
 
@@ -255,7 +273,7 @@ Autosave &MainWindow::autosave()
 void MainWindow::changeEvent(QEvent *event)
 {
     // Away from the window: whatever was changed is kept now.
-    if (event->type() == QEvent::ActivationChange && !isActiveWindow()) {
+    if (m_autosave && event->type() == QEvent::ActivationChange && !isActiveWindow()) {
         m_autosave->writeNow();
     }
     QMainWindow::changeEvent(event);
@@ -1004,7 +1022,11 @@ void MainWindow::createToolBars()
 void MainWindow::newFile()
 {
     m_mainWidget->finishEditing(); // so that maybeSave() knows of the text being written
+    const auto noDiscardLeft = qScopeGuard([this]() {
+        m_discardAsked = false;
+    });
     if (maybeSave()) {
+        discardIfAsked();
         m_mainWidget->newFile();
         m_autosave->documentShown();
         updateGUI();
@@ -1016,6 +1038,10 @@ void MainWindow::newFile()
 void MainWindow::openFile()
 {
     m_mainWidget->finishEditing();
+    // A Discard is done only once another document takes this one's place.
+    const auto noDiscardLeft = qScopeGuard([this]() {
+        m_discardAsked = false;
+    });
     if (!maybeSave()) {
         return;
     }
@@ -1068,6 +1094,7 @@ bool MainWindow::saveFileAs()
     if (m_mainWidget->editor().document().saveQInk(fileName)) {
         m_mainWidget->editor().setSaved(); // tells modified()
         m_autosave->saved(fileName);
+        forgetRestored();
         setTitle();
         return true;
     } else {
@@ -1098,6 +1125,7 @@ bool MainWindow::saveFile()
     if (m_mainWidget->editor().document().saveQInk(fileName)) {
         m_mainWidget->editor().setSaved(); // tells modified()
         m_autosave->saved(fileName);
+        forgetRestored();
         setTitle();
         return true;
     } else {
@@ -1129,6 +1157,9 @@ void MainWindow::exportPDF()
 void MainWindow::importXournal()
 {
     m_mainWidget->finishEditing();
+    const auto noDiscardLeft = qScopeGuard([this]() {
+        m_discardAsked = false;
+    });
     if (!maybeSave()) {
         return;
     }
@@ -1577,7 +1608,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
     settings.setValue("cursorIcon", static_cast<int>(m_mainWidget->penCursor()));
     m_mainWidget->finishEditing();
     if (maybeSave()) {
-        m_autosave->finish();
+        discardIfAsked();
+        m_autosave->stop();
         event->accept();
         saveMyGeometry();
         saveMyState();
@@ -1596,6 +1628,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 bool MainWindow::maybeSave()
 {
+    m_discardAsked = false;
     if (m_mainWidget->editor().isModified()) {
         QMessageBox::StandardButton ret;
         ret = QMessageBox::warning(this,
@@ -1608,9 +1641,28 @@ bool MainWindow::maybeSave()
         } else if (ret == QMessageBox::Cancel) {
             return false;
         }
-        m_autosave->discard();
+        // Done once the document goes: until then it may stay, as when opening is cancelled.
+        m_discardAsked = true;
     }
     return true;
+}
+
+void MainWindow::discardIfAsked()
+{
+    if (m_discardAsked) {
+        m_discardAsked = false;
+        m_autosave->discard();
+        forgetRestored();
+    }
+}
+
+void MainWindow::forgetRestored()
+{
+    if (m_restored) {
+        QInkDoc::Recovery::removeLeftover(*m_restored);
+        restoredCopies().remove(m_restored->copyPath);
+        m_restored.reset();
+    }
 }
 
 void MainWindow::updateGUI()
@@ -1709,7 +1761,9 @@ void MainWindow::rotate()
 void MainWindow::newWindow()
 {
     MainWindow *window = new MainWindow();
-    static_cast<TabletApplication *>(qApp)->mainWindows.append(window);
+    if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
+        app->mainWindows.append(window);
+    }
     window->show();
 }
 
@@ -1730,7 +1784,9 @@ void MainWindow::cloneWindow()
     window->modified(); // a copy with content is unsaved
     window->m_autosave->documentShown();
 
-    static_cast<TabletApplication *>(qApp)->mainWindows.append(window);
+    if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
+        app->mainWindows.append(window);
+    }
 }
 
 void MainWindow::maximize()
@@ -1741,17 +1797,29 @@ void MainWindow::maximize()
 bool MainWindow::loadFile(const QString &fileName)
 {
     const QString folder = QInkDoc::Recovery::defaultFolder();
-    if (const std::optional<QInkDoc::Recovery::Leftover> leftover = QInkDoc::Recovery::leftoverFor(folder, fileName)) {
+    const std::optional<QInkDoc::Recovery::Leftover> leftover = QInkDoc::Recovery::leftoverFor(folder, fileName);
+    if (leftover && !restoredCopies().contains(leftover->copyPath)) {
         const QString when = QLocale().toString(leftover->info.written.toLocalTime(), QLocale::ShortFormat);
-        const QMessageBox::StandardButton answer = QMessageBox::question(this,
-                                                                         tr("Unsaved Changes"),
-                                                                         tr("QInk has unsaved changes to this file from %1. Open them?").arg(when),
-                                                                         QMessageBox::Yes | QMessageBox::No,
-                                                                         QMessageBox::Yes);
-        if (answer == QMessageBox::Yes && restore(*leftover)) {
-            return true;
+        QMessageBox box(QMessageBox::Question,
+                        tr("Unsaved Changes"),
+                        tr("QInk has unsaved changes to this file from %1. Open them?").arg(when),
+                        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                        this);
+        box.setDefaultButton(QMessageBox::Yes);
+        box.button(QMessageBox::No)->setText(tr("Discard Them"));
+        box.button(QMessageBox::Cancel)->setText(tr("Keep for Later"));
+        box.setEscapeButton(QMessageBox::Cancel);
+        const int answer = box.exec();
+        if (answer == QMessageBox::Yes) {
+            if (restore(*leftover)) {
+                return true;
+            }
+            QMessageBox::warning(this,
+                                 tr("Unsaved Changes"),
+                                 tr("The unsaved changes could not be opened. They are kept in %1.").arg(QDir::toNativeSeparators(folder)));
+        } else if (answer == QMessageBox::No) {
+            QInkDoc::Recovery::discardLeftover(folder, *leftover);
         }
-        QInkDoc::Recovery::discardLeftover(folder, *leftover);
     }
     // Read into a document of its own, so that a file that cannot be read changes nothing.
     QInkDoc::Document document;
@@ -1768,7 +1836,7 @@ bool MainWindow::loadFile(const QString &fileName)
     if (!loaded) {
         return false;
     }
-    showDocument(document, losses);
+    showDocument(document, losses, fileName);
     return true;
 }
 
@@ -1782,21 +1850,23 @@ bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
     const bool fileAsItWas = !original.isEmpty() && QInkDoc::Recovery::fingerprint(original) == leftover.info.fingerprint;
     document.setFileName(fileAsItWas ? original : QString());
     document.setDocumentChanged(true);
-    // Removed once the window's own copy holds it all.
-    auto removeLeftover = std::make_shared<QMetaObject::Connection>();
-    *removeLeftover = connect(m_autosave, &Autosave::written, this, [leftover, removeLeftover]() {
-        QInkDoc::Recovery::removeLeftover(leftover);
-        QObject::disconnect(*removeLeftover);
-    });
-    showDocument(document, {});
+    // Removed once the window's own copy holds it, or it is saved or discarded; meanwhile not
+    // offered again.
+    restoredCopies().insert(leftover.copyPath);
+    m_restored = leftover;
+    showDocument(document, {}, fileAsItWas ? original : QString());
+    m_restoredStamp = m_autosave->askedStamp();
     return true;
 }
 
 void MainWindow::offerRecovery(MainWindow *first)
 {
     const QString folder = QInkDoc::Recovery::defaultFolder();
-    QInkDoc::Recovery::pruneDiscarded(folder, QDateTime::currentDateTimeUtc());
+    QInkDoc::Recovery::prune(folder, QDateTime::currentDateTimeUtc());
     std::vector<QInkDoc::Recovery::Leftover> leftovers = QInkDoc::Recovery::leftovers(folder);
+    std::erase_if(leftovers, [](const QInkDoc::Recovery::Leftover &leftover) {
+        return restoredCopies().contains(leftover.copyPath);
+    });
     if (leftovers.empty()) {
         return;
     }
@@ -1806,25 +1876,38 @@ void MainWindow::offerRecovery(MainWindow *first)
     }
     const QInkDoc::Editor &editor = first->m_mainWidget->editor();
     bool firstFree = editor.document().docName().isEmpty() && !editor.isModified() && !first->m_mainWidget->hasUnsavedText();
+    QStringList unreadable;
     for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
-        MainWindow *window = first;
-        if (!firstFree) {
-            window = new MainWindow();
-            if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
-                app->mainWindows.append(window);
-            }
-            window->show();
+        if (firstFree && first->restore(leftover)) {
+            firstFree = false;
+            first->updateGUI();
+            continue;
         }
-        firstFree = false;
-        window->restore(leftover);
+        auto window = std::make_unique<MainWindow>();
+        window->show();
+        if (!window->restore(leftover)) {
+            unreadable << (leftover.info.docName.isEmpty() ? tr("Untitled") : leftover.info.docName);
+            continue; // the window goes
+        }
         window->updateGUI();
+        if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
+            app->mainWindows.append(window.get());
+        }
+        window.release(); // closing it ends it
+    }
+    if (!unreadable.isEmpty()) {
+        QMessageBox::warning(
+            first,
+            tr("Unsaved Work"),
+            tr("These could not be opened. They are kept in %1:\n%2").arg(QDir::toNativeSeparators(folder), unreadable.join(QLatin1Char('\n'))));
     }
 }
 
-void MainWindow::showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses)
+void MainWindow::showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses, const QString &file)
 {
+    discardIfAsked();
     m_mainWidget->setDocument(document);
-    m_autosave->documentShown();
+    m_autosave->documentShown(file);
     setTitle();
     modified();
     if (document.isFromNewerVersion()) {

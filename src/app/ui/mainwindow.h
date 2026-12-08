@@ -13,6 +13,7 @@
 #include <QToolButton>
 
 #include <array>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -22,10 +23,11 @@
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
-#include "app/ui/autosave.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/recovery.h"
 #include "core/formats/xopp.h"
+
+class Autosave;
 
 class MainWindow : public QMainWindow
 {
@@ -201,8 +203,6 @@ private:
     SidePanel *m_sidePanel;
     PageList *m_pageList;
     SnippetStore &m_store;
-    Autosave *m_autosave;
-    bool m_copyFailureShown = false;
     SavedList *m_savedList;
     QScrollArea *m_savedArea; // the Saved tab
     DragPicture *m_dragPicture;
@@ -211,9 +211,21 @@ private:
     QPoint m_restPos; // where it rests, on the screen
     QAction *m_saveToPanelAct;
 
+    // The copy of unsaved work.
+    Autosave *m_autosave = nullptr;
+    bool m_copyFailureShown = false; // a failed copy was told, and none written since
+    bool m_discardAsked = false; // Discard was chosen for the document about to go
+    std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
+    quint64 m_restoredStamp = 0; // the copy holding it
+
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
-    void showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses);
+    // file: the file it was read from, if any.
+    void showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses, const QString &file = QString());
+    // Moves the copy to discarded/ if the user chose Discard for the document going now.
+    void discardIfAsked();
+    // Removes the leftover this window restored, once it holds nothing the window lacks.
+    void forgetRestored();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPressure(bool enabled);

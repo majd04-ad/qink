@@ -29,8 +29,9 @@ bool TabletApplication::event(QEvent *event)
     if (event->type() == QEvent::FileOpen) {
         QString fileName = static_cast<QFileOpenEvent *>(event)->file();
         auto newWindow = std::make_unique<MainWindow>();
+        // Shown first, so that what opening the file asks has a window to belong to.
+        newWindow->show();
         if (newWindow->loadFile(fileName)) {
-            newWindow->show();
             newWindow->updateGUI();
             mainWindows.append(newWindow.release());
         } else {

@@ -5,6 +5,7 @@
 #include "app/canvas/widget.h"
 
 #include <QDir>
+#include <QFileInfo>
 
 Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     : QObject(parent)
@@ -19,7 +20,7 @@ Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     });
     connect(m_writer.get(), &QInkDoc::Recovery::Writer::written, this, [this](quint64 stamp) {
         m_protected = std::max(m_protected, stamp);
-        emit written();
+        emit written(stamp);
     });
     connect(m_writer.get(), &QInkDoc::Recovery::Writer::failed, this, &Autosave::failed);
 
@@ -28,6 +29,7 @@ Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     connect(&m_canvas, &Widget::unsavedTextChanged, this, &Autosave::changed);
     connect(&editor, &QInkDoc::Editor::modifiedChanged, this, &Autosave::modifiedChanged);
     connect(&m_canvas, &Widget::stateChanged, this, &Autosave::writeIfDue);
+    connect(&m_canvas, &Widget::gestureFinished, this, &Autosave::writeIfDue);
 }
 
 Autosave::~Autosave() = default;
@@ -38,10 +40,13 @@ void Autosave::setDelays(int idleMs, int ceilingMs)
     m_ceilingMs = ceilingMs;
 }
 
-void Autosave::documentShown()
+void Autosave::documentShown(const QString &file)
 {
+    if (!m_writer) {
+        return;
+    }
     const QInkDoc::Document &document = m_canvas.editor().document();
-    m_writer->begin(document.docName(), originalFile());
+    m_writer->begin(document.docName(), file.isEmpty() ? originalFile() : QFileInfo(file).absoluteFilePath());
     m_idle.stop();
     m_unprotectedSince.invalidate();
     m_due = false;
@@ -55,11 +60,17 @@ void Autosave::documentShown()
 
 void Autosave::saved(const QString &fileName)
 {
+    if (!m_writer) {
+        return;
+    }
     m_writer->setOriginal(fileName);
 }
 
 void Autosave::discard()
 {
+    if (!m_writer) {
+        return;
+    }
     if (hasUnsavedChanges() && m_protected != m_changes) {
         write();
         m_writer->finish();
@@ -79,13 +90,39 @@ void Autosave::writeNow()
 
 void Autosave::finish()
 {
+    if (m_writer) {
+        m_writer->finish();
+    }
+}
+
+void Autosave::stop()
+{
     m_idle.stop();
-    m_writer->finish();
+    finish();
+    disconnect(&m_canvas, nullptr, this, nullptr);
+    disconnect(&m_canvas.editor(), nullptr, this, nullptr);
+    disconnect(&m_canvas.editor().undoStack(), nullptr, this, nullptr);
+    m_writer.reset(); // its thread ends
 }
 
 bool Autosave::isProtected() const
 {
     return m_protected == m_changes;
+}
+
+bool Autosave::isRunning() const
+{
+    return m_writer != nullptr;
+}
+
+quint64 Autosave::askedStamp() const
+{
+    return m_asked;
+}
+
+QInkDoc::Recovery::Writer &Autosave::writer()
+{
+    return *m_writer;
 }
 
 void Autosave::changed()
@@ -108,6 +145,9 @@ void Autosave::modifiedChanged()
         return;
     }
     // Saved, or back to what was saved: the file has it all.
+    if (!m_writer) {
+        return;
+    }
     m_idle.stop();
     m_unprotectedSince.invalidate();
     m_due = false;
@@ -117,7 +157,7 @@ void Autosave::modifiedChanged()
 
 void Autosave::writeIfDue()
 {
-    if (!m_due || gestureUnderWay()) {
+    if (!m_writer || !m_due || m_canvas.gestureUnderWay()) {
         return;
     }
     m_due = false;
@@ -137,26 +177,6 @@ void Autosave::write()
 bool Autosave::hasUnsavedChanges() const
 {
     return m_canvas.editor().isModified() || m_canvas.hasUnsavedText();
-}
-
-bool Autosave::gestureUnderWay() const
-{
-    using State = Widget::State;
-    switch (m_canvas.currentState()) {
-    case State::DRAWING:
-    case State::HIGHLIGHTING:
-    case State::SHAPING:
-    case State::SELECTING:
-    case State::MOVING_SELECTION:
-    case State::RESIZING_SELECTION:
-    case State::ROTATING_SELECTION:
-        return true;
-    case State::IDLE:
-    case State::TEXTING:
-    case State::SELECTED:
-        return false;
-    }
-    return false;
 }
 
 QString Autosave::originalFile() const

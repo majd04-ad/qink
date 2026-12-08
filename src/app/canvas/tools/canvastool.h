@@ -102,6 +102,8 @@ public:
     virtual void setStatusText(const QString &text) = 0;
     // The text being written changed from what the editor opened with, or the editor closed.
     virtual void editedTextChanged() = 0;
+    // A gesture that leaves the state as it was, as erasing does, ended.
+    virtual void gestureEnded() = 0;
     // Whether the canvas acts on the pen and mouse: not while a tool's editor or the quick menu is
     // open.
     virtual void setInputEnabled(bool enabled) = 0;

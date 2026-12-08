@@ -32,8 +32,9 @@ public:
     void setDelays(int idleMs, int ceilingMs);
 
     // A document was put on the canvas (new, opened, imported, restored or cloned): copies of it
-    // from now on, written at once if it is unsaved already.
-    void documentShown();
+    // from now on, written at once if it is unsaved already. file: the file it was opened from,
+    // if any; otherwise the one Save would write.
+    void documentShown(const QString &file = QString());
     // The document was saved as fileName.
     void saved(const QString &fileName);
     // The document is let go of without saving: its copy, brought up to date, goes to discarded/.
@@ -41,14 +42,23 @@ public:
     // Writes a copy now if changes are not in one, unless a stroke or drag is under way (then
     // when it ends).
     void writeNow();
-    // Returns once every copy asked for is written.
+    // Returns once every copy asked for is written; copies due later are still written then.
     void finish();
+    // Writes what was asked, then no more copies: the window closed.
+    void stop();
 
     // Whether the copy holds every change.
     bool isProtected() const;
+    // Whether copies are still written: not once stopped.
+    bool isRunning() const;
+    // The stamp of the last copy asked for: written(stamp) with this or more means it is written.
+    quint64 askedStamp() const;
+    // For tests: the writer.
+    QInkDoc::Recovery::Writer &writer();
 
 signals:
-    void written();
+    // A copy holding the changes up to stamp is written.
+    void written(quint64 stamp);
     void failed(const QString &message);
 
 private:
@@ -58,7 +68,6 @@ private:
     void writeIfDue();
     void write();
     bool hasUnsavedChanges() const;
-    bool gestureUnderWay() const;
     QString originalFile() const;
 
     Widget &m_canvas;

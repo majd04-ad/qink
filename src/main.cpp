@@ -25,6 +25,8 @@ int main(int argc, char *argv[])
     MainWindow *w = new MainWindow();
     a.mainWindows.append(w);
 
+    // Shown first, so that what opening the file asks has a window to belong to.
+    w->show();
     if (args.size() == 1) {
         if (!w->loadFile(args.at(0))) {
             QMessageBox errMsgBox;
@@ -32,7 +34,6 @@ int main(int argc, char *argv[])
             errMsgBox.exec();
         }
     }
-    w->show();
     w->updateGUI();
     MainWindow::offerRecovery(w);
 

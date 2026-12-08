@@ -14,6 +14,7 @@
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
+#include "app/ui/autosave.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
@@ -37,27 +38,35 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSemaphore>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTimer>
 #include <QToolBar>
 #include <QTouchEvent>
 #include <QXmlStreamWriter>
+#include <functional>
+#include <thread>
 
 #include <memory>
 #include <type_traits>
@@ -244,6 +253,13 @@ struct Window {
         QApplication::sendEvent(widget, &event);
     }
 
+    // The elements in the window's copy, once every copy asked for is written.
+    size_t elementsInCopy(const QString &folder)
+    {
+        window.autosave().finish();
+        return ::elementsInCopy(folder);
+    }
+
     void draw(qreal y)
     {
         pen(QEvent::MouseButtonPress, QPointF(100, y));
@@ -253,15 +269,43 @@ struct Window {
     }
 };
 
-// Answers the next message box with button.
-void answerNextMessageBox(QMessageBox::StandardButton button)
+// Answers the modal dialogs that show next, one function each, in order, for as long as what it
+// returns is kept: answers not given by then are dropped, never left to another test.
+[[nodiscard]] std::unique_ptr<QTimer> answerModals(QList<std::function<void(QWidget *)>> answers)
 {
-    QTimer::singleShot(0, [button]() {
-        auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        if (box) {
+    auto timer = std::make_unique<QTimer>();
+    auto queue = std::make_shared<QList<std::function<void(QWidget *)>>>(std::move(answers));
+    auto answered = std::make_shared<QPointer<QWidget>>();
+    QTimer *ticks = timer.get();
+    QObject::connect(ticks, &QTimer::timeout, [ticks, queue, answered]() {
+        if (queue->isEmpty()) {
+            ticks->stop();
+            return;
+        }
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal || modal == *answered) {
+            return; // none yet, or the last one answered is still closing
+        }
+        *answered = modal;
+        queue->takeFirst()(modal);
+    });
+    timer->start(10);
+    return timer;
+}
+
+std::function<void(QWidget *)> clickButton(QMessageBox::StandardButton button)
+{
+    return [button](QWidget *modal) {
+        if (auto box = qobject_cast<QMessageBox *>(modal)) {
             box->button(button)->click();
         }
-    });
+    };
+}
+
+// Answers the next message box with button.
+[[nodiscard]] std::unique_ptr<QTimer> answerNextMessageBox(QMessageBox::StandardButton button)
+{
+    return answerModals({clickButton(button)});
 }
 
 QInkDoc::Document documentWith(int strokes)
@@ -294,16 +338,59 @@ leftover(const QString &folder, const QString &docName, const QString &original,
     qFatal("no leftover");
 }
 
-// Answers the recovery dialog when it shows, with the button named.
-void answerRecoveryDialog(const QString &buttonName)
+std::function<void(QWidget *)> clickNamed(const QString &buttonName)
 {
-    QTimer::singleShot(0, [buttonName]() {
-        if (auto dialog = qobject_cast<RecoveryDialog *>(QApplication::activeModalWidget())) {
-            if (auto button = dialog->findChild<QPushButton *>(buttonName)) {
-                button->click();
-            }
+    return [buttonName](QWidget *modal) {
+        if (auto button = modal->findChild<QPushButton *>(buttonName)) {
+            button->click();
         }
-    });
+    };
+}
+
+// Answers the recovery dialog when it shows, with the button named.
+[[nodiscard]] std::unique_ptr<QTimer> answerRecoveryDialog(const QString &buttonName)
+{
+    return answerModals({clickNamed(buttonName)});
+}
+
+// Holds a writer's thread until released, so that work can be queued behind it.
+struct Blocker {
+    QSemaphore started;
+    QSemaphore release;
+    void block(QInkDoc::Recovery::Writer &writer)
+    {
+        writer.runOnThread([this]() {
+            started.release();
+            release.acquire();
+        });
+        started.acquire();
+    }
+};
+
+QString textInCopy(const QString &folder)
+{
+    const QStringList copies = recoveryCopies(folder);
+    QInkDoc::Document copy;
+    if (copies.size() != 1 || !copy.loadQInk(QDir(folder).filePath(copies.first()))) {
+        return {};
+    }
+    for (const auto &element : copy.pages.at(0).elements()) {
+        if (auto text = dynamic_cast<const QInkDoc::Text *>(element.get())) {
+            return text->m_text;
+        }
+    }
+    return {};
+}
+
+QList<MainWindow *> otherWindows(const QList<QWidget *> &before)
+{
+    QList<MainWindow *> windows;
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        if (auto window = qobject_cast<MainWindow *>(widget); window && !before.contains(widget)) {
+            windows << window;
+        }
+    }
+    return windows;
 }
 
 }
@@ -445,6 +532,23 @@ private Q_SLOTS:
     void dialogListsLeftoversNewestFirst();
     void dialogDiscardMovesToDiscarded();
     void offerRecoveryRestoresIntoTheFirstWindow();
+    void typingAcrossIdleIsProtected();
+    void leftoverRestoredOnOpenIsNotOfferedAgain();
+    void unreadableCopyOnOpenIsKept();
+    void unreadableCopyAtStartIsTold();
+    void leftoverRemovedWhenRestoredDocumentIsSavedAtOnce();
+    void noWriteWhileErasing();
+    void discardThenCancelKeepsTheCopy();
+    void closingTheOfferKeepsTheCopy();
+    void mojFileIsOfferedItsCopy();
+    void writerStopsWhenTheWindowCloses();
+    void focusLossWritesACopy();
+    void saveAsNamesTheNewFile();
+    void discardOnNewMovesTheCopy();
+    void cloneWindowWritesACopy();
+    void closeWaitsForTheWrite();
+    void offerLaterKeepsLeftovers();
+    void offerDiscardAllMovesThem();
     void dropWaitsForTextEditing();
     void cloneOfWindowWritingText();
     void eraserGrowsWithZoom_data();
@@ -955,7 +1059,7 @@ void TestCommands::pageSettingsApplyToAllPages()
         dialog->findChild<QLineEdit *>(QStringLiteral("height"))->setText(QStringLiteral("300"));
         dialog->findChild<QComboBox *>(QStringLiteral("paper"))->setCurrentIndex(6); // Dotted
         dialog->findChild<QCheckBox *>(QStringLiteral("applyToAll"))->setChecked(true);
-        dialog->accept();
+        static_cast<QDialog *>(dialog)->accept();
     });
     QAction *pageSettings = nullptr;
     for (QAction *action : window.findChildren<QAction *>()) {
@@ -3638,9 +3742,9 @@ void TestCommands::drawingWritesACopyAfterIdle()
     w.draw(100);
     QTRY_COMPARE(recoveryCopies(folder).size(), 1);
     QTRY_VERIFY(w.window.autosave().isProtected());
-    QCOMPARE(elementsInCopy(folder), size_t(1));
+    QCOMPARE(w.elementsInCopy(folder), size_t(1));
     w.draw(200);
-    QTRY_COMPARE(elementsInCopy(folder), size_t(2));
+    QTRY_COMPARE(w.elementsInCopy(folder), size_t(2));
     QCOMPARE(recoveryCopies(folder).size(), 1);
 }
 
@@ -3666,22 +3770,20 @@ void TestCommands::noWriteDuringAGesture()
     w.window.autosave().finish();
     QVERIFY(recoveryCopies(folder).isEmpty());
     w.pen(QEvent::MouseButtonRelease, QPointF(150, 310));
-    QTRY_COMPARE(elementsInCopy(folder), size_t(2));
+    QTRY_COMPARE(w.elementsInCopy(folder), size_t(2));
 }
 
 void TestCommands::ceilingWritesDuringLongWork()
 {
     const QString folder = emptyRecoveryFolder();
-    Window w(1000, 200);
-    QElapsedTimer working;
-    working.start();
+    // The idle delay never comes while strokes go on: only the ceiling makes a copy.
+    Window w(60000, 200);
     for (int i = 0; i < 7; ++i) {
         w.draw(50 + 40 * i);
         QTest::qWait(100);
     }
-    // Strokes never paused for the idle delay, yet a copy was made.
-    QTRY_VERIFY_WITH_TIMEOUT(!recoveryCopies(folder).isEmpty(), 500);
-    QVERIFY(working.elapsed() < 1000 + 700);
+    w.window.autosave().finish();
+    QVERIFY(!recoveryCopies(folder).isEmpty());
 }
 
 void TestCommands::typingIsProtected()
@@ -3753,7 +3855,7 @@ void TestCommands::discardKeepsTheCopyInDiscarded()
     // Long delays: closing brings the copy up to date itself.
     Window w(60000, 60000);
     w.draw(100);
-    answerNextMessageBox(QMessageBox::Discard);
+    const auto answering = answerNextMessageBox(QMessageBox::Discard);
     QVERIFY(w.window.close());
     QVERIFY(recoveryCopies(folder).isEmpty());
     QVERIFY(QInkDoc::Recovery::leftovers(folder).empty());
@@ -3788,14 +3890,17 @@ void TestCommands::failedWriteShowsOnce()
     QInkDoc::Recovery::setDefaultFolder(notAFolder);
     Window w;
     QInkDoc::Recovery::setDefaultFolder(before);
+    QSignalSpy failed(&w.window.autosave(), &Autosave::failed);
+    QSignalSpy messages(w.window.statusBar(), &QStatusBar::messageChanged);
     w.draw(100);
-    QTRY_VERIFY(!w.window.statusBar()->currentMessage().isEmpty());
-    w.window.statusBar()->clearMessage();
+    QTRY_COMPARE(failed.size(), 1);
     w.draw(200);
-    QTest::qWait(300);
-    w.window.autosave().finish();
-    QTest::qWait(50);
-    QVERIFY(w.window.statusBar()->currentMessage().isEmpty());
+    QTRY_COMPARE(failed.size(), 2);
+    int shown = 0;
+    for (const QList<QVariant> &message : std::as_const(messages)) {
+        shown += message.at(0).toString().isEmpty() ? 0 : 1;
+    }
+    QCOMPARE(shown, 1);
 }
 
 // A copy restored over a file that is as it was keeps the file: Save writes it.
@@ -3862,7 +3967,7 @@ void TestCommands::leftoverRemovedOnceRestoredCopyIsWritten()
     QTRY_VERIFY(!QFile::exists(left.copyPath));
     QCOMPARE(recoveryCopies(folder).size(), 1); // the window's own
     QVERIFY(QInkDoc::Recovery::leftovers(folder).empty());
-    QCOMPARE(elementsInCopy(folder), size_t(2));
+    QCOMPARE(w.elementsInCopy(folder), size_t(2));
 }
 
 void TestCommands::openingAFileWithACopyOffersIt()
@@ -3874,7 +3979,7 @@ void TestCommands::openingAFileWithACopyOffersIt()
     leftover(folder, QStringLiteral("kept"), fileName, 3);
 
     Window w;
-    answerNextMessageBox(QMessageBox::Yes);
+    const auto answering = answerNextMessageBox(QMessageBox::Yes);
     QVERIFY(w.window.loadFile(fileName));
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(3));
     QCOMPARE(w.widget->editor().document().docName(), QStringLiteral("kept"));
@@ -3890,7 +3995,7 @@ void TestCommands::declinedCopyGoesToDiscarded()
     leftover(folder, QStringLiteral("kept"), fileName, 3);
 
     Window w;
-    answerNextMessageBox(QMessageBox::No);
+    const auto answering = answerNextMessageBox(QMessageBox::No);
     QVERIFY(w.window.loadFile(fileName));
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(1));
     QVERIFY(!w.widget->editor().isModified());
@@ -3950,7 +4055,7 @@ void TestCommands::offerRecoveryRestoresIntoTheFirstWindow()
 
     const QList<QWidget *> before = QApplication::topLevelWidgets();
     Window w;
-    answerRecoveryDialog(QStringLiteral("restoreButton"));
+    const auto answering = answerRecoveryDialog(QStringLiteral("restoreButton"));
     MainWindow::offerRecovery(&w.window);
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(2));
     QVERIFY(!QFile::exists(old.fileName()));
@@ -3963,6 +4068,309 @@ void TestCommands::offerRecoveryRestoresIntoTheFirstWindow()
     QVERIFY(other);
     QCOMPARE(other->findChild<Widget *>()->editor().document().pages.at(0).elements().size(), size_t(1));
     delete other;
+}
+
+// Text typed into one text box over a long time is kept as it grows, not only its start.
+void TestCommands::typingAcrossIdleIsProtected()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w;
+    w.window.setTool(Widget::Tool::TEXT);
+    QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    auto edit = w.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    QTest::keyClicks(edit, QStringLiteral("ab"));
+    QTRY_VERIFY(w.window.autosave().isProtected() && !recoveryCopies(folder).isEmpty());
+    QTest::qWait(150);
+    QTest::keyClicks(edit, QStringLiteral("cd"));
+    QTRY_COMPARE((w.window.autosave().finish(), textInCopy(folder)), QStringLiteral("abcd"));
+}
+
+// A copy restored when its file is opened (as from the command line) is not offered again at start.
+void TestCommands::leftoverRestoredOnOpenIsNotOfferedAgain()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    leftover(folder, QStringLiteral("kept"), fileName, 3);
+    Window w(60000, 60000);
+    const auto answering = answerNextMessageBox(QMessageBox::Yes);
+    QVERIFY(w.window.loadFile(fileName));
+    bool offered = false;
+    const auto answeringOffer = answerModals({[&offered](QWidget *modal) {
+        offered = true;
+        qobject_cast<QDialog *>(modal)->reject();
+    }});
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    MainWindow::offerRecovery(&w.window);
+    QVERIFY(!offered);
+    QVERIFY(otherWindows(before).isEmpty());
+}
+
+// A copy that cannot be read is said so, and kept where it was.
+void TestCommands::unreadableCopyOnOpenIsKept()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    const QInkDoc::Recovery::Leftover left = leftover(folder, QStringLiteral("kept"), fileName, 3);
+    QFile copy(left.copyPath);
+    QVERIFY(copy.open(QIODevice::WriteOnly));
+    copy.write("damaged");
+    copy.close();
+
+    Window w(60000, 60000);
+    bool told = false;
+    const auto answering = answerModals({clickButton(QMessageBox::Yes), [&told](QWidget *modal) {
+                                             told = true;
+                                             clickButton(QMessageBox::Ok)(modal);
+                                         }});
+    QVERIFY(w.window.loadFile(fileName));
+    QVERIFY(told);
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(1));
+    QVERIFY(QFile::exists(left.copyPath));
+    QCOMPARE(QInkDoc::Recovery::leftovers(folder).size(), size_t(1));
+}
+
+void TestCommands::unreadableCopyAtStartIsTold()
+{
+    const QString folder = emptyRecoveryFolder();
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    leftover(folder, QStringLiteral("good"), QString(), 2, now.addSecs(-60));
+    const QInkDoc::Recovery::Leftover bad = leftover(folder, QStringLiteral("bad"), QString(), 1, now);
+    QFile copy(bad.copyPath);
+    QVERIFY(copy.open(QIODevice::WriteOnly));
+    copy.write("damaged");
+    copy.close();
+
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    Window w(60000, 60000);
+    bool told = false;
+    const auto answering = answerModals({clickNamed(QStringLiteral("restoreButton")), [&told](QWidget *modal) {
+                                             told = true;
+                                             clickButton(QMessageBox::Ok)(modal);
+                                         }});
+    MainWindow::offerRecovery(&w.window);
+    QVERIFY(told);
+    // The good one went into the first window, which the bad one did not take.
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(2));
+    const QList<MainWindow *> others = otherWindows(before);
+    QCOMPARE(others.size(), 1); // w's own window
+    QVERIFY(QFile::exists(bad.copyPath));
+}
+
+// Saved before its first copy is written, a restored document leaves no leftover behind.
+void TestCommands::leftoverRemovedWhenRestoredDocumentIsSavedAtOnce()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    const QInkDoc::Recovery::Leftover left = leftover(folder, QStringLiteral("kept"), fileName, 2);
+    Window w(60000, 60000);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.restore(left));
+    QVERIFY(w.window.saveFile());
+    blocker.release.release();
+    w.window.autosave().finish();
+    QTRY_VERIFY(!QFile::exists(left.copyPath));
+    QVERIFY(recoveryCopies(folder).isEmpty());
+}
+
+// Erasing is a gesture like drawing: no copy is made while the eraser is down.
+void TestCommands::noWriteWhileErasing()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(200, 60000);
+    w.draw(100);
+    w.window.setTool(Widget::Tool::ERASER);
+    w.pen(QEvent::MouseButtonPress, QPointF(400, 500));
+    w.pen(QEvent::MouseMove, QPointF(420, 510));
+    QTest::qWait(500);
+    w.window.autosave().finish();
+    QVERIFY(recoveryCopies(folder).isEmpty());
+    w.pen(QEvent::MouseButtonRelease, QPointF(420, 510));
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+}
+
+// Discard, then the file dialog cancelled: the document stays, and so does its copy.
+void TestCommands::discardThenCancelKeepsTheCopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.draw(100);
+    const auto answering = answerModals({clickButton(QMessageBox::Discard), [](QWidget *modal) {
+                                             qobject_cast<QDialog *>(modal)->reject();
+                                         }});
+    QVERIFY(QMetaObject::invokeMethod(&w.window, "openFile"));
+    QVERIFY(w.widget->editor().isModified());
+    w.window.autosave().writeNow();
+    QCOMPARE(w.elementsInCopy(folder), size_t(1));
+    QVERIFY(QDir(folder + QStringLiteral("/discarded")).entryList(QDir::Files).isEmpty());
+}
+
+// Closing the offer, rather than answering it, keeps the copy for later.
+void TestCommands::closingTheOfferKeepsTheCopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    const QInkDoc::Recovery::Leftover left = leftover(folder, QStringLiteral("kept"), fileName, 3);
+    Window w(60000, 60000);
+    const auto answering = answerModals({[](QWidget *modal) {
+        QTest::keyClick(modal, Qt::Key_Escape);
+    }});
+    QVERIFY(w.window.loadFile(fileName));
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(1));
+    QVERIFY(QFile::exists(left.copyPath));
+    QCOMPARE(QInkDoc::Recovery::leftovers(folder).size(), size_t(1));
+}
+
+// A copy names the file that was opened, so that opening it again finds the copy.
+void TestCommands::mojFileIsOfferedItsCopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("old.moj"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    {
+        Window w;
+        QVERIFY(w.window.loadFile(fileName));
+        w.draw(300);
+        QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+        w.window.autosave().finish();
+    }
+    const std::optional<QInkDoc::Recovery::Leftover> found = QInkDoc::Recovery::leftoverFor(folder, fileName);
+    QVERIFY(found);
+    QCOMPARE(QFileInfo(found->info.original), QFileInfo(fileName));
+}
+
+void TestCommands::writerStopsWhenTheWindowCloses()
+{
+    emptyRecoveryFolder();
+    Window w;
+    QVERIFY(w.window.autosave().isRunning());
+    QVERIFY(w.window.close());
+    QVERIFY(!w.window.autosave().isRunning());
+}
+
+void TestCommands::focusLossWritesACopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.window.activateWindow();
+    QTRY_VERIFY(w.window.isActiveWindow());
+    w.draw(100);
+    QWidget other;
+    other.show();
+    other.activateWindow();
+    QTRY_VERIFY(!w.window.isActiveWindow());
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+}
+
+void TestCommands::saveAsNamesTheNewFile()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("named.qink"));
+    Window w;
+    w.draw(100);
+    const auto answering = answerModals({[fileName](QWidget *modal) {
+        // Typed in, as the folder the dialog fills in as it goes may replace a selected name.
+        auto name = modal->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+        QVERIFY(name);
+        name->setText(fileName);
+        static_cast<QDialog *>(qobject_cast<QFileDialog *>(modal))->accept();
+    }});
+    QVERIFY(w.window.saveFileAs());
+    QTRY_VERIFY(recoveryCopies(folder).isEmpty());
+    w.draw(200);
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    w.window.autosave().finish();
+    QFile json(QDir(folder).filePath(recoveryCopies(folder).first().chopped(5) + QStringLiteral(".json")));
+    QVERIFY(json.open(QIODevice::ReadOnly));
+    const std::optional<QInkDoc::Recovery::Info> info = QInkDoc::Recovery::Info::fromJson(json.readAll());
+    QVERIFY(info);
+    QCOMPARE(QFileInfo(info->original), QFileInfo(fileName));
+    QCOMPARE(info->docName, QStringLiteral("named"));
+    QCOMPARE(info->fingerprint, QInkDoc::Recovery::fingerprint(fileName));
+}
+
+void TestCommands::discardOnNewMovesTheCopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.draw(100);
+    const auto answering = answerNextMessageBox(QMessageBox::Discard);
+    QVERIFY(QMetaObject::invokeMethod(&w.window, "newFile"));
+    QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
+    w.window.autosave().finish();
+    QVERIFY(recoveryCopies(folder).isEmpty());
+    QCOMPARE(::elementsInCopy(folder + QStringLiteral("/discarded")), size_t(1));
+}
+
+void TestCommands::cloneWindowWritesACopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.draw(100);
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    QVERIFY(QMetaObject::invokeMethod(&w.window, "cloneWindow"));
+    const QList<MainWindow *> clones = otherWindows(before);
+    QCOMPARE(clones.size(), 1);
+    clones.first()->autosave().finish();
+    QCOMPARE(recoveryCopies(folder).size(), 1);
+    QCOMPARE(::elementsInCopy(folder), size_t(1));
+    delete clones.first();
+}
+
+// Closing waits for the copy being written.
+void TestCommands::closeWaitsForTheWrite()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.draw(100);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    w.window.autosave().writeNow();
+    std::thread releaser([&blocker]() {
+        QThread::msleep(300);
+        blocker.release.release();
+    });
+    const auto answering = answerNextMessageBox(QMessageBox::Discard);
+    QVERIFY(w.window.close());
+    releaser.join();
+    QCOMPARE(::elementsInCopy(folder + QStringLiteral("/discarded")), size_t(1));
+}
+
+void TestCommands::offerLaterKeepsLeftovers()
+{
+    const QString folder = emptyRecoveryFolder();
+    leftover(folder, QStringLiteral("later"), QString(), 1);
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    Window w(60000, 60000);
+    const auto answering = answerRecoveryDialog(QStringLiteral("laterButton"));
+    MainWindow::offerRecovery(&w.window);
+    QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
+    QCOMPARE(QInkDoc::Recovery::leftovers(folder).size(), size_t(1));
+    QCOMPARE(otherWindows(before).size(), 1);
+}
+
+void TestCommands::offerDiscardAllMovesThem()
+{
+    const QString folder = emptyRecoveryFolder();
+    leftover(folder, QStringLiteral("one"), QString(), 1);
+    leftover(folder, QStringLiteral("two"), QString(), 1);
+    Window w(60000, 60000);
+    const auto answering = answerRecoveryDialog(QStringLiteral("discardButton"));
+    MainWindow::offerRecovery(&w.window);
+    QVERIFY(QInkDoc::Recovery::leftovers(folder).empty());
+    QCOMPARE(QDir(folder + QStringLiteral("/discarded")).entryList({QStringLiteral("*.qink")}, QDir::Files).size(), 2);
+    QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
 }
 
 QTEST_MAIN(TestCommands)

@@ -103,12 +103,12 @@ add_library(QInkCore STATIC
     src/core/formats/clipboardformat.h
     src/core/formats/container.cpp
     src/core/formats/container.h
+    src/core/formats/qinkdoc.cpp
+    src/core/formats/qinkdoc.h
     src/core/formats/recovery.cpp
     src/core/formats/recovery.h
     src/core/formats/recoverywriter.cpp
     src/core/formats/recoverywriter.h
-    src/core/formats/qinkdoc.cpp
-    src/core/formats/qinkdoc.h
     src/core/formats/xopp.cpp
     src/core/formats/xopp.h
     src/core/geometry.cpp
@@ -191,6 +191,8 @@ add_library(QInkApp STATIC
     src/app/input/tabletapplication.h
     src/app/penpresets.cpp
     src/app/penpresets.h
+    src/app/ui/autosave.cpp
+    src/app/ui/autosave.h
     src/app/ui/colorbutton.cpp
     src/app/ui/colorbutton.h
     src/app/ui/dropdownbutton.cpp
@@ -199,13 +201,11 @@ add_library(QInkApp STATIC
     src/app/ui/helpbrowser.h
     src/app/ui/icons.cpp
     src/app/ui/icons.h
-    src/app/ui/autosave.cpp
-    src/app/ui/autosave.h
     src/app/ui/mainwindow.cpp
     src/app/ui/mainwindow.h
+    src/app/ui/pagesettingsdialog.cpp
     src/app/ui/recoverydialog.cpp
     src/app/ui/recoverydialog.h
-    src/app/ui/pagesettingsdialog.cpp
     src/app/ui/statuslabel.cpp
     src/app/ui/statuslabel.h
     src/app/canvas/realsize.cpp

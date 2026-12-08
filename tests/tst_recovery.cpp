@@ -16,6 +16,7 @@
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 
 using namespace QInkDoc;
 
@@ -127,6 +128,10 @@ private slots:
     void beginStartsANewCopy();
     void failedWriteIsReported();
     void writesPicturesWhileTheyAreShared();
+    void newerDescriptionIsNotRead();
+    void leftoverForFollowsLinks();
+    void pruneTidiesOrphans();
+    void writtenSnapshotIsFreedOnTheMainThread();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -295,14 +300,17 @@ void TestRecovery::pruneRemovesOnlyOldDiscarded()
     QVERIFY(setAge(discarded + QStringLiteral("young.qink"), 6));
     QVERIFY(setAge(discarded + QStringLiteral("young.json"), 6));
     // A copy not discarded is never pruned, however old.
-    QFile live(dir.path() + QStringLiteral("/live.qink"));
-    QVERIFY(live.open(QIODevice::WriteOnly));
-    live.close();
-    QVERIFY(setAge(live.fileName(), 30));
+    QString leftover;
+    {
+        Recovery::Copy copy(dir.path(), QStringLiteral("left"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithStrokes(1), infoFor(QStringLiteral("left"))));
+        leftover = copy.path();
+    }
+    QVERIFY(setAge(leftover, 30));
 
-    Recovery::pruneDiscarded(dir.path(), QDateTime::currentDateTimeUtc());
+    Recovery::prune(dir.path(), QDateTime::currentDateTimeUtc());
     QCOMPARE(QDir(discarded).entryList(QDir::Files, QDir::Name), QStringList({QStringLiteral("young.json"), QStringLiteral("young.qink")}));
-    QVERIFY(QFile::exists(live.fileName()));
+    QVERIFY(QFile::exists(leftover));
 }
 
 void TestRecovery::leftoverForFindsByOriginal()
@@ -512,6 +520,97 @@ void TestRecovery::writesPicturesWhileTheyAreShared()
     QVERIFY(restored);
     QCOMPARE(restored->fileData(), png);
     QCOMPARE(restored->entryName(), original->entryName());
+}
+
+void TestRecovery::newerDescriptionIsNotRead()
+{
+    Recovery::Info info = infoFor(QStringLiteral("later"));
+    QByteArray json = info.toJson();
+    QVERIFY(Recovery::Info::fromJson(json));
+    json.replace("\"version\": 1", "\"version\": 2");
+    QVERIFY(json.contains("\"version\": 2"));
+    QVERIFY(!Recovery::Info::fromJson(json));
+}
+
+void TestRecovery::leftoverForFollowsLinks()
+{
+#ifdef Q_OS_WIN
+    QSKIP("QFile::link makes a shortcut on Windows, not a link the file system follows");
+#endif
+    QTemporaryDir dir;
+    const QString original = dir.filePath(QStringLiteral("doc.qink"));
+    QVERIFY(documentWithStrokes(1).saveQInk(original));
+    const QString linked = dir.filePath(QStringLiteral("link.qink"));
+    QVERIFY(QFile::link(original, linked));
+    {
+        Recovery::Copy copy(dir.path() + QStringLiteral("/recovery"), QStringLiteral("doc"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithStrokes(1), infoFor(QStringLiteral("doc"), original)));
+    }
+    QVERIFY(Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), linked));
+}
+
+void TestRecovery::pruneTidiesOrphans()
+{
+    QTemporaryDir dir;
+    const QString folder = dir.path();
+    // A copy whose description was never written, and what a write cut short leaves.
+    for (const QString &name : {QStringLiteral("old orphan.qink"), QStringLiteral("young orphan.qink"), QStringLiteral("cut.qink.AbCdEf")}) {
+        QFile file(folder + QLatin1Char('/') + name);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+    }
+    QVERIFY(setAge(folder + QStringLiteral("/old orphan.qink"), 8));
+    QVERIFY(setAge(folder + QStringLiteral("/young orphan.qink"), 1));
+    QVERIFY(setAge(folder + QStringLiteral("/cut.qink.AbCdEf"), 8));
+    // A leftover, however old, stays: it waits to be offered.
+    QString leftover;
+    {
+        Recovery::Copy copy(folder, QStringLiteral("left"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithStrokes(1), infoFor(QStringLiteral("left"))));
+        leftover = copy.path();
+    }
+    QVERIFY(setAge(leftover, 30));
+    // A live copy's file not yet described stays too.
+    Recovery::Copy live(folder, QStringLiteral("live"), QDateTime::currentDateTime());
+    QVERIFY(live.write(documentWithStrokes(1), infoFor(QStringLiteral("live"))));
+    QVERIFY(QFile::remove(baseOf(live.path()) + QStringLiteral(".json")));
+    QVERIFY(setAge(live.path(), 30));
+
+    Recovery::prune(folder, QDateTime::currentDateTimeUtc());
+    QVERIFY(!QFile::exists(folder + QStringLiteral("/old orphan.qink")));
+    QVERIFY(!QFile::exists(folder + QStringLiteral("/cut.qink.AbCdEf")));
+    QVERIFY(QFile::exists(folder + QStringLiteral("/young orphan.qink")));
+    QVERIFY(QFile::exists(leftover));
+    QVERIFY(QFile::exists(live.path()));
+}
+
+namespace
+{
+Qt::HANDLE freedOn = nullptr;
+void recordFreeing(void *)
+{
+    freedOn = QThread::currentThreadId();
+}
+}
+
+// A snapshot's pictures and fonts are freed where they were made, never on the writer's thread.
+void TestRecovery::writtenSnapshotIsFreedOnTheMainThread()
+{
+    freedOn = nullptr;
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    writer.begin(QStringLiteral("picture"), QString());
+    static uchar pixels[4 * 4 * 4] = {};
+    {
+        Document doc;
+        Image pasted(QPointF(10, 10));
+        pasted.m_image = QImage(pixels, 4, 4, QImage::Format_ARGB32, recordFreeing, nullptr);
+        doc.pages[0].appendElement(pasted.clone());
+        writer.write(std::move(doc), 1);
+    }
+    QVERIFY(!freedOn); // the writer holds the last of it
+    writer.finish();
+    QTRY_VERIFY(freedOn);
+    QCOMPARE(freedOn, QThread::currentThreadId());
 }
 
 QTEST_GUILESS_MAIN(TestRecovery)

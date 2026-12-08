@@ -44,6 +44,12 @@ void EraserTool::release(const ToolEvent &event)
         m_groupOpen = false;
     }
     m_erasing = false;
+    m_host.gestureEnded();
+}
+
+bool EraserTool::isErasing() const
+{
+    return m_erasing;
 }
 
 void EraserTool::push(QUndoCommand *command)

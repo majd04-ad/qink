@@ -23,6 +23,9 @@ public:
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
 
+    // Whether the eraser is down.
+    bool isErasing() const;
+
 private:
     void erase(QPointF mousePos, bool wholeStrokes);
     // Pushes a removal of this eraser stroke onto the undo stack, in its undo group, which the

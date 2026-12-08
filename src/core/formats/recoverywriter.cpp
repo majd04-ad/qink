@@ -75,7 +75,8 @@ void Writer::write(Document snapshot, quint64 stamp)
         const std::lock_guard lock(m_mutex);
         generation = m_generation;
         wasWaiting = m_waiting.has_value();
-        // The snapshot it replaces is freed here, on the main thread, as it was made.
+        // The snapshot it replaces is freed here, on the main thread where it was made; the one
+        // written is sent back here to be freed.
         m_waiting = Waiting{std::move(snapshot), stamp, generation};
     }
     if (!wasWaiting) {
@@ -99,7 +100,15 @@ void Writer::writeWaiting(quint64 generation)
         m_copy = std::make_unique<Copy>(m_folder, m_docName, QDateTime::currentDateTime());
     }
     const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc()};
-    if (m_copy->write(waiting->snapshot, info)) {
+    const bool done = m_copy->write(waiting->snapshot, info);
+    // Freed where it was made: its pictures and fonts are the main thread's.
+    QMetaObject::invokeMethod(
+        this,
+        [snapshot = std::make_shared<Document>(std::move(waiting->snapshot))]() {
+            Q_UNUSED(snapshot)
+        },
+        Qt::QueuedConnection);
+    if (done) {
         emit written(waiting->stamp);
     } else {
         qCWarning(lcDocument) << "Could not write the recovery copy" << m_copy->path();

@@ -31,6 +31,7 @@ TextTool::TextTool(ToolHost &host, QWidget *canvas)
         geometry.setHeight(textRect.height() + 5 * m_host.zoom());
         m_edit->setGeometry(geometry.toRect());
         m_text.m_text = m_edit->toPlainText();
+        m_host.editedTextChanged();
     });
     m_edit->hide();
     QObject::connect(m_edit->document(), &QTextDocument::modificationChanged, m_edit, [this] {

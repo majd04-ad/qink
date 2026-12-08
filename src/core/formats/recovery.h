@@ -42,7 +42,7 @@ struct Fingerprint {
 // The file's fingerprint; std::nullopt when it is missing or cannot be read.
 std::optional<Fingerprint> fingerprint(const QString &path);
 
-// A copy's description.
+// A copy's description. One from a newer QInk (a higher version) is not read.
 struct Info {
     QString docName;
     QString original; // the absolute path of the document's file; empty if never saved
@@ -67,8 +67,10 @@ std::optional<Leftover> leftoverFor(const QString &folder, const QString &origin
 void discardLeftover(const QString &folder, const Leftover &leftover);
 // Deletes a leftover.
 void removeLeftover(const Leftover &leftover);
-// Deletes what was discarded more than days ago.
-void pruneDiscarded(const QString &folder, const QDateTime &now, int days = 7);
+// Deletes what was discarded more than days ago, and what a crash left half made as long ago: a
+// copy without its description, or a description without its copy, that no window keeps, and the
+// rest of an unfinished write. Leftovers stay, however old.
+void prune(const QString &folder, const QDateTime &now, int days = 7);
 
 // One window's copy of its document. Used on one thread at a time.
 class Copy

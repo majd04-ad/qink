@@ -436,6 +436,30 @@ void Widget::editedTextChanged()
     emit unsavedTextChanged();
 }
 
+void Widget::gestureEnded()
+{
+    emit gestureFinished();
+}
+
+bool Widget::gestureUnderWay() const
+{
+    switch (m_currentState) {
+    case State::DRAWING:
+    case State::HIGHLIGHTING:
+    case State::SHAPING:
+    case State::SELECTING:
+    case State::MOVING_SELECTION:
+    case State::RESIZING_SELECTION:
+    case State::ROTATING_SELECTION:
+        return true;
+    case State::IDLE:
+    case State::TEXTING:
+    case State::SELECTED:
+        break;
+    }
+    return m_eraserTool.isErasing() || m_strokeEraserTool.isErasing();
+}
+
 QInkDoc::Document Widget::snapshot() const
 {
     QInkDoc::Document document = m_editor.document();

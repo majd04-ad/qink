@@ -66,9 +66,27 @@ void moveToDiscarded(const QString &folder, const QString &base)
     }
 }
 
-QString cleanPath(const QString &path)
+// Whether two paths name the same file: links followed, and case ignored where the file system
+// ignores it.
+bool sameFile(const QString &a, const QString &b)
 {
-    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const QFileInfo first(a);
+    const QFileInfo second(b);
+    if (first.exists() && second.exists()) {
+        return first == second;
+    }
+    return QDir::cleanPath(first.absoluteFilePath()) == QDir::cleanPath(second.absoluteFilePath());
+}
+
+// Whether a copy's lock is free: no window keeps it. Taken for a moment, then let go.
+bool lockFree(const QString &base)
+{
+    std::unique_ptr<QLockFile> lock = lockFor(base);
+    if (!lock->tryLock(0)) {
+        return false;
+    }
+    lock->unlock();
+    return true;
 }
 
 QString &folderSet()
@@ -129,6 +147,10 @@ std::optional<Info> Info::fromJson(const QByteArray &json)
         return std::nullopt;
     }
     const QJsonObject object = document.object();
+    // A description from a newer QInk may mean something else.
+    if (object.value(QStringLiteral("version")).toInt(InfoVersion) > InfoVersion) {
+        return std::nullopt;
+    }
     Info info;
     info.docName = object.value(QStringLiteral("docName")).toString();
     info.original = object.value(QStringLiteral("original")).toString();
@@ -150,12 +172,9 @@ std::vector<Leftover> leftovers(const QString &folder)
         if (!QFile::exists(base + CopySuffix)) {
             continue;
         }
-        // Free only if no window holds it: taken for a moment, then let go.
-        std::unique_ptr<QLockFile> lock = lockFor(base);
-        if (!lock->tryLock(0)) {
+        if (!lockFree(base)) {
             continue;
         }
-        lock->unlock();
         QFile file(json.absoluteFilePath());
         if (!file.open(QIODevice::ReadOnly)) {
             continue;
@@ -175,9 +194,8 @@ std::optional<Leftover> leftoverFor(const QString &folder, const QString &origin
     if (original.isEmpty()) {
         return std::nullopt;
     }
-    const QString wanted = cleanPath(original);
     for (Leftover &leftover : leftovers(folder)) {
-        if (!leftover.info.original.isEmpty() && cleanPath(leftover.info.original) == wanted) {
+        if (!leftover.info.original.isEmpty() && sameFile(leftover.info.original, original)) {
             return std::move(leftover);
         }
     }
@@ -196,12 +214,33 @@ void removeLeftover(const Leftover &leftover)
     QFile::remove(base + InfoSuffix);
 }
 
-void pruneDiscarded(const QString &folder, const QDateTime &now, int days)
+void prune(const QString &folder, const QDateTime &now, int days)
 {
     const QDateTime oldest = now.addDays(-days);
-    const QDir dir(folder + QLatin1Char('/') + Discarded);
-    for (const QFileInfo &file : dir.entryInfoList(QDir::Files)) {
+    const QDir discarded(folder + QLatin1Char('/') + Discarded);
+    for (const QFileInfo &file : discarded.entryInfoList(QDir::Files)) {
         if (file.lastModified() < oldest) {
+            QFile::remove(file.absoluteFilePath());
+        }
+    }
+    // What a crash left half made: a copy without its description or a description without its
+    // copy, no window keeping it, and what an unfinished write leaves.
+    const QDir dir(folder);
+    for (const QFileInfo &file : dir.entryInfoList(QDir::Files)) {
+        if (file.lastModified() >= oldest) {
+            continue;
+        }
+        const QString name = file.fileName();
+        const QString base = file.absolutePath() + QLatin1Char('/') + file.completeBaseName();
+        bool orphan = false;
+        if (name.endsWith(CopySuffix)) {
+            orphan = !QFile::exists(base + InfoSuffix) && lockFree(base);
+        } else if (name.endsWith(InfoSuffix)) {
+            orphan = !QFile::exists(base + CopySuffix) && lockFree(base);
+        } else if (!name.endsWith(LockSuffix)) {
+            orphan = true;
+        }
+        if (orphan) {
             QFile::remove(file.absoluteFilePath());
         }
     }

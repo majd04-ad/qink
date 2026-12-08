@@ -101,6 +101,8 @@ public:
     Tool chosenTool() const;
     // Whether text is being written that is not in the document yet.
     bool hasUnsavedText() const;
+    // Whether a stroke, shape, lasso, drag or erasing is under way: the pen is down on the canvas.
+    bool gestureUnderWay() const;
     // A copy of the document as it is being edited: with the selection's elements on their page and
     // the text being written on its page, while the canvas goes on as it is.
     QInkDoc::Document snapshot() const;
@@ -255,7 +257,10 @@ signals:
     // Something was copied or cut into the clipboard, which all windows share.
     void clipboardChanged();
     void statusTextChanged(const QString &text);
+    // The text being written changed: a key, or the editor opened or closed.
     void unsavedTextChanged();
+    // A gesture that leaves the state as it was, as erasing does, ended.
+    void gestureFinished();
 
     void quickmenu(QPointF pos); // pos: where the pen is, on the canvas
     // The ruler was shown or put away.
@@ -348,6 +353,7 @@ private:
     void scrollBy(QPoint delta) override;
     void setStatusText(const QString &text) override;
     void editedTextChanged() override;
+    void gestureEnded() override;
     void setInputEnabled(bool enabled) override;
     bool isInView(QPointF canvasPos) const override;
     void dragSelectionOut(DragOut phase, QPointF canvasPos) override;

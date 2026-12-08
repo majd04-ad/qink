@@ -12,7 +12,9 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
 
 namespace QInkDoc::Recovery
 {
