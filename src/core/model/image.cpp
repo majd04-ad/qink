@@ -60,24 +60,37 @@ void Image::readPlacement(const QXmlStreamAttributes &attributes)
     m_transform = QInk::stringToTransform(attributes.value("", "matrix").toString());
 }
 
-const QByteArray &Image::fileData()
+QByteArray Image::fileData() const
 {
-    if (m_data.isEmpty() && !m_image.isNull()) {
-        QBuffer buffer(&m_data);
+    if (!m_data.isEmpty() || m_image.isNull()) {
+        return m_data;
+    }
+    const std::lock_guard lock(m_file->mutex);
+    if (m_file->png.isEmpty() || m_file->imageKey != m_image.cacheKey()) {
+        QByteArray png;
+        QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
         m_image.save(&buffer, "PNG");
+        m_file->png = png;
+        m_file->imageKey = m_image.cacheKey();
     }
-    return m_data;
+    return m_file->png;
 }
 
-QString Image::entryName()
+QString Image::entryName() const
 {
-    const QByteArray &data = fileData();
+    const QByteArray data = fileData();
     if (data.isEmpty()) {
         return QString();
     }
-    const QString hash = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
-    return QStringLiteral("images/") + hash + (data.startsWith("\xff\xd8\xff") ? QStringLiteral(".jpg") : QStringLiteral(".png"));
+    const std::lock_guard lock(m_file->mutex);
+    // The same bytes, not only equal ones: kept here, they cannot be freed and their place reused.
+    if (m_file->named.constData() != data.constData() || m_file->named.size() != data.size()) {
+        const QString hash = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+        m_file->name = QStringLiteral("images/") + hash + (data.startsWith("\xff\xd8\xff") ? QStringLiteral(".jpg") : QStringLiteral(".png"));
+        m_file->named = data;
+    }
+    return m_file->name;
 }
 
 bool Image::loadFromData(const QByteArray &data)

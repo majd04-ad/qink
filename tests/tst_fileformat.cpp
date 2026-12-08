@@ -229,6 +229,7 @@ private Q_SLOTS:
     void readerStopsAtTheEntryLimit();
     void readerStopsAtTheTotalLimit();
     void pastedPictureKeepsItsName();
+    void pastedPictureSavedTwiceKeepsItsEntry();
     void photoKeepsItsBytesAndName();
     void emptyPictureHasNoName();
     void qinkSavesAContainer();
@@ -1292,20 +1293,43 @@ QByteArray jpegOf(const QImage &picture)
 
 }
 
-// A pasted picture is encoded as PNG once, and keeps that data and the name it gives.
+// A pasted picture is encoded as PNG once, and keeps that data and the name it gives. Copies share
+// them, also copies made before it was first saved, as undo keeps.
 void TestFileFormat::pastedPictureKeepsItsName()
 {
     QInkDoc::Image image(QPointF(10, 10));
     image.m_image = sharpPicture(false);
-    QVERIFY(image.m_data.isEmpty());
-    const QString name = image.entryName();
-    QVERIFY2(QRegularExpression(QStringLiteral("^images/[0-9a-f]{64}\\.png$")).match(name).hasMatch(), qPrintable(name));
-    QVERIFY(!image.m_data.isEmpty());
-    QCOMPARE(image.entryName(), name);
     const std::unique_ptr<QInkDoc::Element> copy = image.clone();
     auto *copied = dynamic_cast<QInkDoc::Image *>(copy.get());
-    QCOMPARE(copied->m_data, image.m_data);
+    const QString name = image.entryName();
+    QVERIFY2(QRegularExpression(QStringLiteral("^images/[0-9a-f]{64}\\.png$")).match(name).hasMatch(), qPrintable(name));
+    QCOMPARE(image.entryName(), name);
     QCOMPARE(copied->entryName(), name);
+    QCOMPARE(static_cast<const void *>(copied->fileData().constData()), static_cast<const void *>(image.fileData().constData()));
+    QVERIFY(image.m_data.isEmpty()); // the picture itself is unchanged
+}
+
+// A document with a pasted picture, saved twice, as after an undo that put back a copy made before
+// the first save, names the picture the same and stores it once each time.
+void TestFileFormat::pastedPictureSavedTwiceKeepsItsEntry()
+{
+    QInkDoc::Image image(QPointF(10, 10));
+    image.m_image = sharpPicture(true);
+    const std::unique_ptr<QInkDoc::Element> undoCopy = image.clone();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Document doc;
+    doc.pages[0].appendElement(image.clone());
+    QVERIFY(doc.saveQInk(dir.filePath(QStringLiteral("first.qink"))));
+    Document later;
+    later.pages[0].appendElement(undoCopy->clone());
+    QVERIFY(later.saveQInk(dir.filePath(QStringLiteral("second.qink"))));
+    std::map<QString, QByteArray> first = savedEntries(dir.filePath(QStringLiteral("first.qink")));
+    std::map<QString, QByteArray> second = savedEntries(dir.filePath(QStringLiteral("second.qink")));
+    QCOMPARE(first.size(), size_t(3));
+    first.erase(QStringLiteral("document.xml"));
+    second.erase(QStringLiteral("document.xml"));
+    QCOMPARE(second, first);
 }
 
 // A photo keeps the bytes it was read from, and is named by them.
@@ -1507,7 +1531,7 @@ void TestFileFormat::sameEntryNamedTwiceIsReadOnce()
     // Decoded once too: the two share their pixels and data, so that naming one picture many
     // times cannot fill the memory.
     QCOMPARE(imageAt(doc, 0)->m_image.constBits(), imageAt(doc, 1)->m_image.constBits());
-    QCOMPARE(imageAt(doc, 0)->m_data.constData(), imageAt(doc, 1)->m_data.constData());
+    QCOMPARE(static_cast<const void *>(imageAt(doc, 0)->m_data.constData()), static_cast<const void *>(imageAt(doc, 1)->m_data.constData()));
 }
 
 // A picture with no pixels, as an older file with broken picture data opens with, is left out when
