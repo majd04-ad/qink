@@ -92,8 +92,21 @@ jobs:
           version: '6.8.*'
           cache: true
 
+      # libzip built the same way on every system, linked into QInk (ADR 0031).
+      - name: Cache libzip
+        id: libzip
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/libzip
+          key: libzip-release-linux-${{ hashFiles('.github/scripts/build-libzip.sh') }}
+
+      - name: Build libzip
+        if: steps.libzip.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip"
+
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip"
 
       - name: Build
         run: cmake --build build
@@ -101,8 +114,11 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      # libzip's licence asks for its notice to go with it, linked into QInk.
       - name: Install into the AppDir
-        run: DESTDIR=AppDir cmake --install build
+        run: |
+          DESTDIR=AppDir cmake --install build
+          install -Dm644 "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" AppDir/usr/share/licenses/libzip/LICENSE
 
       # linuxdeploy bundles the libraries QInk needs, and its Qt plugin Qt's plugins: xcb by
       # default, Wayland as asked (QInk is meant for Wayland, where it would otherwise run through
@@ -171,18 +187,34 @@ jobs:
       - name: Install zlib
         run: vcpkg install zlib:x64-windows-static-md
 
+      # libzip built the same way on every system, linked into QInk (ADR 0031).
+      - name: Cache libzip
+        id: libzip
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/libzip
+          key: libzip-release-windows-${{ hashFiles('.github/scripts/build-libzip.sh') }}
+
+      - name: Build libzip
+        if: steps.libzip.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
       - name: Configure
-        run: cmake -B build -DBUILD_TESTING=OFF -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: cmake -B build -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 
       - name: Build
         run: cmake --build build --config Release
 
       # QInk.exe and the compiler's runtime from the installation, Qt's libraries and plugins
-      # from windeployqt (QInk paints without OpenGL).
+      # from windeployqt (QInk paints without OpenGL), and libzip's licence, which asks for its
+      # notice to go with it.
       - name: Folder
         run: |
           cmake --install build --config Release --prefix dist/QInk
           windeployqt --release --no-opengl-sw --no-system-d3d-compiler dist/QInk/QInk.exe
+          New-Item -ItemType Directory -Force dist/QInk/licenses | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" dist/QInk/licenses/libzip.txt
           Get-ChildItem -Recurse dist/QInk | Select-Object -ExpandProperty FullName
 
       # --version creates the application, so a missing library or plugin fails here.
@@ -217,18 +249,34 @@ jobs:
           version: '6.8.*'
           cache: true
 
+      # libzip built the same way on every system, linked into QInk (ADR 0031).
+      - name: Cache libzip
+        id: libzip
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/libzip
+          key: libzip-release-macos-${{ hashFiles('.github/scripts/build-libzip.sh') }}
+
+      - name: Build libzip
+        if: steps.libzip.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+
       # One application for Apple silicon and Intel Macs.
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip"
 
       - name: Build
         run: cmake --build build
 
-      # macdeployqt copies Qt into the bundle; the bundle is then signed ad hoc, which Apple
+      # macdeployqt copies Qt into the bundle, and libzip's licence goes beside it, as it asks for
+      # its notice to go with it; the bundle is then signed ad hoc, which Apple
       # silicon needs to run it. It is not signed with a developer ID nor notarized.
       - name: Bundle
         run: |
           macdeployqt build/bin/QInk.app
+          mkdir -p build/bin/QInk.app/Contents/Resources/licenses
+          cp "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" build/bin/QInk.app/Contents/Resources/licenses/libzip.txt
           codesign --force --deep --sign - build/bin/QInk.app
           lipo -archs build/bin/QInk.app/Contents/MacOS/QInk
 
