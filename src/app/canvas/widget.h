@@ -101,6 +101,9 @@ public:
     Tool chosenTool() const;
     // Whether text is being written that is not in the document yet.
     bool hasUnsavedText() const;
+    // A copy of the document as it is being edited: with the selection's elements on their page and
+    // the text being written on its page, while the canvas goes on as it is.
+    QInkDoc::Document snapshot() const;
 
     // The pen: its colour, width, line pattern and font, for what is drawn and written next. Each
     // setter changes the selection as well, if there is one, as an undo step.

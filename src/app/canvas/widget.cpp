@@ -436,6 +436,21 @@ void Widget::editedTextChanged()
     emit unsavedTextChanged();
 }
 
+QInkDoc::Document Widget::snapshot() const
+{
+    QInkDoc::Document document = m_editor.document();
+    if (m_editor.isSelectionShown()) {
+        const QInkDoc::Selection &selection = m_editor.selection();
+        for (const auto &element : selection.elements()) {
+            document.pages.at(selection.pageNum()).appendElement(element->clone());
+        }
+    }
+    if (const auto text = m_textTool.openText(); text && text->first < document.pages.size()) {
+        document.pages.at(text->first).appendElement(text->second.clone());
+    }
+    return document;
+}
+
 bool Widget::hasUnsavedText() const
 {
     return m_textTool.hasUnsavedText();

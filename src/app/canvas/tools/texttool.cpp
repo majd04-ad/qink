@@ -156,6 +156,14 @@ void TextTool::finish()
     m_host.editedTextChanged(); // in the document now, or nothing
 }
 
+std::optional<std::pair<size_t, QInkDoc::Text>> TextTool::openText() const
+{
+    if (!m_edit->isVisible() || m_text.m_text.isEmpty()) {
+        return std::nullopt;
+    }
+    return std::pair{m_pageNum, m_text};
+}
+
 bool TextTool::hasUnsavedText() const
 {
     return m_edit->isVisible() && m_edit->document()->isModified();

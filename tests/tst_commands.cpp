@@ -307,6 +307,10 @@ private Q_SLOTS:
     void pageChangesEndTextEditing();
     void removingThePageOfTheSelection();
     void savingEndsTextEditing();
+    void snapshotHasTheSelection();
+    void snapshotHasTextBeingTyped();
+    void snapshotOfExistingTextBeingEdited();
+    void snapshotLeavesUnmodifiedDocumentUnmodified();
     void dropWaitsForTextEditing();
     void cloneOfWindowWritingText();
     void eraserGrowsWithZoom_data();
@@ -3415,6 +3419,78 @@ void TestCommands::cutWithoutASelectionLeavesTheClipboard()
     QGuiApplication::clipboard()->setText(QStringLiteral("other"));
     canvas.widget->cut();
     QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("other"));
+}
+
+// A recovery copy is made of the document as it is being edited, with nothing ended or let go of.
+void TestCommands::snapshotHasTheSelection()
+{
+    Canvas canvas{QString()};
+    canvas.page().appendElement(strokeAt(10, 10));
+    canvas.page().appendElement(strokeAt(300, 300));
+    canvas.select(QRectF(0, 0, 100, 100));
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+    const int steps = canvas.stack().count();
+
+    const QInkDoc::Document snapshot = canvas.widget->snapshot();
+    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(2));
+    QCOMPARE(canvas.widget->currentState(), State::SELECTED);
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+    QCOMPARE(canvas.stack().count(), steps);
+}
+
+void TestCommands::snapshotHasTextBeingTyped()
+{
+    Canvas canvas{QString()};
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    auto edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    QTest::keyClicks(edit, QStringLiteral("hi"));
+
+    const QInkDoc::Document snapshot = canvas.widget->snapshot();
+    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(1));
+    auto text = dynamic_cast<const QInkDoc::Text *>(snapshot.pages.at(0).elements().at(0).get());
+    QVERIFY(text);
+    QCOMPARE(text->m_text, QStringLiteral("hi"));
+    QVERIFY(edit->isVisible());
+    QVERIFY(canvas.page().elements().empty());
+    QCOMPARE(canvas.widget->currentState(), State::TEXTING);
+}
+
+void TestCommands::snapshotOfExistingTextBeingEdited()
+{
+    Canvas canvas{QString()};
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("Hello");
+    text.m_font.setPointSizeF(12);
+    text.m_transform = QTransform::fromTranslate(100, 100);
+    canvas.page().appendElement(text.clone());
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    const QPointF onText = canvas.widget->pageLayout().toCanvas(canvas.page().elements().at(0)->boundingRect().center(), 0);
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onText.toPoint());
+    auto edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    QVERIFY(canvas.page().elements().empty()); // off the page while it is edited
+
+    QInkDoc::Document snapshot = canvas.widget->snapshot();
+    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(dynamic_cast<const QInkDoc::Text *>(snapshot.pages.at(0).elements().at(0).get())->m_text, QStringLiteral("Hello"));
+
+    edit->setPlainText(QStringLiteral("Hello again"));
+    snapshot = canvas.widget->snapshot();
+    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(dynamic_cast<const QInkDoc::Text *>(snapshot.pages.at(0).elements().at(0).get())->m_text, QStringLiteral("Hello again"));
+}
+
+void TestCommands::snapshotLeavesUnmodifiedDocumentUnmodified()
+{
+    Canvas canvas;
+    QVERIFY(!canvas.widget->editor().isModified());
+    const QByteArray before = snapshot(canvas.document());
+    QInkDoc::Document copy = canvas.widget->snapshot();
+    QCOMPARE(snapshot(copy), before);
+    QVERIFY(!canvas.widget->editor().isModified());
 }
 
 QTEST_MAIN(TestCommands)

@@ -9,6 +9,9 @@
 
 #include <QMetaObject>
 
+#include <optional>
+#include <utility>
+
 class QPlainTextEdit;
 class QWidget;
 
@@ -33,6 +36,9 @@ public:
     bool editorContains(QPointF canvasPos) const;
     // Whether the editor is open with text changed from what it opened with.
     bool hasUnsavedText() const;
+    // The text in the open editor and the page it is on; std::nullopt when the editor is closed or
+    // empty.
+    std::optional<std::pair<size_t, QInkDoc::Text>> openText() const;
 
 private:
     void startNew(QPointF mousePos);
