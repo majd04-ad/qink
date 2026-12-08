@@ -566,6 +566,12 @@ private Q_SLOTS:
     void failedSaveWarnsAndKeepsTheOldName();
     void closeWaitsForTheSaveUnderWay();
     void saveInTheCloseQuestionWaits();
+    void failedSaveThenSavedKeepsTheName();
+    void failedSavesGiveBackTheFirstName();
+    void failedSaveOfADocumentGoneKeepsTheNewName();
+    void undoDuringSaveKeepsACopy();
+    void saveWarningWaitsForThePen();
+    void saveAfterStopMarksSaved();
     void discardOnNewMovesTheCopy();
     void cloneWindowWritesACopy();
     void closeWaitsForTheWrite();
@@ -4382,7 +4388,10 @@ void TestCommands::changesDuringSaveStayUnsaved()
     w.widget->undo();
     w.widget->undo();
     QVERIFY(w.widget->editor().isModified());
-    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    // The copy follows the canvas, not the copy written before the save.
+    QTRY_VERIFY(w.window.autosave().isProtected());
+    QCOMPARE(w.elementsInCopy(folder), size_t(0));
+    QCOMPARE(recoveryCopies(folder).size(), 1);
 }
 
 void TestCommands::failedBackgroundSaveStaysUnsaved()
@@ -4483,7 +4492,7 @@ void TestCommands::failedSaveWarnsAndKeepsTheOldName()
     }});
     QVERIFY(w.window.saveAs(fileName));
     w.window.waitForSaves();
-    QVERIFY(told.contains(QDir::toNativeSeparators(fileName)));
+    QTRY_VERIFY(told.contains(QDir::toNativeSeparators(fileName)));
     QCOMPARE(w.widget->editor().document().docName(), QString());
     QVERIFY(!w.window.windowTitle().contains(QStringLiteral("lost")));
     QCOMPARE(w.window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"))->text(), QStringLiteral("Unsaved"));
@@ -4528,6 +4537,149 @@ void TestCommands::saveInTheCloseQuestionWaits()
     QVERIFY(!w.window.close());
     QVERIFY(w.window.isVisible());
     QVERIFY(w.widget->editor().isModified());
+}
+
+namespace
+{
+// A file name under a plain file: nothing can be written there, on any system.
+QString unwritable(const QTemporaryDir &dir, const QString &name)
+{
+    QFile notAFolder(dir.filePath(QStringLiteral("file")));
+    if (!notAFolder.exists() && (!notAFolder.open(QIODevice::WriteOnly))) {
+        qFatal("cannot make a file");
+    }
+    return notAFolder.fileName() + QLatin1Char('/') + name;
+}
+}
+
+// Save As fails, a Save just after it works: the document is saved, under the name it was saved as.
+void TestCommands::failedSaveThenSavedKeepsTheName()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("named.qink"));
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("named.qink"))); // the first save fails
+    Window w;
+    w.draw(100);
+    const auto answering = answerNextMessageBox(QMessageBox::Ok);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(fileName));
+    w.window.autosave().writer().runOnThread([fileName]() {
+        QDir().rmdir(fileName); // the second works
+    });
+    QVERIFY(w.window.saveFile());
+    blocker.release.release();
+    w.window.waitForSaves();
+    QCOMPARE(w.widget->editor().document().docName(), QStringLiteral("named"));
+    QVERIFY(!w.widget->editor().isModified());
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+}
+
+// Two saves under other names fail: the document has the name it was opened with again.
+void TestCommands::failedSavesGiveBackTheFirstName()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
+    QVERIFY(QInkDoc::Document().saveQInk(fileName));
+    Window w;
+    QVERIFY(w.window.loadFile(fileName));
+    w.draw(100);
+    const auto answering = answerNextMessageBox(QMessageBox::Ok);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(unwritable(dir, QStringLiteral("first.qink"))));
+    QVERIFY(w.window.saveAs(unwritable(dir, QStringLiteral("second.qink"))));
+    blocker.release.release();
+    w.window.waitForSaves();
+    QCOMPARE(w.widget->editor().document().docName(), QStringLiteral("kept"));
+    QCOMPARE(QFileInfo(w.widget->editor().document().path()), QFileInfo(dir.path()));
+    QVERIFY(w.widget->editor().isModified());
+}
+
+// A failed save of a document no longer shown is said, and leaves the one shown as it is.
+void TestCommands::failedSaveOfADocumentGoneKeepsTheNewName()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString other = dir.filePath(QStringLiteral("other.qink"));
+    QVERIFY(QInkDoc::Document().saveQInk(other));
+    Window w;
+    w.draw(100);
+    bool told = false;
+    const auto answering = answerModals({[&told](QWidget *modal) {
+        told = true;
+        clickButton(QMessageBox::Ok)(modal);
+    }});
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(unwritable(dir, QStringLiteral("lost.qink"))));
+    QVERIFY(w.window.loadFile(other));
+    blocker.release.release();
+    w.window.waitForSaves();
+    QCOMPARE(w.widget->editor().document().docName(), QStringLiteral("other"));
+    QTRY_VERIFY(told);
+}
+
+// Undone, while the file is written, back to the file as it was before: the canvas is kept in a copy.
+void TestCommands::undoDuringSaveKeepsACopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("named.qink"));
+    Window w;
+    w.draw(100);
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(fileName));
+    w.widget->undo(); // back to the empty page: the copy is let go
+    blocker.release.release();
+    w.window.waitForSaves();
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+    QVERIFY(w.widget->editor().isModified());
+    QTRY_VERIFY(w.window.autosave().isProtected());
+    QCOMPARE(w.elementsInCopy(folder), size_t(0));
+    QCOMPARE(recoveryCopies(folder).size(), 1);
+}
+
+// A save that fails while the pen is down is said once the stroke ends, not in the middle of it.
+void TestCommands::saveWarningWaitsForThePen()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    w.draw(100);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(unwritable(dir, QStringLiteral("lost.qink"))));
+    w.pen(QEvent::MouseButtonPress, QPointF(100, 300));
+    w.pen(QEvent::MouseMove, QPointF(150, 310));
+    blocker.release.release();
+    w.window.waitForSaves();
+    QVERIFY(!QApplication::activeModalWidget());
+    w.pen(QEvent::MouseMove, QPointF(200, 320));
+    w.pen(QEvent::MouseButtonRelease, QPointF(200, 320));
+    QWidget *box = QApplication::activeModalWidget();
+    QVERIFY(qobject_cast<QMessageBox *>(box));
+    QVERIFY(qobject_cast<QMessageBox *>(box)->text().contains(QStringLiteral("lost.qink")));
+    box->close();
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(2));
+}
+
+// Once copies are stopped (the window closing), a save is written at once and the document saved.
+void TestCommands::saveAfterStopMarksSaved()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("named.qink"));
+    Window w;
+    w.draw(100);
+    w.window.autosave().stop();
+    w.window.autosave().save(fileName);
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+    QVERIFY(!w.widget->editor().isModified());
 }
 
 void TestCommands::discardOnNewMovesTheCopy()

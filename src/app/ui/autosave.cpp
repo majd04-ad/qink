@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <algorithm>
+
 Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     : QObject(parent)
     , m_canvas(canvas)
@@ -61,14 +63,6 @@ void Autosave::documentShown(const QString &file)
     }
 }
 
-void Autosave::saved(const QString &fileName)
-{
-    if (!m_writer) {
-        return;
-    }
-    m_writer->setOriginal(fileName);
-}
-
 void Autosave::discard()
 {
     if (!m_writer) {
@@ -110,21 +104,23 @@ void Autosave::stop()
 
 void Autosave::save(const QString &fileName)
 {
-    m_saving.push_back(Saving{fileName, m_changes, m_document});
-    if (m_writer) {
-        m_writer->save(m_canvas.snapshot(), fileName, m_changes);
-    } else {
+    const Saving saving{m_changes, m_document};
+    if (!m_writer) {
         // Stopped: the window is closing, nothing waits for a thread.
         const std::optional<QByteArray> data = m_canvas.snapshot().qinkFileData();
-        const bool ok = data && QInkDoc::writeFileSafely(fileName, *data);
-        m_saving.pop_back();
-        emit saveFinished(fileName, ok, true);
+        finishSave(fileName, data && QInkDoc::writeFileSafely(fileName, *data), saving);
+        return;
     }
+    const quint64 id = ++m_lastSaveId;
+    m_saving.emplace(id, saving);
+    m_writer->save(m_canvas.snapshot(), fileName, id);
 }
 
 bool Autosave::isSaving() const
 {
-    return !m_saving.empty();
+    return std::any_of(m_saving.cbegin(), m_saving.cend(), [this](const auto &entry) {
+        return entry.second.document == m_document;
+    });
 }
 
 void Autosave::finishSaves()
@@ -137,28 +133,44 @@ void Autosave::finishSaves()
 
 void Autosave::saveDone()
 {
-    if (!m_writer) {
-        return;
-    }
-    for (const QInkDoc::Recovery::Writer::SaveResult &result : m_writer->takeSaveResults()) {
-        if (m_saving.empty()) {
-            break;
+    // One at a time: what a result sets off may come back here, and finds the next one.
+    while (m_writer) {
+        const std::optional<QInkDoc::Recovery::Writer::SaveResult> result = m_writer->takeSaveResult();
+        if (!result) {
+            return;
         }
-        const Saving saving = m_saving.front();
-        m_saving.pop_front();
-        if (result.ok && saving.document == m_document) {
-            QInkDoc::Editor &editor = m_canvas.editor();
-            m_writer->setOriginal(result.fileName);
-            if (saving.stamp == m_changes && !m_canvas.hasUnsavedText()) {
-                editor.setSaved(); // the copy goes, after the save on the writer's thread
-            } else {
-                // The file has less than the canvas: no point of the undo history is what it holds
-                // but the one written, which the undo stack cannot be told of.
-                editor.undoStack().resetClean();
+        const auto found = m_saving.find(result->id);
+        if (found == m_saving.end()) {
+            continue;
+        }
+        const Saving saving = found->second;
+        m_saving.erase(found);
+        finishSave(result->fileName, result->ok, saving);
+    }
+}
+
+void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving)
+{
+    const bool shown = saving.document == m_document;
+    if (ok && shown) {
+        if (m_writer) {
+            m_writer->setOriginal(fileName);
+        }
+        if (saving.stamp == m_changes && !m_canvas.hasUnsavedText()) {
+            m_canvas.editor().setSaved(); // the copy goes, after the save on the writer's thread
+        } else {
+            // The file has less than the canvas: no point of the undo history is what it holds
+            // but the one written, which the undo stack cannot be told of.
+            m_canvas.editor().undoStack().resetClean();
+            if (hasUnsavedChanges()) {
+                // Undone back to the file as it was, the copy was removed: what is on the canvas
+                // is now in no file. Kept again at once.
+                changed();
+                writeNow();
             }
         }
-        emit saveFinished(result.fileName, result.ok, saving.document == m_document);
     }
+    emit saveFinished(fileName, ok, shown);
 }
 
 bool Autosave::isProtected() const

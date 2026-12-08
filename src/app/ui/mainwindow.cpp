@@ -257,6 +257,8 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         }
     });
     connect(m_autosave, &Autosave::saveFinished, this, &MainWindow::saveFinished);
+    connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showSaveWarnings);
+    connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::showSaveWarnings);
     m_autosave->documentShown();
 
     updateGUI();
@@ -1088,10 +1090,11 @@ bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
 {
     m_mainWidget->finishEditing(); // the text being written and the selection go into the file
     QInkDoc::Document &document = m_mainWidget->editor().document();
-    const QString before = document.docName().isEmpty() ? QString() : QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink"));
+    if (!m_autosave->isSaving()) {
+        m_goodFile = document.docName().isEmpty() ? QString() : QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink"));
+    }
     // Named after the file at once, as Save will write there again; given back if it fails.
     document.setFileName(fileName);
-    m_savesUnderWay.emplace_back(fileName, before);
     m_autosave->save(fileName);
     setTitle();
     if (wait == SaveWait::No) {
@@ -1108,26 +1111,33 @@ void MainWindow::waitForSaves()
 
 void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown)
 {
-    QString before;
-    if (!m_savesUnderWay.empty()) {
-        before = m_savesUnderWay.front().second;
-        m_savesUnderWay.pop_front();
-    }
     m_lastSaveOk = ok;
-    if (ok) {
-        if (shown) {
-            forgetRestored();
-        }
-    } else {
-        QInkDoc::Document &document = m_mainWidget->editor().document();
-        // Unless a later save named it again, the document keeps the name it had.
-        if (shown && QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink")) == fileName) {
-            document.setFileName(before);
-        }
-        QMessageBox::warning(this, tr("Save"), tr("Couldn't save %1.").arg(QDir::toNativeSeparators(fileName)));
+    if (shown && ok) {
+        m_goodFile = fileName;
+        forgetRestored();
+    } else if (shown && !m_autosave->isSaving()) {
+        // A later save that worked named it; the last one failed: the name before them all.
+        m_mainWidget->editor().document().setFileName(m_goodFile);
+    }
+    if (!ok) {
+        m_saveWarnings << tr("Couldn't save %1.").arg(QDir::toNativeSeparators(fileName));
+        showSaveWarnings();
     }
     setTitle();
     modified();
+}
+
+void MainWindow::showSaveWarnings()
+{
+    // Not while the pen is down: the box would take the rest of the stroke.
+    if (m_saveWarnings.isEmpty() || m_mainWidget->gestureUnderWay()) {
+        return;
+    }
+    // Open, not run: the window goes on while it shows.
+    auto box = new QMessageBox(QMessageBox::Warning, tr("Save"), m_saveWarnings.join(QLatin1Char('\n')), QMessageBox::Ok, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    m_saveWarnings.clear();
+    box->open();
 }
 
 bool MainWindow::saveFileAs()

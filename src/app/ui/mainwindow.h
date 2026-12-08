@@ -13,7 +13,6 @@
 #include <QToolButton>
 
 #include <array>
-#include <deque>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -230,9 +229,11 @@ private:
     bool m_discardAsked = false; // Discard was chosen for the document about to go
     std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
     quint64 m_restoredStamp = 0; // the copy holding it
-    // The saves under way, in order: the file, and the name the document had before.
-    std::deque<std::pair<QString, QString>> m_savesUnderWay;
+    // The file the document was last opened from or saved as: given back when the saves since
+    // all fail. Taken when a save starts with none under way.
+    QString m_goodFile;
     bool m_lastSaveOk = false;
+    QStringList m_saveWarnings; // shown once the pen is up
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
@@ -243,6 +244,7 @@ private:
     // Removes the leftover this window restored, once it holds nothing the window lacks.
     void forgetRestored();
     void saveFinished(const QString &fileName, bool ok, bool shown);
+    void showSaveWarnings();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPressure(bool enabled);

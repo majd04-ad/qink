@@ -10,7 +10,7 @@
 #include <QObject>
 #include <QTimer>
 
-#include <deque>
+#include <map>
 #include <memory>
 
 class Widget;
@@ -37,8 +37,6 @@ public:
     // from now on, written at once if it is unsaved already. file: the file it was opened from,
     // if any; otherwise the one Save would write.
     void documentShown(const QString &file = QString());
-    // The document was saved as fileName.
-    void saved(const QString &fileName);
     // The document is let go of without saving: its copy, brought up to date, goes to discarded/.
     void discard();
     // Writes a copy now if changes are not in one, unless a stroke or drag is under way (then
@@ -53,7 +51,7 @@ public:
     // selection open. Once written, the document is saved unless it changed since; a document
     // put on the canvas since is left as it is.
     void save(const QString &fileName);
-    // Whether a save asked for has not finished.
+    // Whether a save of the document shown has not finished.
     bool isSaving() const;
     // Waits for the saves asked for and finishes them now.
     void finishSaves();
@@ -77,9 +75,8 @@ signals:
 
 private:
     struct Saving {
-        QString fileName;
-        quint64 stamp = 0;
-        quint64 document = 0;
+        quint64 stamp = 0; // the changes it holds
+        quint64 document = 0; // the document it is of
     };
 
     void changed();
@@ -88,6 +85,7 @@ private:
     void writeIfDue();
     void write();
     void saveDone();
+    void finishSave(const QString &fileName, bool ok, const Saving &saving);
     bool hasUnsavedChanges() const;
     QString originalFile() const;
 
@@ -101,7 +99,8 @@ private:
     quint64 m_asked = 0; // the changes in the last copy asked for
     quint64 m_protected = 0; // the changes in the copy written
     quint64 m_document = 0; // goes up with every document shown
-    std::deque<Saving> m_saving; // asked for, in order, not yet finished
+    std::map<quint64, Saving> m_saving; // by id: asked for, not yet finished
+    quint64 m_lastSaveId = 0;
 };
 
 #endif // AUTOSAVE_H

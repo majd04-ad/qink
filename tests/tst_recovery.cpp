@@ -137,6 +137,7 @@ private slots:
     void saveOutlivesRemoveAndBegin();
     void failedSaveIsReported();
     void savedSnapshotIsFreedOnTheMainThread();
+    void saveResultsComeInOrder();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -644,12 +645,12 @@ void TestRecovery::saveWritesTheFile()
     writer.finish();
     QVERIFY(savedOn && savedOn != QThread::currentThreadId());
     QCOMPARE(strokesIn(fileName), size_t(3));
-    const std::vector<Recovery::Writer::SaveResult> results = writer.takeSaveResults();
-    QCOMPARE(results.size(), size_t(1));
-    QCOMPARE(results[0].fileName, fileName);
-    QCOMPARE(results[0].stamp, quint64(7));
-    QVERIFY(results[0].ok);
-    QVERIFY(writer.takeSaveResults().empty());
+    const std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
+    QVERIFY(result);
+    QCOMPARE(result->fileName, fileName);
+    QCOMPARE(result->id, quint64(7));
+    QVERIFY(result->ok);
+    QVERIFY(!writer.takeSaveResult());
     QTRY_COMPARE(done, 1);
 }
 
@@ -696,7 +697,8 @@ void TestRecovery::saveOutlivesRemoveAndBegin()
     blocker.release.release();
     writer.finish();
     QCOMPARE(strokesIn(fileName), size_t(2));
-    QCOMPARE(writer.takeSaveResults().size(), size_t(1));
+    QVERIFY(writer.takeSaveResult());
+    QVERIFY(!writer.takeSaveResult());
 }
 
 void TestRecovery::failedSaveIsReported()
@@ -711,11 +713,11 @@ void TestRecovery::failedSaveIsReported()
     Told told(writer);
     writer.save(documentWithStrokes(1), fileName, 5);
     writer.finish();
-    const std::vector<Recovery::Writer::SaveResult> results = writer.takeSaveResults();
-    QCOMPARE(results.size(), size_t(1));
-    QCOMPARE(results[0].fileName, fileName);
-    QCOMPARE(results[0].stamp, quint64(5));
-    QVERIFY(!results[0].ok);
+    const std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
+    QVERIFY(result);
+    QCOMPARE(result->fileName, fileName);
+    QCOMPARE(result->id, quint64(5));
+    QVERIFY(!result->ok);
     QVERIFY(!QFile::exists(fileName));
     // A save is not a copy: its failure is told with its result only.
     QCoreApplication::processEvents();
@@ -739,6 +741,21 @@ void TestRecovery::savedSnapshotIsFreedOnTheMainThread()
     writer.finish();
     QTRY_VERIFY(freedOn);
     QCOMPARE(freedOn, QThread::currentThreadId());
+}
+
+void TestRecovery::saveResultsComeInOrder()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    writer.save(documentWithStrokes(1), dir.filePath(QStringLiteral("a.qink")), 1);
+    writer.save(documentWithStrokes(1), dir.filePath(QStringLiteral("b/b.qink")), 2);
+    writer.save(documentWithStrokes(1), dir.filePath(QStringLiteral("c.qink")), 3);
+    writer.finish();
+    std::vector<std::pair<quint64, bool>> results;
+    while (const std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult()) {
+        results.emplace_back(result->id, result->ok);
+    }
+    QCOMPARE(results, (std::vector<std::pair<quint64, bool>>{{1, true}, {2, false}, {3, true}}));
 }
 
 QTEST_GUILESS_MAIN(TestRecovery)

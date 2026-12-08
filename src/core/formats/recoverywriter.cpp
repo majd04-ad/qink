@@ -8,8 +8,6 @@
 #include <QDir>
 #include <QFileInfo>
 
-#include <utility>
-
 namespace QInkDoc::Recovery
 {
 
@@ -146,11 +144,11 @@ void Writer::finish()
     }
 }
 
-void Writer::save(Document snapshot, const QString &fileName, quint64 stamp)
+void Writer::save(Document snapshot, const QString &fileName, quint64 id)
 {
     // Held by a shared_ptr so that the job can be copied, as std::function wants.
     auto held = std::make_shared<Document>(std::move(snapshot));
-    post([this, held = std::move(held), fileName, stamp]() mutable {
+    post([this, held = std::move(held), fileName, id]() mutable {
         const std::optional<QByteArray> data = held->qinkFileData();
         const bool ok = data && writeFileSafely(fileName, *data);
         if (!ok) {
@@ -165,16 +163,21 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 stamp)
             Qt::QueuedConnection);
         {
             const std::lock_guard lock(m_mutex);
-            m_saveResults.push_back(SaveResult{fileName, stamp, ok});
+            m_saveResults.push_back(SaveResult{fileName, id, ok});
         }
         emit saveDone();
     });
 }
 
-std::vector<Writer::SaveResult> Writer::takeSaveResults()
+std::optional<Writer::SaveResult> Writer::takeSaveResult()
 {
     const std::lock_guard lock(m_mutex);
-    return std::exchange(m_saveResults, {});
+    if (m_saveResults.empty()) {
+        return std::nullopt;
+    }
+    SaveResult result = std::move(m_saveResults.front());
+    m_saveResults.pop_front();
+    return result;
 }
 
 QThread *Writer::workThread()

@@ -11,11 +11,11 @@
 #include <QThread>
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <vector>
 
 namespace QInkDoc::Recovery
 {
@@ -53,14 +53,14 @@ public:
 
     struct SaveResult {
         QString fileName;
-        quint64 stamp = 0;
+        quint64 id = 0; // as asked
         bool ok = false;
     };
     // Writes the snapshot as the file fileName, as Document::saveQInk does. Copies' remove,
-    // discard and begin do not drop it.
-    void save(Document snapshot, const QString &fileName, quint64 stamp);
-    // The saves done since last asked, in the order they were asked for.
-    std::vector<SaveResult> takeSaveResults();
+    // discard and begin do not drop it. id comes back with its result.
+    void save(Document snapshot, const QString &fileName, quint64 id);
+    // The first save done and not yet taken, in the order they were asked for.
+    std::optional<SaveResult> takeSaveResult();
 
     // For tests: the thread, a job run on it in order with the others, the stamp of the snapshot
     // waiting (0 for none), and how many jobs are posted and not yet started.
@@ -73,7 +73,7 @@ signals:
     // The copy holds the snapshot stamped stamp.
     void written(quint64 stamp);
     void failed(const QString &message);
-    // A save is done: takeSaveResults() has it, unless it was taken already.
+    // A save is done: takeSaveResult() has it, unless it was taken already.
     void saveDone();
 
 private:
@@ -97,7 +97,7 @@ private:
     std::optional<Waiting> m_waiting;
     quint64 m_generation = 0;
     std::atomic<int> m_posted = 0;
-    std::vector<SaveResult> m_saveResults;
+    std::deque<SaveResult> m_saveResults;
 
     // Used on the thread only.
     std::unique_ptr<Copy> m_copy;
