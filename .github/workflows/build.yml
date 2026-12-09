@@ -21,7 +21,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libgl-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libgl-dev zlib1g-dev pkg-config \
+            libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev
 
       # Ubuntu 24.04's own Qt (6.4) is older than QInk needs.
       - name: Install Qt
@@ -43,8 +44,35 @@ jobs:
         shell: bash
         run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip"
 
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
+      - name: Cache qpdf
+        id: qpdf
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/qpdf
+          key: qpdf-ci-linux-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+
+      - name: Build qpdf
+        if: steps.qpdf.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja
+
+      - name: Cache poppler
+        id: poppler
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/poppler
+          key: poppler-ci-linux-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+
+      - name: Build poppler
+        if: steps.poppler.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja
+
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip"
+        run: |
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig:$RUNNER_TEMP/poppler/lib64/pkgconfig"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
       - name: Build
         run: cmake --build build
@@ -69,6 +97,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install dependencies
+        run: brew install ninja pkgconf freetype fontconfig jpeg-turbo libpng openjpeg little-cms2 boost
+
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
@@ -88,8 +119,35 @@ jobs:
         shell: bash
         run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
 
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
+      - name: Cache qpdf
+        id: qpdf
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/qpdf
+          key: qpdf-ci-macos-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+
+      - name: Build qpdf
+        if: steps.qpdf.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+
+      - name: Cache poppler
+        id: poppler
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/poppler
+          key: poppler-ci-macos-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+
+      - name: Build poppler
+        if: steps.poppler.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip"
+        run: |
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
       - name: Build
         run: cmake --build build
@@ -121,9 +179,10 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
 
-      # Windows has no system zlib; vcpkg is preinstalled on GitHub's Windows runners.
-      - name: Install zlib
-        run: vcpkg install zlib:x64-windows
+      # Windows has no system zlib, nor what poppler and qpdf need; vcpkg is preinstalled on
+      # GitHub's Windows runners. pkgconf finds poppler for QInk.
+      - name: Install dependencies
+        run: vcpkg install zlib freetype libjpeg-turbo libpng openjpeg lcms boost-container pkgconf --triplet x64-windows
 
       # libzip built the same way on every system, linked into QInk (ADR 0031).
       - name: Cache libzip
@@ -138,8 +197,39 @@ jobs:
         shell: bash
         run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
+      - name: Cache qpdf
+        id: qpdf
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/qpdf
+          key: qpdf-ci-windows-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+
+      - name: Build qpdf
+        if: steps.qpdf.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Cache poppler
+        id: poppler
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/poppler
+          key: poppler-ci-windows-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+
+      - name: Build poppler
+        if: steps.poppler.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      # The tests find poppler's DLLs and those of its dependencies on the PATH.
       - name: Configure
-        run: cmake -B build -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: |
+          $vcpkg = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          $env:PKG_CONFIG_PATH = "$env:RUNNER_TEMP/poppler/lib/pkgconfig;$vcpkg/lib/pkgconfig"
+          "$env:RUNNER_TEMP/poppler/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "$vcpkg/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          cmake -B build -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip;$env:RUNNER_TEMP/qpdf" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DPKG_CONFIG_EXECUTABLE="$vcpkg/tools/pkgconf/pkgconf.exe"
 
       - name: Build
         run: cmake --build build --config Release

@@ -71,6 +71,11 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Core Gui Svg)
 find_package(ZLIB REQUIRED)
 # Reads and writes .qink files, which are ZIP archives (ADR 0031).
 find_package(libzip CONFIG REQUIRED)
+# Reads and draws PDF pages (poppler-qt6, which installs pkg-config files only) and writes PDFs with
+# notes over the original pages (qpdf), roadmap item 14.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(POPPLER_QT6 REQUIRED IMPORTED_TARGET poppler-qt6)
+find_package(qpdf CONFIG REQUIRED)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -136,7 +141,7 @@ add_library(QInkCore STATIC
     src/version.h
     )
 target_include_directories(QInkCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(QInkCore PUBLIC Qt6::Core Qt6::Gui PRIVATE ZLIB::ZLIB libzip::zip)
+target_link_libraries(QInkCore PUBLIC Qt6::Core Qt6::Gui PRIVATE ZLIB::ZLIB libzip::zip PkgConfig::POPPLER_QT6 qpdf::libqpdf)
 qink_target_defaults(QInkCore)
 
 # Application: widgets, input handling and dialogs. Everything but
