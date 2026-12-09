@@ -4,6 +4,7 @@
 #ifndef DOCUMENT_H
 #define DOCUMENT_H
 
+#include "core/formats/pdfreader.h"
 #include "core/model/page.h"
 
 #include <functional>
@@ -15,6 +16,8 @@ namespace QInkDoc
 
 // The pictures of a .qink container, by entry name (images/...), sorted.
 using PictureEntries = std::map<QString, QByteArray>;
+// The PDFs of a .qink container, by entry name (pdfs/...), sorted.
+using PdfEntries = std::map<QString, PdfRef>;
 // An entry of a .qink container by name, or std::nullopt.
 using EntryLookup = std::function<std::optional<QByteArray>(const QString &name)>;
 
@@ -34,12 +37,15 @@ public:
     // Opens a QInk document (.qink, or .moj from MrWriter): a ZIP container since docversion 6,
     // gzipped or plain XML before.
     // Both loaders return false, leaving the document as it was, for a file that cannot be read or
-    // that they could not have written: one without pages, or with elements outside a page.
-    bool loadQInk(QString fileName);
+    // that they could not have written: one without pages, or with elements outside a page. A PDF
+    // that needs a password asks prompt for it, once however many pages show it; without a
+    // prompt, or cancelled, the file is not opened.
+    bool loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt = {});
     // True after loadQInk read a file whose docversion is higher than DOC_VERSION: it may hold
     // content that this version does not show and would drop when saving.
     bool isFromNewerVersion() const;
-    // Saves it as a ZIP container: mimetype, document.xml and each picture once in images/.
+    // Saves it as a ZIP container: mimetype, document.xml, each picture once in images/ and each
+    // PDF a page shows once in pdfs/, as it came.
     bool saveQInk(QString fileName);
     // The bytes saveQInk writes, or std::nullopt; the document stays as it is.
     std::optional<QByteArray> qinkFileData() const;
@@ -50,9 +56,12 @@ public:
     // picture with no pixels is left out. Reading it replaces the pages (not the name or path),
     // or, for XML QInk cannot read, changes nothing and returns false. A named picture is read
     // through entries; without them, or if a picture is missing or cannot be decoded, reading
-    // fails. source names it in messages.
-    QByteArray toQInkXml(PictureEntries *pictures = nullptr) const;
-    bool fromQInkXml(const QByteArray &xml, const QString &source = QString(), const EntryLookup &entries = {});
+    // fails. source names it in messages. A page showing a PDF names its entry (pdfs/...) and page
+    // in its <background>; with pdfs, each PDF is added to them once. Reading opens each PDF named
+    // once, through entries, asking prompt for a password it needs; a PDF missing, damaged, without
+    // the page named or whose password is not given makes reading fail.
+    QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr) const;
+    bool fromQInkXml(const QByteArray &xml, const QString &source = QString(), const EntryLookup &entries = {}, const Pdf::PasswordPrompt &prompt = {});
 
     bool setDocName(QString docName);
     QString docName() const;

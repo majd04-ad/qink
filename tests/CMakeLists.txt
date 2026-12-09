@@ -19,7 +19,12 @@ function(qink_add_test name)
   set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endfunction()
 
-qink_add_test(tst_fileformat QInkCore libzip::zip) # libzip to look into the archives it writes
+# PDFs made with qpdf for the tests that read, draw and export them.
+add_library(qink_pdffixtures STATIC pdffixtures.cpp pdffixtures.h)
+target_link_libraries(qink_pdffixtures PUBLIC Qt6::Core Qt6::Gui PRIVATE qpdf::libqpdf)
+qink_target_defaults(qink_pdffixtures)
+
+qink_add_test(tst_fileformat QInkCore libzip::zip qink_pdffixtures) # libzip to look into the archives it writes
 qink_add_test(tst_model QInkCore)
 qink_add_test(tst_xopp QInkCore)
 qink_add_test(tst_editor QInkCore)
@@ -30,10 +35,6 @@ qink_add_test(tst_input QInkApp)
 qink_add_test(tst_icons QInkApp)
 qink_add_test(tst_shapes QInkApp)
 qink_add_test(tst_ruler QInkApp)
-# PDFs made with qpdf for the tests that read, draw and export them.
-add_library(qink_pdffixtures STATIC pdffixtures.cpp pdffixtures.h)
-target_link_libraries(qink_pdffixtures PUBLIC Qt6::Core Qt6::Gui PRIVATE qpdf::libqpdf)
-qink_target_defaults(qink_pdffixtures)
 qink_add_test(tst_pdf QInkCore qink_pdffixtures PkgConfig::POPPLER_QT6)
 target_sources(tst_commands PRIVATE cursors.qrc)
 target_sources(tst_input PRIVATE cursors.qrc)

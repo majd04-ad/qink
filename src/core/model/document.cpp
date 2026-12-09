@@ -181,7 +181,7 @@ bool Document::loadXOJ(QString fileName)
     return true;
 }
 
-bool Document::loadQInk(QString fileName)
+bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -200,9 +200,14 @@ bool Document::loadQInk(QString fileName)
             return false;
         }
         const std::optional<QByteArray> xml = reader->read(QStringLiteral("document.xml"));
-        if (!xml || !fromQInkXml(*xml, fileName, [&reader](const QString &name) {
-                return reader->read(name);
-            })) {
+        if (!xml
+            || !fromQInkXml(
+                *xml,
+                fileName,
+                [&reader](const QString &name) {
+                    return reader->read(name);
+                },
+                prompt)) {
             return false;
         }
     } else {
@@ -215,7 +220,7 @@ bool Document::loadQInk(QString fileName)
     return true;
 }
 
-bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const EntryLookup &entries)
+bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt)
 {
     QXmlStreamReader reader(xml);
 
@@ -227,6 +232,8 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
     bool fromNewerVersion = false;
     // The pictures named so far (<image src>), by name.
     QHash<QString, Image> decoded;
+    // The PDFs named so far (<background pdf>), by name, with their page counts.
+    QHash<QString, std::pair<PdfRef, int>> pdfs;
 
     while (!reader.atEnd()) {
         reader.readNext();
@@ -256,6 +263,32 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
             loaded.back().setBackgroundColor(QInkDoc::stringToColor(attributes.value("", "color").toString()));
             // Xournal++'s paper, since docversion 5; plain before.
             loaded.back().setBackground(PageBackground::fromXournal(attributes.value("", "style"), attributes.value("", "config")));
+            // A PDF page under the page, since docversion 7.
+            if (attributes.hasAttribute(QStringLiteral("pdf"))) {
+                const QString name = attributes.value(QStringLiteral("pdf")).toString();
+                auto it = pdfs.find(name);
+                if (it == pdfs.end()) {
+                    const std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
+                    if (!data) {
+                        qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
+                        return false;
+                    }
+                    const Pdf::OpenedFile opened = Pdf::open(*data, source, prompt);
+                    if (!opened.source) {
+                        qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is damaged or locked";
+                        return false;
+                    }
+                    // Where it came from before is not known.
+                    it = pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password), static_cast<int>(opened.pageSizes.size())});
+                }
+                bool ok = false;
+                const int pageIndex = attributes.value(QStringLiteral("pdfpage")).toInt(&ok);
+                if (!ok || pageIndex < 0 || pageIndex >= it->second) {
+                    qCDebug(lcDocument) << "Could not open" << source << "because it names page" << pageIndex << "of" << name;
+                    return false;
+                }
+                loaded.back().setPdf(it->first, pageIndex);
+            }
         }
         if (stroke && reader.attributes().value("", "tool") == u"pen") {
             Stroke newStroke;
@@ -320,7 +353,8 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
 std::optional<QByteArray> Document::qinkFileData() const
 {
     PictureEntries pictures;
-    const QByteArray xml = toQInkXml(&pictures);
+    PdfEntries pdfs;
+    const QByteArray xml = toQInkXml(&pictures, &pdfs);
     if (xml.isEmpty()) {
         return std::nullopt;
     }
@@ -329,6 +363,10 @@ std::optional<QByteArray> Document::qinkFileData() const
     std::vector<Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(Container::MimeType), false}, {QStringLiteral("document.xml"), xml, true}};
     for (const auto &[name, data] : pictures) {
         entries.push_back({name, data, false});
+    }
+    // PDFs as they came, stored: they are compressed already.
+    for (const auto &[name, pdf] : pdfs) {
+        entries.push_back({name, pdf->data, false});
     }
     return Container::build(entries);
 }
@@ -344,7 +382,7 @@ bool Document::saveQInk(QString fileName)
     return true;
 }
 
-QByteArray Document::toQInkXml(PictureEntries *pictures) const
+QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs) const
 {
     QByteArray uncompressedData;
 
@@ -375,6 +413,13 @@ QByteArray Document::toQInkXml(PictureEntries *pictures) const
         writer.writeAttribute(QXmlStreamAttribute("style", paper.styleName()));
         if (const QString config = paper.configString(); !config.isEmpty()) {
             writer.writeAttribute(QXmlStreamAttribute("config", config));
+        }
+        if (const PdfRef &pdf = pages[i].pdf()) {
+            writer.writeAttribute(QStringLiteral("pdf"), pdf->entryName);
+            writer.writeAttribute(QStringLiteral("pdfpage"), QString::number(pages[i].pdfPage()));
+            if (pdfs) {
+                pdfs->try_emplace(pdf->entryName, pdf);
+            }
         }
         writer.writeStartElement("layer");
 

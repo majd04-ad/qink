@@ -8,6 +8,7 @@
 
 #include "core/model/element.h"
 #include "core/model/pagebackground.h"
+#include "core/model/pdfsource.h"
 
 namespace QInkDoc
 {
@@ -39,6 +40,12 @@ public:
     // The paper: Xournal++'s style and settings, drawn over the background colour.
     void setBackground(const PageBackground &background);
     const PageBackground &background() const;
+    // The PDF page shown under the page's elements, if any: page pageIndex of source, counted from
+    // 0. A copy of the page shares the source. Setting or clearing it takes a new revision.
+    void setPdf(PdfRef source, int pageIndex);
+    const PdfRef &pdf() const;
+    int pdfPage() const; // -1 without a PDF
+    bool hasPdf() const;
     // Fills the page colour and draws the paper, the page scaled by zoom; only within region (page
     // units), or all of the page for a null region.
     void paintBackground(QPainter &painter, qreal zoom, QRectF region = QRectF()) const;
@@ -87,6 +94,8 @@ protected:
 private:
     QColor m_backgroundColor;
     PageBackground m_background;
+    PdfRef m_pdf;
+    int m_pdfPage = -1;
 
     qreal m_width; // post script units
     qreal m_height; // post script units

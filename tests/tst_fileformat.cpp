@@ -8,6 +8,7 @@
 #include "core/formats/clipboardformat.h"
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
+#include "core/formats/pdfreader.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
@@ -16,6 +17,7 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "pagesummary.h"
+#include "pdffixtures.h"
 #include "version.h"
 
 #include <QBuffer>
@@ -242,6 +244,13 @@ private Q_SLOTS:
     void clipboardKeepsPicturesInline();
     void fileDataMatchesSavedFile();
     void setFileNameSetsPathAndName();
+    void pdfPagesRoundTrip();
+    void severalPdfsRoundTrip();
+    void missingPdfEntryFails();
+    void pdfPageOutOfRangeFails();
+    void damagedPdfEntryFails();
+    void passwordAskedOncePerPdf();
+    void unusedPdfIsNotSaved();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -350,8 +359,8 @@ void TestFileFormat::qinkDocumentVersion_data()
 
     // Upstream MrWriter wrote docversion 1 in 2015 and 0 from 2016 on, for the same format. QInk
     // wrote 2, with the root element named QInk instead of MrWriter, then 3, with text sizes in
-    // page points, then 4, with fills and line ends, and writes 5, with Xournal++'s papers; it reads
-    // them all.
+    // page points, then 4, with fills and line ends, 5, with Xournal++'s papers, 6, a ZIP container,
+    // and writes 7, with PDF pages; it reads them all.
     const QString mrWriter = QStringLiteral("MrWriter");
     const QString qink = QStringLiteral("QInk");
     QTest::newRow("MrWriter, no docversion") << mrWriter << QString() << false;
@@ -361,9 +370,10 @@ void TestFileFormat::qinkDocumentVersion_data()
     QTest::newRow("QInk, docversion 3, text in points") << qink << QStringLiteral(" docversion=\"3\"") << false;
     QTest::newRow("QInk, docversion 4, fills") << qink << QStringLiteral(" docversion=\"4\"") << false;
     QTest::newRow("QInk, docversion 5, papers") << qink << QStringLiteral(" docversion=\"5\"") << false;
-    QTest::newRow("QInk, docversion 6, now") << qink << QStringLiteral(" docversion=\"6\"") << false;
-    QTest::newRow("QInk, docversion 7, newer") << qink << QStringLiteral(" docversion=\"7\"") << true;
-    QTest::newRow("MrWriter, docversion 7, newer") << mrWriter << QStringLiteral(" docversion=\"7\"") << true;
+    QTest::newRow("QInk, docversion 6, container") << qink << QStringLiteral(" docversion=\"6\"") << false;
+    QTest::newRow("QInk, docversion 7, now") << qink << QStringLiteral(" docversion=\"7\"") << false;
+    QTest::newRow("QInk, docversion 8, newer") << qink << QStringLiteral(" docversion=\"8\"") << true;
+    QTest::newRow("MrWriter, docversion 8, newer") << mrWriter << QStringLiteral(" docversion=\"8\"") << true;
 }
 
 void TestFileFormat::qinkDocumentVersion()
@@ -408,7 +418,7 @@ void TestFileFormat::qinkSaveWritesDocumentVersion()
 
     const QByteArray xml = savedXml(saved);
     QVERIFY(xml.contains("<QInk version="));
-    QVERIFY(xml.contains("docversion=\"6\""));
+    QVERIFY(xml.contains("docversion=\"7\""));
     QVERIFY(xml.contains("</QInk>"));
     QVERIFY(!xml.contains("MrWriter"));
     Document reloaded;
@@ -1366,7 +1376,7 @@ void TestFileFormat::qinkSavesAContainer()
     QVERIFY(QInkDoc::Container::isZip(file.readAll()));
     std::map<QString, QByteArray> entries = savedEntries(saved);
     QCOMPARE(entries[QStringLiteral("mimetype")], QByteArray("application/x-qink"));
-    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"6\""));
+    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"7\""));
     QCOMPARE(entries.size(), size_t(2));
 }
 
@@ -1612,6 +1622,200 @@ void TestFileFormat::setFileNameSetsPathAndName()
     doc.setFileName(QString());
     QVERIFY(doc.path().isEmpty());
     QVERIFY(doc.docName().isEmpty());
+}
+
+namespace
+{
+
+PdfFixtures::Spec pdfPage(QSizeF size, QRectF redSquare = QRectF())
+{
+    PdfFixtures::Spec spec;
+    spec.size = size;
+    spec.redSquare = redSquare;
+    return spec;
+}
+
+// A PDF opened as Open does, without a password prompt unless given.
+QInkDoc::Pdf::OpenedFile openedPdf(const QByteArray &data, const QInkDoc::Pdf::PasswordPrompt &prompt = {})
+{
+    return QInkDoc::Pdf::open(data, QStringLiteral("sheet.pdf"), prompt);
+}
+
+// A page showing page pageIndex of the PDF opened.
+QInkDoc::Page pageOn(const QInkDoc::Pdf::OpenedFile &opened, int pageIndex)
+{
+    QInkDoc::Page page;
+    page.setWidth(opened.pageSizes.at(size_t(pageIndex)).width());
+    page.setHeight(opened.pageSizes.at(size_t(pageIndex)).height());
+    page.setPdf(opened.source, pageIndex);
+    return page;
+}
+
+// The names of a container's entries under pdfs/.
+QStringList pdfEntries(const std::map<QString, QByteArray> &entries)
+{
+    QStringList names;
+    for (const auto &[name, data] : entries) {
+        if (name.startsWith(QStringLiteral("pdfs/"))) {
+            names.append(name);
+        }
+    }
+    return names;
+}
+
+// A .qink file of document.xml with one page naming pdfs/a.pdf at pdfPage, and the entries given.
+QString qinkNamingPdf(const QTemporaryDir &dir, int pdfPage, const std::vector<QInkDoc::Container::Entry> &more)
+{
+    const QByteArray xml = QStringLiteral("<?xml version=\"1.0\"?><QInk version=\"0.3.0\" docversion=\"7\">"
+                                          "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\""
+                                          " pdf=\"pdfs/a.pdf\" pdfpage=\"%1\"/><layer/></page></QInk>")
+                               .arg(pdfPage)
+                               .toUtf8();
+    std::vector<QInkDoc::Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(QInkDoc::Container::MimeType), false},
+                                                   {QStringLiteral("document.xml"), xml, true}};
+    entries.insert(entries.end(), more.begin(), more.end());
+    const QString fileName = dir.filePath(QStringLiteral("named.qink"));
+    writeFile(fileName, QInkDoc::Container::build(entries).value_or(QByteArray()));
+    return fileName;
+}
+
+}
+
+void TestFileFormat::pdfPagesRoundTrip()
+{
+    const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(400, 100))});
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(data);
+    QVERIFY(opened.source);
+
+    Document doc;
+    doc.pages = {pageOn(opened, 0), pageOn(opened, 1), pageOn(opened, 0), QInkDoc::Page()};
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("pdf.qink"));
+    QVERIFY(doc.saveQInk(fileName));
+
+    const std::map<QString, QByteArray> entries = savedEntries(fileName);
+    QCOMPARE(pdfEntries(entries), QStringList{opened.source->entryName});
+    QCOMPARE(entries.at(opened.source->entryName), data);
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(compressionMethod(file.readAll(), opened.source->entryName.toUtf8().constData()), ZIP_CM_STORE);
+
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(fileName));
+    QCOMPARE(reloaded.pages.size(), size_t(4));
+    QCOMPARE(reloaded.pages[0].pdfPage(), 0);
+    QCOMPARE(reloaded.pages[1].pdfPage(), 1);
+    QCOMPARE(reloaded.pages[2].pdfPage(), 0);
+    QVERIFY(!reloaded.pages[3].hasPdf());
+    QCOMPARE(QSizeF(reloaded.pages[1].width(), reloaded.pages[1].height()), QSizeF(400, 100));
+    QCOMPARE(reloaded.pages[0].pdf()->data, data);
+    QCOMPARE(reloaded.pages[0].pdf().get(), reloaded.pages[2].pdf().get()); // read once, shared
+    QVERIFY(savedXml(fileName).contains("docversion=\"7\""));
+}
+
+void TestFileFormat::severalPdfsRoundTrip()
+{
+    const QByteArray a = PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300))});
+    const QByteArray b = PdfFixtures::pages({pdfPage(QSizeF(300, 300))});
+    const QByteArray c = PdfFixtures::pages({pdfPage(QSizeF(100, 400))});
+    const QInkDoc::Pdf::OpenedFile pdfA = openedPdf(a);
+    const QInkDoc::Pdf::OpenedFile pdfB = openedPdf(b);
+    const QInkDoc::Pdf::OpenedFile pdfC = openedPdf(c);
+
+    Document doc;
+    doc.pages = {pageOn(pdfA, 0), pageOn(pdfB, 0), pageOn(pdfA, 1), pageOn(pdfC, 0)};
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("pdfs.qink"));
+    QVERIFY(doc.saveQInk(fileName));
+    QCOMPARE(pdfEntries(savedEntries(fileName)).size(), 3);
+
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(fileName));
+    const std::vector<std::pair<QByteArray, int>> expected{{a, 0}, {b, 0}, {a, 1}, {c, 0}};
+    for (size_t i = 0; i < expected.size(); ++i) {
+        QCOMPARE(reloaded.pages[i].pdf()->data, expected[i].first);
+        QCOMPARE(reloaded.pages[i].pdfPage(), expected[i].second);
+    }
+}
+
+void TestFileFormat::missingPdfEntryFails()
+{
+    QTemporaryDir dir;
+    Document doc;
+    QVERIFY(!doc.loadQInk(qinkNamingPdf(dir, 0, {})));
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QVERIFY(!doc.pages[0].hasPdf());
+}
+
+void TestFileFormat::pdfPageOutOfRangeFails()
+{
+    QTemporaryDir dir;
+    const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300))});
+    Document doc;
+    QVERIFY(doc.loadQInk(qinkNamingPdf(dir, 0, {{QStringLiteral("pdfs/a.pdf"), data, false}})));
+    QVERIFY(doc.pages[0].hasPdf());
+    Document other;
+    QVERIFY(!other.loadQInk(qinkNamingPdf(dir, 1, {{QStringLiteral("pdfs/a.pdf"), data, false}})));
+    QVERIFY(!other.loadQInk(qinkNamingPdf(dir, -1, {{QStringLiteral("pdfs/a.pdf"), data, false}})));
+    QVERIFY(!other.pages[0].hasPdf());
+}
+
+void TestFileFormat::damagedPdfEntryFails()
+{
+    QTemporaryDir dir;
+    Document doc;
+    QVERIFY(!doc.loadQInk(qinkNamingPdf(dir, 0, {{QStringLiteral("pdfs/a.pdf"), QByteArray("not a PDF"), false}})));
+    QVERIFY(!doc.pages[0].hasPdf());
+}
+
+void TestFileFormat::passwordAskedOncePerPdf()
+{
+    const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300))}, "s3cr3t-word");
+    int asked = 0;
+    const QInkDoc::Pdf::PasswordPrompt prompt = [&asked](const QString &, bool) -> std::optional<QByteArray> {
+        ++asked;
+        return QByteArray("s3cr3t-word");
+    };
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(data, prompt);
+    QVERIFY(opened.source);
+    Document doc;
+    doc.pages = {pageOn(opened, 0), pageOn(opened, 1)};
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("protected.qink"));
+    QVERIFY(doc.saveQInk(fileName));
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray saved = file.readAll();
+    QVERIFY(!saved.contains("s3cr3t-word"));
+    QVERIFY(!savedXml(fileName).contains("s3cr3t-word"));
+
+    asked = 0;
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(fileName, prompt));
+    QCOMPARE(asked, 1);
+    QCOMPARE(reloaded.pages[1].pdf()->password, QByteArray("s3cr3t-word"));
+
+    // Cancelled, or with no one to ask: the document stays as it was.
+    const QInkDoc::Pdf::PasswordPrompt cancel = [](const QString &, bool) -> std::optional<QByteArray> {
+        return std::nullopt;
+    };
+    Document kept;
+    QVERIFY(!kept.loadQInk(fileName, cancel));
+    QVERIFY(!kept.loadQInk(fileName));
+    QCOMPARE(kept.pages.size(), size_t(1));
+    QVERIFY(!kept.pages[0].hasPdf());
+}
+
+void TestFileFormat::unusedPdfIsNotSaved()
+{
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}));
+    Document doc;
+    doc.pages = {pageOn(opened, 0), QInkDoc::Page()};
+    doc.pages.erase(doc.pages.begin());
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("unused.qink"));
+    QVERIFY(doc.saveQInk(fileName));
+    QVERIFY(pdfEntries(savedEntries(fileName)).isEmpty());
 }
 
 QTEST_MAIN(TestFileFormat)

@@ -38,6 +38,8 @@ Page::Page(const Page &page)
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
     m_background = page.m_background;
+    m_pdf = page.m_pdf;
+    m_pdfPage = page.m_pdfPage;
     m_revision = page.m_revision;
 }
 
@@ -52,8 +54,32 @@ Page &Page::operator=(Page const &page)
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
     m_background = page.m_background;
+    m_pdf = page.m_pdf;
+    m_pdfPage = page.m_pdfPage;
     m_revision = page.m_revision;
     return *this;
+}
+
+void Page::setPdf(PdfRef source, int pageIndex)
+{
+    m_pdf = std::move(source);
+    m_pdfPage = m_pdf ? pageIndex : -1;
+    changed();
+}
+
+const PdfRef &Page::pdf() const
+{
+    return m_pdf;
+}
+
+int Page::pdfPage() const
+{
+    return m_pdfPage;
+}
+
+bool Page::hasPdf() const
+{
+    return m_pdf != nullptr;
 }
 
 qreal Page::height() const

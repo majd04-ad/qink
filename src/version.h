@@ -36,6 +36,9 @@
 //    attributes. Older files wrote style="plain" and are plain.
 // 6: the file is a ZIP container (mimetype, document.xml, images/); a picture is an entry in images/,
 //    named by <image src>, its matrix as before. Older files are gzipped XML with pictures inline.
-#define DOC_VERSION 6
+// 7: a page may show a PDF page under its elements: its <background> has pdf (the PDF's entry in
+//    pdfs/, named by its SHA-256, as it came) and pdfpage (counted from 0). Older builds ignore both
+//    and show the paper.
+#define DOC_VERSION 7
 
 #endif // VERSION_H

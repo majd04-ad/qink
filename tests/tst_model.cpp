@@ -9,6 +9,7 @@
 #include "core/geometry.h"
 #include "core/model/image.h"
 #include "core/model/page.h"
+#include "core/model/pdfsource.h"
 #include "core/model/pagebackground.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
@@ -150,6 +151,8 @@ private Q_SLOTS:
     void layoutFindsThePageAtAHeight();
     void layoutConvertsPositions();
     void layoutRoundsPageHeightsUp();
+    void copiedPageSharesItsPdf();
+    void setPdfTakesARevision();
 };
 
 void TestModel::pageDefaults()
@@ -1427,4 +1430,34 @@ void TestModel::revisionChangesWithEveryChange()
 }
 
 QTEST_MAIN(TestModel)
+void TestModel::copiedPageSharesItsPdf()
+{
+    const QInkDoc::PdfRef pdf = QInkDoc::makePdfSource(QByteArray("%PDF-1.7"), QString(), QByteArray());
+    Page page;
+    QVERIFY(!page.hasPdf());
+    QCOMPARE(page.pdfPage(), -1);
+    page.setPdf(pdf, 3);
+    const Page copy(page);
+    QVERIFY(copy.hasPdf());
+    QCOMPARE(copy.pdf().get(), pdf.get());
+    QCOMPARE(copy.pdfPage(), 3);
+    Page assigned;
+    assigned = page;
+    QCOMPARE(assigned.pdf().get(), pdf.get());
+    QCOMPARE(assigned.pdfPage(), 3);
+}
+
+void TestModel::setPdfTakesARevision()
+{
+    const QInkDoc::PdfRef pdf = QInkDoc::makePdfSource(QByteArray("%PDF-1.7"), QString(), QByteArray());
+    Page page;
+    const quint64 before = page.revision();
+    page.setPdf(pdf, 0);
+    QVERIFY(page.revision() != before);
+    const quint64 shown = page.revision();
+    page.setPdf(nullptr, -1);
+    QVERIFY(!page.hasPdf());
+    QVERIFY(page.revision() != shown);
+}
+
 #include "tst_model.moc"
