@@ -205,19 +205,21 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/qpdf
-          # vcpkg2: built against vcpkg's pkgconf, not another pkg-config on the runner.
-          key: qpdf-ci-windows-vcpkg2-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+          # nopc: built without pkg-config, see below.
+          key: qpdf-ci-windows-nopc-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
 
-      # qpdf names zlib and libjpeg as pkg-config tells it, for QInk to link them: vcpkg's own
-      # pkgconf and .pc files name vcpkg's libraries (zlib.lib, jpeg.lib), which LIB finds below.
+      # qpdf hands its zlib and libjpeg on to QInk as pkg-config names them, which on Windows are
+      # names no library has (libz). With nothing for pkg-config to find, qpdf looks for them
+      # itself and hands on vcpkg's files by their full paths.
       - name: Build qpdf
         if: steps.qpdf.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          vcpkg="$VCPKG_INSTALLATION_ROOT/installed/x64-windows"
-          PKG_CONFIG_PATH="$vcpkg/lib/pkgconfig" .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" \
+          none="$RUNNER_TEMP/no-pkgconfig"
+          mkdir -p "$none"
+          PKG_CONFIG_PATH="$none" PKG_CONFIG_LIBDIR="$none" .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
-            -DPKG_CONFIG_EXECUTABLE="$vcpkg/tools/pkgconf/pkgconf.exe"
+            -DPKG_CONFIG_EXECUTABLE="$VCPKG_INSTALLATION_ROOT/installed/x64-windows/tools/pkgconf/pkgconf.exe"
           grep INTERFACE_LINK_LIBRARIES "$RUNNER_TEMP/qpdf/lib/cmake/qpdf/libqpdfTargets.cmake"
 
       - name: Cache poppler
