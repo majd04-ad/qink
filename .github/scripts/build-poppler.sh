@@ -26,7 +26,8 @@ POPPLER_SHA256=41c32680160addf5a8dd7a830e4869c01e9f6bee1abb91e44fabd1ba9d7828fb
 prefix=$1
 shift
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Windows may still hold the build folder for a moment: a folder left in the temp folder is no failure.
+trap 'rm -rf "$work" 2> /dev/null || true' EXIT
 
 archive="$work/poppler-$POPPLER_VERSION.tar.xz"
 curl -fsSL -o "$archive" "https://poppler.freedesktop.org/poppler-$POPPLER_VERSION.tar.xz"
@@ -41,7 +42,7 @@ fi
 source="$work/poppler-$POPPLER_VERSION"
 
 cmake -S "$source" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
-  -DBUILD_SHARED_LIBS=ON \
+  -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_RPATH="$prefix/lib" \
   -DENABLE_QT6=ON -DENABLE_QT5=OFF -DENABLE_GLIB=OFF -DENABLE_GOBJECT_INTROSPECTION=OFF -DENABLE_CPP=OFF \
   -DENABLE_UTILS=OFF -DENABLE_LIBCURL=OFF -DENABLE_NSS3=OFF -DENABLE_GPGME=OFF -DENABLE_BOOST=ON \
   -DENABLE_LIBTIFF=OFF -DENABLE_BROTLI=OFF -DENABLE_HARFBUZZ=OFF \

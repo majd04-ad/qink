@@ -144,8 +144,10 @@ jobs:
         shell: bash
         run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
+      # qpdf names libjpeg without its folder, Homebrew's.
       - name: Configure
         run: |
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
           export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig"
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
@@ -229,6 +231,8 @@ jobs:
           $env:PKG_CONFIG_PATH = "$env:RUNNER_TEMP/poppler/lib/pkgconfig;$vcpkg/lib/pkgconfig"
           "$env:RUNNER_TEMP/poppler/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "$vcpkg/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          # qpdf names libjpeg without its folder, vcpkg's.
+          "LIB=$vcpkg/lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           cmake -B build -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip;$env:RUNNER_TEMP/qpdf" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DPKG_CONFIG_EXECUTABLE="$vcpkg/tools/pkgconf/pkgconf.exe"
 
       - name: Build

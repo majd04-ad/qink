@@ -21,7 +21,8 @@ QPDF_SHA256=c65364f01a47bdbbe3347288fcb47974138192b780827ef815fc677429733563
 prefix=$1
 shift
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Windows may still hold the build folder for a moment: a folder left in the temp folder is no failure.
+trap 'rm -rf "$work" 2> /dev/null || true' EXIT
 
 archive="$work/qpdf-$QPDF_VERSION.tar.gz"
 curl -fsSL -o "$archive" "https://github.com/qpdf/qpdf/releases/download/v$QPDF_VERSION/qpdf-$QPDF_VERSION.tar.gz"
