@@ -1,0 +1,129 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/formats/pdfreader.h"
+
+#include <QFile>
+#include <QFileInfo>
+
+#include <poppler-qt6.h>
+
+namespace QInkDoc::Pdf
+{
+
+namespace
+{
+
+// The document, unlocked with the password if it needs one; null if poppler cannot read it.
+std::unique_ptr<Poppler::Document> load(const QByteArray &data, const QByteArray &password)
+{
+    std::unique_ptr<Poppler::Document> document = Poppler::Document::loadFromData(data, password, password);
+    if (document) {
+        document->setRenderHint(Poppler::Document::Antialiasing, true);
+        document->setRenderHint(Poppler::Document::TextAntialiasing, true);
+    }
+    return document;
+}
+
+}
+
+Opened inspect(const QByteArray &data, const QByteArray &password)
+{
+    const std::unique_ptr<Poppler::Document> document = load(data, password);
+    if (!document) {
+        return {};
+    }
+    if (document->isLocked()) {
+        return {password.isEmpty() ? OpenStatus::NeedsPassword : OpenStatus::WrongPassword, {}};
+    }
+    const int count = document->numPages();
+    if (count <= 0) {
+        return {};
+    }
+    Opened opened{OpenStatus::Ok, {}};
+    opened.pageSizes.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const std::unique_ptr<Poppler::Page> page = document->page(i);
+        const QSizeF size = page ? page->pageSizeF() : QSizeF();
+        if (!(size.width() > 0 && size.height() > 0)) {
+            return {};
+        }
+        opened.pageSizes.push_back(size);
+    }
+    return opened;
+}
+
+OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prompt)
+{
+    QByteArray password;
+    Opened opened = inspect(data);
+    while (opened.status == OpenStatus::NeedsPassword || opened.status == OpenStatus::WrongPassword) {
+        const std::optional<QByteArray> answer = prompt ? prompt(QFileInfo(name).fileName(), opened.status == OpenStatus::WrongPassword) : std::nullopt;
+        if (!answer) {
+            return {nullptr, {}, true};
+        }
+        password = *answer;
+        opened = inspect(data, password);
+        if (opened.status == OpenStatus::NeedsPassword) {
+            opened.status = OpenStatus::WrongPassword; // an empty answer is a wrong one
+        }
+    }
+    if (opened.status != OpenStatus::Ok) {
+        return {};
+    }
+    return {makePdfSource(std::move(data), name, password), std::move(opened.pageSizes), false};
+}
+
+OpenedFile openFile(const QString &fileName, const PasswordPrompt &prompt)
+{
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return open(file.readAll(), fileName, prompt);
+}
+
+Reader::Reader(PdfRef source)
+    : m_source(std::move(source))
+{
+}
+
+Reader::~Reader() = default;
+
+const PdfRef &Reader::source() const
+{
+    return m_source;
+}
+
+QImage Reader::render(int pageIndex, QSize size)
+{
+    if (!m_opened) {
+        m_opened = true;
+        m_document = load(m_source->data, m_source->password);
+        if (m_document && m_document->isLocked()) {
+            m_document.reset();
+        }
+    }
+    if (!m_document || pageIndex < 0 || pageIndex >= m_document->numPages() || size.isEmpty()) {
+        return QImage();
+    }
+    const std::unique_ptr<Poppler::Page> page = m_document->page(pageIndex);
+    if (!page) {
+        return QImage();
+    }
+    const QSizeF points = page->pageSizeF();
+    if (!(points.width() > 0 && points.height() > 0)) {
+        return QImage();
+    }
+    QImage image = page->renderToImage(72.0 * size.width() / points.width(), 72.0 * size.height() / points.height());
+    if (image.isNull()) {
+        return image;
+    }
+    // poppler rounds the page's size its own way: a pixel more or less is stretched away.
+    if (image.size() != size) {
+        image = image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    return image;
+}
+
+}

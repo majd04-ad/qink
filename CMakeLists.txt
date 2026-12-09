@@ -103,6 +103,8 @@ add_library(QInkCore STATIC
     src/core/editing/editor.cpp
     src/core/editing/editor.h
     src/core/formats/gzip.cpp
+    src/core/formats/pdfreader.cpp
+    src/core/formats/pdfreader.h
     src/core/formats/gzip.h
     src/core/formats/clipboardformat.cpp
     src/core/formats/clipboardformat.h
@@ -132,6 +134,8 @@ add_library(QInkCore STATIC
     src/core/model/pagebackground.h
     src/core/model/selection.cpp
     src/core/model/selection.h
+    src/core/model/pdfsource.cpp
+    src/core/model/pdfsource.h
     src/core/model/stroke.cpp
     src/core/model/stroke.h
     src/core/model/text.cpp
