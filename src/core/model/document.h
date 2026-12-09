@@ -18,6 +18,8 @@ namespace QInkDoc
 using PictureEntries = std::map<QString, QByteArray>;
 // The PDFs of a .qink container, by entry name (pdfs/...), sorted.
 using PdfEntries = std::map<QString, PdfRef>;
+// A PDF the reader already has open, by entry name, or nullptr.
+using PdfLookup = std::function<PdfRef(const QString &entryName)>;
 // An entry of a .qink container by name, or std::nullopt.
 using EntryLookup = std::function<std::optional<QByteArray>(const QString &name)>;
 
@@ -59,9 +61,15 @@ public:
     // fails. source names it in messages. A page showing a PDF names its entry (pdfs/...) and page
     // in its <background>; with pdfs, each PDF is added to them once. Reading opens each PDF named
     // once, through entries, asking prompt for a password it needs; a PDF missing, damaged, without
-    // the page named or whose password is not given makes reading fail.
+    // the page named or whose password is not given makes reading fail. Without pdfs, each PDF is
+    // written in it once (<pdf name="pdfs/...">, base64), before the pages, as on the clipboard;
+    // a PDF known already (known) is used as it is, neither read nor asked about.
     QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr) const;
-    bool fromQInkXml(const QByteArray &xml, const QString &source = QString(), const EntryLookup &entries = {}, const Pdf::PasswordPrompt &prompt = {});
+    bool fromQInkXml(const QByteArray &xml,
+                     const QString &source = QString(),
+                     const EntryLookup &entries = {},
+                     const Pdf::PasswordPrompt &prompt = {},
+                     const PdfLookup &known = {});
 
     bool setDocName(QString docName);
     QString docName() const;

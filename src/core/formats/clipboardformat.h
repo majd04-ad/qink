@@ -31,7 +31,9 @@ inline constexpr auto PageMime = "application/x-qink-page";
 // The page, and a picture of it at 72 dpi; the caller owns the data (QClipboard takes it).
 QMimeData *pageData(const Page &page);
 // The first page of the data's QInk page, or nothing when it holds none or one QInk cannot read.
-std::optional<Page> page(const QMimeData &data);
+// Its PDF, if it shows one, is the one known if any (as in the document it is pasted into);
+// otherwise it is read from the data, asking prompt for its password.
+std::optional<Page> page(const QMimeData &data, const Pdf::PasswordPrompt &prompt = {}, const PdfLookup &known = {});
 
 inline constexpr auto ElementsMime = "application/x-qink-elements";
 // The longest side of a picture for other applications, in pixels.

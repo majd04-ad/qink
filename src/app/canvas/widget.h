@@ -85,6 +85,8 @@ public:
     const std::vector<QPixmap> &pageBuffers() const;
     // Draws the PDF pages in view on a thread of its own.
     PdfRenderQueue &pdfQueue();
+    // What asks for the password of a PDF pasted from another document.
+    void setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt);
 
     // The elements copied or cut, shared by all windows so that they can be pasted in any.
     static QInkDoc::Selection &clipboard();
@@ -389,6 +391,7 @@ private:
     QInkDoc::Editor m_editor;
     PageRenderer m_renderer; // renders m_editor's document: declared after it
     PdfRenderQueue m_pdfQueue;
+    QInkDoc::Pdf::PasswordPrompt m_passwordPrompt;
     // Asks for the pictures of the PDF pages in view, at the canvas's zoom and display scale.
     void requestPdfPages();
     // A PDF picture is drawn: the pages in view showing it are drawn again, now or after the gesture.

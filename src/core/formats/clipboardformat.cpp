@@ -108,13 +108,13 @@ std::optional<Selection> elements(const QMimeData &data)
     return data.hasFormat(mime) ? elements(data.data(mime)) : std::nullopt;
 }
 
-std::optional<Page> page(const QMimeData &data)
+std::optional<Page> page(const QMimeData &data, const Pdf::PasswordPrompt &prompt, const PdfLookup &known)
 {
     if (!data.hasFormat(pageMime())) {
         return std::nullopt;
     }
     Document document;
-    if (!document.fromQInkXml(data.data(pageMime()), QStringLiteral("the clipboard"))) {
+    if (!document.fromQInkXml(data.data(pageMime()), QStringLiteral("the clipboard"), {}, prompt, known)) {
         return std::nullopt;
     }
     return document.pages.front();

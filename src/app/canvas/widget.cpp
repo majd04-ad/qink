@@ -228,6 +228,11 @@ PdfRenderQueue &Widget::pdfQueue()
     return m_pdfQueue;
 }
 
+void Widget::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
+{
+    m_passwordPrompt = std::move(prompt);
+}
+
 void Widget::requestPdfPages()
 {
     const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
@@ -1686,7 +1691,16 @@ void Widget::pastePage(size_t pageNum)
     if (!data || pageNum > m_editor.document().pages.size()) {
         return;
     }
-    if (const std::optional<QInkDoc::Page> page = QInkDoc::Clipboard::page(*data)) {
+    // A PDF this document shows already is shared, and its password not asked again.
+    const auto known = [this](const QString &entryName) -> QInkDoc::PdfRef {
+        for (const QInkDoc::Page &page : m_editor.document().pages) {
+            if (page.hasPdf() && page.pdf()->entryName == entryName) {
+                return page.pdf();
+            }
+        }
+        return nullptr;
+    };
+    if (const std::optional<QInkDoc::Page> page = QInkDoc::Clipboard::page(*data, m_passwordPrompt, known)) {
         m_editor.undoStack().push(new InsertPageCommand(&m_editor, pageNum, *page));
         update();
     }

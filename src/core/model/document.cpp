@@ -220,7 +220,7 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
     return true;
 }
 
-bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt)
+bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt, const PdfLookup &known)
 {
     QXmlStreamReader reader(xml);
 
@@ -234,6 +234,8 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
     QHash<QString, Image> decoded;
     // The PDFs named so far (<background pdf>), by name, with their page counts.
     QHash<QString, std::pair<PdfRef, int>> pdfs;
+    // PDFs written in the XML (<pdf name>), as on the clipboard.
+    QHash<QString, QByteArray> inlinePdfs;
 
     while (!reader.atEnd()) {
         reader.readNext();
@@ -249,6 +251,11 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
         }
         if (isStart(reader, u"page")) {
             loaded.push_back(pageOf(reader));
+            continue;
+        }
+        if (isStart(reader, u"pdf")) {
+            const QString name = reader.attributes().value(QStringLiteral("name")).toString();
+            inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText().toLatin1()));
             continue;
         }
         const bool background = isStart(reader, u"background");
@@ -268,7 +275,19 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
                 const QString name = attributes.value(QStringLiteral("pdf")).toString();
                 auto it = pdfs.find(name);
                 if (it == pdfs.end()) {
-                    const std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
+                    // One the reader has open already: neither read again nor asked about.
+                    if (const PdfRef open = known ? known(name) : nullptr) {
+                        const Pdf::Opened opened = Pdf::inspect(open->data, open->password);
+                        if (opened.status == Pdf::OpenStatus::Ok) {
+                            it = pdfs.insert(name, {open, static_cast<int>(opened.pageSizes.size())});
+                        }
+                    }
+                }
+                if (it == pdfs.end()) {
+                    std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
+                    if (!data && inlinePdfs.contains(name)) {
+                        data = inlinePdfs.value(name);
+                    }
                     if (!data) {
                         qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
                         return false;
@@ -400,6 +419,19 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs) const
     writer.writeStartElement("title");
     writer.writeCharacters(QStringLiteral(PRODUCT_NAME " document - see " PRODUCT_URL));
     writer.writeEndElement();
+
+    // Without entries to name, each PDF is written here once, before the pages naming it.
+    if (!pdfs) {
+        PdfEntries written;
+        for (const Page &page : pages) {
+            if (page.hasPdf() && written.try_emplace(page.pdf()->entryName, page.pdf()).second) {
+                writer.writeStartElement(QStringLiteral("pdf"));
+                writer.writeAttribute(QStringLiteral("name"), page.pdf()->entryName);
+                writer.writeCharacters(QString::fromLatin1(page.pdf()->data.toBase64()));
+                writer.writeEndElement();
+            }
+        }
+    }
 
     for (size_t i = 0; i < pages.size(); ++i) {
         writer.writeStartElement("page");

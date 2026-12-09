@@ -627,6 +627,11 @@ private Q_SLOTS:
     void closingWhileDrawingIsSafe();
     void newDocumentDropsLateResults();
     void pdfThumbnailShowsThePdf();
+    void duplicatePdfPageSharesThePdf();
+    void copyPastePdfPageAcrossDocuments();
+    void pastedPdfPageReusesTheSameSource();
+    void protectedPdfPasteAsksForThePassword();
+    void clipboardNeverHoldsThePassword();
 };
 
 void TestCommands::addElement()
@@ -5297,6 +5302,101 @@ void TestCommands::pdfThumbnailShowsThePdf()
     QTRY_VERIFY(isRedPixel(thumbnailPixel(QPointF(40, 80))));
     QVERIFY(isWhitePixel(thumbnailPixel(QPointF(150, 250))));
     QCOMPARE(w.list->pdfQueue().renderedOnMainThread(), 0);
+}
+
+void TestCommands::duplicatePdfPageSharesThePdf()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    w.widget->duplicatePage(0);
+    const auto &pages = w.widget->editor().document().pages;
+    QCOMPARE(pages.size(), size_t(2));
+    QCOMPARE(pages[1].pdf().get(), pages[0].pdf().get());
+    QCOMPARE(pages[1].pdfPage(), 0);
+    w.widget->scrollDocumentToPageNum(1);
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 1, QPointF(40, 80))));
+}
+
+void TestCommands::copyPastePdfPageAcrossDocuments()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window a;
+    QVERIFY(a.window.loadFile(redSquarePdf(dir)));
+    a.widget->copyPage(0);
+    Window b;
+    b.widget->pastePage(1);
+    const auto &pages = b.widget->editor().document().pages;
+    QCOMPARE(pages.size(), size_t(2));
+    QVERIFY(pages[1].hasPdf());
+    QCOMPARE(pages[1].pdf()->data, a.widget->editor().document().pages[0].pdf()->data);
+    QCOMPARE(QSizeF(pages[1].width(), pages[1].height()), QSizeF(200, 300));
+    b.widget->scrollDocumentToPageNum(1);
+    QTRY_VERIFY(isRedPixel(bufferPixel(b.widget, 1, QPointF(40, 80))));
+}
+
+void TestCommands::pastedPdfPageReusesTheSameSource()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    w.widget->copyPage(0);
+    w.widget->pastePage(1);
+    const auto &pages = w.widget->editor().document().pages;
+    QCOMPARE(pages.size(), size_t(2));
+    QCOMPARE(pages[1].pdf().get(), pages[0].pdf().get());
+}
+
+void TestCommands::protectedPdfPasteAsksForThePassword()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "pa55-word");
+    int askedA = 0;
+    Window a;
+    a.window.setPasswordPrompt(answering(askedA, "pa55-word"));
+    QVERIFY(a.window.loadFile(pdf));
+    QCOMPARE(askedA, 1);
+    a.widget->copyPage(0);
+    // The same document has the PDF open: not asked again.
+    a.widget->pastePage(1);
+    QCOMPARE(askedA, 1);
+    QCOMPARE(a.widget->editor().document().pages.size(), size_t(2));
+
+    // Another document asks; cancelled, nothing is pasted.
+    int askedB = 0;
+    Window b;
+    b.window.setPasswordPrompt(answering(askedB, QByteArray()));
+    b.widget->pastePage(1);
+    QCOMPARE(askedB, 1);
+    QCOMPARE(b.widget->editor().document().pages.size(), size_t(1));
+    b.window.setPasswordPrompt(answering(askedB, "pa55-word"));
+    b.widget->pastePage(1);
+    QCOMPARE(askedB, 2);
+    QCOMPARE(b.widget->editor().document().pages.size(), size_t(2));
+    QVERIFY(b.widget->editor().document().pages[1].hasPdf());
+}
+
+void TestCommands::clipboardNeverHoldsThePassword()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "pa55-word");
+    int asked = 0;
+    Window w;
+    w.window.setPasswordPrompt(answering(asked, "pa55-word"));
+    QVERIFY(w.window.loadFile(pdf));
+    w.widget->copyPage(0);
+    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
+    // The PDF is there, for another QInk to paste...
+    QVERIFY(data->data(QString::fromLatin1(QInkDoc::Clipboard::PageMime)).contains("<pdf name=\"pdfs/"));
+    // ...but its password is in no format.
+    for (const QString &format : data->formats()) {
+        QVERIFY2(!data->data(format).contains("pa55-word"), qPrintable(format));
+    }
 }
 
 #include "tst_commands.moc"

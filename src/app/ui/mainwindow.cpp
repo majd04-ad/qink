@@ -147,6 +147,10 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
 {
     m_scrollArea = new QScrollArea(this);
     m_mainWidget = new Widget(m_scrollArea);
+    // A PDF pasted from another document asks for its password as the window does.
+    m_mainWidget->setPasswordPrompt([this](const QString &pdfName, bool retry) {
+        return m_passwordPrompt ? m_passwordPrompt(pdfName, retry) : std::nullopt;
+    });
     m_scrollArea->viewport()->installEventFilter(this);
     m_realSizeZoom = RealSize::zoomFor(screen());
     m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
@@ -1065,10 +1069,8 @@ void MainWindow::openFile()
         dir = m_mainWidget->editor().document().path();
     }
 
-    QString fileName = QFileDialog::getOpenFileName(this,
-                                                    tr("Open"),
-                                                    dir,
-                                                    tr("QInk Files and PDFs (*.qink *.moj *.pdf);;QInk Files (*.qink *.moj);;PDF Files (*.pdf)"));
+    QString fileName =
+        QFileDialog::getOpenFileName(this, tr("Open"), dir, tr("QInk Files and PDFs (*.qink *.moj *.pdf);;QInk Files (*.qink *.moj);;PDF Files (*.pdf)"));
 
     if (fileName.isNull()) {
         return;
