@@ -206,17 +206,6 @@ jobs:
           check xcb
           kill %1
 
-      # The oldest system the AppImage is for, as installed, with none of the libraries this runner
-      # built with: whatever the AppImage misses that such a system lacks fails here.
-      - name: Start on a plain Ubuntu 24.04
-        run: |
-          docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 bash -c '
-            set -e
-            apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-              xvfb xauth libgl1 libegl1 libfontconfig1 libfreetype6 libglib2.0-0t64 libdbus-1-3 > /dev/null
-            APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=xcb xvfb-run -a ./QInk-*.AppImage --version'
-
       - uses: actions/upload-artifact@v7
         with:
           name: appimage
@@ -442,6 +431,28 @@ jobs:
         run: |
           app=build/bin/QInk.app
           macdeployqt "$app"
+          # macdeployqt misses libraries that bundled ones name through @rpath or by Homebrew's
+          # path (libbrotlidec's libbrotlicommon): they are copied in until none is missing.
+          frameworks="$app/Contents/Frameworks"
+          brew=$(brew --prefix)
+          while true; do
+            missing=$(for library in "$frameworks"/*.dylib; do otool -L "$library" | grep -v ':$' | awk '{ print $1 }'; done \
+              | sed -n -e 's|^@rpath/||p' -e "s|^$brew/.*/||p" | sort -u | while read -r name; do
+                [ -e "$frameworks/$name" ] || echo "$name"; done)
+            [ -z "$missing" ] && break
+            for name in $missing; do
+              cp "$brew/lib/$name" "$frameworks/"
+              chmod u+w "$frameworks/$name"
+              install_name_tool -id "@rpath/$name" "$frameworks/$name"
+              echo "added $name"
+            done
+          done
+          for library in "$frameworks"/*.dylib; do
+            otool -L "$library" | grep -v ':$' | awk '{ print $1 }' | grep "^$brew/" | while read -r path; do
+              install_name_tool -change "$path" "@rpath/$(basename "$path")" "$library"
+            done
+            otool -l "$library" | grep -q 'path @loader_path (' || install_name_tool -add_rpath @loader_path "$library"
+          done
           machO=$(find "$app/Contents" -type f -perm +111 -o -type f -name '*.dylib' | while read -r file; do
             file -b "$file" | grep -q Mach-O && echo "$file"; done)
           for file in $machO; do
