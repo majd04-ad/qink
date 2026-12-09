@@ -205,12 +205,20 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/qpdf
-          key: qpdf-ci-windows-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+          # vcpkg2: built against vcpkg's pkgconf, not another pkg-config on the runner.
+          key: qpdf-ci-windows-vcpkg2-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
 
+      # qpdf names zlib and libjpeg as pkg-config tells it, for QInk to link them: vcpkg's own
+      # pkgconf and .pc files name vcpkg's libraries (zlib.lib, jpeg.lib), which LIB finds below.
       - name: Build qpdf
         if: steps.qpdf.outputs.cache-hit != 'true'
         shell: bash
-        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: |
+          vcpkg="$VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          PKG_CONFIG_PATH="$vcpkg/lib/pkgconfig" .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DPKG_CONFIG_EXECUTABLE="$vcpkg/tools/pkgconf/pkgconf.exe"
+          grep INTERFACE_LINK_LIBRARIES "$RUNNER_TEMP/qpdf/lib/cmake/qpdf/libqpdfTargets.cmake"
 
       - name: Cache poppler
         id: poppler
@@ -231,7 +239,7 @@ jobs:
           $env:PKG_CONFIG_PATH = "$env:RUNNER_TEMP/poppler/lib/pkgconfig;$vcpkg/lib/pkgconfig"
           "$env:RUNNER_TEMP/poppler/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "$vcpkg/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          # qpdf names libjpeg without its folder, vcpkg's.
+          # qpdf names zlib and libjpeg without their folder, vcpkg's.
           "LIB=$vcpkg/lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           cmake -B build -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip;$env:RUNNER_TEMP/qpdf" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DPKG_CONFIG_EXECUTABLE="$vcpkg/tools/pkgconf/pkgconf.exe"
 
