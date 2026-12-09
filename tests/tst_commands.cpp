@@ -7,6 +7,7 @@
 // on an editor alone.
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/pdfrenderqueue.h"
 #include "app/canvas/ruler.h"
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
@@ -616,6 +617,15 @@ private Q_SLOTS:
     void pageAddedAfterAPdfPageTakesItsSize();
     void pageSettingsKeepAPdfPagesPaper();
     void pageSettingsDialogLocksAPdfPage();
+    void pdfPageShowsOnTheCanvas();
+    void strokesStayOverThePdf();
+    void noPdfPictureWhileThePenIsDown();
+    void zoomAsksForTheNewSize();
+    void hugePdfDrawsOnlyThePagesInView();
+    void failedPageShowsPaperOnce();
+    void cacheStaysInBudget();
+    void closingWhileDrawingIsSafe();
+    void newDocumentDropsLateResults();
 };
 
 void TestCommands::addElement()
@@ -5049,6 +5059,219 @@ void TestCommands::pageSettingsDialogLocksAPdfPage()
         told = told || label->text().contains(QStringLiteral("PDF"));
     }
     QVERIFY(told);
+}
+
+namespace
+{
+
+// A PDF with a red square whose centre is at (40, 80) from the top left of its 200 by 300 page.
+QString redSquarePdf(const QTemporaryDir &dir, const QString &name = QStringLiteral("red.pdf"), int pages = 1)
+{
+    PdfFixtures::Spec spec;
+    spec.size = QSizeF(200, 300);
+    spec.redSquare = QRectF(20, 200, 40, 40);
+    const QString fileName = dir.filePath(name);
+    if (!PdfFixtures::write(fileName, PdfFixtures::pages(std::vector<PdfFixtures::Spec>(size_t(pages), spec)))) {
+        qFatal("cannot write the PDF");
+    }
+    return fileName;
+}
+
+// The colour of a page's buffer at a point of the page (page units).
+QRgb bufferPixel(Widget *widget, size_t pageNum, QPointF pagePos)
+{
+    const QPixmap &buffer = widget->pageBuffers().at(pageNum);
+    if (buffer.isNull()) {
+        return qRgba(0, 0, 0, 0);
+    }
+    const QPoint at = (pagePos * widget->zoom() * buffer.devicePixelRatio()).toPoint();
+    return buffer.toImage().pixel(at);
+}
+
+bool isRedPixel(QRgb pixel)
+{
+    return qRed(pixel) > 200 && qGreen(pixel) < 80 && qBlue(pixel) < 80;
+}
+
+bool isWhitePixel(QRgb pixel)
+{
+    return qRed(pixel) > 240 && qGreen(pixel) > 240 && qBlue(pixel) > 240;
+}
+
+// Draws pages as they are, after waiting ms on the queue's thread.
+PdfRenderQueue::RenderFunction slowly(int ms)
+{
+    return [ms](const QInkDoc::PdfRef &source, int pageIndex, QSize size) {
+        QThread::msleep(static_cast<unsigned long>(ms));
+        return QInkDoc::Pdf::Reader(source).render(pageIndex, size);
+    };
+}
+
+}
+
+void TestCommands::pdfPageShowsOnTheCanvas()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(150, 250))));
+    QVERIFY(w.widget->pdfQueue().renderedCount() >= 1);
+    QCOMPARE(w.widget->pdfQueue().renderedOnMainThread(), 0);
+}
+
+void TestCommands::strokesStayOverThePdf()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    w.window.setPenColor(Qt::black);
+    const QInkDoc::PageLayout layout = w.widget->pageLayout();
+    w.pen(QEvent::MouseButtonPress, layout.toCanvas(QPointF(20, 80), 0));
+    w.pen(QEvent::MouseMove, layout.toCanvas(QPointF(40, 80), 0));
+    w.pen(QEvent::MouseMove, layout.toCanvas(QPointF(60, 80), 0));
+    w.pen(QEvent::MouseButtonRelease, layout.toCanvas(QPointF(60, 80), 0));
+    // Drawn again whole, as after the stroke: the stroke stays over the PDF.
+    w.widget->updateAllPageBuffers(true);
+    QTRY_VERIFY(!isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    QVERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 95))));
+    QCOMPARE(qGray(bufferPixel(w.widget, 0, QPointF(40, 80))) < 100, true);
+}
+
+void TestCommands::noPdfPictureWhileThePenIsDown()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    // Down before the picture comes back: it waits until the pen is up.
+    w.pen(QEvent::MouseButtonPress, w.widget->pageLayout().toCanvas(QPointF(150, 250), 0));
+    QTRY_VERIFY(w.widget->pdfQueue().renderedCount() >= 1);
+    QTest::qWait(100);
+    QVERIFY(!isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    w.pen(QEvent::MouseButtonRelease, w.widget->pageLayout().toCanvas(QPointF(150, 250), 0));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+}
+
+void TestCommands::zoomAsksForTheNewSize()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    w.widget->zoomTo(2.0);
+    const QInkDoc::Page &page = w.widget->editor().document().pages[0];
+    const qreal dpr = w.widget->devicePixelRatio();
+    const QSize sharp(page.pixelWidth(2.0, dpr), page.pixelHeight(2.0, dpr));
+    QTRY_VERIFY(w.widget->pdfQueue().hasPicture(page.pdf(), 0, sharp));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    // The edge of the square, sharp: a picture of the old size stretched would blur it.
+    QVERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(20.6, 80))));
+    QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(19.4, 80))));
+}
+
+void TestCommands::hugePdfDrawsOnlyThePagesInView()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir, QStringLiteral("huge.pdf"), 500)));
+    QCOMPARE(w.widget->editor().document().pages.size(), size_t(500));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    QTRY_COMPARE(w.widget->pdfQueue().waiting(), 0);
+    const int drawn = w.widget->pdfQueue().renderedCount();
+    QVERIFY2(drawn <= 10, qPrintable(QString::number(drawn)));
+
+    w.widget->scrollDocumentToPageNum(250);
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 250, QPointF(40, 80))));
+    QTRY_COMPARE(w.widget->pdfQueue().waiting(), 0);
+    QVERIFY(w.widget->pdfQueue().renderedCount() <= drawn + 10);
+
+    // Inserted, its pages out of view get no buffer either.
+    QVERIFY(w.window.insertPdf(redSquarePdf(dir, QStringLiteral("more.pdf"), 500)));
+    QCOMPARE(w.widget->editor().document().pages.size(), size_t(1000));
+    const auto &buffers = w.widget->pageBuffers();
+    const auto drawnBuffers = std::count_if(buffers.begin(), buffers.end(), [](const QPixmap &buffer) {
+        return !buffer.isNull() && buffer.width() > 0;
+    });
+    QVERIFY2(drawnBuffers <= 10, qPrintable(QString::number(drawnBuffers)));
+}
+
+void TestCommands::failedPageShowsPaperOnce()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    std::atomic<int> tried = 0;
+    w.widget->pdfQueue().setRenderFunction([&tried](const QInkDoc::PdfRef &, int, QSize) {
+        ++tried;
+        return QImage();
+    });
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_COMPARE(tried.load(), 1);
+    for (int i = 0; i < 5; ++i) {
+        w.widget->updateAllPageBuffers(true);
+        QTest::qWait(20);
+    }
+    QCOMPARE(tried.load(), 1);
+    QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+}
+
+void TestCommands::cacheStaysInBudget()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    const qint64 budget = 600 * 1024;
+    w.widget->pdfQueue().setBudget(budget);
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    const QInkDoc::Page &page = w.widget->editor().document().pages[0];
+    const qreal dpr = w.widget->devicePixelRatio();
+    for (const qreal zoom : {0.5, 0.75, 1.0, 1.25, 1.5}) {
+        w.widget->zoomTo(zoom);
+        const QSize size(page.pixelWidth(zoom, dpr), page.pixelHeight(zoom, dpr));
+        QTRY_VERIFY(w.widget->pdfQueue().hasPicture(page.pdf(), 0, size));
+        const qint64 shown = qint64(size.width()) * size.height() * 4;
+        QVERIFY2(w.widget->pdfQueue().cachedBytes() <= std::max(budget, shown), qPrintable(QString::number(w.widget->pdfQueue().cachedBytes())));
+    }
+}
+
+void TestCommands::closingWhileDrawingIsSafe()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = redSquarePdf(dir);
+    {
+        Window w;
+        w.widget->pdfQueue().setRenderFunction(slowly(300));
+        QVERIFY(w.window.loadFile(pdf));
+        QTest::qWait(50); // drawing now
+    }
+    QTest::qWait(400); // its result would come now
+}
+
+void TestCommands::newDocumentDropsLateResults()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString red = redSquarePdf(dir);
+    PdfFixtures::Spec plain;
+    plain.size = QSizeF(200, 300);
+    const QString white = dir.filePath(QStringLiteral("white.pdf"));
+    QVERIFY(PdfFixtures::write(white, PdfFixtures::pages({plain})));
+    Window w;
+    w.widget->pdfQueue().setRenderFunction(slowly(200));
+    QVERIFY(w.window.loadFile(red));
+    QTest::qWait(30);
+    QVERIFY(w.window.loadFile(white));
+    QTRY_COMPARE(w.widget->pdfQueue().waiting(), 0);
+    QTest::qWait(400);
+    QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    QVERIFY(w.widget->pdfQueue().hasPicture(w.widget->editor().document().pages[0].pdf(), 0, w.widget->pageBuffers().at(0).size()));
 }
 
 #include "tst_commands.moc"

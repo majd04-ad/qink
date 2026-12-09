@@ -59,6 +59,20 @@ Widget::Widget(QScrollArea *scrollArea)
     , m_scrollArea(scrollArea)
 {
     m_currentState = State::IDLE;
+    m_renderer.setPdfPictures(&m_pdfQueue);
+    // Never while the pen is at work: PDF pictures drawn meanwhile wait until it is up.
+    m_pdfQueue.setHold([this]() {
+        return gestureUnderWay() || m_gestureTool != nullptr;
+    });
+    connect(&m_pdfQueue, &PdfRenderQueue::ready, this, &Widget::pdfPictureReady);
+    // Once the pen is up, they are shown.
+    for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::gestureFinished}) {
+        connect(this, signal, this, [this]() {
+            if (!gestureUnderWay() && !m_gestureTool) {
+                m_pdfQueue.releaseHeld();
+            }
+        });
+    }
 
     setAcceptDrops(true);
 
@@ -91,8 +105,9 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_editor, &QInkDoc::Editor::pageInserted, this, [this](size_t pageNum) {
         rulerPageInserted(pageNum);
         m_renderer.insertPage(pageNum);
-        m_renderer.render(pageNum, renderSettings());
         resize(getWidgetGeometry().size()); // the scroll area places it
+        // Drawn only if in view, as every page: a PDF of many pages inserted is not drawn whole.
+        updateAllPageBuffers();
         update();
     });
     connect(&m_editor, &QInkDoc::Editor::pageRemoved, this, [this](size_t pageNum) {
@@ -208,6 +223,50 @@ const std::vector<QPixmap> &Widget::pageBuffers() const
     return m_renderer.buffers();
 }
 
+PdfRenderQueue &Widget::pdfQueue()
+{
+    return m_pdfQueue;
+}
+
+void Widget::requestPdfPages()
+{
+    const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
+    std::vector<PdfRenderQueue::Request> wanted;
+    if (!pages.empty()) {
+        const qreal dpr = devicePixelRatio();
+        const size_t last = std::min(lastVisiblePage(), pages.size() - 1);
+        for (size_t i = firstVisiblePage(); i <= last; ++i) {
+            const QInkDoc::Page &page = pages[i];
+            if (page.hasPdf()) {
+                wanted.push_back({page.pdf(), page.pdfPage(), QSize(page.pixelWidth(m_zoom, dpr), page.pixelHeight(m_zoom, dpr))});
+            }
+        }
+    }
+    m_pdfQueue.request(wanted);
+}
+
+void Widget::pdfPictureReady(const QString &entryName, int pageIndex, QSize size)
+{
+    // Not while zoom steps show stretched pages: they are drawn when it settles.
+    if (m_zoomSettleTimer.isActive()) {
+        return;
+    }
+    const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
+    const std::vector<QPixmap> &buffers = m_renderer.buffers();
+    bool drawn = false;
+    for (size_t i = 0; i < pages.size() && i < buffers.size(); ++i) {
+        const QInkDoc::Page &page = pages[i];
+        // A buffer of another size is of another zoom: its own picture is on its way.
+        if (page.hasPdf() && page.pdf()->entryName == entryName && page.pdfPage() == pageIndex && buffers[i].size() == size) {
+            m_renderer.render(i, renderSettings());
+            drawn = true;
+        }
+    }
+    if (drawn) {
+        update();
+    }
+}
+
 PageRenderer::Settings Widget::renderSettings() const
 {
     return {m_zoom, devicePixelRatio()};
@@ -286,6 +345,7 @@ void Widget::updateAllPageBuffers(bool force)
         return; // zoom steps show stretched pages: they are drawn once the zoom settles
     }
     m_renderer.renderVisible(renderSettings(), firstVisiblePage(), lastVisiblePage(), force);
+    requestPdfPages();
 }
 
 void Widget::updateAllDirtyBuffers()

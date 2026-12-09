@@ -154,6 +154,8 @@ add_library(QInkApp STATIC
     src/app/appsettings.cpp
     src/app/appsettings.h
     src/app/canvas/pagerenderer.cpp
+    src/app/canvas/pdfrenderqueue.cpp
+    src/app/canvas/pdfrenderqueue.h
     src/app/canvas/pagerenderer.h
     src/app/canvas/tools/canvastool.h
     src/app/canvas/tools/erasertool.cpp

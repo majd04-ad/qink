@@ -13,6 +13,8 @@
 
 #include <vector>
 
+class PdfRenderQueue;
+
 // The canvas's page buffers: each page of the document rendered into a pixmap, on its paper, at the canvas's zoom and display scale. The canvas copies them to
 // the screen and draws strokes being made straight onto them. Pages out of view keep an empty buffer.
 class PageRenderer
@@ -29,6 +31,10 @@ public:
     // Renders the pages of this document, which marks the regions to render again in each page's
     // dirty rect.
     explicit PageRenderer(QInkDoc::Document &document);
+
+    // Where the pictures of PDF pages come from, drawn between the page's colour and its elements;
+    // a PDF page shows its colour alone until its picture is drawn.
+    void setPdfPictures(const PdfRenderQueue *pictures);
 
     const std::vector<QPixmap> &buffers() const;
     // Takes the buffers of another renderer, for a canvas that shows the same document.
@@ -59,7 +65,12 @@ public:
     QPixmap emptyOverlay(size_t pageNum) const;
 
 private:
+    // Draws the page's PDF page, if it has one and its picture is drawn (stretched if drawn at
+    // another size).
+    void paintPdf(QPainter &painter, const QInkDoc::Page &page, const Settings &settings) const;
+
     QInkDoc::Document &m_document;
+    const PdfRenderQueue *m_pdfPictures = nullptr;
     std::vector<QPixmap> m_buffers;
 };
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/pdfrenderqueue.h"
 #include "core/formats/qinkdoc.h"
 
 #include <QImage>
@@ -84,10 +85,29 @@ void PageRenderer::render(size_t pageNum, const Settings &settings)
     painter.begin(&pixmap);
     painter.setRenderHints(RenderHints);
     page.paintBackground(painter, settings.zoom);
+    paintPdf(painter, page, settings);
     page.paint(painter, settings.zoom);
     painter.end();
 
     m_buffers.at(pageNum) = pixmap;
+}
+
+void PageRenderer::setPdfPictures(const PdfRenderQueue *pictures)
+{
+    m_pdfPictures = pictures;
+}
+
+void PageRenderer::paintPdf(QPainter &painter, const QInkDoc::Page &page, const Settings &settings) const
+{
+    if (!m_pdfPictures || !page.hasPdf()) {
+        return;
+    }
+    const QSize size(page.pixelWidth(settings.zoom, settings.devicePixelRatio), page.pixelHeight(settings.zoom, settings.devicePixelRatio));
+    const QImage picture = m_pdfPictures->picture(page.pdf(), page.pdfPage(), size);
+    if (!picture.isNull()) {
+        // Pixel for pixel when drawn at this size; otherwise stretched until it is.
+        painter.drawImage(QRectF(QPointF(0, 0), QSizeF(size) / settings.devicePixelRatio), picture);
+    }
 }
 
 void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &settings)
@@ -110,6 +130,7 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
     painter.fillRect(region, page.backgroundColor()); // past the page's edge too, in its last pixels
     const QRectF pageRegion(region.topLeft() / settings.zoom, region.bottomRight() / settings.zoom);
     page.paintBackground(painter, settings.zoom, pageRegion);
+    paintPdf(painter, page, settings);
     page.paint(painter, settings.zoom, pageRegion);
     painter.end();
 }

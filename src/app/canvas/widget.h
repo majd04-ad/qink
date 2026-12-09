@@ -20,6 +20,7 @@
 #include <optional>
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/pdfrenderqueue.h"
 #include "app/canvas/ruler.h"
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/erasertool.h"
@@ -82,6 +83,8 @@ public:
 
     // The rendered pages, one per page of the document.
     const std::vector<QPixmap> &pageBuffers() const;
+    // Draws the PDF pages in view on a thread of its own.
+    PdfRenderQueue &pdfQueue();
 
     // The elements copied or cut, shared by all windows so that they can be pasted in any.
     static QInkDoc::Selection &clipboard();
@@ -385,6 +388,11 @@ private:
 
     QInkDoc::Editor m_editor;
     PageRenderer m_renderer; // renders m_editor's document: declared after it
+    PdfRenderQueue m_pdfQueue;
+    // Asks for the pictures of the PDF pages in view, at the canvas's zoom and display scale.
+    void requestPdfPages();
+    // A PDF picture is drawn: the pages in view showing it are drawn again, now or after the gesture.
+    void pdfPictureReady(const QString &entryName, int pageIndex, QSize size);
 
     PenStyle m_pen;
     Cursor m_penCursorChoice = Cursor::PENCIL;
