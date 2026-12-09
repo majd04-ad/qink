@@ -564,18 +564,55 @@ it is not shown. <kbd>S</kbd> shows and hides it.</p>
 <p><strong>Files</strong></p>
 <p>QInk saves your documents as <code>.qink</code> files. A
 <code>.qink</code> file is a ZIP archive: the pages, with their strokes
-and text, are in one part of it, and each picture is a file of its own
-beside them, kept exactly as it came in and stored once, however often
-you paste it. QInk opens <code>.qink</code> files saved by older
-versions, and MrWriter's <code>.moj</code> files, and saves them in the
-new form. QInk 0.3 and older cannot open files saved by this
-version.</p>
+and text, are in one part of it, and each picture and each PDF is a file
+of its own beside them, kept exactly as it came in and stored once,
+however often you paste it or however many pages show it. QInk opens
+<code>.qink</code> files saved by older versions, and MrWriter's
+<code>.moj</code> files, and saves them in the new form. QInk 0.3 and
+older cannot open files saved by this version.</p>
 <p>Saving never holds you up: you can keep writing while QInk writes the
 file, and the status bar says <b>Saving…</b> until it is written. What
 you write meanwhile is not in it, so the document stays unsaved. If the
 file cannot be written, QInk says so and the document keeps its changes,
 and its copy (below). Closing a window, or opening or starting another
 document, waits for a save under way first.</p>
+<p><strong>PDFs</strong></p>
+<p><b>File › Open file</b> opens a PDF as a new document to write on:
+one page for each page of the PDF, at its size, with the PDF under your
+notes. <b>File › Insert PDF…</b> adds every page of a PDF after the page
+you are on; one undo takes them away. A document can show any number of
+PDFs. QInk never changes a PDF: you write over its pages, and its text,
+pictures and annotations stay as they are.</p>
+<p>A document opened from a PDF is not saved yet: Save asks where. The
+PDF is kept inside the <code>.qink</code> file, so the file opens
+without the PDF beside it. A page you add after a PDF page takes its
+size, with plain paper; <b>Page Settings</b> cannot change a PDF page's
+size or paper. Duplicated, copied and pasted PDF pages keep their PDF,
+also when pasted into another document.</p>
+<p>A PDF with a password asks for it each time it is opened, also when
+you open a <code>.qink</code> file that holds it, or paste one of its
+pages into another document. QInk never stores the password: not in the
+file, its settings, its copies of unsaved work or the clipboard.</p>
+<p>QInk draws the PDF pages you look at on the side, so that writing and
+scrolling never wait for them: a page may show its paper for a moment
+before its PDF appears, and after zooming it sharpens a moment later.
+Nothing new is drawn into a page while your pen is on it. A PDF page
+QInk cannot draw shows its paper.</p>
+<p><b>File › Export PDF</b> writes the document as a PDF: each PDF page
+is the original page, its text, links and annotations kept, with your
+notes laid over it; other pages are your notes on their paper. Exported
+from a PDF with a password, the export needs the same password. A
+document opened from a PDF and not saved yet is offered the name
+<code>&lt;PDF name&gt; annotated.pdf</code>, beside the PDF; you may
+choose the PDF itself, which is replaced only once the export is
+complete. If the export fails, QInk says why.</p>
+<p>A Xournal++ document drawn on a PDF opens with its PDF if the PDF is
+where the document says, or beside the document under the same name;
+otherwise those pages come in blank, and QInk says so. Exporting to
+Xournal++ writes the PDF beside the <code>.xopp</code> file, as
+<code>&lt;name&gt;.xopp.bg.pdf</code>, where Xournal++ looks for it.
+Xournal++ shows one PDF a document: the pages of any other PDF are saved
+as pictures of their pages, and QInk says so.</p>
 <p><strong>Unsaved work is kept</strong></p>
 <p>While a document has changes you have not saved, QInk keeps a copy of
 it a few seconds after you stop writing, and at least every 45 seconds
@@ -594,7 +631,10 @@ copy.</p>
 <code>%APPDATA%\QInk\recovery</code> on Windows. When you close a
 document with <strong>Discard</strong>, or discard a copy QInk offers,
 the copy moves to <code>recovery/discarded</code> and is deleted a week
-later: if you discarded something by mistake, open it from there.</p>
+later: if you discarded something by mistake, open it from there. A copy
+of a document that shows PDFs keeps them in a folder beside it, named as
+the copy with <code>.pdfs</code> at the end, each PDF written once
+rather than with every copy; the folder goes wherever its copy goes.</p>
 <h2 id="keyboard-shortcuts">Keyboard shortcuts</h2>
 <p>QInk makes heavy use of keyboard shortcuts; these tables list all of
 them. On macOS, press <kbd>Cmd</kbd> where they say <kbd>Ctrl</kbd>.</p>
