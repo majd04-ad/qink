@@ -379,85 +379,65 @@ jobs:
           version: '6.8.*'
           cache: true
 
+      # What poppler and qpdf need, from Homebrew, for Apple silicon and macOS 15 as the runner
+      # is; macdeployqt bundles their libraries.
+      - name: Install dependencies
+        run: brew install ninja pkgconf freetype fontconfig jpeg-turbo libpng openjpeg little-cms2 boost
+
       # libzip built the same way on every system, linked into QInk (ADR 0031).
       - name: Cache libzip
         id: libzip
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/libzip
-          key: libzip-release-macos-${{ hashFiles('.github/scripts/build-libzip.sh') }}
+          key: libzip-release-macos-arm64-15-${{ hashFiles('.github/scripts/build-libzip.sh') }}
 
       - name: Build libzip
         if: steps.libzip.outputs.cache-hit != 'true'
         shell: bash
-        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
 
-      # Tools to build poppler's libraries; Boost's headers, which have no code to link.
-      - name: Install build tools
-        run: brew install meson ninja gperf pkgconf boost
-
-      # What poppler needs, for Apple silicon and Intel Macs, macOS 12: Homebrew's are for one of
-      # them and for the macOS on the runner.
-      - name: Cache poppler's libraries
-        id: maclibs
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/maclibs
-          key: maclibs-release-${{ hashFiles('.github/scripts/build-macos-libs.sh') }}
-
-      - name: Build poppler's libraries
-        if: steps.maclibs.outputs.cache-hit != 'true'
-        run: .github/scripts/build-macos-libs.sh "$RUNNER_TEMP/maclibs"
-
-      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system,
-      # here on the libraries above: pkg-config sees theirs only, and CMake looks among them first
-      # (the bundle is checked below for anything of Homebrew's, which is for one processor only).
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
       - name: Cache qpdf
         id: qpdf
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/qpdf
-          key: qpdf-release-macos-${{ hashFiles('.github/scripts/build-qpdf.sh', '.github/scripts/build-macos-libs.sh') }}
+          key: qpdf-release-macos-15-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
 
       - name: Build qpdf
         if: steps.qpdf.outputs.cache-hit != 'true'
-        run: |
-          export PKG_CONFIG_LIBDIR="$RUNNER_TEMP/maclibs/lib/pkgconfig"
-          .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/maclibs"
+        shell: bash
+        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
       - name: Cache poppler
         id: poppler
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/poppler
-          key: poppler-release-macos-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh', '.github/scripts/build-macos-libs.sh') }}
+          key: poppler-release-macos-15-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
 
-      # fontconfig is static, and its expat (the SDK's) is linked by name.
       - name: Build poppler
         if: steps.poppler.outputs.cache-hit != 'true'
-        run: |
-          export PKG_CONFIG_LIBDIR="$RUNNER_TEMP/maclibs/lib/pkgconfig"
-          .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/maclibs;$QT_ROOT_DIR;$(brew --prefix boost)" \
-            -DCMAKE_SHARED_LINKER_FLAGS=-lexpat
-          lipo -info "$RUNNER_TEMP"/poppler/lib/*.dylib
+        shell: bash
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
-      # One application for Apple silicon and Intel Macs. qpdf names libjpeg without its folder.
+      # qpdf names libjpeg without its folder, Homebrew's.
       - name: Configure
         run: |
-          echo "LIBRARY_PATH=$RUNNER_TEMP/maclibs/lib" >> "$GITHUB_ENV"
-          export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig:$RUNNER_TEMP/maclibs/lib/pkgconfig"
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
       - name: Build
         run: cmake --build build
 
-      # macdeployqt copies Qt and poppler into the bundle. The folders they were built in are taken
-      # out of where the bundle looks for libraries, and nothing in it may point outside it. The
-      # licences of libzip and qpdf, linked into QInk, and of poppler and its libraries go beside
-      # them, as they ask for their notices to go with them. The bundle is then signed ad hoc,
-      # which Apple silicon needs to run it. It is not signed with a developer ID nor notarized.
+      # macdeployqt copies Qt, poppler and Homebrew's libraries into the bundle. The folders they
+      # were built in are taken out of where the bundle looks for libraries, and nothing in it may
+      # point outside it. The licences of libzip and qpdf, linked into QInk, of poppler, and of each
+      # Homebrew library bundled (the files its formula installed beside it) go with them, as they
+      # ask. The bundle is then signed ad hoc, which Apple silicon needs to run it. It is not
+      # signed with a developer ID nor notarized.
       - name: Bundle
         run: |
           app=build/bin/QInk.app
@@ -465,7 +445,6 @@ jobs:
           machO=$(find "$app/Contents" -type f -perm +111 -o -type f -name '*.dylib' | while read -r file; do
             file -b "$file" | grep -q Mach-O && echo "$file"; done)
           for file in $machO; do
-            # Each processor's part has its own list; install_name_tool changes both.
             otool -l "$file" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | sort -u | while read -r rpath; do
               case "$rpath" in @*) ;; *) install_name_tool -delete_rpath "$rpath" "$file" ;; esac
             done
@@ -473,16 +452,27 @@ jobs:
           outside=$(for file in $machO; do otool -L "$file" | grep -v ':$' | awk '{ print $1 }'; otool -l "$file" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }'; done \
             | grep -v -E '^(@|/usr/lib/|/System/Library/)' | sort -u || true)
           if [ -n "$outside" ]; then echo "::error::the bundle points outside it:"; echo "$outside"; exit 1; fi
-          for file in $machO; do lipo -verify_arch arm64 x86_64 "$file" || { lipo -info "$file"; exit 1; }; done
           ls "$app/Contents/Frameworks"
 
           licenses="$app/Contents/Resources/licenses"
           mkdir -p "$licenses"
           cp "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" "$licenses/libzip.txt"
-          cp -R "$RUNNER_TEMP/qpdf/share/licenses/qpdf" "$RUNNER_TEMP/poppler/share/licenses/poppler" "$RUNNER_TEMP"/maclibs/share/licenses/* "$licenses/"
+          cp -R "$RUNNER_TEMP/qpdf/share/licenses/qpdf" "$RUNNER_TEMP/poppler/share/licenses/poppler" "$licenses/"
+          for library in "$app"/Contents/Frameworks/*.dylib; do
+            name=$(basename "$library")
+            case "$name" in libpoppler*) continue ;; esac
+            found=$(ls "$(brew --prefix)"/opt/*/lib/"$name" 2> /dev/null | head -n 1)
+            if [ -z "$found" ]; then echo "::error::$name is no Homebrew library"; exit 1; fi
+            keg=$(dirname "$(dirname "$found")")
+            formula=$(basename "$keg")
+            [ -d "$licenses/$formula" ] && continue
+            mkdir -p "$licenses/$formula"
+            find -L "$keg/" -maxdepth 1 -type f \( -iname 'LICEN[CS]E*' -o -iname 'COPYING*' -o -iname 'COPYRIGHT*' -o -iname 'NOTICE*' \) \
+              -exec cp {} "$licenses/$formula/" \;
+            if [ -z "$(ls "$licenses/$formula")" ]; then echo "::error::no licence for $name ($formula)"; exit 1; fi
+          done
           find "$licenses" -type f | sort
           codesign --force --deep --sign - "$app"
-          lipo -archs "$app/Contents/MacOS/QInk"
 
       # --version creates the application, so a missing library or plugin fails here.
       - name: Start

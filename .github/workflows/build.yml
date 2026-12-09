@@ -112,12 +112,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/libzip
-          key: libzip-ci-macos-${{ hashFiles('.github/scripts/build-libzip.sh') }}
+          key: libzip-ci-macos-15-${{ hashFiles('.github/scripts/build-libzip.sh') }}
 
       - name: Build libzip
         if: steps.libzip.outputs.cache-hit != 'true'
         shell: bash
-        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
 
       # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
       - name: Cache qpdf
@@ -125,24 +125,24 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/qpdf
-          key: qpdf-ci-macos-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+          key: qpdf-ci-macos-15-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
 
       - name: Build qpdf
         if: steps.qpdf.outputs.cache-hit != 'true'
         shell: bash
-        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
       - name: Cache poppler
         id: poppler
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/poppler
-          key: poppler-ci-macos-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+          key: poppler-ci-macos-15-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
 
       - name: Build poppler
         if: steps.poppler.outputs.cache-hit != 'true'
         shell: bash
-        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
       # qpdf names libjpeg without its folder, Homebrew's.
       - name: Configure

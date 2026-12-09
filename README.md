@@ -20,13 +20,13 @@ QInk saves its documents as `.qink` files. It opens `.moj` files saved by MrWrit
 
 Releases on the [Releases page](https://github.com/majd04-ad/qink/releases) come with packages:
 
-* **Linux**: `QInk-<version>-x86_64.AppImage`, for distributions as old as Ubuntu 22.04. Make it
+* **Linux**: `QInk-<version>-x86_64.AppImage`, for distributions as old as Ubuntu 24.04. Make it
   executable and run it: `chmod +x QInk-*.AppImage && ./QInk-*.AppImage`. It runs on Wayland and
   X11. AppImages need FUSE 2 (`libfuse2` on Debian and Ubuntu, `fuse2` on Arch Linux).
 * **Windows** 10 or newer, 64-bit: `QInk-<version>-windows-x64.zip`. Unpack it anywhere and run
   `QInk.exe` in the `QInk` folder. QInk is not signed, so Windows may warn that it protected your
   PC: choose *More info*, then *Run anyway*.
-* **macOS** 12 or newer, on Apple silicon and Intel Macs: `QInk-<version>-macOS.dmg`. Open it and
+* **macOS** 15 or newer, on Apple silicon Macs: `QInk-<version>-macOS.dmg`. Open it and
   drag QInk to Applications. QInk is not signed with an Apple developer ID, so macOS will not open
   it at first: open it once, then choose *Open Anyway* in *System Settings > Privacy & Security*.
 * **Source**: `qink-<version>.tar.gz`, for building QInk yourself or packaging it.
