@@ -8,12 +8,16 @@
 #include "core/model/pagebackground.h"
 
 #include "core/formats/gzip.h"
+#include "core/formats/pdfreader.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "version.h"
 
+#include "pdffixtures.h"
+
 #include <QBuffer>
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QTemporaryDir>
@@ -36,6 +40,47 @@ const QByteArray solidWhite = R"(<background type="solid" color="#ffffffff" styl
 QByteArray page(const QByteArray &layers, const QByteArray &background = solidWhite)
 {
     return R"(<page width="595.27559100" height="841.88976400">)" + background + layers + "</page>\n";
+}
+
+// A page of 200 x 300 points on a PDF page: background is its <background type="pdf" ...>.
+QByteArray pdfPage(const QByteArray &background, const QByteArray &layers = "<layer/>")
+{
+    return R"(<page width="200" height="300">)" + background + layers + "</page>\n";
+}
+
+// A PDF of pages of 200 x 300 points, a red square at (40, 80) on each, written to fileName.
+QByteArray writePdf(const QString &fileName, int pages = 2, const QByteArray &password = {})
+{
+    PdfFixtures::Spec spec;
+    spec.redSquare = QRectF(20, 200, 40, 40);
+    const QByteArray data = PdfFixtures::pages(std::vector<PdfFixtures::Spec>(size_t(pages), spec), password);
+    QDir().mkpath(QFileInfo(fileName).absolutePath());
+    if (!PdfFixtures::write(fileName, data)) {
+        qFatal("cannot write the PDF");
+    }
+    return data;
+}
+
+// A document of pages showing these pages of these PDFs (opened from files).
+Document documentOn(const std::vector<std::pair<QInkDoc::PdfRef, int>> &pages)
+{
+    Document doc;
+    doc.pages.clear();
+    for (const auto &[pdf, index] : pages) {
+        QInkDoc::Page page;
+        if (pdf) {
+            page.setWidth(200);
+            page.setHeight(300);
+            page.setPdf(pdf, index);
+        }
+        doc.pages.push_back(page);
+    }
+    return doc;
+}
+
+QInkDoc::PdfRef openPdf(const QString &fileName)
+{
+    return QInkDoc::Pdf::openFile(fileName, {}).source;
 }
 
 QByteArray layer(const QByteArray &elements)
@@ -136,6 +181,14 @@ class TestXopp : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void importFindsThePdfWhereNamed();
+    void importFindsThePdfBeside();
+    void importFindsAnAttachedPdf();
+    void importWithoutThePdfIsBlank();
+    void pagenoWithSuffixIsRead();
+    void importAsksThePdfsPassword();
+    void exportWritesThePdfBeside();
+    void secondPdfExportsAsPictures();
     void importReadsEveryPaper_data();
     void importReadsEveryPaper();
     void exportWritesEveryPaper_data();
@@ -985,6 +1038,185 @@ void TestXopp::exportRoundTripKeepsBackgrounds()
     QCOMPARE(reloaded.pages.at(0).background(), doc.pages.at(0).background());
     QCOMPARE(reloaded.pages.at(1).background(), doc.pages.at(1).background());
     QVERIFY(importLosses.empty());
+}
+
+// The PDF is where the .xopp names it: a path, or one relative to the .xopp's folder. Only the
+// first PDF page names it; each says its page, counted from 1.
+void TestXopp::importFindsThePdfWhereNamed()
+{
+    QTemporaryDir dir;
+    const QString pdf = dir.filePath(QStringLiteral("papers/lecture.pdf"));
+    const QByteArray data = writePdf(pdf);
+    for (const QString &named : {QDir::toNativeSeparators(pdf), QStringLiteral("papers/lecture.pdf")}) {
+        const QByteArray first = R"(<background type="pdf" domain="absolute" filename=")" + named.toUtf8() + R"(" pageno="2"/>)";
+        const QString xopp = writeFile(dir, xournal(pdfPage(first) + pdfPage(R"(<background type="pdf" pageno="1"/>)") + page(layer({}))));
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(QInkDoc::loadXopp(doc, xopp, losses));
+        QCOMPARE(losses, XoppLosses());
+        QCOMPARE(doc.pages.size(), size_t(3));
+        QVERIFY2(doc.pages[0].hasPdf(), qPrintable(named));
+        QCOMPARE(doc.pages[0].pdfPage(), 1);
+        QCOMPARE(doc.pages[1].pdfPage(), 0);
+        QVERIFY(doc.pages[0].pdf() == doc.pages[1].pdf());
+        QCOMPARE(doc.pages[0].pdf()->data, data);
+        QVERIFY(!doc.pages[2].hasPdf());
+    }
+}
+
+// Not where named, as when the files came from another computer: beside the .xopp.
+void TestXopp::importFindsThePdfBeside()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    const QString xopp = writeFile(dir, xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="/home/someone/else/lecture.pdf" pageno="1"/>)")));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, xopp, losses));
+    QCOMPARE(losses, XoppLosses());
+    QVERIFY(doc.pages[0].hasPdf());
+}
+
+// Attached, as Xournal++ writes it: <file>.xopp.bg.pdf.
+void TestXopp::importFindsAnAttachedPdf()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("note.xopp.bg.pdf")));
+    const QString xopp = writeFile(dir, xournal(pdfPage(R"(<background type="pdf" domain="attach" filename="bg.pdf" pageno="2"/>)")));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, xopp, losses));
+    QCOMPARE(losses, XoppLosses());
+    QCOMPARE(doc.pages[0].pdfPage(), 1);
+}
+
+// No PDF found, or a page it does not have: blank pages, and the loss told.
+void TestXopp::importWithoutThePdfIsBlank()
+{
+    QTemporaryDir dir;
+    const QString xopp = writeFile(dir, xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="/nowhere/gone.pdf" pageno="1"/>)")));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, xopp, losses));
+    QCOMPARE(losses, XoppLosses({XoppLoss::PdfBackground}));
+    QVERIFY(!doc.pages[0].hasPdf());
+
+    writePdf(dir.filePath(QStringLiteral("short.pdf")), 1);
+    const QString beyond = writeFile(
+        dir,
+        xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="short.pdf" pageno="1"/>)") + pdfPage(R"(<background type="pdf" pageno="5"/>)")),
+        true,
+        QStringLiteral("beyond.xopp"));
+    Document other;
+    XoppLosses lost;
+    QVERIFY(QInkDoc::loadXopp(other, beyond, lost));
+    QCOMPARE(lost, XoppLosses({XoppLoss::PdfBackground}));
+    QVERIFY(other.pages[0].hasPdf());
+    QVERIFY(!other.pages[1].hasPdf());
+}
+
+// Xournal++ reads the page number's leading digits: "2ll" is page 2.
+void TestXopp::pagenoWithSuffixIsRead()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    const QString xopp = writeFile(dir, xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="lecture.pdf" pageno="2ll"/>)")));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, xopp, losses));
+    QCOMPARE(doc.pages[0].pdfPage(), 1);
+}
+
+// A protected PDF asks for its password as Open does; cancelled, nothing is imported.
+void TestXopp::importAsksThePdfsPassword()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("locked.pdf")), 1, "pa55");
+    const QString xopp = writeFile(dir, xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="locked.pdf" pageno="1"/>)")));
+    int asked = 0;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, xopp, losses, [&asked](const QString &name, bool) {
+        ++asked;
+        return name == QStringLiteral("locked.pdf") ? std::optional<QByteArray>("pa55") : std::nullopt;
+    }));
+    QCOMPARE(asked, 1);
+    QVERIFY(doc.pages[0].hasPdf());
+
+    Document cancelled;
+    XoppLosses none;
+    QVERIFY(!QInkDoc::loadXopp(cancelled, xopp, none, [](const QString &, bool) {
+        return std::optional<QByteArray>();
+    }));
+    QCOMPARE(cancelled.pages.size(), size_t(1));
+    QVERIFY(!cancelled.pages[0].hasPdf());
+}
+
+// The PDF goes beside the .xopp as Xournal++ attaches one, and comes back.
+void TestXopp::exportWritesThePdfBeside()
+{
+    QTemporaryDir dir;
+    const QByteArray data = writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    const QInkDoc::PdfRef pdf = openPdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    Document doc = documentOn({{pdf, 1}, {nullptr, 0}, {pdf, 0}});
+    const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, xopp, losses));
+    QCOMPARE(losses, XoppLosses());
+    QFile beside(xopp + QStringLiteral(".bg.pdf"));
+    QVERIFY(beside.open(QIODevice::ReadOnly));
+    QCOMPARE(beside.readAll(), data);
+    // As Xournal++ writes it: the attributes in its order, the file named on the first PDF page only.
+    const QByteArray xml = decompressedFile(xopp);
+    QVERIFY2(xml.contains(R"(<background type="pdf" domain="attach" filename="bg.pdf" pageno="2"/>)"), xml.constData());
+    QVERIFY2(xml.contains(R"(<background type="pdf" pageno="1"/>)"), xml.constData());
+
+    Document back;
+    XoppLosses none;
+    QVERIFY(QInkDoc::loadXopp(back, xopp, none));
+    QCOMPARE(none, XoppLosses());
+    QCOMPARE(back.pages.size(), size_t(3));
+    QCOMPARE(back.pages[0].pdfPage(), 1);
+    QVERIFY(!back.pages[1].hasPdf());
+    QCOMPARE(back.pages[2].pdfPage(), 0);
+    QCOMPARE(back.pages[0].pdf()->data, data);
+}
+
+// Xournal++ shows one PDF a document: pages of any other go out as pictures under their notes.
+void TestXopp::secondPdfExportsAsPictures()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("a.pdf")));
+    writePdf(dir.filePath(QStringLiteral("b.pdf")), 1);
+    const QInkDoc::PdfRef first = openPdf(dir.filePath(QStringLiteral("a.pdf")));
+    const QInkDoc::PdfRef second = openPdf(dir.filePath(QStringLiteral("b.pdf")));
+    QVERIFY(first && second && first->entryName != second->entryName);
+    Document doc = documentOn({{first, 0}, {second, 0}});
+    Stroke stroke;
+    stroke.points = QPolygonF({QPointF(10, 10), QPointF(50, 50)});
+    stroke.pressures = {1, 1};
+    stroke.color = Qt::black;
+    stroke.penWidth = 2;
+    doc.pages[1].appendElement(stroke.clone());
+    const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, xopp, losses));
+    QCOMPARE(losses, XoppLosses({XoppLoss::PdfAsPicture}));
+
+    Document back;
+    XoppLosses none;
+    QVERIFY(QInkDoc::loadXopp(back, xopp, none));
+    QVERIFY(back.pages[0].hasPdf());
+    QVERIFY(!back.pages[1].hasPdf());
+    QCOMPARE(back.pages[1].elements().size(), size_t(2));
+    // The picture first, under the notes, covering the page, the PDF's red square in it.
+    const auto *picture = dynamic_cast<const QInkDoc::Image *>(back.pages[1].elements().front().get());
+    QVERIFY(picture);
+    QCOMPARE(picture->m_transform.mapRect(QRectF(picture->m_image.rect())), QRectF(0, 0, 200, 300));
+    QVERIFY(picture->m_image.width() >= 400);
+    const QPointF square = picture->m_transform.inverted().map(QPointF(40, 80));
+    QCOMPARE(QColor(picture->m_image.pixel(square.toPoint())), QColor(Qt::red));
+    QVERIFY(dynamic_cast<const Stroke *>(back.pages[1].elements().back().get()));
 }
 
 QTEST_MAIN(TestXopp)

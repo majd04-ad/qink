@@ -637,6 +637,7 @@ private Q_SLOTS:
     void exportNameOfASavedDocument();
     void exportWritesTheFile();
     void failedExportIsTold();
+    void xoppOnAProtectedPdfAsksThePassword();
 };
 
 void TestCommands::addElement()
@@ -5491,6 +5492,39 @@ void TestCommands::failedExportIsTold()
     }});
     QVERIFY(!w.window.exportPdfTo(dir.filePath(QStringLiteral("missing/out.pdf"))));
     QVERIFY(told);
+}
+
+// A Xournal++ file drawn on a protected PDF asks for its password as Open does.
+void TestCommands::xoppOnAProtectedPdfAsksThePassword()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "pa55-word");
+    int asked = 0;
+    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(pdf, answering(asked, "pa55-word"));
+    QVERIFY(opened.source);
+    QInkDoc::Document document;
+    document.pages[0].setWidth(200);
+    document.pages[0].setHeight(300);
+    document.pages[0].setPdf(opened.source, 0);
+    const QString xopp = dir.filePath(QStringLiteral("notes.xopp"));
+    QInkDoc::XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(document, xopp, losses));
+
+    int askedAgain = 0;
+    Window w;
+    w.window.setPasswordPrompt(answering(askedAgain, "pa55-word"));
+    QVERIFY(w.window.loadFile(xopp));
+    QCOMPARE(askedAgain, 1);
+    QVERIFY(w.widget->editor().document().pages[0].hasPdf());
+
+    // Cancelled: nothing opens, and nothing is told.
+    int cancelled = 0;
+    Window other;
+    other.window.setPasswordPrompt(answering(cancelled, QByteArray()));
+    QVERIFY(!other.window.loadFile(xopp));
+    QVERIFY(other.window.wasCancelled());
+    QVERIFY(!other.widget->editor().document().pages[0].hasPdf());
 }
 
 #include "tst_commands.moc"

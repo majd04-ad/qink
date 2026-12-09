@@ -1240,9 +1240,10 @@ void MainWindow::importXournal()
     QInkDoc::Document openDocument;
     QInkDoc::XoppLosses losses;
     const bool xopp = QFileInfo(fileName).suffix().compare(u"xopp", Qt::CaseInsensitive) == 0;
-    if (xopp ? QInkDoc::loadXopp(openDocument, fileName, losses) : openDocument.loadXOJ(fileName)) {
+    m_cancelled = false;
+    if (xopp ? QInkDoc::loadXopp(openDocument, fileName, losses, passwordPrompt()) : openDocument.loadXOJ(fileName)) {
         showDocument(openDocument, losses);
-    } else {
+    } else if (!wasCancelled()) {
         QMessageBox errMsgBox;
         errMsgBox.setText("Couldn't open file");
         errMsgBox.exec();
@@ -1354,7 +1355,7 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
     for (XoppLoss loss : losses) {
         switch (loss) {
         case XoppLoss::PdfBackground:
-            lines.append(tr("PDF backgrounds: those pages are blank."));
+            lines.append(tr("PDF backgrounds: the PDF was not found where the file names it nor beside it, so those pages are blank."));
             break;
         case XoppLoss::ImageBackground:
             lines.append(tr("Picture backgrounds: those pages are blank."));
@@ -1376,6 +1377,9 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
             break;
         case XoppLoss::UprightText:
             lines.append(tr("Rotated or stretched text: saved upright."));
+            break;
+        case XoppLoss::PdfAsPicture:
+            lines.append(tr("Pages of a second PDF: saved as pictures, as Xournal++ shows one PDF a document."));
             break;
         }
     }
@@ -1977,7 +1981,7 @@ bool MainWindow::loadFile(const QString &fileName)
     } else if (suffix.compare(u"xoj", Qt::CaseInsensitive) == 0) {
         loaded = document.loadXOJ(fileName);
     } else if (suffix.compare(u"xopp", Qt::CaseInsensitive) == 0) {
-        loaded = QInkDoc::loadXopp(document, fileName, losses);
+        loaded = QInkDoc::loadXopp(document, fileName, losses, passwordPrompt());
     } else if (suffix.compare(u"pdf", Qt::CaseInsensitive) == 0) {
         // A new document to write on, never saved: Save asks where.
         const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(fileName, passwordPrompt());

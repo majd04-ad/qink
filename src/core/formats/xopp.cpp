@@ -11,7 +11,9 @@
 #include "version.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QImage>
 #include <QPainter>
@@ -21,6 +23,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <memory>
 #include <optional>
 
 namespace QInkDoc
@@ -235,12 +239,33 @@ void readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, bool la
     page.appendElement(image.clone());
 }
 
-void readBackground(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
+// The PDF a document's pages are drawn on: named by the first PDF page, as Xournal++ writes it.
+struct PdfBackgrounds {
+    QString domain; // absolute (a path) or attach (beside the file)
+    QString fileName;
+    bool named = false;
+    std::vector<std::pair<size_t, int>> pages; // page, and its PDF page counted from 0
+};
+
+// A page number as Xournal++ reads it (strtol): its leading digits, as in "2ll".
+int pageNumber(QStringView text)
+{
+    static const QRegularExpression leading(QStringLiteral(R"(^\s*([+-]?\d+))"));
+    const QRegularExpressionMatch match = leading.matchView(text);
+    return match.hasMatch() ? match.captured(1).toInt() : 0;
+}
+
+void readBackground(QXmlStreamReader &reader, Page &page, size_t pageIndex, XoppLosses &losses, PdfBackgrounds &pdfs)
 {
     const QXmlStreamAttributes attributes = reader.attributes();
     const QStringView type = attributes.value(QLatin1String("type"));
     if (type == u"pdf") {
-        losses.insert(XoppLoss::PdfBackground);
+        if (!pdfs.named) {
+            pdfs.named = true;
+            pdfs.domain = attributes.value(QLatin1String("domain")).toString();
+            pdfs.fileName = attributes.value(QLatin1String("filename")).toString();
+        }
+        pdfs.pages.emplace_back(pageIndex, pageNumber(attributes.value(QLatin1String("pageno"))) - 1);
     } else if (type == u"pixmap") {
         losses.insert(XoppLoss::ImageBackground);
     } else {
@@ -251,7 +276,7 @@ void readBackground(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
 }
 
 // Reads a page; false if it has no usable size.
-bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses)
+bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses, PdfBackgrounds &pdfs)
 {
     Page page;
     page.setWidth(number(reader.attributes().value(QLatin1String("width"))));
@@ -263,7 +288,7 @@ bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses)
     int layersWithElements = 0;
     while (reader.readNextStartElement()) {
         if (reader.name() == u"background") {
-            readBackground(reader, page, losses);
+            readBackground(reader, page, document.pages.size(), losses, pdfs);
         } else if (reader.name() == u"layer") {
             // Layers are stacked bottom first; merged, their elements keep that order.
             const size_t before = page.elements().size();
@@ -292,6 +317,57 @@ bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses)
     }
     page.clearDirtyRect();
     document.pages.push_back(std::move(page));
+    return true;
+}
+
+// Where to look for the PDF a .xopp names: where it names it (attached: beside it, as
+// <file>.<name>), then beside it under the PDF's own name, as when both came from another computer.
+QStringList pdfCandidates(const QString &xopp, const PdfBackgrounds &pdfs)
+{
+    const QString folder = QFileInfo(xopp).absolutePath();
+    QStringList candidates;
+    if (pdfs.domain == u"attach") {
+        candidates.append(xopp + QLatin1Char('.') + pdfs.fileName);
+    } else {
+        const QString named = QDir::fromNativeSeparators(pdfs.fileName);
+        candidates.append(QFileInfo(named).isRelative() ? folder + QLatin1Char('/') + named : named);
+    }
+    const QString beside = folder + QLatin1Char('/') + QFileInfo(QDir::fromNativeSeparators(pdfs.fileName)).fileName();
+    if (!candidates.contains(beside)) {
+        candidates.append(beside);
+    }
+    return candidates;
+}
+
+// Puts the PDF under the pages drawn on it; pages whose PDF is not found stay blank (a loss).
+// False if the user cancelled its password.
+bool placePdf(Document &imported, const QString &xopp, const PdfBackgrounds &pdfs, XoppLosses &losses, const Pdf::PasswordPrompt &prompt)
+{
+    if (pdfs.pages.empty()) {
+        return true;
+    }
+    Pdf::OpenedFile opened;
+    if (pdfs.named && !pdfs.fileName.isEmpty()) {
+        for (const QString &candidate : pdfCandidates(xopp, pdfs)) {
+            if (!QFileInfo(candidate).isFile()) {
+                continue;
+            }
+            opened = Pdf::openFile(candidate, prompt);
+            if (opened.cancelled) {
+                return false;
+            }
+            if (opened.source) {
+                break;
+            }
+        }
+    }
+    for (const auto &[pageIndex, pdfPage] : pdfs.pages) {
+        if (opened.source && pdfPage >= 0 && pdfPage < int(opened.pageSizes.size())) {
+            imported.pages[pageIndex].setPdf(opened.source, pdfPage);
+        } else {
+            losses.insert(XoppLoss::PdfBackground);
+        }
+    }
     return true;
 }
 
@@ -467,7 +543,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image)
 
 }
 
-bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses)
+bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt)
 {
     const std::optional<QByteArray> xml = readXml(fileName);
     if (!xml) {
@@ -481,9 +557,10 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses)
     Document imported;
     imported.pages.clear();
     XoppLosses found;
+    PdfBackgrounds pdfs;
     while (reader.readNextStartElement()) {
         if (reader.name() == u"page") {
-            if (!readPage(reader, imported, found)) {
+            if (!readPage(reader, imported, found, pdfs)) {
                 return false;
             }
         } else {
@@ -492,6 +569,9 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses)
     }
     if (reader.hasError() || imported.pages.empty()) {
         qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
+        return false;
+    }
+    if (!placePdf(imported, fileName, pdfs, found, prompt)) {
         return false;
     }
     qCDebug(lcDocument) << "Imported" << imported.pages.size() << "pages from" << fileName;
@@ -515,18 +595,54 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses)
     writer.writeTextElement(QStringLiteral("title"), QStringLiteral("Xournal++ document, saved by " PRODUCT_NAME " - see " PRODUCT_URL));
 
     XoppLosses found;
+    // Xournal++ shows one PDF a document: the first the pages show.
+    PdfRef attached;
+    for (const Page &page : document.pages) {
+        if (page.hasPdf()) {
+            attached = page.pdf();
+            break;
+        }
+    }
+    bool attachedNamed = false;
+    std::map<QString, std::unique_ptr<Pdf::Reader>> readers; // of the other PDFs, drawn as pictures
     for (Page &page : document.pages) {
         writer.writeStartElement(QStringLiteral("page"));
         writer.writeAttribute(QStringLiteral("width"), decimal(page.width()));
         writer.writeAttribute(QStringLiteral("height"), decimal(page.height()));
         writer.writeEmptyElement(QStringLiteral("background"));
-        writer.writeAttribute(QStringLiteral("type"), QStringLiteral("solid"));
-        writer.writeAttribute(QStringLiteral("color"), colorName(page.backgroundColor(), 255));
-        writer.writeAttribute(QStringLiteral("style"), page.background().styleName());
-        if (const QString config = page.background().configString(); !config.isEmpty()) {
-            writer.writeAttribute(QStringLiteral("config"), config); // as Xournal++: only with settings
+        if (page.hasPdf() && page.pdf()->entryName == attached->entryName) {
+            // In Xournal++'s order, which the first Xournal needs; the file named once.
+            writer.writeAttribute(QStringLiteral("type"), QStringLiteral("pdf"));
+            if (!attachedNamed) {
+                attachedNamed = true;
+                writer.writeAttribute(QStringLiteral("domain"), QStringLiteral("attach"));
+                writer.writeAttribute(QStringLiteral("filename"), QStringLiteral("bg.pdf"));
+            }
+            writer.writeAttribute(QStringLiteral("pageno"), QString::number(page.pdfPage() + 1));
+        } else {
+            writer.writeAttribute(QStringLiteral("type"), QStringLiteral("solid"));
+            writer.writeAttribute(QStringLiteral("color"), colorName(page.backgroundColor(), 255));
+            writer.writeAttribute(QStringLiteral("style"), page.background().styleName());
+            if (const QString config = page.background().configString(); !config.isEmpty()) {
+                writer.writeAttribute(QStringLiteral("config"), config); // as Xournal++: only with settings
+            }
         }
         writer.writeStartElement(QStringLiteral("layer"));
+        if (page.hasPdf() && page.pdf()->entryName != attached->entryName) {
+            // A picture of the PDF page at 150 dpi, under the notes.
+            found.insert(XoppLoss::PdfAsPicture);
+            std::unique_ptr<Pdf::Reader> &reader = readers[page.pdf()->entryName];
+            if (!reader) {
+                reader = std::make_unique<Pdf::Reader>(page.pdf());
+            }
+            constexpr qreal PixelsPerPoint = 150.0 / 72.0;
+            Image picture(QPointF(0, 0));
+            picture.m_image = reader->render(page.pdfPage(), QSize(qCeil(page.width() * PixelsPerPoint), qCeil(page.height() * PixelsPerPoint)));
+            if (!picture.m_image.isNull()) {
+                picture.m_transform = QTransform::fromScale(page.width() / picture.m_image.width(), page.height() / picture.m_image.height());
+                writeImage(writer, picture);
+            }
+        }
         for (const std::unique_ptr<Element> &element : page.elements()) {
             if (auto stroke = dynamic_cast<const Stroke *>(element.get())) {
                 writeStroke(writer, *stroke);
@@ -542,7 +658,15 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses)
     writer.writeEndElement(); // xournal
     writer.writeEndDocument();
 
-    if (writer.hasError() || !writeGzipFile(fileName, xml)) {
+    if (writer.hasError()) {
+        return false;
+    }
+    // The PDF where Xournal++ looks for one attached to a .xopp: <file>.bg.pdf.
+    if (attached && !writeFileSafely(fileName + QStringLiteral(".bg.pdf"), attached->data)) {
+        qCWarning(lcDocument) << "Could not write" << fileName + QStringLiteral(".bg.pdf");
+        return false;
+    }
+    if (!writeGzipFile(fileName, xml)) {
         return false;
     }
     qCDebug(lcDocument) << "Exported" << document.pages.size() << "pages to" << fileName;

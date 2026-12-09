@@ -4,6 +4,7 @@
 #ifndef XOPP_H
 #define XOPP_H
 
+#include "core/formats/pdfreader.h"
 #include "core/model/document.h"
 
 #include <QString>
@@ -19,7 +20,7 @@ namespace QInkDoc
 // What a Xournal++ document and a QInk document cannot share. Importing and exporting collect the
 // kinds they met, so that the user can be told once.
 enum class XoppLoss {
-    PdfBackground, // import: pages drawn on a PDF, which come in blank
+    PdfBackground, // import: pages drawn on a PDF not found (or a page it lacks), which come in blank
     ImageBackground, // import: pages with a picture as their background, which come in blank
     MergedLayers, // import: pages with several layers, merged into one
     Audio, // import: recordings linked to strokes or text, left out
@@ -27,16 +28,21 @@ enum class XoppLoss {
     LatexLeftOut, // import: LaTeX formulas stored in a form QInk cannot show, left out
     ImageLeftOut, // import: images stored in a form QInk cannot read, such as zip attachments
     UprightText, // export: rotated or stretched text, saved upright: Xournal++ 1.3 cannot turn text
+    PdfAsPicture, // export: pages of a second PDF, saved as pictures: Xournal++ shows one PDF a document
 };
 using XoppLosses = std::set<XoppLoss>;
 
 // Reads a Xournal++ document into document, merging each page's layers into one; see-through
 // highlighter strokes stay see-through. Returns false, leaving document as it was, if the file
 // cannot be read or is not a Xournal++ document. The document gets no name: it was imported.
-bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses);
+// A PDF the pages are drawn on is looked for where the file names it, then beside the file; its
+// password, if it has one, is asked of prompt; cancelled, nothing is imported (false).
+bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt = {});
 
 // Writes document as a Xournal++ document. Images that are rotated, flipped or stretched are saved
-// as pictures of how they look; see-through strokes are saved as highlighter strokes.
+// as pictures of how they look; see-through strokes are saved as highlighter strokes. The first
+// PDF the pages show is written beside the file as Xournal++ attaches one (<fileName>.bg.pdf);
+// pages of any other are saved as pictures of the PDF page under their notes.
 bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses);
 
 }

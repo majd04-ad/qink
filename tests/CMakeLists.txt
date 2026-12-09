@@ -26,7 +26,7 @@ qink_target_defaults(qink_pdffixtures)
 
 qink_add_test(tst_fileformat QInkCore libzip::zip qink_pdffixtures PkgConfig::POPPLER_QT6) # libzip to look into the archives it writes, poppler into the PDFs
 qink_add_test(tst_model QInkCore)
-qink_add_test(tst_xopp QInkCore)
+qink_add_test(tst_xopp QInkCore qink_pdffixtures)
 qink_add_test(tst_editor QInkCore)
 qink_add_test(tst_recovery QInkCore qink_pdffixtures)
 qink_add_test(tst_commands QInkApp qink_pdffixtures)
