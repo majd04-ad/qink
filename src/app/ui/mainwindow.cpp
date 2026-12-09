@@ -55,6 +55,7 @@
 #include "app/ui/statustext.h"
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
+#include "core/formats/pdfexport.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/recovery.h"
 #include "core/logging.h"
@@ -1186,22 +1187,38 @@ bool MainWindow::saveFile(SaveWait wait)
 void MainWindow::exportPDF()
 {
     m_mainWidget->finishEditing();
-    QString fileName;
-    if (m_mainWidget->editor().document().docName().isEmpty()) {
-        fileName = QDir::homePath();
-    } else {
-        fileName = m_mainWidget->editor().document().path();
-        fileName.append('/');
-        fileName.append(m_mainWidget->editor().document().docName());
-        fileName.append(".pdf");
-    }
-    fileName = QFileDialog::getSaveFileName(this, tr("Export PDF"), fileName, tr("Adobe PDF files (*.pdf)"));
-
+    const QString fileName = QFileDialog::getSaveFileName(this, tr("Export PDF"), exportFileName(), tr("Adobe PDF files (*.pdf)"));
     if (fileName.isNull()) {
         return;
     }
+    exportPdfTo(fileName);
+}
 
-    m_mainWidget->editor().document().exportPDF(fileName);
+QString MainWindow::exportFileName() const
+{
+    const QInkDoc::Document &document = m_mainWidget->editor().document();
+    if (!document.docName().isEmpty()) {
+        return document.path() + QLatin1Char('/') + document.docName() + QStringLiteral(".pdf");
+    }
+    // Never saved: beside the PDF it shows, but never over it (the user may choose that).
+    for (const QInkDoc::Page &page : document.pages) {
+        if (page.hasPdf() && !page.pdf()->originalName.isEmpty()) {
+            const QFileInfo pdf(page.pdf()->originalName);
+            return pdf.absolutePath() + QLatin1Char('/') + tr("%1 annotated").arg(pdf.completeBaseName()) + QStringLiteral(".pdf");
+        }
+    }
+    return QDir::homePath();
+}
+
+bool MainWindow::exportPdfTo(const QString &fileName)
+{
+    m_mainWidget->finishEditing();
+    QString error;
+    if (!QInkDoc::PdfExport::write(m_mainWidget->editor().document(), fileName, &error)) {
+        QMessageBox::warning(this, tr("Export PDF"), tr("Could not export %1.\n%2").arg(QDir::toNativeSeparators(fileName), error));
+        return false;
+    }
+    return true;
 }
 
 void MainWindow::importXournal()

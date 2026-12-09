@@ -36,8 +36,6 @@ public:
     Document(const Document &doc) = default;
     Document &operator=(const Document &doc) = default;
 
-    void exportPDF(QString fileName);
-
     // Imports a Xournal document (.xoj): its pages and pen strokes. QInk exports Xournal++
     // documents instead (xopp.h).
     bool loadXOJ(QString fileName);

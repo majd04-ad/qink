@@ -140,6 +140,11 @@ public slots:
     bool saveAs(const QString &fileName, SaveWait wait = SaveWait::No);
     // Returns once the saves under way are written, their outcome shown.
     void waitForSaves();
+    // Where Export PDF offers to write: beside the document, under its name; for one never saved
+    // that shows a PDF, "<PDF name> annotated.pdf" beside that PDF; else the home folder.
+    QString exportFileName() const;
+    // Exports to fileName; a failure is told in a message box. False if it failed.
+    bool exportPdfTo(const QString &fileName);
 
 private slots:
     void newWindow();

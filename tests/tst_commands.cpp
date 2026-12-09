@@ -633,6 +633,10 @@ private Q_SLOTS:
     void protectedPdfPasteAsksForThePassword();
     void clipboardNeverHoldsThePassword();
     void restoredCopyShowsItsPdf();
+    void exportNameOfAnOpenedPdf();
+    void exportNameOfASavedDocument();
+    void exportWritesTheFile();
+    void failedExportIsTold();
 };
 
 void TestCommands::addElement()
@@ -5433,6 +5437,60 @@ void TestCommands::restoredCopyShowsItsPdf()
     QVERIFY(pages[0].hasPdf());
     QCOMPARE(pages[0].elements().size(), size_t(1));
     QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+}
+
+// A document opened from a PDF and never saved is exported beside the PDF, never over it.
+void TestCommands::exportNameOfAnOpenedPdf()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir, QStringLiteral("lecture.pdf"))));
+    QCOMPARE(QFileInfo(w.window.exportFileName()), QFileInfo(dir.filePath(QStringLiteral("lecture annotated.pdf"))));
+    // Inserted into a new document, the same.
+    Window other;
+    QCOMPARE(other.window.exportFileName(), QDir::homePath());
+    QVERIFY(other.window.insertPdf(redSquarePdf(dir, QStringLiteral("slides.pdf"))));
+    QCOMPARE(QFileInfo(other.window.exportFileName()), QFileInfo(dir.filePath(QStringLiteral("slides annotated.pdf"))));
+}
+
+// A document saved is exported under its own name, beside it.
+void TestCommands::exportNameOfASavedDocument()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir, QStringLiteral("lecture.pdf"))));
+    QVERIFY(w.window.saveAs(dir.filePath(QStringLiteral("notes.qink")), MainWindow::SaveWait::Yes));
+    QCOMPARE(QFileInfo(w.window.exportFileName()), QFileInfo(dir.filePath(QStringLiteral("notes.pdf"))));
+}
+
+void TestCommands::exportWritesTheFile()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir, QStringLiteral("lecture.pdf"))));
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QVERIFY(w.window.exportPdfTo(out));
+    QFile file(out);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(QInkDoc::Pdf::inspect(file.readAll()).status, QInkDoc::Pdf::OpenStatus::Ok);
+}
+
+// A failed export is told, not passed over in silence.
+void TestCommands::failedExportIsTold()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    bool told = false;
+    const auto answering = answerModals({[&told](QWidget *modal) {
+        told = qobject_cast<QMessageBox *>(modal) != nullptr;
+        clickButton(QMessageBox::Ok)(modal);
+    }});
+    QVERIFY(!w.window.exportPdfTo(dir.filePath(QStringLiteral("missing/out.pdf"))));
+    QVERIFY(told);
 }
 
 #include "tst_commands.moc"

@@ -15,8 +15,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QPageSize>
-#include <QPdfWriter>
 #include <QXmlStreamReader>
 
 #include <optional>
@@ -33,44 +31,6 @@ Document::Document()
         pages.push_back(nextPage);
     }
     setDocumentChanged(false);
-}
-
-// The PDF page size of a document page: its size in points, without snapping to a standard
-// size that is close to it. Qt writes PDF page sizes in whole points, rounding fractions.
-static QPageSize pdfPageSize(const Page &page)
-{
-    return QPageSize(QSizeF(page.width(), page.height()), QPageSize::Point, QString(), QPageSize::ExactMatch);
-}
-
-void Document::exportPDF(QString fileName)
-{
-    // One PDF page per document page, at 72 dpi and without margins, so that
-    // painter coordinates are PostScript points and pages are painted at zoom 1.
-    QPdfWriter pdfWriter(fileName);
-    pdfWriter.setResolution(72);
-    pdfWriter.setPageMargins(QMarginsF(0, 0, 0, 0));
-    pdfWriter.setPageSize(pdfPageSize(pages[0]));
-
-    QPainter painter;
-    painter.begin(&pdfWriter);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    for (size_t pageNum = 0; pageNum < pages.size(); ++pageNum) {
-        // The paper; nothing for plain white, as the PDF page is white.
-        const Page &page = pages[pageNum];
-        if (page.background().style != PageBackground::Style::Plain || page.backgroundColor() != QColor("white")) {
-            QRectF pageRect = pdfWriter.pageLayout().fullRect(QPageLayout::Point);
-            pageRect.translate(-pageRect.topLeft());
-            painter.fillRect(pageRect, page.backgroundColor()); // to the PDF page's edge, in whole points
-            page.paintBackground(painter, 1.0);
-        }
-        pages[pageNum].paint(painter, 1.0, QRect(0, 0, 0, 0));
-
-        if (pageNum + 1 < pages.size()) {
-            pdfWriter.setPageSize(pdfPageSize(pages[pageNum + 1]));
-            pdfWriter.newPage();
-        }
-    }
-    painter.end();
 }
 
 namespace

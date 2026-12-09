@@ -103,6 +103,8 @@ add_library(QInkCore STATIC
     src/core/editing/editor.cpp
     src/core/editing/editor.h
     src/core/formats/gzip.cpp
+    src/core/formats/pdfexport.cpp
+    src/core/formats/pdfexport.h
     src/core/formats/pdfreader.cpp
     src/core/formats/pdfreader.h
     src/core/formats/gzip.h

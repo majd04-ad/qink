@@ -8,6 +8,7 @@
 #include "core/formats/clipboardformat.h"
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
+#include "core/formats/pdfexport.h"
 #include "core/formats/pdfreader.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
@@ -30,6 +31,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <poppler-qt6.h>
 #include <zip.h>
 
 #include <cmath>
@@ -133,7 +135,8 @@ QList<PdfPage> readQtPdfPages(const QString &fileName)
     const QByteArray pdf = file.readAll();
 
     QList<PdfPage> pages;
-    static const QRegularExpression mediaBox(QStringLiteral(R"(/MediaBox \[0 0 ([0-9.]+) ([0-9.]+)\])"));
+    // As Qt writes it, or as qpdf does, with spaces inside the brackets.
+    static const QRegularExpression mediaBox(QStringLiteral(R"(/MediaBox \[ ?0 0 ([0-9.]+) ([0-9.]+) ?\])"));
     for (const QRegularExpressionMatch &match : mediaBox.globalMatch(QString::fromLatin1(pdf))) {
         pages.append({QSizeF(match.captured(1).toDouble(), match.captured(2).toDouble()), {}});
     }
@@ -250,6 +253,13 @@ private Q_SLOTS:
     void pdfPageOutOfRangeFails();
     void damagedPdfEntryFails();
     void besidePdfMustMatchItsName();
+    void exportKeepsThePdfsText();
+    void exportPutsNotesWhereWritten();
+    void exportKeepsPageSizesAndOrder();
+    void exportKeepsAnnotations();
+    void exportOfAProtectedPdfIsProtected();
+    void exportOverTheOriginalPdf();
+    void failedExportReturnsAnError();
     void passwordAskedOncePerPdf();
     void unusedPdfIsNotSaved();
     void copiedPagePictureShowsThePdf();
@@ -822,7 +832,7 @@ void TestFileFormat::exportPdfDrawsBackgrounds()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString pdf = dir.filePath(QStringLiteral("export.pdf"));
-    doc.exportPDF(pdf);
+    QVERIFY(QInkDoc::PdfExport::write(doc, pdf));
 
     const QList<PdfPage> pages = readQtPdfPages(pdf);
     QCOMPARE(pages.size(), 2);
@@ -865,7 +875,7 @@ void TestFileFormat::exportPdfWritesEveryPage()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString pdf = dir.filePath(QStringLiteral("export.pdf"));
-    doc.exportPDF(pdf);
+    QVERIFY(QInkDoc::PdfExport::write(doc, pdf));
 
     const QList<PdfPage> pages = readQtPdfPages(pdf);
     QCOMPARE(pages.size(), 5);
@@ -1682,6 +1692,39 @@ QString qinkNamingPdf(const QTemporaryDir &dir, int pdfPage, const std::vector<Q
     return fileName;
 }
 
+// Page pageIndex of a PDF file drawn at the size it shows at (one pixel a point); null if it
+// cannot be.
+QImage exportedPage(const QString &fileName, int pageIndex, const QByteArray &password = {})
+{
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QImage();
+    }
+    const QByteArray data = file.readAll();
+    const QInkDoc::Pdf::Opened opened = QInkDoc::Pdf::inspect(data, password);
+    if (opened.status != QInkDoc::Pdf::OpenStatus::Ok || pageIndex >= int(opened.pageSizes.size())) {
+        return QImage();
+    }
+    const QSize size = opened.pageSizes.at(size_t(pageIndex)).toSize();
+    return QInkDoc::Pdf::Reader(QInkDoc::makePdfSource(data, fileName, password)).render(pageIndex, size);
+}
+
+bool isBlack(QRgb pixel)
+{
+    return qRed(pixel) < 60 && qGreen(pixel) < 60 && qBlue(pixel) < 60;
+}
+
+bool isWhite(QRgb pixel)
+{
+    return qRed(pixel) > 230 && qGreen(pixel) > 230 && qBlue(pixel) > 230;
+}
+
+// A black line 6 points wide across the page from (40, 60) to (100, 60).
+std::unique_ptr<QInkDoc::Element> blackLine()
+{
+    return makeStroke(QPolygonF({QPointF(40, 60), QPointF(100, 60)}), {1.0, 1.0}, Qt::black, 6.0, QInkDoc::solidLinePattern).clone();
+}
+
 }
 
 void TestFileFormat::pdfPagesRoundTrip()
@@ -1864,6 +1907,172 @@ void TestFileFormat::copiedPagePictureShowsThePdf()
     QVERIFY(qRed(square) > 200 && qGreen(square) < 80 && qBlue(square) < 80);
     const QRgb paper = picture.pixel(150, 250);
     QVERIFY(qRed(paper) > 240 && qGreen(paper) > 240 && qBlue(paper) > 240);
+}
+
+// The PDF's own text stays text in the export.
+void TestFileFormat::exportKeepsThePdfsText()
+{
+    QTemporaryDir dir;
+    PdfFixtures::Spec spec = pdfPage(QSizeF(200, 300));
+    spec.text = QStringLiteral("Hello");
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({spec}));
+    Document doc;
+    doc.pages[0] = pageOn(opened, 0);
+    doc.pages[0].appendElement(blackLine());
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
+    const std::unique_ptr<Poppler::Document> exported = Poppler::Document::load(out);
+    QVERIFY(exported);
+    QCOMPARE(exported->numPages(), 1);
+    QVERIFY2(exported->page(0)->text(QRectF()).contains(QStringLiteral("Hello")), qPrintable(exported->page(0)->text(QRectF())));
+}
+
+// The notes land where they were written: on an upright page, a page turned by /Rotate, and a
+// page whose crop box is not at the media box's corner.
+void TestFileFormat::exportPutsNotesWhereWritten()
+{
+    QTemporaryDir dir;
+    PdfFixtures::Spec upright = pdfPage(QSizeF(200, 300));
+    PdfFixtures::Spec turned = pdfPage(QSizeF(200, 300));
+    turned.rotate = 90;
+    PdfFixtures::Spec cropped = pdfPage(QSizeF(300, 400));
+    cropped.cropBox = QRectF(40, 60, 200, 250);
+    PdfFixtures::Spec both = pdfPage(QSizeF(300, 400));
+    both.cropBox = QRectF(40, 60, 200, 250);
+    both.rotate = 270;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({upright, turned, cropped, both}));
+    Document doc;
+    doc.pages.clear();
+    for (int i = 0; i < 4; ++i) {
+        doc.pages.push_back(pageOn(opened, i));
+        doc.pages.back().appendElement(blackLine());
+    }
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
+    for (int i = 0; i < 4; ++i) {
+        const QImage page = exportedPage(out, i);
+        QVERIFY(!page.isNull());
+        QCOMPARE(page.size(), QSizeF(doc.pages[size_t(i)].width(), doc.pages[size_t(i)].height()).toSize());
+        QVERIFY2(isBlack(page.pixel(70, 60)), qPrintable(QString::number(i)));
+        QVERIFY2(isBlack(page.pixel(43, 60)) && isBlack(page.pixel(97, 60)), qPrintable(QString::number(i)));
+        QVERIFY2(isWhite(page.pixel(70, 70)) && isWhite(page.pixel(70, 50)), qPrintable(QString::number(i)));
+        QVERIFY2(isWhite(page.pixel(34, 60)) && isWhite(page.pixel(106, 60)), qPrintable(QString::number(i)));
+    }
+}
+
+// PDF pages of two PDFs and plain pages, one PDF page twice: the export has them all, in order,
+// at their sizes.
+void TestFileFormat::exportKeepsPageSizesAndOrder()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile first = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 200))}));
+    const QInkDoc::Pdf::OpenedFile second = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(500, 250))}));
+    Document doc;
+    doc.pages.clear();
+    doc.pages.push_back(pageOn(first, 0));
+    QInkDoc::Page plain;
+    plain.setWidth(400);
+    plain.setHeight(320);
+    plain.appendElement(blackLine());
+    doc.pages.push_back(plain);
+    doc.pages.push_back(pageOn(second, 0));
+    doc.pages.push_back(pageOn(first, 1));
+    doc.pages.push_back(pageOn(first, 0));
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
+    QFile file(out);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QInkDoc::Pdf::Opened exported = QInkDoc::Pdf::inspect(file.readAll());
+    QCOMPARE(exported.status, QInkDoc::Pdf::OpenStatus::Ok);
+    const std::vector<QSizeF> expected{QSizeF(200, 300), QSizeF(400, 320), QSizeF(500, 250), QSizeF(300, 200), QSizeF(200, 300)};
+    QCOMPARE(exported.pageSizes, expected);
+    QVERIFY(isBlack(exportedPage(out, 1).pixel(70, 60)));
+}
+
+// The PDF's annotations stay, each page with its own, also where one PDF page shows twice.
+void TestFileFormat::exportKeepsAnnotations()
+{
+    QTemporaryDir dir;
+    PdfFixtures::Spec spec = pdfPage(QSizeF(200, 300));
+    spec.annotation = QRectF(120, 20, 40, 40);
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({spec}));
+    Document doc;
+    doc.pages[0] = pageOn(opened, 0);
+    doc.pages.push_back(pageOn(opened, 0));
+    doc.pages[1].appendElement(blackLine());
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
+    const std::unique_ptr<Poppler::Document> exported = Poppler::Document::load(out);
+    QVERIFY(exported);
+    QCOMPARE(exported->numPages(), 2);
+    for (int i = 0; i < 2; ++i) {
+        const std::vector<std::unique_ptr<Poppler::Annotation>> annotations = exported->page(i)->annotations();
+        QCOMPARE(annotations.size(), size_t(1));
+        const QRgb pixel = exportedPage(out, i).pixel(140, 260);
+        QVERIFY2(qGreen(pixel) > 100 && qRed(pixel) < 80, qPrintable(QString::number(pixel, 16)));
+    }
+}
+
+// Exported from a protected PDF, the export is protected by the same password.
+void TestFileFormat::exportOfAProtectedPdfIsProtected()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}, "pa55"), [](const QString &, bool) {
+        return std::optional<QByteArray>("pa55");
+    });
+    QVERIFY(opened.source);
+    Document doc;
+    doc.pages[0] = pageOn(opened, 0);
+    doc.pages[0].appendElement(blackLine());
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
+    QFile file(out);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray data = file.readAll();
+    QVERIFY(!data.contains("pa55"));
+    QCOMPARE(QInkDoc::Pdf::inspect(data).status, QInkDoc::Pdf::OpenStatus::NeedsPassword);
+    QCOMPARE(QInkDoc::Pdf::inspect(data, "pa55").status, QInkDoc::Pdf::OpenStatus::Ok);
+    QVERIFY(isBlack(exportedPage(out, 0, "pa55").pixel(70, 60)));
+}
+
+// Exported over the PDF it came from: the file is replaced, and the document, which holds the
+// PDF's bytes, is as it was.
+void TestFileFormat::exportOverTheOriginalPdf()
+{
+    QTemporaryDir dir;
+    const QString pdf = dir.filePath(QStringLiteral("lecture.pdf"));
+    const QByteArray original = PdfFixtures::pages({pdfPage(QSizeF(200, 300), QRectF(20, 200, 40, 40))});
+    QVERIFY(PdfFixtures::write(pdf, original));
+    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(pdf, {});
+    QVERIFY(opened.source);
+    Document doc;
+    doc.pages[0] = pageOn(opened, 0);
+    doc.pages[0].appendElement(blackLine());
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, pdf, &error), qPrintable(error));
+    QFile file(pdf);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll() != original);
+    const QImage page = exportedPage(pdf, 0);
+    QVERIFY(isBlack(page.pixel(70, 60)));
+    QCOMPARE(QColor(page.pixel(40, 80)), QColor(Qt::red));
+    QCOMPARE(doc.pages[0].pdf()->data, original);
+}
+
+void TestFileFormat::failedExportReturnsAnError()
+{
+    QTemporaryDir dir;
+    const QString out = dir.filePath(QStringLiteral("missing/out.pdf"));
+    Document doc;
+    QString error;
+    QVERIFY(!QInkDoc::PdfExport::write(doc, out, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!QFile::exists(out));
 }
 
 QTEST_MAIN(TestFileFormat)
