@@ -524,6 +524,12 @@ ChangePageSettingsCommand::ChangePageSettingsCommand(QInkDoc::Editor *newEditor,
     backgroundColor = newBackgroundColor;
     prevBackground = editor->document().pages[pageNum].background();
     background = std::move(newBackground);
+    // A page showing a PDF page keeps the PDF's size and no paper, whatever is applied to it.
+    if (editor->document().pages[pageNum].hasPdf()) {
+        size = prevSize;
+        backgroundColor = prevBackgroundColor;
+        background = prevBackground;
+    }
 }
 
 void ChangePageSettingsCommand::undo()

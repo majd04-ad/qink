@@ -111,7 +111,12 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
     applyToAllCheckBox->setObjectName(QStringLiteral("applyToAll"));
     applyToAllCheckBox->setChecked(false);
 
+    pdfLabel = new QLabel(tr("This page shows a PDF page: its size and paper come from the PDF."), this);
+    pdfLabel->setWordWrap(true);
+    pdfLabel->hide();
+
     QFormLayout *formLayout = new QFormLayout;
+    formLayout->addRow(pdfLabel);
     formLayout->addRow(tr("Standard paper sizes:"), standardPaperSizesComboBox);
     formLayout->addRow(tr("&Width (pt):"), widthLineEdit);
     formLayout->addRow(tr("&Height (pt):"), heightLineEdit);
@@ -243,4 +248,20 @@ void PageSettingsDialog::swapWidthHeight()
     heightLineEdit->setText(width);
 
     widthLineEdit->blockSignals(false);
+}
+
+void PageSettingsDialog::setPdfPage(bool pdfPage)
+{
+    pdfLabel->setVisible(pdfPage);
+    for (QWidget *widget : std::initializer_list<QWidget *>{standardPaperSizesComboBox,
+                                                            widthLineEdit,
+                                                            heightLineEdit,
+                                                            swapWidthHeightButton,
+                                                            colorButton,
+                                                            paperComboBox,
+                                                            spacingSpinBox,
+                                                            lineColorButton,
+                                                            applyToAllCheckBox}) {
+        widget->setEnabled(!pdfPage);
+    }
 }

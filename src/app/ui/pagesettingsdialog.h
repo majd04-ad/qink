@@ -12,6 +12,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPageSize>
 #include <QPushButton>
@@ -32,6 +33,9 @@ public:
     QInkDoc::PageBackground background() const;
     // Whether the size and background are for every page, not just the current one.
     bool applyToAllPages() const;
+    // For a page showing a PDF page: its size and paper come from the PDF, so the dialog only says
+    // so, and changes nothing.
+    void setPdfPage(bool pdfPage);
 
 signals:
 
@@ -63,6 +67,7 @@ private:
     void spacingChanged(double millimetres);
     void chooseLineColor();
     QCheckBox *applyToAllCheckBox;
+    QLabel *pdfLabel;
 
     QPushButton *okButton;
     QPushButton *cancelButton;

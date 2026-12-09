@@ -28,7 +28,7 @@ int main(int argc, char *argv[])
     // Shown first, so that what opening the file asks has a window to belong to.
     w->show();
     if (args.size() == 1) {
-        if (!w->loadFile(args.at(0))) {
+        if (!w->loadFile(args.at(0)) && !w->wasCancelled()) {
             QMessageBox errMsgBox;
             errMsgBox.setText("Couldn't open file");
             errMsgBox.exec();

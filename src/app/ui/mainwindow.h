@@ -23,6 +23,7 @@
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
+#include "app/ui/passwordprompt.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/recovery.h"
 #include "core/formats/xopp.h"
@@ -56,9 +57,17 @@ public:
     // Opens a QInk document (.qink, or .moj from before the rename), or imports a Xournal (.xoj) or
     // Xournal++ (.xopp) document, chosen by the file's extension. False if the file could not be
     // read or has another extension.
-    // A file with a copy of unsaved changes to it (a leftover) offers the copy first; declined,
-    // the copy goes to discarded/.
+    // A PDF (.pdf) opens as a new document of its pages, never saved. A file with a copy of unsaved
+    // changes to it (a leftover) offers the copy first; declined, the copy goes to discarded/.
     bool loadFile(const QString &fileName);
+    // Inserts every page of a PDF after the current page, in one undo step, and shows the first.
+    // False if it could not be read, or its password was not given.
+    bool insertPdf(const QString &fileName);
+    // True when the last loadFile or insertPdf ended because a password was not given: nothing to
+    // tell.
+    bool wasCancelled() const;
+    // What asks for PDF passwords; a dialog unless tests set another.
+    void setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt);
 
     // Shows a leftover copy of unsaved work, unsaved: with its file if that is as it was when the
     // copy was made, otherwise without one, so that Save asks where. The leftover is removed once
@@ -141,6 +150,8 @@ private slots:
     void exportPDF();
 
     void importXournal();
+    // Asks for a PDF and inserts it (insertPdf).
+    void insertPdfFile();
     bool exportXournalpp();
 
     void exit();
@@ -234,6 +245,10 @@ private:
     QString m_goodFile;
     bool m_lastSaveOk = false;
     QStringList m_saveWarnings; // shown once the pen is up
+    QInkDoc::Pdf::PasswordPrompt m_passwordPrompt = askPdfPassword(this);
+    bool m_cancelled = false; // the last loadFile or insertPdf ended at a password not given
+    // m_passwordPrompt, noting a password not given in m_cancelled.
+    QInkDoc::Pdf::PasswordPrompt passwordPrompt();
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
@@ -283,6 +298,7 @@ private:
     QAction *m_exitAct;
 
     QAction *m_importXournalAct;
+    QAction *m_insertPdfAct;
     QAction *m_exportXournalppAct;
 
     QAction *m_undoAct;

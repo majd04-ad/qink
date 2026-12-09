@@ -363,6 +363,10 @@ void MainWindow::createActions()
     m_importXournalAct->setStatusTip(tr("Import a Xournal++ (.xopp) or Xournal (.xoj) file"));
     connect(m_importXournalAct, &QAction::triggered, this, &MainWindow::importXournal);
 
+    m_insertPdfAct = new QAction(tr("Insert PDF…"), this);
+    m_insertPdfAct->setStatusTip(tr("Insert the pages of a PDF after the current page"));
+    connect(m_insertPdfAct, &QAction::triggered, this, &MainWindow::insertPdfFile);
+
     m_exportXournalppAct = new QAction(tr("Export Xournal++ File"), this);
     m_exportXournalppAct->setStatusTip(tr("Export a Xournal++ (.xopp) file"));
     connect(m_exportXournalppAct, &QAction::triggered, this, &MainWindow::exportXournalpp);
@@ -787,6 +791,7 @@ void MainWindow::createMenus()
     m_fileMenu->addAction(m_saveFileAsAct);
     m_fileMenu->addAction(m_exportPDFAct);
     m_fileMenu->addAction(m_importXournalAct);
+    m_fileMenu->addAction(m_insertPdfAct);
     m_fileMenu->addAction(m_exportXournalppAct);
     m_fileMenu->addSeparator();
     m_fileMenu->addAction(m_exitAct);
@@ -1060,13 +1065,16 @@ void MainWindow::openFile()
         dir = m_mainWidget->editor().document().path();
     }
 
-    QString fileName = QFileDialog::getOpenFileName(this, tr("Open"), dir, tr("QInk Files (*.qink *.moj)"));
+    QString fileName = QFileDialog::getOpenFileName(this,
+                                                    tr("Open"),
+                                                    dir,
+                                                    tr("QInk Files and PDFs (*.qink *.moj *.pdf);;QInk Files (*.qink *.moj);;PDF Files (*.pdf)"));
 
     if (fileName.isNull()) {
         return;
     }
 
-    if (!loadFile(fileName)) {
+    if (!loadFile(fileName) && !wasCancelled()) {
         QMessageBox errMsgBox;
         errMsgBox.setText("Couldn't open file");
         errMsgBox.exec();
@@ -1220,6 +1228,80 @@ void MainWindow::importXournal()
         errMsgBox.setText("Couldn't open file");
         errMsgBox.exec();
     }
+}
+
+void MainWindow::insertPdfFile()
+{
+    m_mainWidget->finishEditing();
+    const QString dir = m_mainWidget->editor().document().path().isEmpty() ? QDir::homePath() : m_mainWidget->editor().document().path();
+    const QString fileName = QFileDialog::getOpenFileName(this, tr("Insert PDF"), dir, tr("PDF Files (*.pdf)"));
+    if (fileName.isNull()) {
+        return;
+    }
+    if (!insertPdf(fileName) && !wasCancelled()) {
+        QMessageBox::warning(this, tr("Insert PDF"), tr("%1 could not be read.").arg(QDir::toNativeSeparators(fileName)));
+    }
+}
+
+namespace
+{
+
+// Pages showing each page of a PDF just opened, at its size.
+std::vector<QInkDoc::Page> pagesOf(const QInkDoc::Pdf::OpenedFile &opened)
+{
+    std::vector<QInkDoc::Page> pages;
+    for (size_t i = 0; i < opened.pageSizes.size(); ++i) {
+        QInkDoc::Page page;
+        page.setWidth(opened.pageSizes[i].width());
+        page.setHeight(opened.pageSizes[i].height());
+        page.setPdf(opened.source, static_cast<int>(i));
+        page.clearDirtyRect();
+        pages.push_back(std::move(page));
+    }
+    return pages;
+}
+
+}
+
+bool MainWindow::insertPdf(const QString &fileName)
+{
+    m_cancelled = false;
+    m_mainWidget->finishEditing();
+    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(fileName, passwordPrompt());
+    if (!opened.source) {
+        return false;
+    }
+    QInkDoc::Editor &editor = m_mainWidget->editor();
+    const size_t first = std::min(m_mainWidget->currentPage() + 1, editor.document().pages.size());
+    std::vector<QInkDoc::Page> pages = pagesOf(opened);
+    editor.undoStack().beginMacro(tr("Insert PDF"));
+    for (size_t i = 0; i < pages.size(); ++i) {
+        editor.undoStack().push(new InsertPageCommand(&editor, first + i, pages[i]));
+    }
+    editor.undoStack().endMacro();
+    m_mainWidget->scrollDocumentToPageNum(first);
+    return true;
+}
+
+bool MainWindow::wasCancelled() const
+{
+    return m_cancelled;
+}
+
+void MainWindow::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
+{
+    m_passwordPrompt = std::move(prompt);
+}
+
+QInkDoc::Pdf::PasswordPrompt MainWindow::passwordPrompt()
+{
+    return [this](const QString &pdfName, bool retry) -> std::optional<QByteArray> {
+        std::optional<QByteArray> password = m_passwordPrompt ? m_passwordPrompt(pdfName, retry) : std::nullopt;
+        if (!password) {
+            m_cancelled = true;
+        }
+        return password;
+    };
 }
 
 bool MainWindow::exportXournalpp()
@@ -1840,6 +1922,7 @@ void MainWindow::maximize()
 
 bool MainWindow::loadFile(const QString &fileName)
 {
+    m_cancelled = false;
     const QString folder = QInkDoc::Recovery::defaultFolder();
     const std::optional<QInkDoc::Recovery::Leftover> leftover = QInkDoc::Recovery::leftoverFor(folder, fileName);
     if (leftover && !restoredCopies().contains(leftover->copyPath)) {
@@ -1871,11 +1954,21 @@ bool MainWindow::loadFile(const QString &fileName)
     const QString suffix = QFileInfo(fileName).suffix();
     bool loaded = false;
     if (suffix.compare(u"qink", Qt::CaseInsensitive) == 0 || suffix.compare(u"moj", Qt::CaseInsensitive) == 0) {
-        loaded = document.loadQInk(fileName);
+        loaded = document.loadQInk(fileName, passwordPrompt());
     } else if (suffix.compare(u"xoj", Qt::CaseInsensitive) == 0) {
         loaded = document.loadXOJ(fileName);
     } else if (suffix.compare(u"xopp", Qt::CaseInsensitive) == 0) {
         loaded = QInkDoc::loadXopp(document, fileName, losses);
+    } else if (suffix.compare(u"pdf", Qt::CaseInsensitive) == 0) {
+        // A new document to write on, never saved: Save asks where.
+        const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(fileName, passwordPrompt());
+        if (!opened.source) {
+            return false;
+        }
+        document.pages = pagesOf(opened);
+        document.setDocumentChanged(true);
+        showDocument(document, losses);
+        return true;
     }
     if (!loaded) {
         return false;
@@ -1887,7 +1980,7 @@ bool MainWindow::loadFile(const QString &fileName)
 bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
 {
     QInkDoc::Document document;
-    if (!document.loadQInk(leftover.copyPath)) {
+    if (!document.loadQInk(leftover.copyPath, passwordPrompt())) {
         return false;
     }
     const QString &original = leftover.info.original;
@@ -2167,6 +2260,7 @@ void MainWindow::pageSettingsOf(size_t pageNum)
     qreal height = m_mainWidget->editor().document().pages[pageNum].height();
     const QInkDoc::Page &page = m_mainWidget->editor().document().pages[pageNum];
     PageSettingsDialog pageDialog(QSizeF(width, height), page.backgroundColor(), page.background(), this);
+    pageDialog.setPdfPage(page.hasPdf());
     pageDialog.setWindowModality(Qt::WindowModal);
     if (pageDialog.exec() == QDialog::Accepted) {
         if (pageDialog.currentPageSize.isValid()) {

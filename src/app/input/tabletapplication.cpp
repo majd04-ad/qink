@@ -34,7 +34,7 @@ bool TabletApplication::event(QEvent *event)
         if (newWindow->loadFile(fileName)) {
             newWindow->updateGUI();
             mainWindows.append(newWindow.release());
-        } else {
+        } else if (!newWindow->wasCancelled()) {
             QMessageBox errMsgBox;
             errMsgBox.setText("Couldn't open file");
             errMsgBox.exec();

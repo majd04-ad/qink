@@ -28,6 +28,7 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "pagesummary.h"
+#include "pdffixtures.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -606,6 +607,15 @@ private Q_SLOTS:
     void pagePositionsWithMixedPageSizes();
     void textEditorMatchesThePage_data();
     void textEditorMatchesThePage();
+    void openPdfMakesAnUnsavedDocument();
+    void openPdfAsksForThePassword();
+    void openDamagedPdfChangesNothing();
+    void insertPdfAddsAllPagesAfterTheCurrentOne();
+    void insertPdfIsOneUndo();
+    void insertSecondPdfKeepsBoth();
+    void pageAddedAfterAPdfPageTakesItsSize();
+    void pageSettingsKeepAPdfPagesPaper();
+    void pageSettingsDialogLocksAPdfPage();
 };
 
 void TestCommands::addElement()
@@ -4819,6 +4829,226 @@ void TestCommands::textEditorMatchesThePage()
     const QPointF topLeft(text->m_transform.dx(), text->m_transform.dy());
     QCOMPARE(topLeft, QPointF(120, 120) / zoom - QPointF(0, 12));
     QCOMPARE(editTop, qRound(canvas.widget->pageLayout().toCanvas(topLeft, 0).y()));
+}
+
+namespace
+{
+
+PdfFixtures::Spec pdfPageOf(QSizeF size)
+{
+    PdfFixtures::Spec spec;
+    spec.size = size;
+    return spec;
+}
+
+// A PDF of pages of these sizes, written into dir; its path.
+QString pdfFile(const QTemporaryDir &dir, const QString &name, const std::vector<QSizeF> &sizes, const QByteArray &password = {})
+{
+    std::vector<PdfFixtures::Spec> specs;
+    for (const QSizeF &size : sizes) {
+        specs.push_back(pdfPageOf(size));
+    }
+    const QString fileName = dir.filePath(name);
+    if (!PdfFixtures::write(fileName, PdfFixtures::pages(specs, password))) {
+        qFatal("cannot write the PDF");
+    }
+    return fileName;
+}
+
+QSizeF sizeOf(const QInkDoc::Page &page)
+{
+    return QSizeF(page.width(), page.height());
+}
+
+// A prompt that counts its calls and answers with password, or cancels when it is empty.
+QInkDoc::Pdf::PasswordPrompt answering(int &asked, const QByteArray &password)
+{
+    return [&asked, password](const QString &, bool) -> std::optional<QByteArray> {
+        ++asked;
+        if (password.isEmpty()) {
+            return std::nullopt;
+        }
+        return password;
+    };
+}
+
+}
+
+void TestCommands::openPdfMakesAnUnsavedDocument()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("sheet.pdf"), {QSizeF(200, 300), QSizeF(400, 100)});
+    Window w;
+    QVERIFY(w.window.loadFile(pdf));
+    const QInkDoc::Document &doc = w.widget->editor().document();
+    QCOMPARE(doc.pages.size(), size_t(2));
+    QCOMPARE(sizeOf(doc.pages[0]), QSizeF(200, 300));
+    QCOMPARE(sizeOf(doc.pages[1]), QSizeF(400, 100));
+    QCOMPARE(doc.pages[0].pdfPage(), 0);
+    QCOMPARE(doc.pages[1].pdfPage(), 1);
+    QCOMPARE(doc.pages[0].pdf()->originalName, pdf);
+    // A new document: Save asks where, never beside the PDF.
+    QVERIFY(doc.docName().isEmpty());
+    QVERIFY(doc.path().isEmpty());
+    QVERIFY(doc.documentChanged());
+    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+}
+
+void TestCommands::openPdfAsksForThePassword()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    int asked = 0;
+    w.window.setPasswordPrompt(answering(asked, QByteArray()));
+    QVERIFY(!w.window.loadFile(pdf));
+    QVERIFY(w.window.wasCancelled());
+    QCOMPARE(asked, 1);
+    QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
+    QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
+
+    w.window.setPasswordPrompt(answering(asked, "secret"));
+    QVERIFY(w.window.loadFile(pdf));
+    QVERIFY(!w.window.wasCancelled());
+    QCOMPARE(asked, 2);
+    QVERIFY(w.widget->editor().document().pages[0].hasPdf());
+}
+
+void TestCommands::openDamagedPdfChangesNothing()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = dir.filePath(QStringLiteral("damaged.pdf"));
+    QVERIFY(PdfFixtures::write(pdf, QByteArray("not a PDF")));
+    Window w;
+    w.draw(100);
+    QVERIFY(!w.window.loadFile(pdf));
+    QVERIFY(!w.window.wasCancelled());
+    QVERIFY(!w.window.insertPdf(pdf));
+    QVERIFY(!w.window.wasCancelled());
+    QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
+    QCOMPARE(w.widget->editor().document().pages[0].elements().size(), size_t(1));
+}
+
+void TestCommands::insertPdfAddsAllPagesAfterTheCurrentOne()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("sheet.pdf"), {QSizeF(200, 300), QSizeF(300, 200)});
+    Window w;
+    w.widget->pageAddEnd();
+    w.widget->pageAddEnd();
+    w.widget->scrollDocumentToPageNum(1);
+    QCOMPARE(w.widget->currentPage(), size_t(1));
+
+    QVERIFY(w.window.insertPdf(pdf));
+    const QInkDoc::Document &doc = w.widget->editor().document();
+    QCOMPARE(doc.pages.size(), size_t(5));
+    QVERIFY(!doc.pages[0].hasPdf());
+    QVERIFY(!doc.pages[1].hasPdf());
+    QCOMPARE(doc.pages[2].pdfPage(), 0);
+    QCOMPARE(doc.pages[3].pdfPage(), 1);
+    QCOMPARE(sizeOf(doc.pages[3]), QSizeF(300, 200));
+    QVERIFY(!doc.pages[4].hasPdf());
+    QCOMPARE(w.widget->currentPage(), size_t(2)); // the first page inserted
+}
+
+void TestCommands::insertPdfIsOneUndo()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("sheet.pdf"), {QSizeF(200, 300), QSizeF(200, 300), QSizeF(200, 300)});
+    Window w;
+    QVERIFY(w.window.insertPdf(pdf));
+    QInkDoc::Editor &editor = w.widget->editor();
+    QCOMPARE(editor.document().pages.size(), size_t(4));
+    QCOMPARE(editor.undoStack().undoText(), QStringLiteral("Insert PDF"));
+    editor.undoStack().undo();
+    QCOMPARE(editor.document().pages.size(), size_t(1));
+    QVERIFY(!editor.document().pages[0].hasPdf());
+    editor.undoStack().redo();
+    QCOMPARE(editor.document().pages.size(), size_t(4));
+    QCOMPARE(editor.document().pages[3].pdfPage(), 2);
+}
+
+void TestCommands::insertSecondPdfKeepsBoth()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString a = pdfFile(dir, QStringLiteral("a.pdf"), {QSizeF(200, 300)});
+    const QString b = pdfFile(dir, QStringLiteral("b.pdf"), {QSizeF(300, 300), QSizeF(100, 100)});
+    Window w;
+    QVERIFY(w.window.loadFile(a));
+    QVERIFY(w.window.insertPdf(b));
+    const QString saved = dir.filePath(QStringLiteral("both.qink"));
+    w.window.saveAs(saved, MainWindow::SaveWait::Yes);
+
+    QInkDoc::Document reloaded;
+    QVERIFY(reloaded.loadQInk(saved));
+    QCOMPARE(reloaded.pages.size(), size_t(3));
+    QCOMPARE(reloaded.pages[0].pdf()->entryName, w.widget->editor().document().pages[0].pdf()->entryName);
+    QCOMPARE(reloaded.pages[1].pdf()->entryName, w.widget->editor().document().pages[1].pdf()->entryName);
+    QVERIFY(reloaded.pages[0].pdf()->entryName != reloaded.pages[1].pdf()->entryName);
+    QCOMPARE(reloaded.pages[2].pdfPage(), 1);
+}
+
+void TestCommands::pageAddedAfterAPdfPageTakesItsSize()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(pdfFile(dir, QStringLiteral("sheet.pdf"), {QSizeF(300, 200)})));
+    w.widget->pageAddAfter();
+    const QInkDoc::Page &added = w.widget->editor().document().pages.at(1);
+    QCOMPARE(sizeOf(added), QSizeF(300, 200));
+    QVERIFY(!added.hasPdf());
+    QCOMPARE(added.backgroundColor(), QColor(Qt::white));
+    QCOMPARE(added.background().style, QInkDoc::PageBackground::Style::Plain);
+}
+
+void TestCommands::pageSettingsKeepAPdfPagesPaper()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(pdfFile(dir, QStringLiteral("sheet.pdf"), {QSizeF(300, 200)})));
+    w.widget->pageAddAfter();
+    QInkDoc::Editor &editor = w.widget->editor();
+    QInkDoc::PageBackground graph = editor.document().pages[1].background();
+    graph.style = QInkDoc::PageBackground::Style::Graph;
+    // As Page Settings applied to all pages does.
+    editor.undoStack().beginMacro(QStringLiteral("Page Settings"));
+    for (size_t i = 0; i < 2; ++i) {
+        editor.undoStack().push(new ChangePageSettingsCommand(&editor, i, QSizeF(595, 842), QColor(Qt::yellow), graph));
+    }
+    editor.undoStack().endMacro();
+    const QInkDoc::Page &pdfPage = editor.document().pages[0];
+    QCOMPARE(sizeOf(pdfPage), QSizeF(300, 200));
+    QCOMPARE(pdfPage.backgroundColor(), QColor(Qt::white));
+    QCOMPARE(pdfPage.background().style, QInkDoc::PageBackground::Style::Plain);
+    const QInkDoc::Page &paper = editor.document().pages[1];
+    QCOMPARE(sizeOf(paper), QSizeF(595, 842));
+    QCOMPARE(paper.background().style, QInkDoc::PageBackground::Style::Graph);
+}
+
+void TestCommands::pageSettingsDialogLocksAPdfPage()
+{
+    PageSettingsDialog dialog(QSizeF(300, 200), Qt::white, QInkDoc::PageBackground());
+    dialog.setPdfPage(true);
+    for (QWidget *child : dialog.findChildren<QWidget *>()) {
+        if (qobject_cast<QLineEdit *>(child) || qobject_cast<QComboBox *>(child) || qobject_cast<QDoubleSpinBox *>(child)) {
+            QVERIFY2(!child->isEnabled(), qPrintable(child->objectName()));
+        }
+    }
+    // Applied to all pages, the PDF page's own size and paper would spread to them: off too.
+    QVERIFY(!dialog.findChild<QCheckBox *>()->isEnabled());
+    bool told = false;
+    for (QLabel *label : dialog.findChildren<QLabel *>()) {
+        told = told || label->text().contains(QStringLiteral("PDF"));
+    }
+    QVERIFY(told);
 }
 
 #include "tst_commands.moc"
