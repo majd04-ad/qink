@@ -249,6 +249,7 @@ private Q_SLOTS:
     void missingPdfEntryFails();
     void pdfPageOutOfRangeFails();
     void damagedPdfEntryFails();
+    void besidePdfMustMatchItsName();
     void passwordAskedOncePerPdf();
     void unusedPdfIsNotSaved();
     void copiedPagePictureShowsThePdf();
@@ -1667,9 +1668,10 @@ QStringList pdfEntries(const std::map<QString, QByteArray> &entries)
 // A .qink file of document.xml with one page naming pdfs/a.pdf at pdfPage, and the entries given.
 QString qinkNamingPdf(const QTemporaryDir &dir, int pdfPage, const std::vector<QInkDoc::Container::Entry> &more)
 {
-    const QByteArray xml = QStringLiteral("<?xml version=\"1.0\"?><QInk version=\"0.3.0\" docversion=\"7\">"
-                                          "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\""
-                                          " pdf=\"pdfs/a.pdf\" pdfpage=\"%1\"/><layer/></page></QInk>")
+    const QByteArray xml = QStringLiteral(
+                               "<?xml version=\"1.0\"?><QInk version=\"0.3.0\" docversion=\"7\">"
+                               "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\""
+                               " pdf=\"pdfs/a.pdf\" pdfpage=\"%1\"/><layer/></page></QInk>")
                                .arg(pdfPage)
                                .toUtf8();
     std::vector<QInkDoc::Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(QInkDoc::Container::MimeType), false},
@@ -1759,6 +1761,39 @@ void TestFileFormat::pdfPageOutOfRangeFails()
     QVERIFY(!other.loadQInk(qinkNamingPdf(dir, 1, {{QStringLiteral("pdfs/a.pdf"), data, false}})));
     QVERIFY(!other.loadQInk(qinkNamingPdf(dir, -1, {{QStringLiteral("pdfs/a.pdf"), data, false}})));
     QVERIFY(!other.pages[0].hasPdf());
+}
+
+// A file whose PDFs are not inside it, as recovery copies are, finds them in <name>.pdfs/ beside
+// it, but only the very PDF each entry names.
+void TestFileFormat::besidePdfMustMatchItsName()
+{
+    QTemporaryDir dir;
+    const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300))});
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(data);
+    Document doc;
+    doc.pages[0] = pageOn(opened, 0);
+    QInkDoc::PdfEntries beside;
+    const std::optional<QByteArray> archive = doc.qinkFileData(QInkDoc::PdfStorage::Beside, &beside);
+    QVERIFY(archive);
+    QCOMPARE(beside.size(), size_t(1));
+    QCOMPARE(beside.begin()->first, opened.source->entryName);
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    writeFile(fileName, *archive);
+    Document without;
+    QVERIFY(!without.loadQInk(fileName));
+
+    const QString pdf = dir.filePath(QStringLiteral("notes.pdfs/")) + QFileInfo(opened.source->entryName).fileName();
+    QVERIFY(QDir().mkpath(dir.filePath(QStringLiteral("notes.pdfs"))));
+    writeFile(pdf, data);
+    Document found;
+    QVERIFY(found.loadQInk(fileName));
+    QVERIFY(found.pages[0].hasPdf());
+    QCOMPARE(found.pages[0].pdf()->data, data);
+
+    // Another PDF under that name is not the one named.
+    writeFile(pdf, PdfFixtures::pages({pdfPage(QSizeF(400, 100))}));
+    Document other;
+    QVERIFY(!other.loadQInk(fileName));
 }
 
 void TestFileFormat::damagedPdfEntryFails()

@@ -4,6 +4,8 @@
 // Recovery copies: their files, names, descriptions and locks, the leftovers of windows gone, and
 // the thread that writes them.
 
+#include "core/formats/container.h"
+#include "core/formats/pdfreader.h"
 #include "core/formats/recovery.h"
 #include "core/formats/recoverywriter.h"
 #include "core/model/document.h"
@@ -17,6 +19,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+
+#include "pdffixtures.h"
+
+#include <filesystem>
 
 using namespace QInkDoc;
 
@@ -65,6 +71,42 @@ Recovery::Info infoFor(const QString &docName, const QString &original = {})
     info.original = original;
     info.written = QDateTime::currentDateTimeUtc();
     return info;
+}
+
+// A document of two pages showing the two pages of one PDF (a red square at (40, 80) on each,
+// 200 x 300), with strokes on the first.
+Document documentWithPdf(int strokes = 1, const QByteArray &password = {})
+{
+    PdfFixtures::Spec spec;
+    spec.redSquare = QRectF(20, 200, 40, 40);
+    const Pdf::OpenedFile opened = Pdf::open(PdfFixtures::pages({spec, spec}, password), QStringLiteral("lecture.pdf"), [password](const QString &, bool) {
+        return std::optional<QByteArray>(password);
+    });
+    if (!opened.source) {
+        qFatal("cannot open the PDF");
+    }
+    Document doc = documentWithStrokes(strokes);
+    doc.pages.push_back(Page());
+    for (int i = 0; i < 2; ++i) {
+        doc.pages[size_t(i)].setWidth(200);
+        doc.pages[size_t(i)].setHeight(300);
+        doc.pages[size_t(i)].setPdf(opened.source, i);
+    }
+    return doc;
+}
+
+// Where a copy keeps the PDF of entry name pdfs/<hash>.pdf.
+QString pdfBeside(const QString &copyPath, const Document &doc)
+{
+    return baseOf(copyPath) + QStringLiteral(".pdfs/") + QFileInfo(doc.pages[0].pdf()->entryName).fileName();
+}
+
+// Ages a folder by days.
+bool setFolderAge(const QString &folder, int days)
+{
+    std::error_code error;
+    std::filesystem::last_write_time(folder.toStdU16String(), std::filesystem::file_time_type::clock::now() - std::chrono::days(days), error);
+    return !error;
 }
 
 QStringList copiesIn(const QString &folder)
@@ -138,6 +180,14 @@ private slots:
     void failedSaveIsReported();
     void savedSnapshotIsFreedOnTheMainThread();
     void saveResultsComeInOrder();
+    void pdfWrittenOnceAcrossCopies();
+    void copyContainerHasNoPdf();
+    void leftoverWithPdfRestores();
+    void removeDeletesThePdfFolder();
+    void discardMovesThePdfFolder();
+    void pruneDeletesOrphanPdfFolders();
+    void unusedPdfLeavesTheCopyFolder();
+    void saveKeepsThePdfInside();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -756,6 +806,191 @@ void TestRecovery::saveResultsComeInOrder()
         results.emplace_back(result->id, result->ok);
     }
     QCOMPARE(results, (std::vector<std::pair<quint64, bool>>{{1, true}, {2, false}, {3, true}}));
+}
+
+// A copy's PDF is written once: later copies of the same document leave it as it is.
+void TestRecovery::pdfWrittenOnceAcrossCopies()
+{
+    QTemporaryDir dir;
+    Document doc = documentWithPdf();
+    Recovery::Copy copy(dir.path(), QStringLiteral("pdf"), QDateTime::currentDateTime());
+    QVERIFY(copy.write(doc, infoFor(QStringLiteral("pdf"))));
+    const QString pdf = pdfBeside(copy.path(), doc);
+    QVERIFY(QFile::exists(pdf));
+    QCOMPARE(copy.pdfsWritten(), 1);
+    QVERIFY(setAge(pdf, 1));
+    const QDateTime before = QFileInfo(pdf).lastModified();
+
+    doc.pages[0].appendElement(documentWithStrokes(1).pages[0].elements().front()->clone());
+    QVERIFY(copy.write(doc, infoFor(QStringLiteral("pdf"))));
+    QCOMPARE(copy.pdfsWritten(), 1);
+    QCOMPARE(QFileInfo(pdf).lastModified(), before);
+    QCOMPARE(strokesIn(copy.path()), size_t(2));
+}
+
+// The copy itself holds the notes only: its PDF is beside it.
+void TestRecovery::copyContainerHasNoPdf()
+{
+    QTemporaryDir dir;
+    const Document doc = documentWithPdf();
+    Recovery::Copy copy(dir.path(), QStringLiteral("pdf"), QDateTime::currentDateTime());
+    QVERIFY(copy.write(doc, infoFor(QStringLiteral("pdf"))));
+    QFile file(copy.path());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const std::unique_ptr<Container::Reader> reader = Container::Reader::open(file.readAll());
+    QVERIFY(reader);
+    QVERIFY(reader->contains(QStringLiteral("document.xml")));
+    QVERIFY(!reader->contains(doc.pages[0].pdf()->entryName));
+    QVERIFY(QFileInfo(copy.path()).size() < doc.pages[0].pdf()->data.size());
+}
+
+// A leftover showing a PDF opens with it, asking its password once.
+void TestRecovery::leftoverWithPdfRestores()
+{
+    QTemporaryDir dir;
+    {
+        Recovery::Copy copy(dir.path(), QStringLiteral("locked"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithPdf(3, "s3cret"), infoFor(QStringLiteral("locked"))));
+    }
+    const std::vector<Recovery::Leftover> leftovers = Recovery::leftovers(dir.path());
+    QCOMPARE(leftovers.size(), size_t(1));
+    int asked = 0;
+    Document restored;
+    QVERIFY(restored.loadQInk(leftovers[0].copyPath, [&asked](const QString &, bool) {
+        ++asked;
+        return std::optional<QByteArray>("s3cret");
+    }));
+    QCOMPARE(asked, 1);
+    QCOMPARE(restored.pages.size(), size_t(2));
+    QCOMPARE(restored.pages[0].elements().size(), size_t(3));
+    QVERIFY(restored.pages[0].pdf() == restored.pages[1].pdf());
+    QCOMPARE(restored.pages[1].pdfPage(), 1);
+    const QImage picture = Pdf::Reader(restored.pages[1].pdf()).render(1, QSize(200, 300));
+    QVERIFY(!picture.isNull());
+    QCOMPARE(QColor(picture.pixel(40, 80)), QColor(Qt::red));
+}
+
+void TestRecovery::removeDeletesThePdfFolder()
+{
+    QTemporaryDir dir;
+    Recovery::Copy copy(dir.path(), QStringLiteral("done"), QDateTime::currentDateTime());
+    QVERIFY(copy.write(documentWithPdf(), infoFor(QStringLiteral("done"))));
+    QVERIFY(QDir(baseOf(copy.path()) + QStringLiteral(".pdfs")).exists());
+    copy.remove();
+    QVERIFY(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+
+    // A leftover removed goes with its PDFs too.
+    {
+        Recovery::Copy left(dir.path(), QStringLiteral("left"), QDateTime::currentDateTime());
+        QVERIFY(left.write(documentWithPdf(), infoFor(QStringLiteral("left"))));
+    }
+    const std::vector<Recovery::Leftover> leftovers = Recovery::leftovers(dir.path());
+    QCOMPARE(leftovers.size(), size_t(1));
+    Recovery::removeLeftover(leftovers[0]);
+    QCOMPARE(QDir(dir.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList());
+}
+
+// Discarded, a copy takes its PDFs along, and opens from discarded/ as the manual says.
+void TestRecovery::discardMovesThePdfFolder()
+{
+    QTemporaryDir dir;
+    const QString discarded = dir.path() + QStringLiteral("/discarded/");
+    Recovery::Copy copy(dir.path(), QStringLiteral("oops"), QDateTime::currentDateTime());
+    QVERIFY(copy.write(documentWithPdf(2), infoFor(QStringLiteral("oops"))));
+    const QString name = QFileInfo(copy.path()).fileName();
+    copy.discard();
+    QVERIFY(QDir(dir.path()).entryList({QStringLiteral("*.pdfs")}, QDir::Dirs).isEmpty());
+    QVERIFY(QDir(discarded + baseOf(name) + QStringLiteral(".pdfs")).exists());
+    Document opened;
+    QVERIFY(opened.loadQInk(discarded + name));
+    QVERIFY(opened.pages[1].hasPdf());
+    QCOMPARE(opened.pages[0].elements().size(), size_t(2));
+
+    // A leftover discarded from the list goes the same way.
+    {
+        Recovery::Copy left(dir.path(), QStringLiteral("left"), QDateTime::currentDateTime());
+        QVERIFY(left.write(documentWithPdf(), infoFor(QStringLiteral("left"))));
+    }
+    const std::vector<Recovery::Leftover> leftovers = Recovery::leftovers(dir.path());
+    QCOMPARE(leftovers.size(), size_t(1));
+    Recovery::discardLeftover(dir.path(), leftovers[0]);
+    QVERIFY(QDir(dir.path()).entryList({QStringLiteral("*.pdfs")}, QDir::Dirs).isEmpty());
+    QVERIFY(QDir(discarded + baseOf(QFileInfo(leftovers[0].copyPath).fileName()) + QStringLiteral(".pdfs")).exists());
+}
+
+// PDFs whose copy is gone are deleted; those of a copy kept, or being written, stay.
+void TestRecovery::pruneDeletesOrphanPdfFolders()
+{
+    QTemporaryDir dir;
+    const QString folder = dir.path();
+    const auto folderWithPdf = [](const QString &path) {
+        QDir().mkpath(path);
+        QFile file(path + QStringLiteral("/a.pdf"));
+        return file.open(QIODevice::WriteOnly) && file.write("%PDF") == 4;
+    };
+    // Its copy gone: a crash cut the first write short, or the copy went another way.
+    QVERIFY(folderWithPdf(folder + QStringLiteral("/orphan.pdfs")));
+    // A leftover's, however old.
+    QString leftover;
+    {
+        Recovery::Copy copy(folder, QStringLiteral("left"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithPdf(), infoFor(QStringLiteral("left"))));
+        leftover = copy.path();
+    }
+    QVERIFY(setAge(leftover, 30));
+    QVERIFY(setFolderAge(baseOf(leftover) + QStringLiteral(".pdfs"), 30));
+    // A live copy's, its first .qink not yet written.
+    Recovery::Copy live(folder, QStringLiteral("live"), QDateTime::currentDateTime());
+    QVERIFY(live.write(documentWithPdf(), infoFor(QStringLiteral("live"))));
+    QVERIFY(QFile::remove(live.path()));
+    // Discarded: with an old copy, and with a young one.
+    const QString discarded = folder + QStringLiteral("/discarded/");
+    for (const QString &name : {QStringLiteral("old"), QStringLiteral("young")}) {
+        QVERIFY(folderWithPdf(discarded + name + QStringLiteral(".pdfs")));
+        QFile copy(discarded + name + QStringLiteral(".qink"));
+        QVERIFY(copy.open(QIODevice::WriteOnly));
+    }
+    QVERIFY(setAge(discarded + QStringLiteral("old.qink"), 8));
+    QVERIFY(setFolderAge(discarded + QStringLiteral("old.pdfs"), 8));
+    QVERIFY(setAge(discarded + QStringLiteral("young.qink"), 6));
+    QVERIFY(setFolderAge(discarded + QStringLiteral("young.pdfs"), 8));
+
+    Recovery::prune(folder, QDateTime::currentDateTimeUtc());
+    QVERIFY(!QDir(folder + QStringLiteral("/orphan.pdfs")).exists());
+    QVERIFY(QDir(baseOf(leftover) + QStringLiteral(".pdfs")).exists());
+    QVERIFY(QDir(baseOf(live.path()) + QStringLiteral(".pdfs")).exists());
+    QVERIFY(!QDir(discarded + QStringLiteral("old.pdfs")).exists());
+    QVERIFY(QDir(discarded + QStringLiteral("young.pdfs")).exists());
+}
+
+// A PDF the document no longer shows leaves the copy's folder once the copy no longer names it.
+void TestRecovery::unusedPdfLeavesTheCopyFolder()
+{
+    QTemporaryDir dir;
+    Recovery::Copy copy(dir.path(), QStringLiteral("pdf"), QDateTime::currentDateTime());
+    QVERIFY(copy.write(documentWithPdf(), infoFor(QStringLiteral("pdf"))));
+    QVERIFY(QDir(baseOf(copy.path()) + QStringLiteral(".pdfs")).exists());
+    QVERIFY(copy.write(documentWithStrokes(2), infoFor(QStringLiteral("pdf"))));
+    QVERIFY(!QDir(baseOf(copy.path()) + QStringLiteral(".pdfs")).exists());
+    QCOMPARE(strokesIn(copy.path()), size_t(2));
+}
+
+// Saving in the background writes the whole document, its PDFs inside.
+void TestRecovery::saveKeepsThePdfInside()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    const Document doc = documentWithPdf();
+    const QString entry = doc.pages[0].pdf()->entryName;
+    writer.save(documentWithPdf(), fileName, 1);
+    writer.finish();
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const std::unique_ptr<Container::Reader> reader = Container::Reader::open(file.readAll());
+    QVERIFY(reader);
+    QVERIFY(reader->contains(entry));
+    QVERIFY(!QDir(dir.filePath(QStringLiteral("saved.pdfs"))).exists());
 }
 
 QTEST_GUILESS_MAIN(TestRecovery)

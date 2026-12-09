@@ -27,6 +27,7 @@ namespace
 const QString CopySuffix = QStringLiteral(".qink");
 const QString InfoSuffix = QStringLiteral(".json");
 const QString LockSuffix = QStringLiteral(".lock");
+const QString PdfsSuffix = QStringLiteral(".pdfs"); // the folder of a copy's PDFs (Document::pdfFolderOf)
 const QString Discarded = QStringLiteral("discarded");
 constexpr int InfoVersion = 1;
 
@@ -64,6 +65,23 @@ void moveToDiscarded(const QString &folder, const QString &base)
             file.setFileTime(QDateTime::currentDateTimeUtc(), QFileDevice::FileModificationTime);
         }
     }
+    // Its PDFs after it: they go when the copy discarded goes (prune).
+    const QString pdfs = base + PdfsSuffix;
+    if (QFileInfo(pdfs).isDir()) {
+        const QString to = discarded + QLatin1Char('/') + QFileInfo(pdfs).fileName();
+        QDir(to).removeRecursively();
+        if (!QDir().rename(pdfs, to)) {
+            qCWarning(lcDocument) << "Could not move" << pdfs << "to" << discarded;
+        }
+    }
+}
+
+// Deletes base's copy, description and PDFs.
+void removeCopy(const QString &base)
+{
+    QFile::remove(base + CopySuffix);
+    QFile::remove(base + InfoSuffix);
+    QDir(base + PdfsSuffix).removeRecursively();
 }
 
 // Whether two paths name the same file: links followed, and case ignored where the file system
@@ -209,9 +227,7 @@ void discardLeftover(const QString &folder, const Leftover &leftover)
 
 void removeLeftover(const Leftover &leftover)
 {
-    const QString base = leftover.copyPath.chopped(CopySuffix.size());
-    QFile::remove(base + CopySuffix);
-    QFile::remove(base + InfoSuffix);
+    removeCopy(leftover.copyPath.chopped(CopySuffix.size()));
 }
 
 void prune(const QString &folder, const QDateTime &now, int days)
@@ -221,6 +237,12 @@ void prune(const QString &folder, const QDateTime &now, int days)
     for (const QFileInfo &file : discarded.entryInfoList(QDir::Files)) {
         if (file.lastModified() < oldest) {
             QFile::remove(file.absoluteFilePath());
+        }
+    }
+    // The PDFs of a copy discarded go with it.
+    for (const QFileInfo &pdfs : discarded.entryInfoList({QLatin1Char('*') + PdfsSuffix}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (!QFile::exists(pdfs.absolutePath() + QLatin1Char('/') + pdfs.completeBaseName() + CopySuffix)) {
+            QDir(pdfs.absoluteFilePath()).removeRecursively();
         }
     }
     // What a crash left half made: a copy without its description or a description without its
@@ -242,6 +264,13 @@ void prune(const QString &folder, const QDateTime &now, int days)
         }
         if (orphan) {
             QFile::remove(file.absoluteFilePath());
+        }
+    }
+    // PDFs whose copy is gone: nothing names them. A window writing its first copy holds the lock.
+    for (const QFileInfo &pdfs : dir.entryInfoList({QLatin1Char('*') + PdfsSuffix}, QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString base = pdfs.absolutePath() + QLatin1Char('/') + pdfs.completeBaseName();
+        if (!QFile::exists(base + CopySuffix) && lockFree(base)) {
+            QDir(pdfs.absoluteFilePath()).removeRecursively();
         }
     }
 }
@@ -270,14 +299,56 @@ bool Copy::write(const Document &snapshot, const Info &info)
         }
         m_lock = std::move(lock);
     }
-    const std::optional<QByteArray> data = snapshot.qinkFileData();
-    return data && writeFileSafely(m_base + CopySuffix, *data) && writeFileSafely(m_base + InfoSuffix, info.toJson());
+    // The PDFs beside it, each written once, before the copy naming them.
+    PdfEntries pdfs;
+    const std::optional<QByteArray> data = snapshot.qinkFileData(PdfStorage::Beside, &pdfs);
+    if (!data || !writePdfs(pdfs) || !writeFileSafely(m_base + CopySuffix, *data) || !writeFileSafely(m_base + InfoSuffix, info.toJson())) {
+        return false;
+    }
+    dropPdfsBut(pdfs);
+    return true;
+}
+
+bool Copy::writePdfs(const PdfEntries &pdfs)
+{
+    const QString folder = m_base + PdfsSuffix;
+    if (!pdfs.empty() && !QDir().mkpath(folder)) {
+        qCWarning(lcDocument) << "Could not make" << folder;
+        return false;
+    }
+    for (const auto &[name, pdf] : pdfs) {
+        // Named by its hash: one there of the same size is this one.
+        const QString path = folder + QLatin1Char('/') + QFileInfo(name).fileName();
+        if (QFileInfo(path).size() == pdf->data.size()) {
+            continue;
+        }
+        if (!writeFileSafely(path, pdf->data)) {
+            return false;
+        }
+        ++m_pdfsWritten;
+    }
+    return true;
+}
+
+void Copy::dropPdfsBut(const PdfEntries &pdfs)
+{
+    QDir folder(m_base + PdfsSuffix);
+    if (!folder.exists()) {
+        return;
+    }
+    for (const QString &file : folder.entryList(QDir::Files)) {
+        if (!pdfs.contains(QStringLiteral("pdfs/") + file)) {
+            folder.remove(file);
+        }
+    }
+    if (pdfs.empty()) {
+        folder.removeRecursively();
+    }
 }
 
 void Copy::remove()
 {
-    QFile::remove(m_base + CopySuffix);
-    QFile::remove(m_base + InfoSuffix);
+    removeCopy(m_base);
     m_lock.reset();
 }
 
@@ -295,6 +366,11 @@ QString Copy::path() const
 bool Copy::exists() const
 {
     return QFile::exists(m_base + CopySuffix);
+}
+
+int Copy::pdfsWritten() const
+{
+    return m_pdfsWritten;
 }
 
 }

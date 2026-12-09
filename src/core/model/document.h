@@ -20,6 +20,12 @@ using PictureEntries = std::map<QString, QByteArray>;
 using PdfEntries = std::map<QString, PdfRef>;
 // A PDF the reader already has open, by entry name, or nullptr.
 using PdfLookup = std::function<PdfRef(const QString &entryName)>;
+// Where a .qink file keeps its PDFs: inside it, as saved documents do, or beside it in
+// <name>.pdfs/, as recovery copies do so as to write each PDF once.
+enum class PdfStorage {
+    Inside,
+    Beside
+};
 // An entry of a .qink container by name, or std::nullopt.
 using EntryLookup = std::function<std::optional<QByteArray>(const QString &name)>;
 
@@ -41,16 +47,20 @@ public:
     // Both loaders return false, leaving the document as it was, for a file that cannot be read or
     // that they could not have written: one without pages, or with elements outside a page. A PDF
     // that needs a password asks prompt for it, once however many pages show it; without a
-    // prompt, or cancelled, the file is not opened.
+    // prompt, or cancelled, the file is not opened. A PDF not inside the file is looked for beside
+    // it (pdfFolderOf(fileName)), and taken only if it is the very one named (its SHA-256).
     bool loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt = {});
+    // The folder beside a .qink file where it keeps its PDFs when not inside: <name>.pdfs/.
+    static QString pdfFolderOf(const QString &fileName);
     // True after loadQInk read a file whose docversion is higher than DOC_VERSION: it may hold
     // content that this version does not show and would drop when saving.
     bool isFromNewerVersion() const;
     // Saves it as a ZIP container: mimetype, document.xml, each picture once in images/ and each
     // PDF a page shows once in pdfs/, as it came.
     bool saveQInk(QString fileName);
-    // The bytes saveQInk writes, or std::nullopt; the document stays as it is.
-    std::optional<QByteArray> qinkFileData() const;
+    // The bytes saveQInk writes, or std::nullopt; the document stays as it is. With Beside, the
+    // PDFs are left out and put in beside (if given), for the caller to write beside the file.
+    std::optional<QByteArray> qinkFileData(PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr) const;
 
     // The XML of a QInk document, as in a .qink file's document.xml; empty if it could not be
     // written. Without pictures, each picture is written in it (base64), as on the clipboard;

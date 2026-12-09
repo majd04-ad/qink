@@ -12,16 +12,17 @@
 #include <optional>
 #include <vector>
 
+#include "core/model/document.h"
+
 class QLockFile;
 
 namespace QInkDoc
 {
 
-class Document;
-
 // Recovery copies: while a document has unsaved changes, a copy of it is kept in a folder of
 // QInk's own, so that a crash loses at most the last few strokes. Each copy is a .qink file, with
-// beside it a description (.json) and, while a window keeps it, a lock (.lock). A copy whose lock
+// beside it a description (.json), the PDFs its pages show (.pdfs/, each written once rather than
+// with every copy) and, while a window keeps it, a lock (.lock). A copy whose lock
 // is free is a leftover, offered when QInk starts. Discarded copies wait in discarded/ for a week.
 namespace Recovery
 {
@@ -69,7 +70,7 @@ void discardLeftover(const QString &folder, const Leftover &leftover);
 void removeLeftover(const Leftover &leftover);
 // Deletes what was discarded more than days ago, and what a crash left half made as long ago: a
 // copy without its description, or a description without its copy, that no window keeps, and the
-// rest of an unfinished write. Leftovers stay, however old.
+// rest of an unfinished write. PDFs whose copy is gone go at once. Leftovers stay, however old.
 void prune(const QString &folder, const QDateTime &now, int days = 7);
 
 // One window's copy of its document. Used on one thread at a time.
@@ -84,7 +85,8 @@ public:
     Copy(const Copy &) = delete;
     Copy &operator=(const Copy &) = delete;
 
-    // Writes the snapshot and its description, each replacing the last only once complete. The
+    // Writes the snapshot's PDFs not yet beside the copy, then the snapshot and its description,
+    // each replacing the last only once complete; then drops the PDFs it no longer shows. The
     // lock is taken at the first write. False if anything could not be written.
     bool write(const Document &snapshot, const Info &info);
     // Deletes the copy and lets go of the lock.
@@ -94,11 +96,17 @@ public:
 
     QString path() const;
     bool exists() const;
+    // How many PDFs write() put beside the copy, for tests: each is written once.
+    int pdfsWritten() const;
 
 private:
+    bool writePdfs(const PdfEntries &pdfs);
+    void dropPdfsBut(const PdfEntries &pdfs);
+
     QString m_folder;
     QString m_base; // the path without .qink
     std::unique_ptr<QLockFile> m_lock;
+    int m_pdfsWritten = 0;
 };
 
 }

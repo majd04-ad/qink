@@ -112,6 +112,31 @@ Page pageOf(const QXmlStreamReader &reader)
 
 }
 
+// A PDF a .qink file names but keeps beside it, if it is the one named (pdfs/<its SHA-256>.pdf).
+static std::optional<QByteArray> pdfBeside(const QString &fileName, const QString &entryName)
+{
+    const QString file = QFileInfo(entryName).fileName();
+    if (entryName != QStringLiteral("pdfs/") + file) {
+        return std::nullopt; // not a PDF entry, or one in a folder of its own
+    }
+    QFile pdf(Document::pdfFolderOf(fileName) + QLatin1Char('/') + file);
+    if (!pdf.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    QByteArray data = pdf.readAll();
+    if (pdfEntryName(data) != entryName) {
+        qCWarning(lcDocument) << pdf.fileName() << "is not the PDF" << fileName << "names";
+        return std::nullopt;
+    }
+    return data;
+}
+
+QString Document::pdfFolderOf(const QString &fileName)
+{
+    const QFileInfo info(fileName);
+    return info.path() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(".pdfs");
+}
+
 bool Document::loadXOJ(QString fileName)
 {
     const std::optional<QByteArray> xml = readXml(fileName);
@@ -204,8 +229,8 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
             || !fromQInkXml(
                 *xml,
                 fileName,
-                [&reader](const QString &name) {
-                    return reader->read(name);
+                [&reader, &fileName](const QString &name) {
+                    return reader->contains(name) ? reader->read(name) : pdfBeside(fileName, name);
                 },
                 prompt)) {
             return false;
@@ -369,7 +394,7 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
     return true;
 }
 
-std::optional<QByteArray> Document::qinkFileData() const
+std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries *beside) const
 {
     PictureEntries pictures;
     PdfEntries pdfs;
@@ -382,6 +407,12 @@ std::optional<QByteArray> Document::qinkFileData() const
     std::vector<Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(Container::MimeType), false}, {QStringLiteral("document.xml"), xml, true}};
     for (const auto &[name, data] : pictures) {
         entries.push_back({name, data, false});
+    }
+    if (storage == PdfStorage::Beside) {
+        if (beside) {
+            *beside = std::move(pdfs);
+        }
+        return Container::build(entries);
     }
     // PDFs as they came, stored: they are compressed already.
     for (const auto &[name, pdf] : pdfs) {

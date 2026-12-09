@@ -632,6 +632,7 @@ private Q_SLOTS:
     void pastedPdfPageReusesTheSameSource();
     void protectedPdfPasteAsksForThePassword();
     void clipboardNeverHoldsThePassword();
+    void restoredCopyShowsItsPdf();
 };
 
 void TestCommands::addElement()
@@ -5397,6 +5398,41 @@ void TestCommands::clipboardNeverHoldsThePassword()
     for (const QString &format : data->formats()) {
         QVERIFY2(!data->data(format).contains("pa55-word"), qPrintable(format));
     }
+}
+
+// A copy of a document showing a PDF, its PDF kept beside it, restores with the PDF drawn.
+void TestCommands::restoredCopyShowsItsPdf()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(redSquarePdf(dir), {});
+    QVERIFY(opened.source);
+    QInkDoc::Document document = documentWith(1);
+    document.pages[0].setWidth(200);
+    document.pages[0].setHeight(300);
+    document.pages[0].setPdf(opened.source, 0);
+    QString path;
+    {
+        QInkDoc::Recovery::Copy copy(folder, QStringLiteral("red"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(document, {QStringLiteral("red"), QString(), std::nullopt, QDateTime::currentDateTimeUtc()}));
+        path = copy.path();
+    }
+    QVERIFY(QDir(path.chopped(5) + QStringLiteral(".pdfs")).exists());
+    const std::optional<QInkDoc::Recovery::Leftover> left = [&]() -> std::optional<QInkDoc::Recovery::Leftover> {
+        for (const QInkDoc::Recovery::Leftover &found : QInkDoc::Recovery::leftovers(folder)) {
+            if (found.copyPath == path) {
+                return found;
+            }
+        }
+        return std::nullopt;
+    }();
+    QVERIFY(left);
+    Window w;
+    QVERIFY(w.window.restore(*left));
+    const auto &pages = w.widget->editor().document().pages;
+    QVERIFY(pages[0].hasPdf());
+    QCOMPARE(pages[0].elements().size(), size_t(1));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
 }
 
 #include "tst_commands.moc"
