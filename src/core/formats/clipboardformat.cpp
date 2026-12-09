@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/clipboardformat.h"
+#include "core/formats/pdfreader.h"
 #include "core/model/document.h"
 #include "core/model/element.h"
 
@@ -32,6 +33,13 @@ QImage picture(const Page &page)
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
     drawn.paintBackground(painter, zoom);
+    // Its PDF page, drawn here and now: Copy Page is rare, and never while the pen is at work.
+    if (drawn.hasPdf()) {
+        const QImage pdf = Pdf::Reader(drawn.pdf()).render(drawn.pdfPage(), image.size());
+        if (!pdf.isNull()) {
+            painter.drawImage(QPointF(0, 0), pdf);
+        }
+    }
     drawn.paint(painter, zoom);
     return image;
 }

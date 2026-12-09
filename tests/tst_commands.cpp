@@ -626,6 +626,7 @@ private Q_SLOTS:
     void cacheStaysInBudget();
     void closingWhileDrawingIsSafe();
     void newDocumentDropsLateResults();
+    void pdfThumbnailShowsThePdf();
 };
 
 void TestCommands::addElement()
@@ -5272,6 +5273,30 @@ void TestCommands::newDocumentDropsLateResults()
     QTest::qWait(400);
     QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
     QVERIFY(w.widget->pdfQueue().hasPicture(w.widget->editor().document().pages[0].pdf(), 0, w.widget->pageBuffers().at(0).size()));
+}
+
+void TestCommands::pdfThumbnailShowsThePdf()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(redSquarePdf(dir), {});
+    QVERIFY(opened.source);
+    PanelWindow w({842.0});
+    QInkDoc::Document document;
+    document.pages.front().setWidth(200);
+    document.pages.front().setHeight(300);
+    document.pages.front().setPdf(opened.source, 0);
+    w.canvas->setDocument(document);
+    // Drawn first without the PDF, then again once its picture is drawn.
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+    const auto thumbnailPixel = [&w](QPointF pagePos) {
+        const QPixmap thumbnail = w.list->thumbnail(0);
+        const qreal scale = thumbnail.width() / 200.0;
+        return thumbnail.toImage().pixel((pagePos * scale).toPoint());
+    };
+    QTRY_VERIFY(isRedPixel(thumbnailPixel(QPointF(40, 80))));
+    QVERIFY(isWhitePixel(thumbnailPixel(QPointF(150, 250))));
+    QCOMPARE(w.list->pdfQueue().renderedOnMainThread(), 0);
 }
 
 #include "tst_commands.moc"

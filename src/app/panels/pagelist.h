@@ -4,6 +4,7 @@
 #ifndef PAGELIST_H
 #define PAGELIST_H
 
+#include "app/canvas/pdfrenderqueue.h"
 #include "app/panels/panellist.h"
 
 #include <QPixmap>
@@ -52,6 +53,11 @@ public:
     bool hasThumbnail(size_t pageNum) const;
     // Whether thumbnails are to be drawn shortly.
     bool refreshScheduled() const;
+    // The page's thumbnail, null if it has none.
+    QPixmap thumbnail(size_t pageNum) const;
+    // Draws the PDF pages of the thumbnails in sight, on a thread of its own: the canvas's queue
+    // asks for the pages in its view only.
+    PdfRenderQueue &pdfQueue();
 
     QSize sizeHint() const override;
     void canvasSettled() override;
@@ -108,6 +114,11 @@ private:
     bool inView(QPointF globalPos) const;
 
     QInkDoc::Editor &m_editor;
+    PdfRenderQueue m_pdfQueue;
+    // A PDF picture is drawn: the thumbnails of the pages showing it are drawn again.
+    void pdfPictureReady(const QString &entryName, int pageIndex, QSize size);
+    // Asks for the pictures of the PDF pages whose thumbnails are in sight.
+    void requestPdfPages();
     std::vector<QRectF> m_rects;
     std::vector<Thumbnail> m_thumbnails;
     size_t m_currentPage = 0;

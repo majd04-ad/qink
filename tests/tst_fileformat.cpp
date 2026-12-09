@@ -251,6 +251,7 @@ private Q_SLOTS:
     void damagedPdfEntryFails();
     void passwordAskedOncePerPdf();
     void unusedPdfIsNotSaved();
+    void copiedPagePictureShowsThePdf();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -1816,6 +1817,18 @@ void TestFileFormat::unusedPdfIsNotSaved()
     const QString fileName = dir.filePath(QStringLiteral("unused.qink"));
     QVERIFY(doc.saveQInk(fileName));
     QVERIFY(pdfEntries(savedEntries(fileName)).isEmpty());
+}
+
+void TestFileFormat::copiedPagePictureShowsThePdf()
+{
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300), QRectF(20, 200, 40, 40))}));
+    const std::unique_ptr<QMimeData> data(QInkDoc::Clipboard::pageData(pageOn(opened, 0)));
+    const QImage picture = qvariant_cast<QImage>(data->imageData());
+    QCOMPARE(picture.size(), QSize(200, 300));
+    const QRgb square = picture.pixel(40, 80);
+    QVERIFY(qRed(square) > 200 && qGreen(square) < 80 && qBlue(square) < 80);
+    const QRgb paper = picture.pixel(150, 250);
+    QVERIFY(qRed(paper) > 240 && qGreen(paper) > 240 && qBlue(paper) > 240);
 }
 
 QTEST_MAIN(TestFileFormat)
