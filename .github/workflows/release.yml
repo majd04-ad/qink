@@ -76,14 +76,20 @@ jobs:
       - uses: actions/checkout@v7
 
       # Libraries Qt's xcb and Wayland platform plugins load, to be bundled; weston and xvfb to
-      # start the AppImage once on each.
+      # start the AppImage once on each; what poppler is built on. poppler needs C++23, newer than
+      # Ubuntu 22.04's GCC 11 has: GCC 13 comes from the Ubuntu toolchain PPA, and its C++ runtime
+      # goes into the AppImage.
       - name: Install dependencies
         run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build libgl-dev zlib1g-dev \
+          sudo apt-get install -y --no-install-recommends ninja-build libgl-dev zlib1g-dev g++-13 pkg-config \
+            libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev \
             libfuse2 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
             libwayland-client0 libwayland-cursor0 libwayland-egl1 weston xvfb xauth
+          echo "CC=gcc-13" >> "$GITHUB_ENV"
+          echo "CXX=g++-13" >> "$GITHUB_ENV"
 
       # Ubuntu 22.04's own Qt (6.2) is older than QInk needs.
       - name: Install Qt
@@ -105,8 +111,35 @@ jobs:
         shell: bash
         run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip"
 
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
+      - name: Cache qpdf
+        id: qpdf
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/qpdf
+          key: qpdf-release-linux-gcc13-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+
+      - name: Build qpdf
+        if: steps.qpdf.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja
+
+      - name: Cache poppler
+        id: poppler
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/poppler
+          key: poppler-release-linux-gcc13-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+
+      - name: Build poppler
+        if: steps.poppler.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja
+
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip"
+        run: |
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig:$RUNNER_TEMP/poppler/lib64/pkgconfig"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
       - name: Build
         run: cmake --build build
@@ -114,15 +147,20 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      # libzip's licence asks for its notice to go with it, linked into QInk.
+      # The licences of libzip and qpdf, linked into QInk, and of poppler, bundled, which ask for
+      # their notices to go with them.
       - name: Install into the AppDir
         run: |
           DESTDIR=AppDir cmake --install build
           install -Dm644 "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" AppDir/usr/share/licenses/libzip/LICENSE
+          install -Dm644 -t AppDir/usr/share/licenses/qpdf "$RUNNER_TEMP"/qpdf/share/licenses/qpdf/*
+          install -Dm644 -t AppDir/usr/share/licenses/poppler "$RUNNER_TEMP"/poppler/share/licenses/poppler/*
 
-      # linuxdeploy bundles the libraries QInk needs, and its Qt plugin Qt's plugins: xcb by
-      # default, Wayland as asked (QInk is meant for Wayland, where it would otherwise run through
-      # XWayland).
+      # linuxdeploy bundles the libraries QInk needs, poppler's found where it was built, and its
+      # Qt plugin Qt's plugins: xcb by default, Wayland as asked (QInk is meant for Wayland, where it
+      # would otherwise run through XWayland). The C++ runtime goes in usr/optional instead, used
+      # only on systems whose own is older (apprun-libstdc++.sh). Every library bundled from an
+      # Ubuntu package gets that package's copyright file.
       - name: AppImage
         run: |
           base=https://github.com/linuxdeploy
@@ -133,8 +171,33 @@ jobs:
           export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
           export EXTRA_QT_MODULES="waylandcompositor"
           export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
-          ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt --output appimage
-          find AppDir/usr/plugins | sort
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/poppler/lib:$RUNNER_TEMP/poppler/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          deploy=(./linuxdeploy-x86_64.AppImage --appdir AppDir --exclude-library 'libstdc++.so*' --exclude-library 'libgcc_s.so*')
+          "${deploy[@]}" --plugin qt
+
+          runtime=AppDir/usr/optional/libstdc++
+          mkdir -p "$runtime"
+          for name in libstdc++.so.6 libgcc_s.so.1; do
+            file=$(readlink -f "$(g++-13 -print-file-name=$name)")
+            cp "$file" "$runtime/"
+            [ "$(basename "$file")" = "$name" ] || ln -s "$(basename "$file")" "$runtime/$name"
+          done
+          install -Dm644 .github/scripts/apprun-libstdc++.sh AppDir/apprun-hooks/libstdc++.sh
+          if ls AppDir/usr/lib | grep -E '^lib(stdc\+\+|gcc_s)\.'; then
+            echo "::error::the C++ runtime was bundled in usr/lib"; exit 1
+          fi
+
+          for file in AppDir/usr/lib/*.so* "$runtime"/*; do
+            [ -L "$file" ] && continue
+            package=$(dpkg -S "*/$(basename "$file")" 2> /dev/null | head -n 1 | cut -d: -f1) || true
+            if [ -n "$package" ]; then
+              install -Dm644 "/usr/share/doc/$package/copyright" "AppDir/usr/share/licenses/$package/copyright"
+            fi
+          done
+
+          "${deploy[@]}" --output appimage
+          find AppDir/usr/lib AppDir/usr/optional AppDir/usr/plugins AppDir/usr/share/licenses AppDir/apprun-hooks | sort
+          objdump -T AppDir/usr/lib/libpoppler*.so* | grep -o 'GLIBCXX_3\.4\.[0-9]*' | sort -uV | tail -n 1
           test -f "QInk-$VERSION-x86_64.AppImage" # named by linuxdeploy after the desktop entry
 
       # Starts the AppImage with each platform plugin it bundles; --version creates the
@@ -162,6 +225,18 @@ jobs:
           check xcb
           kill %1
 
+      # The oldest system the AppImage is for, as installed, without the newer C++ runtime the PPA
+      # gave this runner: QInk starts on the runtime the AppImage carries.
+      - name: Start on Ubuntu 22.04
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w ubuntu:22.04 bash -c '
+            set -e
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+              xvfb xauth libgl1 libegl1 libfontconfig1 libfreetype6 libglib2.0-0 libdbus-1-3 > /dev/null
+            ls -l /usr/lib/x86_64-linux-gnu/libstdc++.so.6
+            APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=xcb xvfb-run -a ./QInk-*.AppImage --version'
+
       - uses: actions/upload-artifact@v7
         with:
           name: appimage
@@ -183,9 +258,10 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
 
-      # Linked statically, so the zip needs no zlib DLL.
-      - name: Install zlib
-        run: vcpkg install zlib:x64-windows-static-md
+      # What poppler and qpdf need, as DLLs (poppler is one, and so are its dependencies), the same
+      # as CI's; vcpkg is preinstalled on GitHub's Windows runners. pkgconf finds poppler for QInk.
+      - name: Install dependencies
+        run: vcpkg install zlib freetype libjpeg-turbo libpng openjpeg lcms boost-container pkgconf --triplet x64-windows
 
       # libzip built the same way on every system, linked into QInk (ADR 0031).
       - name: Cache libzip
@@ -193,28 +269,102 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/libzip
-          key: libzip-release-windows-${{ hashFiles('.github/scripts/build-libzip.sh') }}
+          key: libzip-release-windows-dll-${{ hashFiles('.github/scripts/build-libzip.sh') }}
 
       - name: Build libzip
         if: steps.libzip.outputs.cache-hit != 'true'
         shell: bash
-        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
+      - name: Cache qpdf
+        id: qpdf
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/qpdf
+          key: qpdf-release-windows-nopc-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
+
+      # Without pkg-config, which names zlib libz on Windows (see build.yml).
+      - name: Build qpdf
+        if: steps.qpdf.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DPKG_CONFIG_EXECUTABLE="$RUNNER_TEMP/no-pkg-config.exe"
+
+      - name: Cache poppler
+        id: poppler
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/poppler
+          key: poppler-release-windows-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+
+      - name: Build poppler
+        if: steps.poppler.outputs.cache-hit != 'true'
+        shell: bash
+        run: .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 
       - name: Configure
-        run: cmake -B build -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        run: |
+          $vcpkg = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          $env:PKG_CONFIG_PATH = "$env:RUNNER_TEMP/poppler/lib/pkgconfig;$vcpkg/lib/pkgconfig"
+          # qpdf names zlib and libjpeg without their folder, vcpkg's.
+          "LIB=$vcpkg/lib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          cmake -B build -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$env:RUNNER_TEMP/libzip;$env:RUNNER_TEMP/qpdf" -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DPKG_CONFIG_EXECUTABLE="$vcpkg/tools/pkgconf/pkgconf.exe"
 
       - name: Build
         run: cmake --build build --config Release
 
       # QInk.exe and the compiler's runtime from the installation, Qt's libraries and plugins
-      # from windeployqt (QInk paints without OpenGL), and libzip's licence, which asks for its
-      # notice to go with it.
+      # from windeployqt (QInk paints without OpenGL), and the DLLs of poppler and of what it
+      # needs, found by following the DLLs QInk.exe loads, and those they load, to poppler's and
+      # vcpkg's. The licences of libzip and qpdf, linked into QInk, of poppler, and of each vcpkg
+      # library whose DLL is here (the port vcpkg installed it from), which ask for their notices
+      # to go with them.
       - name: Folder
         run: |
           cmake --install build --config Release --prefix dist/QInk
           windeployqt --release --no-opengl-sw --no-system-d3d-compiler dist/QInk/QInk.exe
+          $vcpkg = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          $dumpbin = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -find "VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe" | Select-Object -First 1
+          $folders = @("$env:RUNNER_TEMP/poppler/bin", "$vcpkg/bin")
+          $copied = @()
+          $queue = [System.Collections.Generic.Queue[string]]::new()
+          $queue.Enqueue((Resolve-Path dist/QInk/QInk.exe).Path)
+          while ($queue.Count -gt 0) {
+            $file = $queue.Dequeue()
+            foreach ($line in (& $dumpbin /nologo /dependents $file)) {
+              if ($line -notmatch '^\s+(\S+\.dll)$') { continue }
+              $name = $Matches[1]
+              if ($copied -contains $name -or (Test-Path "dist/QInk/$name")) { continue }
+              foreach ($folder in $folders) {
+                if (Test-Path "$folder/$name") {
+                  Copy-Item "$folder/$name" dist/QInk/
+                  $copied += $name
+                  $queue.Enqueue((Resolve-Path "dist/QInk/$name").Path)
+                  break
+                }
+              }
+            }
+          }
+          if (-not ($copied -match '^poppler-qt6')) { throw "poppler-qt6's DLL was not found" }
+          "DLLs added: $($copied -join ', ')"
+
           New-Item -ItemType Directory -Force dist/QInk/licenses | Out-Null
           Copy-Item "$env:RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" dist/QInk/licenses/libzip.txt
+          foreach ($name in @("qpdf", "poppler")) {
+            New-Item -ItemType Directory -Force "dist/QInk/licenses/$name" | Out-Null
+            Copy-Item "$env:RUNNER_TEMP/$name/share/licenses/$name/*" "dist/QInk/licenses/$name/"
+          }
+          # vcpkg lists the files of each port it installed in installed/vcpkg/info/<port>_<version>_<triplet>.list.
+          $lists = Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/vcpkg/info/*_x64-windows.list"
+          foreach ($name in $copied) {
+            $list = $lists | Where-Object { Select-String -Path $_.FullName -SimpleMatch -Quiet "x64-windows/bin/$name" } | Select-Object -First 1
+            if (-not $list) { continue } # poppler's own
+            $port = $list.Name.Split('_')[0]
+            Copy-Item "$vcpkg/share/$port/copyright" "dist/QInk/licenses/$port.txt"
+          }
           Get-ChildItem -Recurse dist/QInk | Select-Object -ExpandProperty FullName
 
       # --version creates the application, so a missing library or plugin fails here.
@@ -262,23 +412,97 @@ jobs:
         shell: bash
         run: .github/scripts/build-libzip.sh "$RUNNER_TEMP/libzip" -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
 
-      # One application for Apple silicon and Intel Macs.
+      # Tools to build poppler's libraries; Boost's headers, which have no code to link.
+      - name: Install build tools
+        run: brew install meson ninja gperf pkgconf boost
+
+      # What poppler needs, for Apple silicon and Intel Macs, macOS 12: Homebrew's are for one of
+      # them and for the macOS on the runner.
+      - name: Cache poppler's libraries
+        id: maclibs
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/maclibs
+          key: maclibs-release-${{ hashFiles('.github/scripts/build-macos-libs.sh') }}
+
+      - name: Build poppler's libraries
+        if: steps.maclibs.outputs.cache-hit != 'true'
+        run: .github/scripts/build-macos-libs.sh "$RUNNER_TEMP/maclibs"
+
+      # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system,
+      # here on the libraries above: pkg-config sees theirs only, and CMake looks among them first
+      # (the bundle is checked below for anything of Homebrew's, which is for one processor only).
+      - name: Cache qpdf
+        id: qpdf
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/qpdf
+          key: qpdf-release-macos-${{ hashFiles('.github/scripts/build-qpdf.sh', '.github/scripts/build-macos-libs.sh') }}
+
+      - name: Build qpdf
+        if: steps.qpdf.outputs.cache-hit != 'true'
+        run: |
+          export PKG_CONFIG_LIBDIR="$RUNNER_TEMP/maclibs/lib/pkgconfig"
+          .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/maclibs"
+
+      - name: Cache poppler
+        id: poppler
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/poppler
+          key: poppler-release-macos-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh', '.github/scripts/build-macos-libs.sh') }}
+
+      # fontconfig is static, and its expat (the SDK's) is linked by name.
+      - name: Build poppler
+        if: steps.poppler.outputs.cache-hit != 'true'
+        run: |
+          export PKG_CONFIG_LIBDIR="$RUNNER_TEMP/maclibs/lib/pkgconfig"
+          .github/scripts/build-poppler.sh "$RUNNER_TEMP/poppler" -G Ninja -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/maclibs;$QT_ROOT_DIR;$(brew --prefix boost)" \
+            -DCMAKE_SHARED_LINKER_FLAGS=-lexpat
+          lipo -info "$RUNNER_TEMP"/poppler/lib/*.dylib
+
+      # One application for Apple silicon and Intel Macs. qpdf names libjpeg without its folder.
       - name: Configure
-        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip"
+        run: |
+          echo "LIBRARY_PATH=$RUNNER_TEMP/maclibs/lib" >> "$GITHUB_ENV"
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig:$RUNNER_TEMP/maclibs/lib/pkgconfig"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
       - name: Build
         run: cmake --build build
 
-      # macdeployqt copies Qt into the bundle, and libzip's licence goes beside it, as it asks for
-      # its notice to go with it; the bundle is then signed ad hoc, which Apple
-      # silicon needs to run it. It is not signed with a developer ID nor notarized.
+      # macdeployqt copies Qt and poppler into the bundle. The folders they were built in are taken
+      # out of where the bundle looks for libraries, and nothing in it may point outside it. The
+      # licences of libzip and qpdf, linked into QInk, and of poppler and its libraries go beside
+      # them, as they ask for their notices to go with them. The bundle is then signed ad hoc,
+      # which Apple silicon needs to run it. It is not signed with a developer ID nor notarized.
       - name: Bundle
         run: |
-          macdeployqt build/bin/QInk.app
-          mkdir -p build/bin/QInk.app/Contents/Resources/licenses
-          cp "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" build/bin/QInk.app/Contents/Resources/licenses/libzip.txt
-          codesign --force --deep --sign - build/bin/QInk.app
-          lipo -archs build/bin/QInk.app/Contents/MacOS/QInk
+          app=build/bin/QInk.app
+          macdeployqt "$app"
+          machO=$(find "$app/Contents" -type f -perm +111 -o -type f -name '*.dylib' | while read -r file; do
+            file -b "$file" | grep -q Mach-O && echo "$file"; done)
+          for file in $machO; do
+            # Each processor's part has its own list; install_name_tool changes both.
+            otool -l "$file" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | sort -u | while read -r rpath; do
+              case "$rpath" in @*) ;; *) install_name_tool -delete_rpath "$rpath" "$file" ;; esac
+            done
+          done
+          outside=$(for file in $machO; do otool -L "$file" | grep -v ':$' | awk '{ print $1 }'; otool -l "$file" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }'; done \
+            | grep -v -E '^(@|/usr/lib/|/System/Library/)' | sort -u || true)
+          if [ -n "$outside" ]; then echo "::error::the bundle points outside it:"; echo "$outside"; exit 1; fi
+          for file in $machO; do lipo -verify_arch arm64 x86_64 "$file" || { lipo -info "$file"; exit 1; }; done
+          ls "$app/Contents/Frameworks"
+
+          licenses="$app/Contents/Resources/licenses"
+          mkdir -p "$licenses"
+          cp "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" "$licenses/libzip.txt"
+          cp -R "$RUNNER_TEMP/qpdf/share/licenses/qpdf" "$RUNNER_TEMP/poppler/share/licenses/poppler" "$RUNNER_TEMP"/maclibs/share/licenses/* "$licenses/"
+          find "$licenses" -type f | sort
+          codesign --force --deep --sign - "$app"
+          lipo -archs "$app/Contents/MacOS/QInk"
 
       # --version creates the application, so a missing library or plugin fails here.
       - name: Start
