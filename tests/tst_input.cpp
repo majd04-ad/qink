@@ -624,6 +624,15 @@ private slots:
     void quickMenuChoosesTools();
     void quickMenuSwitchesPressure();
     void quickMenuChoosesColors();
+
+private:
+    // Whether a press's hold time is over: its timer fired, or the press stopped it. The tests wait
+    // for the timer rather than for a time of their own, as on macOS a test process, with no window
+    // on screen, has its timers fire late: CI saw them more than 100 ms behind.
+    static bool holdTimeOver(const QTimer &timer);
+    static bool holdTimeOver(const Widget *canvas);
+    static bool holdTimeOver(const ListGesture &gesture);
+    static bool holdTimeOver(PanelList *list);
 };
 
 namespace
@@ -634,6 +643,30 @@ const QStringList widthTexts = {"Very Fine", "Fine", "Medium", "Thick", "Very Th
 const QStringList patternTexts = {"solid line", "dash line", "dash dot line", "dot line"};
 const QStringList cursorTexts = {"Pencil Cursor", "Dot Cursor"};
 
+}
+
+bool TestInput::holdTimeOver(const QTimer &timer)
+{
+    return QTest::qWaitFor(
+        [&timer] {
+            return !timer.isActive();
+        },
+        10000);
+}
+
+bool TestInput::holdTimeOver(const Widget *canvas)
+{
+    return holdTimeOver(canvas->m_holdTimer);
+}
+
+bool TestInput::holdTimeOver(const ListGesture &gesture)
+{
+    return holdTimeOver(gesture.m_holdTimer);
+}
+
+bool TestInput::holdTimeOver(PanelList *list)
+{
+    return holdTimeOver(list->gesture());
 }
 
 void TestInput::initTestCase()
@@ -1462,7 +1495,7 @@ void TestInput::pressAndHoldOpensTheQuickMenu()
     w.tablet(QEvent::TabletMove, {302, 301}, 1.0); // a hand is never quite still
     w.tablet(QEvent::TabletMove, {302, 303}, 1.0); // 3.6 from where it landed: still held
     QVERIFY(part(w.canvas, around) != blank); // the pen draws until it is known to be held
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     QCOMPARE(part(w.canvas, around), blank);
     w.tablet(QEvent::TabletRelease, {302, 303}, 0.0);
 
@@ -1481,7 +1514,7 @@ void TestInput::movingBeforeTheHoldDraws()
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     w.tablet(QEvent::TabletPress, {300, 300}, 0.5);
     w.tablet(QEvent::TabletMove, {320, 300}, 0.5);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletRelease, {320, 300}, 0.0);
 
     QCOMPARE(quickMenu.size(), 0);
@@ -1494,7 +1527,7 @@ void TestInput::pressAndHoldSetToNothingDrawsADot()
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::Nothing});
     w.tablet(QEvent::TabletPress, {300, 300}, 0.5);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
 
     QCOMPARE(quickMenu.size(), 0);
@@ -1507,7 +1540,7 @@ void TestInput::mouseHoldDoesNothing()
     Window w;
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     w.mouse(QEvent::MouseButtonPress, {300, 300});
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.mouse(QEvent::MouseButtonRelease, {300, 300});
 
     QCOMPARE(quickMenu.size(), 0);
@@ -1522,7 +1555,7 @@ void TestInput::pressAndHoldCanLendTheHand()
     w.verticalScrollBar()->setValue(300);
     w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::LendTool, Tool::HAND});
     w.tablet(QEvent::TabletPress, {300, 700}, 0.5);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     QCOMPARE(w.canvas->currentTool(), Tool::HAND);
     w.tablet(QEvent::TabletMove, {300, 600}, 0.5);
     QCOMPARE(w.verticalScrollBar()->value(), 400);
@@ -1538,7 +1571,7 @@ void TestInput::pressAndHoldWithTheHighlighterOpensTheQuickMenu()
     w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
 
     QCOMPARE(quickMenu.size(), 1);
@@ -1665,7 +1698,7 @@ void TestInput::zoomWhileHoldingIsNoHold()
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
     w.canvas->zoomTo(2.0);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
 
     QCOMPARE(quickMenu.size(), 0);
@@ -1698,7 +1731,7 @@ void TestInput::holdingStillBeforeDraggingKeepsTheGesture()
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
 
     w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletMove, {400, 350}, 1.0);
     w.tablet(QEvent::TabletRelease, {400, 350}, 0.0);
 
@@ -1716,7 +1749,7 @@ void TestInput::holdOnASelectionThenDragMovesIt()
     const int steps = w.canvas->editor().undoStack().count();
 
     w.tablet(QEvent::TabletPress, {150, 200}, 1.0);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletMove, {150, 250}, 1.0);
     w.tablet(QEvent::TabletRelease, {150, 250}, 0.0);
 
@@ -2686,7 +2719,7 @@ void TestInput::pressAndHoldLendsTheEraserWhereThePenIs()
     w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::LendTool, Tool::ERASER});
     const QPointF pen(w.canvas->ruler().centre.x(), topEdge(w).y1() - 5);
     w.tablet(QEvent::TabletPress, pen, 0.5);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     QCOMPARE(w.canvas->currentTool(), Tool::ERASER);
     QCOMPARE(w.canvas->m_lastToolEvent.pos, pen);
     w.tablet(QEvent::TabletRelease, pen, 0.0);
@@ -2790,7 +2823,7 @@ void TestInput::holdOnTheEdgeLeavesTheNextStrokeFree()
     const QLineF edge = topEdge(w);
     const QPointF onEdge(w.canvas->ruler().centre.x(), edge.y1() - 5);
     w.tablet(QEvent::TabletPress, onEdge, 0.5);
-    QTest::qWait(700);
+    QVERIFY(holdTimeOver(w.canvas));
     w.tablet(QEvent::TabletRelease, onEdge, 0.0);
 
     const QList<QPointF> path = alongTheTop(w, 40, 8);
@@ -4548,7 +4581,7 @@ void TestInput::listGestureFingerScrollsWhenQuick()
     log.events.clear();
     gesture.press(Source::Finger, {10, 10});
     gesture.move({10, 40});
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(gesture));
     gesture.move({10, 60});
     gesture.release({10, 60});
     QCOMPARE(log.events, QStringList({"scrolled 0,30", "scrolled 0,20"}));
@@ -4568,7 +4601,7 @@ void TestInput::listGestureFingerDragsAfterHold()
     ListGesture gesture;
     GestureLog log(gesture);
     gesture.press(Source::Finger, {10, 10});
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(gesture));
     gesture.move({12, 10}); // within the slop
     gesture.move({40, 10});
     gesture.release({40, 10});
@@ -4580,7 +4613,7 @@ void TestInput::listGestureFingerHoldWithoutMoveIsMenu()
     ListGesture gesture;
     GestureLog log(gesture);
     gesture.press(Source::Finger, {10, 10});
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(gesture));
     gesture.release({14, 10});
     QCOMPARE(log.events, QStringList({"menu 14,10"}));
 }
@@ -4590,7 +4623,7 @@ void TestInput::listGestureCancelDoesNothing()
     ListGesture gesture;
     GestureLog log(gesture);
     gesture.press(Source::Finger, {10, 10});
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(gesture));
     gesture.cancel();
     gesture.move({40, 10});
     gesture.release({40, 10});
@@ -4710,7 +4743,7 @@ void TestInput::panelListIgnoresEraserAndFingersNearThePen()
 
     // The pen comes near while a finger is held: the finger does nothing more.
     sendFinger(&list, screen, QEvent::TouchBegin, {70, 70});
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(&list));
     Window::proximity(true);
     sendFinger(&list, screen, QEvent::TouchUpdate, {70, 150});
     sendFinger(&list, screen, QEvent::TouchEnd, {70, 150});
@@ -4916,7 +4949,7 @@ void TestInput::heldFingerDragsAPage()
     PagesWindow w(4);
     QPointingDevice *screen = QTest::createTouchDevice();
     sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(3));
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     sendFinger(w.list, screen, QEvent::TouchUpdate, w.centre(1));
     sendFinger(w.list, screen, QEvent::TouchUpdate, w.gap(0));
     sendFinger(w.list, screen, QEvent::TouchEnd, w.gap(0));
@@ -4933,11 +4966,11 @@ void TestInput::fingerDoesNothingWhileThePenIsNear()
     });
     Window::proximity(true);
     sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(3));
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     sendFinger(w.list, screen, QEvent::TouchUpdate, w.gap(0));
     sendFinger(w.list, screen, QEvent::TouchEnd, w.gap(0));
     sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(2));
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(2));
     QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
     QVERIFY(!w.menu());
@@ -4949,7 +4982,7 @@ void TestInput::heldFingerOpensThePageMenu()
     QGuiApplication::clipboard()->clear();
     QPointingDevice *screen = QTest::createTouchDevice();
     sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(0));
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(0));
     QTRY_VERIFY(w.menu());
     QCOMPARE(w.menuTexts(), pageMenuTexts);
@@ -5044,7 +5077,7 @@ void TestInput::penComingNearEndsAFingerHold()
     });
     sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(2));
     Window::proximity(true);
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     Window::proximity(false);
     sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(2));
     QTest::qWait(50);
@@ -5065,7 +5098,7 @@ void TestInput::heldPageIsFramed()
     const QColor highlight = w.list->palette().color(QPalette::Highlight);
     QVERIFY(frame() != highlight);
     sendFinger(w.list, screen, QEvent::TouchBegin, w.centre(2));
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     QCOMPARE(frame(), highlight);
     sendFinger(w.list, screen, QEvent::TouchEnd, w.centre(2));
     QTRY_VERIFY(w.menu());
@@ -5150,7 +5183,7 @@ void TestInput::savedListMenuByButtonsNotByEraser()
 
     QPointingDevice *screen = QTest::createTouchDevice();
     sendFinger(list, screen, QEvent::TouchBegin, item);
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(list));
     sendFinger(list, screen, QEvent::TouchEnd, item);
     QTRY_VERIFY(menu());
     menu()->close();
@@ -5293,7 +5326,7 @@ void TestInput::heldFingerDragsASavedItem()
     QCOMPARE(w.canvas->editor().undoStack().count(), 0);
     // Held, it drags.
     sendFinger(w.list, screen, QEvent::TouchBegin, w.item());
-    QTest::qWait(ListGesture::HoldMilliseconds + 100);
+    QVERIFY(holdTimeOver(w.list));
     sendFinger(w.list, screen, QEvent::TouchUpdate, w.item() + QPointF(20, 0));
     QTRY_VERIFY(w.window.findChild<DragPicture *>()->isVisible());
     sendFinger(w.list, screen, QEvent::TouchUpdate, w.onPage(QPointF(200, 150), 0));

@@ -69,6 +69,8 @@ private:
     QPointF m_start;
     QPointF m_last;
     QTimer m_holdTimer;
+
+    friend class TestInput; // which waits for the hold's timer
 };
 
 #endif // LISTGESTURE_H
