@@ -20,6 +20,7 @@
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFWriter.hh>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -124,8 +125,15 @@ void overlay(QPDF &out, QPDFPageObjectHelper page, QPDFObjectHandle notes, int &
     resources.replaceKey("/XObject", xobjects);
     const std::string name = resources.getUniqueResourceName("/QInkNotes", suffix);
     xobjects.replaceKey(name, notes);
+    // What the page shows: its crop box within its media box, as PDF readers clip it.
+    const QPDFObjectHandle::Rectangle crop = page.getCropBox().getArrayAsRectangle();
+    const QPDFObjectHandle::Rectangle media = page.getMediaBox().getArrayAsRectangle();
+    const QPDFObjectHandle::Rectangle shown(std::max(crop.llx, media.llx),
+                                            std::max(crop.lly, media.lly),
+                                            std::min(crop.urx, media.urx),
+                                            std::min(crop.ury, media.ury));
     // Notes as big as the page: they fill it, in whatever direction a fraction of a point is off.
-    const std::string place = page.placeFormXObject(notes, name, page.getCropBox().getArrayAsRectangle(), true, true, true);
+    const std::string place = page.placeFormXObject(notes, name, shown, true, true, true);
     // The page's own drawing in a state of its own, so that what it leaves set does not touch the
     // notes.
     page.addPageContents(out.newStream(std::string("q\n")), true);

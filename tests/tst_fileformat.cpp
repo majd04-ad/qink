@@ -1928,8 +1928,9 @@ void TestFileFormat::exportKeepsThePdfsText()
     QVERIFY2(exported->page(0)->text(QRectF()).contains(QStringLiteral("Hello")), qPrintable(exported->page(0)->text(QRectF())));
 }
 
-// The notes land where they were written: on an upright page, a page turned by /Rotate, and a
-// page whose crop box is not at the media box's corner.
+// The notes land where they were written: on an upright page, a page turned by /Rotate, a page
+// whose crop box is not at the media box's corner, and one whose crop box is larger than its media
+// box (shown, as PDF readers show it, at the media box).
 void TestFileFormat::exportPutsNotesWhereWritten()
 {
     QTemporaryDir dir;
@@ -1941,17 +1942,20 @@ void TestFileFormat::exportPutsNotesWhereWritten()
     PdfFixtures::Spec both = pdfPage(QSizeF(300, 400));
     both.cropBox = QRectF(40, 60, 200, 250);
     both.rotate = 270;
-    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({upright, turned, cropped, both}));
+    PdfFixtures::Spec oversized = pdfPage(QSizeF(200, 300));
+    oversized.cropBox = QRectF(-20, -20, 240, 360);
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({upright, turned, cropped, both, oversized}));
     Document doc;
     doc.pages.clear();
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         doc.pages.push_back(pageOn(opened, i));
         doc.pages.back().appendElement(blackLine());
     }
     const QString out = dir.filePath(QStringLiteral("out.pdf"));
     QString error;
     QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
-    for (int i = 0; i < 4; ++i) {
+    QCOMPARE(doc.pages[4].width(), 200.0);
+    for (int i = 0; i < 5; ++i) {
         const QImage page = exportedPage(out, i);
         QVERIFY(!page.isNull());
         QCOMPARE(page.size(), QSizeF(doc.pages[size_t(i)].width(), doc.pages[size_t(i)].height()).toSize());
