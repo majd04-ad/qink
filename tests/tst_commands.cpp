@@ -629,6 +629,7 @@ private Q_SLOTS:
     void newDocumentDropsLateResults();
     void newDocumentLetsThePdfGo();
     void closingDoesNotWaitForTheDrawing();
+    void lateOldSizeKeepsThePageSharp();
     void pdfThumbnailShowsThePdf();
     void duplicatePdfPageSharesThePdf();
     void copyPastePdfPageAcrossDocuments();
@@ -5306,6 +5307,45 @@ void TestCommands::newDocumentLetsThePdfGo()
     QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
     QCOMPARE(w.widget->pdfQueue().cachedBytes(), qint64(0));
     QTRY_COMPARE(w.widget->pdfQueue().readerCount(), 0);
+}
+
+// Zoomed twice quickly, the picture for the first zoom comes back after the one for the second: the
+// page stays sharp at the second.
+void TestCommands::lateOldSizeKeepsThePageSharp()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    const QInkDoc::Page &page = w.widget->editor().document().pages[0];
+    const qreal dpr = w.widget->devicePixelRatio();
+    const QSize first(page.pixelWidth(2.0, dpr), page.pixelHeight(2.0, dpr));
+    const QSize second(page.pixelWidth(3.0, dpr), page.pixelHeight(3.0, dpr));
+    std::atomic<bool> firstDone = false;
+    w.widget->pdfQueue().setRenderFunction([first, &firstDone](const QInkDoc::PdfRef &source, int pageIndex, QSize size, const std::atomic<bool> &abort) {
+        if (size == first) {
+            QThread::msleep(400); // drawn slowly, so that it comes back last
+        }
+        QImage image = QInkDoc::Pdf::Reader(source).render(pageIndex, size, &abort);
+        if (size == first) {
+            firstDone = true;
+        }
+        return image;
+    });
+    w.widget->zoomTo(2.0);
+    QTRY_COMPARE(w.widget->pdfQueue().waiting() > 0, true); // the first is being drawn
+    w.widget->zoomTo(3.0);
+    QTRY_VERIFY(firstDone.load());
+    QTRY_COMPARE(w.widget->pdfQueue().waiting(), 0);
+    QTRY_VERIFY(w.widget->pdfQueue().hasPicture(page.pdf(), 0, second));
+    QTest::qWait(100);
+    QVERIFY(w.widget->pdfQueue().hasPicture(page.pdf(), 0, first)); // it came, and is kept
+    w.widget->updateAllPageBuffers(true); // drawn again, with both pictures there to choose from
+    QCOMPARE(w.widget->pageBuffers().at(0).size(), second);
+    // The edge of the square, sharp at zoom 3: the first picture stretched would blur it.
+    QVERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(20.4, 80))));
+    QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(19.6, 80))));
 }
 
 // A window closed while a page takes long to draw closes at once: the drawing is stopped.
