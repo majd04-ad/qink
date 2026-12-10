@@ -37,8 +37,9 @@ public:
         int pageIndex = 0;
         QSize size;
     };
-    // Draws a page; runs on the queue's thread. A null image is a page that cannot be drawn.
-    using RenderFunction = std::function<QImage(const QInkDoc::PdfRef &source, int pageIndex, QSize size)>;
+    // Draws a page; runs on the queue's thread. A null image is a page that cannot be drawn. abort
+    // turns true when the queue is going away: the drawing should stop.
+    using RenderFunction = std::function<QImage(const QInkDoc::PdfRef &source, int pageIndex, QSize size, const std::atomic<bool> &abort)>;
 
     // The most the pictures kept may take, in bytes, the pages wanted now aside.
     static constexpr qint64 DefaultBudget = 256LL * 1024 * 1024;
@@ -117,6 +118,7 @@ private:
     std::atomic<int> m_rendered = 0;
     std::atomic<int> m_renderedOnMainThread = 0;
     std::atomic<int> m_readerCount = 0;
+    std::atomic<bool> m_abort = false; // set as the queue goes: the page being drawn is stopped
     std::thread m_thread;
 };
 

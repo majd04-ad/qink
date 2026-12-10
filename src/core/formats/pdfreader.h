@@ -10,6 +10,7 @@
 #include <QSize>
 #include <QSizeF>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -67,8 +68,8 @@ public:
 
     const PdfRef &source() const;
     // The page drawn to exactly size pixels, on white, with the PDF's own annotations; a null image
-    // if it cannot be drawn.
-    QImage render(int pageIndex, QSize size);
+    // if it cannot be drawn, or if abort turns true meanwhile.
+    QImage render(int pageIndex, QSize size, const std::atomic<bool> *abort = nullptr);
 
 private:
     PdfRef m_source;

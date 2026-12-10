@@ -14,6 +14,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <atomic>
+
 using namespace QInkDoc;
 
 namespace
@@ -86,6 +88,7 @@ private slots:
     void entryNameIsTheHash();
     void readingDoesNotCopyThePdf();
     void accentedPasswordOfAnOlderPdf();
+    void renderStopsWhenAborted();
 };
 
 void TestPdf::fixtureOpens()
@@ -318,6 +321,18 @@ void TestPdf::accentedPasswordOfAnOlderPdf()
     const Pdf::OpenedFile current = Pdf::open(PdfFixtures::pages({page()}, password.toUtf8()), QStringLiteral("new.pdf"), modern.prompt());
     QVERIFY(current.source);
     QCOMPARE(current.source->password, password.toUtf8());
+}
+
+// Told to stop, poppler stops drawing: no picture of the page comes back.
+void TestPdf::renderStopsWhenAborted()
+{
+    PdfFixtures::Spec spec = page();
+    spec.redSquare = QRectF(20, 200, 40, 40);
+    Pdf::Reader reader(source(PdfFixtures::pages({spec})));
+    const std::atomic<bool> go = false;
+    QVERIFY(isRed(reader.render(0, QSize(200, 300), &go).pixel(40, 80)));
+    const std::atomic<bool> stop = true;
+    QVERIFY(reader.render(0, QSize(200, 300), &stop).isNull());
 }
 
 QTEST_MAIN(TestPdf)

@@ -6,6 +6,7 @@
 #include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
+#include <QVariant>
 
 #include <poppler-qt6.h>
 
@@ -31,6 +32,12 @@ std::unique_ptr<Poppler::Document> load(const QByteArray &data, const QByteArray
         document->setRenderHint(Poppler::Document::TextAntialiasing, true);
     }
     return document;
+}
+
+// poppler's question while drawing: stop now? The payload is the std::atomic<bool> to read.
+bool aborted(const QVariant &payload)
+{
+    return reinterpret_cast<const std::atomic<bool> *>(payload.value<quintptr>())->load();
 }
 
 }
@@ -114,7 +121,7 @@ const PdfRef &Reader::source() const
     return m_source;
 }
 
-QImage Reader::render(int pageIndex, QSize size)
+QImage Reader::render(int pageIndex, QSize size, const std::atomic<bool> *abort)
 {
     if (!m_opened) {
         m_opened = true;
@@ -134,9 +141,12 @@ QImage Reader::render(int pageIndex, QSize size)
     if (!(points.width() > 0 && points.height() > 0)) {
         return QImage();
     }
-    QImage image = page->renderToImage(72.0 * size.width() / points.width(), 72.0 * size.height() / points.height());
-    if (image.isNull()) {
-        return image;
+    const double xres = 72.0 * size.width() / points.width();
+    const double yres = 72.0 * size.height() / points.height();
+    QImage image = abort ? page->renderToImage(xres, yres, -1, -1, -1, -1, Poppler::Page::Rotate0, nullptr, nullptr, aborted, QVariant::fromValue(reinterpret_cast<quintptr>(abort)))
+                         : page->renderToImage(xres, yres);
+    if (image.isNull() || (abort && *abort)) {
+        return QImage(); // stopped: what poppler drew so far is no picture of the page
     }
     // poppler rounds the page's size its own way: a pixel more or less is stretched away.
     if (image.size() != size) {

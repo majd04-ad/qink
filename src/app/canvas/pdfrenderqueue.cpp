@@ -18,6 +18,7 @@ PdfRenderQueue::PdfRenderQueue(QObject *parent)
 
 PdfRenderQueue::~PdfRenderQueue()
 {
+    m_abort = true; // the page being drawn is stopped, not waited for
     {
         const std::lock_guard lock(m_mutex);
         m_stop = true;
@@ -217,14 +218,14 @@ void PdfRenderQueue::run()
 
         QImage image;
         if (render) {
-            image = render(request.source, request.pageIndex, request.size);
+            image = render(request.source, request.pageIndex, request.size, m_abort);
         } else {
             std::unique_ptr<QInkDoc::Pdf::Reader> &reader = readers[request.source->entryName];
             if (!reader) {
                 reader = std::make_unique<QInkDoc::Pdf::Reader>(request.source);
                 m_readerCount = static_cast<int>(readers.size());
             }
-            image = reader->render(request.pageIndex, request.size);
+            image = reader->render(request.pageIndex, request.size, &m_abort);
         }
         ++m_rendered;
         if (QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread()) {

@@ -67,6 +67,7 @@
 #include <QToolBar>
 #include <QTouchEvent>
 #include <QXmlStreamWriter>
+#include <atomic>
 #include <functional>
 #include <thread>
 
@@ -627,6 +628,7 @@ private Q_SLOTS:
     void closingWhileDrawingIsSafe();
     void newDocumentDropsLateResults();
     void newDocumentLetsThePdfGo();
+    void closingDoesNotWaitForTheDrawing();
     void pdfThumbnailShowsThePdf();
     void duplicatePdfPageSharesThePdf();
     void copyPastePdfPageAcrossDocuments();
@@ -5114,9 +5116,9 @@ bool isWhitePixel(QRgb pixel)
 // Draws pages as they are, after waiting ms on the queue's thread.
 PdfRenderQueue::RenderFunction slowly(int ms)
 {
-    return [ms](const QInkDoc::PdfRef &source, int pageIndex, QSize size) {
+    return [ms](const QInkDoc::PdfRef &source, int pageIndex, QSize size, const std::atomic<bool> &abort) {
         QThread::msleep(static_cast<unsigned long>(ms));
-        return QInkDoc::Pdf::Reader(source).render(pageIndex, size);
+        return QInkDoc::Pdf::Reader(source).render(pageIndex, size, &abort);
     };
 }
 
@@ -5220,7 +5222,7 @@ void TestCommands::failedPageShowsPaperOnce()
     QTemporaryDir dir;
     Window w;
     std::atomic<int> tried = 0;
-    w.widget->pdfQueue().setRenderFunction([&tried](const QInkDoc::PdfRef &, int, QSize) {
+    w.widget->pdfQueue().setRenderFunction([&tried](const QInkDoc::PdfRef &, int, QSize, const std::atomic<bool> &) {
         ++tried;
         return QImage();
     });
@@ -5304,6 +5306,32 @@ void TestCommands::newDocumentLetsThePdfGo()
     QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
     QCOMPARE(w.widget->pdfQueue().cachedBytes(), qint64(0));
     QTRY_COMPARE(w.widget->pdfQueue().readerCount(), 0);
+}
+
+// A window closed while a page takes long to draw closes at once: the drawing is stopped.
+void TestCommands::closingDoesNotWaitForTheDrawing()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = redSquarePdf(dir);
+    std::atomic<bool> drawing = false;
+    QElapsedTimer closing;
+    {
+        Window w;
+        w.widget->pdfQueue().setRenderFunction([&drawing](const QInkDoc::PdfRef &, int, QSize, const std::atomic<bool> &abort) {
+            drawing = true;
+            QElapsedTimer timer; // a page that takes 10 s, unless stopped
+            timer.start();
+            while (!abort && timer.elapsed() < 10000) {
+                QThread::msleep(5);
+            }
+            return QImage();
+        });
+        QVERIFY(w.window.loadFile(pdf));
+        QTRY_VERIFY(drawing.load());
+        closing.start();
+    }
+    QVERIFY2(closing.elapsed() < 2000, qPrintable(QString::number(closing.elapsed())));
 }
 
 void TestCommands::pdfThumbnailShowsThePdf()
