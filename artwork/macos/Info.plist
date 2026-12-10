@@ -29,6 +29,19 @@
                                 <string>xopp</string>
                         </array>
                 </dict>
+                <!-- PDFs open to be written on: offered in Open With, never made their default app. -->
+                <dict>
+                        <key>CFBundleTypeName</key>
+                        <string>PDF document</string>
+                        <key>CFBundleTypeRole</key>
+                        <string>Viewer</string>
+                        <key>LSHandlerRank</key>
+                        <string>Alternate</string>
+                        <key>LSItemContentTypes</key>
+                        <array>
+                                <string>com.adobe.pdf</string>
+                        </array>
+                </dict>
         </array>
 </dict>
 </plist>

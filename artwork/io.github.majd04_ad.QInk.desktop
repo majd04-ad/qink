@@ -6,4 +6,4 @@ Icon=io.github.majd04_ad.QInk
 Exec=qink %F
 Terminal=false
 Categories=Office;
-MimeType=application/x-qink;application/x-xopp;application/x-xojpp;application/x-xoj;
+MimeType=application/x-qink;application/x-xopp;application/x-xojpp;application/x-xoj;application/pdf;
