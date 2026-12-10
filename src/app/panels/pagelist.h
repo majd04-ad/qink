@@ -90,6 +90,7 @@ private:
         QPixmap pixmap;
         quint64 revision = 0;
         SelectionStamp selection;
+        bool pdfPictureCame = false; // its PDF page's picture is drawn: shown until drawn again with it
     };
     SelectionStamp selectionStamp(size_t pageNum) const;
     // Lets go of thumbnails more than a few views away from sight.

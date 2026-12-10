@@ -123,7 +123,7 @@ bool PageList::isThumbnailCurrent(size_t pageNum) const
         return false;
     }
     const Thumbnail &thumbnail = m_thumbnails.at(pageNum);
-    return !thumbnail.pixmap.isNull() && thumbnail.selection == selectionStamp(pageNum)
+    return !thumbnail.pixmap.isNull() && !thumbnail.pdfPictureCame && thumbnail.selection == selectionStamp(pageNum)
         && thumbnail.revision == m_editor.document().pages.at(pageNum).revision() && thumbnail.pixmap.size() == pixelSize(pageNum);
 }
 
@@ -367,7 +367,7 @@ void PageList::refresh()
         }
     }
     painter.end();
-    m_thumbnails[i] = Thumbnail{pixmap, page.revision(), selectionStamp(i)};
+    m_thumbnails[i] = Thumbnail{pixmap, page.revision(), selectionStamp(i), false};
     update(m_rects.at(i).toAlignedRect().adjusted(-3, -3, 3, 3));
     if (more) {
         QMetaObject::invokeMethod(this, &PageList::refresh, Qt::QueuedConnection);
@@ -487,7 +487,7 @@ void PageList::pdfPictureReady(const QString &entryName, int pageIndex, QSize si
     for (size_t i = 0; i < pages.size() && i < m_thumbnails.size(); ++i) {
         const QInkDoc::Page &page = pages[i];
         if (page.hasPdf() && page.pdf()->entryName == entryName && page.pdfPage() == pageIndex && m_thumbnails[i].pixmap.size() == size) {
-            m_thumbnails[i] = Thumbnail(); // drawn again, with its picture
+            m_thumbnails[i].pdfPictureCame = true; // drawn again, with its picture
             stale = true;
         }
     }

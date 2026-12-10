@@ -631,6 +631,7 @@ private Q_SLOTS:
     void closingDoesNotWaitForTheDrawing();
     void lateOldSizeKeepsThePageSharp();
     void pdfThumbnailShowsThePdf();
+    void pdfPictureKeepsTheThumbnailShown();
     void duplicatePdfPageSharesThePdf();
     void copyPastePdfPageAcrossDocuments();
     void pastedPdfPageReusesTheSameSource();
@@ -5396,6 +5397,35 @@ void TestCommands::pdfThumbnailShowsThePdf()
     QTRY_VERIFY(isRedPixel(thumbnailPixel(QPointF(40, 80))));
     QVERIFY(isWhitePixel(thumbnailPixel(QPointF(150, 250))));
     QCOMPARE(w.list->pdfQueue().renderedOnMainThread(), 0);
+}
+
+// The PDF page's picture coming: the thumbnail shown keeps showing, strokes and all, until it is
+// drawn again with the picture.
+void TestCommands::pdfPictureKeepsTheThumbnailShown()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(redSquarePdf(dir), {});
+    QVERIFY(opened.source);
+    PanelWindow w({842.0});
+    w.list->pdfQueue().setRenderFunction(slowly(300));
+    QInkDoc::Document document;
+    document.pages.front().setWidth(200);
+    document.pages.front().setHeight(300);
+    document.pages.front().setPdf(opened.source, 0);
+    document.pages.front().appendElement(strokeAt(150, 250));
+    w.canvas->setDocument(document);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0)); // without the picture: it takes 300 ms
+    QCOMPARE(w.list->pdfQueue().renderedCount(), 0);
+    bool shownWhenReady = false;
+    bool arrived = false;
+    connect(&w.list->pdfQueue(), &PdfRenderQueue::ready, w.list, [&]() {
+        arrived = true;
+        shownWhenReady = w.list->hasThumbnail(0);
+    });
+    QTRY_VERIFY(arrived);
+    QVERIFY(shownWhenReady);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
 }
 
 void TestCommands::duplicatePdfPageSharesThePdf()
