@@ -188,6 +188,7 @@ private Q_SLOTS:
     void pagenoWithSuffixIsRead();
     void importAsksThePdfsPassword();
     void exportWritesThePdfBeside();
+    void failedExportLeavesThePdfBesideAsItWas();
     void secondPdfExportsAsPictures();
     void importReadsEveryPaper_data();
     void importReadsEveryPaper();
@@ -1192,6 +1193,27 @@ void TestXopp::exportWritesThePdfBeside()
     QVERIFY(!back.pages[1].hasPdf());
     QCOMPARE(back.pages[2].pdfPage(), 0);
     QCOMPARE(back.pages[0].pdf()->data, data);
+}
+
+// The .xopp not written: the PDF beside it is as it was before, or not there if it was not.
+void TestXopp::failedExportLeavesThePdfBesideAsItWas()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    const QInkDoc::PdfRef pdf = openPdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    Document doc = documentOn({{pdf, 0}});
+    const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("out.xopp"))); // a folder: the .xopp cannot be written
+    const QString beside = xopp + QStringLiteral(".bg.pdf");
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::saveXopp(doc, xopp, losses));
+    QVERIFY(!QFileInfo::exists(beside));
+
+    QVERIFY(PdfFixtures::write(beside, QByteArray("the PDF exported before")));
+    QVERIFY(!QInkDoc::saveXopp(doc, xopp, losses));
+    QFile kept(beside);
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), QByteArray("the PDF exported before"));
 }
 
 // Xournal++ shows one PDF a document: pages of any other go out as pictures under their notes.

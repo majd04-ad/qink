@@ -663,12 +663,24 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses)
     if (writer.hasError()) {
         return false;
     }
-    // The PDF where Xournal++ looks for one attached to a .xopp: <file>.bg.pdf.
-    if (attached && !writeFileSafely(fileName + QStringLiteral(".bg.pdf"), attached->data)) {
-        qCWarning(lcDocument) << "Could not write" << fileName + QStringLiteral(".bg.pdf");
-        return false;
+    // The PDF where Xournal++ looks for one attached to a .xopp: <file>.bg.pdf. If the .xopp then
+    // cannot be written, the PDF there before is put back (or the new one taken away).
+    const QString beside = fileName + QStringLiteral(".bg.pdf");
+    std::optional<QByteArray> before;
+    if (attached) {
+        QFile previous(beside);
+        if (previous.open(QIODevice::ReadOnly)) {
+            before = previous.readAll();
+        }
+        if (!writeFileSafely(beside, attached->data)) {
+            qCWarning(lcDocument) << "Could not write" << beside;
+            return false;
+        }
     }
     if (!writeGzipFile(fileName, xml)) {
+        if (attached && (before ? !writeFileSafely(beside, *before) : !QFile::remove(beside))) {
+            qCWarning(lcDocument) << "Could not put back" << beside;
+        }
         return false;
     }
     qCDebug(lcDocument) << "Exported" << document.pages.size() << "pages to" << fileName;
