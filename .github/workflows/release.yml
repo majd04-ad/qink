@@ -120,12 +120,20 @@ jobs:
         shell: bash
         run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja
 
+      # The versions of what poppler is built on, in its cache key: one updated is built on again.
+      - name: Dependency versions
+        id: deps
+        shell: bash
+        run: |
+          dpkg-query -W libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev zlib1g-dev | tee deps.txt
+          echo "hash=$(sha256sum < deps.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Cache poppler
         id: poppler
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/poppler
-          key: poppler-release-linux-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+          key: poppler-release-linux-${{ steps.deps.outputs.hash }}-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
 
       - name: Build poppler
         if: steps.poppler.outputs.cache-hit != 'true'
@@ -262,12 +270,20 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DPKG_CONFIG_EXECUTABLE="$RUNNER_TEMP/no-pkg-config.exe"
 
+      # The versions of what poppler is built on, in its cache key: one updated is built on again.
+      - name: Dependency versions
+        id: deps
+        shell: bash
+        run: |
+          vcpkg list | tee deps.txt
+          echo "hash=$(sha256sum < deps.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Cache poppler
         id: poppler
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/poppler
-          key: poppler-release-windows-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+          key: poppler-release-windows-${{ steps.deps.outputs.hash }}-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
 
       - name: Build poppler
         if: steps.poppler.outputs.cache-hit != 'true'
@@ -399,12 +415,20 @@ jobs:
         shell: bash
         run: .github/scripts/build-qpdf.sh "$RUNNER_TEMP/qpdf" -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 
+      # The versions of what poppler is built on, in its cache key: one updated is built on again.
+      - name: Dependency versions
+        id: deps
+        shell: bash
+        run: |
+          brew list --versions freetype fontconfig jpeg-turbo libpng openjpeg little-cms2 boost | tee deps.txt
+          echo "hash=$(shasum -a 256 < deps.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Cache poppler
         id: poppler
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/poppler
-          key: poppler-release-macos-15-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
+          key: poppler-release-macos-15-${{ steps.deps.outputs.hash }}-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
 
       - name: Build poppler
         if: steps.poppler.outputs.cache-hit != 'true'
