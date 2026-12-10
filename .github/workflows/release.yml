@@ -416,7 +416,7 @@ jobs:
         run: |
           echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
           export PKG_CONFIG_PATH="$RUNNER_TEMP/poppler/lib/pkgconfig"
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
+          cmake -B build -G Ninja -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libzip;$RUNNER_TEMP/qpdf"
 
       - name: Build
         run: cmake --build build
