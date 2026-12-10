@@ -262,6 +262,7 @@ private Q_SLOTS:
     void failedExportReturnsAnError();
     void passwordAskedOncePerPdf();
     void passwordPromptNamesThePage();
+    void pasteReusesAnOpenPdfWithoutReadingIt();
     void unusedPdfIsNotSaved();
     void copiedPagePictureShowsThePdf();
 };
@@ -1846,6 +1847,28 @@ void TestFileFormat::damagedPdfEntryFails()
     Document doc;
     QVERIFY(!doc.loadQInk(qinkNamingPdf(dir, 0, {{QStringLiteral("pdfs/a.pdf"), QByteArray("not a PDF"), false}})));
     QVERIFY(!doc.pages[0].hasPdf());
+}
+
+// A page pasted on a PDF the reader has open already takes that one as it is: its bytes are neither
+// decoded from the clipboard nor read again by poppler (here they are no PDF at all, to show it).
+void TestFileFormat::pasteReusesAnOpenPdfWithoutReadingIt()
+{
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300))}));
+    QVERIFY(opened.source);
+    QCOMPARE(opened.source->pageCount, 2);
+    const std::unique_ptr<QMimeData> data(QInkDoc::Clipboard::pageData(pageOn(opened, 1)));
+
+    auto open = std::make_shared<QInkDoc::PdfSource>();
+    open->entryName = opened.source->entryName;
+    open->data = QByteArray("not read");
+    open->pageCount = 2;
+    const QInkDoc::PdfRef known = open;
+    const std::optional<QInkDoc::Page> pasted = QInkDoc::Clipboard::page(*data, {}, [&known](const QString &name) -> QInkDoc::PdfRef {
+        return name == known->entryName ? known : nullptr;
+    });
+    QVERIFY(pasted);
+    QCOMPARE(pasted->pdf().get(), known.get());
+    QCOMPARE(pasted->pdfPage(), 1);
 }
 
 // A document with two protected PDFs asks for each by the first page it lies under, not by the

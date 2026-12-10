@@ -97,7 +97,8 @@ OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prom
     if (opened.status != OpenStatus::Ok) {
         return {};
     }
-    return {makePdfSource(std::move(data), name, password), std::move(opened.pageSizes), false};
+    const int pageCount = static_cast<int>(opened.pageSizes.size());
+    return {makePdfSource(std::move(data), name, password, pageCount), std::move(opened.pageSizes), false};
 }
 
 OpenedFile openFile(const QString &fileName, const PasswordPrompt &prompt)

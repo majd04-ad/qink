@@ -241,7 +241,12 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
         }
         if (isStart(reader, u"pdf")) {
             const QString name = reader.attributes().value(QStringLiteral("name")).toString();
-            inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText().toLatin1()));
+            const PdfRef open = known ? known(name) : nullptr;
+            if (open && open->pageCount > 0) {
+                reader.skipCurrentElement(); // open already, and counted: its bytes are not needed
+            } else {
+                inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText().toLatin1()));
+            }
             continue;
         }
         const bool background = isStart(reader, u"background");
@@ -263,9 +268,10 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
                 if (it == pdfs.end()) {
                     // One the reader has open already: neither read again nor asked about.
                     if (const PdfRef open = known ? known(name) : nullptr) {
-                        const Pdf::Opened opened = Pdf::inspect(open->data, open->password);
-                        if (opened.status == Pdf::OpenStatus::Ok) {
-                            it = pdfs.insert(name, {open, static_cast<int>(opened.pageSizes.size())});
+                        // Its page count as it was opened with; read again only if not known.
+                        const int pageCount = open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
+                        if (pageCount > 0) {
+                            it = pdfs.insert(name, {open, pageCount});
                         }
                     }
                 }
@@ -287,7 +293,8 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
                         return false;
                     }
                     // Where it came from before is not known.
-                    it = pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password), static_cast<int>(opened.pageSizes.size())});
+                    const int pageCount = static_cast<int>(opened.pageSizes.size());
+                    it = pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password, pageCount), pageCount});
                 }
                 bool ok = false;
                 const int pageIndex = attributes.value(QStringLiteral("pdfpage")).toInt(&ok);

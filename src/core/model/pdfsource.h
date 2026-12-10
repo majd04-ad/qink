@@ -22,6 +22,8 @@ struct PdfSource {
     QString originalName;
     // The password it opened with, for this session only: never written anywhere.
     QByteArray password;
+    // Its pages, as counted when it was opened; 0 when not known.
+    int pageCount = 0;
 };
 
 using PdfRef = std::shared_ptr<const PdfSource>;
@@ -30,7 +32,7 @@ using PdfRef = std::shared_ptr<const PdfSource>;
 QString pdfEntryName(const QByteArray &data);
 
 // A source of these bytes, named by their hash.
-PdfRef makePdfSource(QByteArray data, QString originalName, QByteArray password);
+PdfRef makePdfSource(QByteArray data, QString originalName, QByteArray password, int pageCount = 0);
 
 }
 
