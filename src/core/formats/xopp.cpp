@@ -339,19 +339,21 @@ QStringList pdfCandidates(const QString &xopp, const PdfBackgrounds &pdfs)
     return candidates;
 }
 
-// Puts the PDF under the pages drawn on it; pages whose PDF is not found stay blank (a loss).
-// False if the user cancelled its password.
+// Puts the PDF under the pages drawn on it; pages whose PDF is not found, cannot be read or lacks
+// their page stay blank (a loss of either kind). False if the user cancelled its password.
 bool placePdf(Document &imported, const QString &xopp, const PdfBackgrounds &pdfs, XoppLosses &losses, const Pdf::PasswordPrompt &prompt)
 {
     if (pdfs.pages.empty()) {
         return true;
     }
     Pdf::OpenedFile opened;
+    bool found = false; // a file is where the PDF should be
     if (pdfs.named && !pdfs.fileName.isEmpty()) {
         for (const QString &candidate : pdfCandidates(xopp, pdfs)) {
             if (!QFileInfo(candidate).isFile()) {
                 continue;
             }
+            found = true;
             opened = Pdf::openFile(candidate, prompt);
             if (opened.cancelled) {
                 return false;
@@ -365,7 +367,7 @@ bool placePdf(Document &imported, const QString &xopp, const PdfBackgrounds &pdf
         if (opened.source && pdfPage >= 0 && pdfPage < int(opened.pageSizes.size())) {
             imported.pages[pageIndex].setPdf(opened.source, pdfPage);
         } else {
-            losses.insert(XoppLoss::PdfBackground);
+            losses.insert(found ? XoppLoss::PdfUnreadable : XoppLoss::PdfBackground);
         }
     }
     return true;

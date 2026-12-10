@@ -1110,9 +1110,21 @@ void TestXopp::importWithoutThePdfIsBlank()
     Document other;
     XoppLosses lost;
     QVERIFY(QInkDoc::loadXopp(other, beyond, lost));
-    QCOMPARE(lost, XoppLosses({XoppLoss::PdfBackground}));
+    QCOMPARE(lost, XoppLosses({XoppLoss::PdfUnreadable})); // found, but without that page
     QVERIFY(other.pages[0].hasPdf());
     QVERIFY(!other.pages[1].hasPdf());
+
+    // Found, but damaged.
+    QVERIFY(PdfFixtures::write(dir.filePath(QStringLiteral("broken.pdf")), QByteArray("%PDF-1.7 not really")));
+    const QString broken = writeFile(dir,
+                                     xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="broken.pdf" pageno="1"/>)")),
+                                     true,
+                                     QStringLiteral("broken.xopp"));
+    Document damaged;
+    XoppLosses unread;
+    QVERIFY(QInkDoc::loadXopp(damaged, broken, unread));
+    QCOMPARE(unread, XoppLosses({XoppLoss::PdfUnreadable}));
+    QVERIFY(!damaged.pages[0].hasPdf());
 }
 
 // Xournal++ reads the page number's leading digits: "2ll" is page 2.

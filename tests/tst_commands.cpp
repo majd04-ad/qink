@@ -3004,7 +3004,9 @@ void TestCommands::xoppLossMessageListsEveryLoss()
                                  XoppLoss::LatexPicture,
                                  XoppLoss::LatexLeftOut,
                                  XoppLoss::ImageLeftOut,
-                                 XoppLoss::UprightText};
+                                 XoppLoss::UprightText,
+                                 XoppLoss::PdfAsPicture,
+                                 XoppLoss::PdfUnreadable};
     QSet<QString> lines;
     for (XoppLoss loss : all) {
         const QString message = MainWindow::xoppLossMessage({loss});
