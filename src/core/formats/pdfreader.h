@@ -15,6 +15,8 @@
 #include <optional>
 #include <vector>
 
+class QBuffer;
+
 namespace Poppler
 {
 class Document;
@@ -70,6 +72,7 @@ public:
 
 private:
     PdfRef m_source;
+    std::unique_ptr<QBuffer> m_buffer; // what m_document reads, from m_source's bytes
     std::unique_ptr<Poppler::Document> m_document;
     bool m_opened = false;
 };

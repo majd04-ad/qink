@@ -25,6 +25,7 @@ struct Spec {
     QRectF redSquare; // filled red; none when empty
     QString text; // at (20, 20), 12 points; none when empty
     QRectF annotation; // a square annotation filled green by its appearance; none when empty
+    qsizetype padding = 0; // bytes of a stream the page names but never shows, which do not compress
 };
 
 // A PDF of these pages; encrypted (AES-256, user and owner password the same) when a password is

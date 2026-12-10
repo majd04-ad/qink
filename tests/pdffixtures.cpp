@@ -4,6 +4,7 @@
 #include "pdffixtures.h"
 
 #include <QFile>
+#include <QRandomGenerator>
 
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -85,6 +86,12 @@ QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password)
             QPDFObjectHandle annotations = QPDFObjectHandle::newArray();
             annotations.appendItem(pdf.makeIndirectObject(annotation));
             page.replaceKey("/Annots", annotations);
+        }
+        if (spec.padding > 0) {
+            std::string padding(static_cast<size_t>(spec.padding), '\0');
+            QRandomGenerator random(1); // the same bytes every time
+            random.fillRange(reinterpret_cast<quint32 *>(padding.data()), padding.size() / sizeof(quint32));
+            page.replaceKey("/QInkPadding", pdf.makeIndirectObject(QPDFObjectHandle::newStream(&pdf, padding)));
         }
         document.addPage(QPDFPageObjectHelper(pdf.makeIndirectObject(page)), false);
     }

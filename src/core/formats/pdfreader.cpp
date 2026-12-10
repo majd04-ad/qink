@@ -3,6 +3,7 @@
 
 #include "core/formats/pdfreader.h"
 
+#include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
 
@@ -14,10 +15,17 @@ namespace QInkDoc::Pdf
 namespace
 {
 
-// The document, unlocked with the password if it needs one; null if poppler cannot read it.
-std::unique_ptr<Poppler::Document> load(const QByteArray &data, const QByteArray &password)
+// The document, unlocked with the password if it needs one; null if poppler cannot read it. poppler
+// reads it through buffer, from data itself (loadFromData would copy it): buffer must outlive the
+// document.
+std::unique_ptr<Poppler::Document> load(const QByteArray &data, const QByteArray &password, std::unique_ptr<QBuffer> &buffer)
 {
-    std::unique_ptr<Poppler::Document> document = Poppler::Document::loadFromData(data, password, password);
+    buffer = std::make_unique<QBuffer>();
+    buffer->setData(data); // shared, never changed
+    if (!buffer->open(QIODevice::ReadOnly)) {
+        return nullptr;
+    }
+    std::unique_ptr<Poppler::Document> document = Poppler::Document::load(buffer.get(), password, password);
     if (document) {
         document->setRenderHint(Poppler::Document::Antialiasing, true);
         document->setRenderHint(Poppler::Document::TextAntialiasing, true);
@@ -29,7 +37,8 @@ std::unique_ptr<Poppler::Document> load(const QByteArray &data, const QByteArray
 
 Opened inspect(const QByteArray &data, const QByteArray &password)
 {
-    const std::unique_ptr<Poppler::Document> document = load(data, password);
+    std::unique_ptr<QBuffer> buffer;
+    const std::unique_ptr<Poppler::Document> document = load(data, password, buffer);
     if (!document) {
         return {};
     }
@@ -99,7 +108,7 @@ QImage Reader::render(int pageIndex, QSize size)
 {
     if (!m_opened) {
         m_opened = true;
-        m_document = load(m_source->data, m_source->password);
+        m_document = load(m_source->data, m_source->password, m_buffer);
         if (m_document && m_document->isLocked()) {
             m_document.reset();
         }

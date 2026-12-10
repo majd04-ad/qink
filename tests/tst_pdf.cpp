@@ -10,6 +10,7 @@
 #include <poppler-qt6.h>
 
 #include <QCryptographicHash>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -83,6 +84,7 @@ private slots:
     void openFileKeepsItsName();
     void damagedIsRefused();
     void entryNameIsTheHash();
+    void readingDoesNotCopyThePdf();
 };
 
 void TestPdf::fixtureOpens()
@@ -243,6 +245,56 @@ void TestPdf::entryNameIsTheHash()
     const QString expected = QStringLiteral("pdfs/") + QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".pdf");
     QCOMPARE(pdfEntryName(data), expected);
     QCOMPARE(source(data)->entryName, expected);
+}
+
+namespace
+{
+
+// The most memory the process has held, in bytes, since the last resetPeakMemory(); Linux only.
+std::optional<qint64> peakMemory()
+{
+    QFile status(QStringLiteral("/proc/self/status"));
+    if (!status.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    for (const QByteArray &line : status.readAll().split('\n')) {
+        if (line.startsWith("VmHWM:")) {
+            return line.mid(6).trimmed().split(' ').value(0).toLongLong() * 1024;
+        }
+    }
+    return std::nullopt;
+}
+
+bool resetPeakMemory()
+{
+    QFile clear(QStringLiteral("/proc/self/clear_refs"));
+    return clear.open(QIODevice::WriteOnly) && clear.write("5") == 1;
+}
+
+}
+
+// A large PDF is read and drawn from the bytes the document holds: poppler keeps no copy of its own.
+void TestPdf::readingDoesNotCopyThePdf()
+{
+    constexpr qint64 Size = 64 * 1024 * 1024;
+    PdfFixtures::Spec spec = page();
+    spec.redSquare = QRectF(20, 200, 40, 40);
+    spec.padding = Size;
+    const PdfRef pdf = source(PdfFixtures::pages({spec}));
+    QVERIFY(pdf->data.size() > Size);
+    if (!resetPeakMemory() || !peakMemory()) {
+        QSKIP("The peak memory is measured on Linux only");
+    }
+
+    const qint64 before = *peakMemory();
+    QCOMPARE(Pdf::inspect(pdf->data).status, Pdf::OpenStatus::Ok);
+    {
+        Pdf::Reader reader(pdf);
+        QVERIFY(isRed(reader.render(0, QSize(200, 300)).pixel(40, 80)));
+        QVERIFY(isRed(reader.render(0, QSize(100, 150)).pixel(20, 40)));
+    }
+    const qint64 grown = *peakMemory() - before;
+    QVERIFY2(grown < Size / 4, qPrintable(QStringLiteral("peak grew by %1 MB").arg(grown / 1024 / 1024)));
 }
 
 QTEST_MAIN(TestPdf)
