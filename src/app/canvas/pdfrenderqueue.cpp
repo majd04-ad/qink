@@ -94,6 +94,38 @@ void PdfRenderQueue::request(const std::vector<Request> &wanted)
     dropOverBudget();
 }
 
+void PdfRenderQueue::keepOnly(const std::set<QString> &entryNames)
+{
+    const auto gone = [&entryNames](const Key &key) {
+        return !entryNames.contains(std::get<0>(key));
+    };
+    for (auto it = m_pictures.begin(); it != m_pictures.end();) {
+        if (gone(it->first)) {
+            m_bytes -= it->second.image.sizeInBytes();
+            it = m_pictures.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::erase_if(m_failed, gone);
+    std::erase_if(m_wanted, gone);
+    std::erase_if(m_held, [&gone](const auto &result) {
+        return gone(result.first);
+    });
+    {
+        const std::lock_guard lock(m_mutex);
+        if (m_keep == entryNames) {
+            return;
+        }
+        m_keep = entryNames;
+        m_dropReaders = true;
+        std::erase_if(m_queue, [&entryNames](const Request &request) {
+            return !entryNames.contains(request.source->entryName);
+        });
+    }
+    m_wake.notify_all();
+}
+
 void PdfRenderQueue::setRenderFunction(RenderFunction render)
 {
     const std::lock_guard lock(m_mutex);
@@ -127,6 +159,11 @@ qint64 PdfRenderQueue::cachedBytes() const
     return m_bytes;
 }
 
+int PdfRenderQueue::readerCount() const
+{
+    return m_readerCount;
+}
+
 void PdfRenderQueue::run()
 {
     // A reader per PDF, each with its own poppler document, used on this thread only.
@@ -134,13 +171,29 @@ void PdfRenderQueue::run()
     while (true) {
         Request request;
         RenderFunction render;
+        std::vector<std::unique_ptr<QInkDoc::Pdf::Reader>> dropped; // let go once the lock is
         {
             std::unique_lock lock(m_mutex);
             m_wake.wait(lock, [this] {
-                return m_stop || !m_queue.empty();
+                return m_stop || !m_queue.empty() || m_dropReaders;
             });
             if (m_stop) {
                 return;
+            }
+            if (m_dropReaders) {
+                m_dropReaders = false;
+                for (auto it = readers.begin(); it != readers.end();) {
+                    if (m_keep.contains(it->first)) {
+                        ++it;
+                    } else {
+                        dropped.push_back(std::move(it->second));
+                        it = readers.erase(it);
+                    }
+                }
+                m_readerCount = static_cast<int>(readers.size());
+            }
+            if (m_queue.empty()) {
+                continue;
             }
             request = std::move(m_queue.front());
             m_queue.pop_front();
@@ -159,6 +212,7 @@ void PdfRenderQueue::run()
                 }
                 return true;
             });
+            m_readerCount = static_cast<int>(readers.size());
         }
 
         QImage image;
@@ -168,6 +222,7 @@ void PdfRenderQueue::run()
             std::unique_ptr<QInkDoc::Pdf::Reader> &reader = readers[request.source->entryName];
             if (!reader) {
                 reader = std::make_unique<QInkDoc::Pdf::Reader>(request.source);
+                m_readerCount = static_cast<int>(readers.size());
             }
             image = reader->render(request.pageIndex, request.size);
         }

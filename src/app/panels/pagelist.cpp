@@ -476,6 +476,7 @@ void PageList::requestPdfPages()
             wanted.push_back({pages[i].pdf(), pages[i].pdfPage(), pixelSize(i)});
         }
     }
+    m_pdfQueue.keepOnly(QInkDoc::pdfEntryNames(pages));
     m_pdfQueue.request(wanted);
 }
 

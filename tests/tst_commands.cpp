@@ -626,6 +626,7 @@ private Q_SLOTS:
     void cacheStaysInBudget();
     void closingWhileDrawingIsSafe();
     void newDocumentDropsLateResults();
+    void newDocumentLetsThePdfGo();
     void pdfThumbnailShowsThePdf();
     void duplicatePdfPageSharesThePdf();
     void copyPastePdfPageAcrossDocuments();
@@ -5284,6 +5285,25 @@ void TestCommands::newDocumentDropsLateResults()
     QTest::qWait(400);
     QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
     QVERIFY(w.widget->pdfQueue().hasPicture(w.widget->editor().document().pages[0].pdf(), 0, w.widget->pageBuffers().at(0).size()));
+}
+
+// Another document shown: the pictures of the PDF the last one showed, and the poppler reader that
+// drew them, are let go at once, not when the budget or a new request calls for it.
+void TestCommands::newDocumentLetsThePdfGo()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    QVERIFY(w.widget->pdfQueue().cachedBytes() > 0);
+    QTRY_COMPARE(w.widget->pdfQueue().readerCount(), 1);
+    const QString plain = dir.filePath(QStringLiteral("plain.qink"));
+    QVERIFY(QInkDoc::Document().saveQInk(plain));
+    QVERIFY(w.window.loadFile(plain));
+    QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
+    QCOMPARE(w.widget->pdfQueue().cachedBytes(), qint64(0));
+    QTRY_COMPARE(w.widget->pdfQueue().readerCount(), 0);
 }
 
 void TestCommands::pdfThumbnailShowsThePdf()

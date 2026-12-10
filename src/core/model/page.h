@@ -5,6 +5,8 @@
 #define PAGE_H
 
 #include <memory>
+#include <set>
+#include <vector>
 
 #include "core/model/element.h"
 #include "core/model/pagebackground.h"
@@ -106,6 +108,9 @@ private:
     // Takes a new revision.
     void changed();
 };
+
+// The entry names of the PDFs these pages show.
+std::set<QString> pdfEntryNames(const std::vector<Page> &pages);
 }
 
 #endif // PAGE_H

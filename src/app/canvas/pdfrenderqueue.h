@@ -55,6 +55,8 @@ public:
     // Draws these, in this order, unless drawn already or failed before at that size; requests not
     // in the list are dropped. The pictures of these are never dropped for the budget.
     void request(const std::vector<Request> &wanted);
+    // The PDFs the document shows, by entry name: the pictures and readers of any other are let go.
+    void keepOnly(const std::set<QString> &entryNames);
 
     // While hold() is true, pictures drawn are held back, not kept or told, so that nothing drawn
     // meanwhile shows them; releaseHeld() takes them.
@@ -69,6 +71,7 @@ public:
     int renderedOnMainThread() const;
     int waiting() const;
     qint64 cachedBytes() const;
+    int readerCount() const; // poppler documents open on the queue's thread
 
 signals:
     // The picture of the page at size is drawn.
@@ -108,9 +111,12 @@ private:
     // Being drawn, or drawn and not yet taken: not asked for again meanwhile.
     std::set<Key> m_inFlight;
     RenderFunction m_render;
+    std::set<QString> m_keep; // the PDFs whose readers the thread keeps
+    bool m_dropReaders = false; // m_keep changed: the thread lets go of the others' readers
 
     std::atomic<int> m_rendered = 0;
     std::atomic<int> m_renderedOnMainThread = 0;
+    std::atomic<int> m_readerCount = 0;
     std::thread m_thread;
 };
 

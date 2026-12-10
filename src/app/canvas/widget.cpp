@@ -247,6 +247,7 @@ void Widget::requestPdfPages()
             }
         }
     }
+    m_pdfQueue.keepOnly(QInkDoc::pdfEntryNames(pages));
     m_pdfQueue.request(wanted);
 }
 
