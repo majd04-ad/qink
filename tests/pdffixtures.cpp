@@ -37,7 +37,7 @@ QPDFObjectHandle box(const QRectF &rect)
 
 }
 
-QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password)
+QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password, Encryption encryption)
 {
     QPDF pdf;
     pdf.emptyPDF();
@@ -99,8 +99,10 @@ QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password)
     QPDFWriter writer(pdf);
     writer.setOutputMemory();
     writer.setStaticID(true); // the same bytes every time
-    if (!password.isEmpty()) {
+    if (!password.isEmpty() && encryption == Encryption::Aes256) {
         writer.setR6EncryptionParameters(password.constData(), password.constData(), true, true, true, true, true, true, qpdf_r3p_full, true);
+    } else if (!password.isEmpty()) {
+        writer.setR4EncryptionParametersInsecure(password.constData(), password.constData(), true, true, true, true, true, true, qpdf_r3p_full, true, true);
     }
     writer.write();
     const std::shared_ptr<Buffer> buffer = writer.getBufferSharedPointer();

@@ -73,6 +73,16 @@ OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prom
         }
         password = *answer;
         opened = inspect(data, password);
+        // PDFs encrypted before PDF 2.0 take their password in Latin-1; the answer is UTF-8.
+        const QString text = QString::fromUtf8(password);
+        const QByteArray latin1 = text.toLatin1();
+        if (opened.status == OpenStatus::WrongPassword && latin1 != password && QString::fromLatin1(latin1) == text) {
+            Opened inLatin1 = inspect(data, latin1);
+            if (inLatin1.status == OpenStatus::Ok) {
+                password = latin1;
+                opened = std::move(inLatin1);
+            }
+        }
         if (opened.status == OpenStatus::NeedsPassword) {
             opened.status = OpenStatus::WrongPassword; // an empty answer is a wrong one
         }

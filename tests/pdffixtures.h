@@ -28,9 +28,12 @@ struct Spec {
     qsizetype padding = 0; // bytes of a stream the page names but never shows, which do not compress
 };
 
-// A PDF of these pages; encrypted (AES-256, user and owner password the same) when a password is
-// given.
-QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password = {});
+// How a PDF given a password is encrypted: AES-256 (PDF 2.0, passwords in UTF-8), or AES-128 (PDF
+// 1.6, passwords in Latin-1).
+enum class Encryption { Aes256, Aes128 };
+
+// A PDF of these pages; encrypted (user and owner password the same) when a password is given.
+QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password = {}, Encryption encryption = Encryption::Aes256);
 
 // Writes data to a file; false if it cannot.
 bool write(const QString &fileName, const QByteArray &data);

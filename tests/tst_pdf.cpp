@@ -85,6 +85,7 @@ private slots:
     void damagedIsRefused();
     void entryNameIsTheHash();
     void readingDoesNotCopyThePdf();
+    void accentedPasswordOfAnOlderPdf();
 };
 
 void TestPdf::fixtureOpens()
@@ -295,6 +296,28 @@ void TestPdf::readingDoesNotCopyThePdf()
     }
     const qint64 grown = *peakMemory() - before;
     QVERIFY2(grown < Size / 4, qPrintable(QStringLiteral("peak grew by %1 MB").arg(grown / 1024 / 1024)));
+}
+
+// PDFs encrypted before PDF 2.0 take their password in Latin-1, not in the UTF-8 the prompt gives:
+// "café" opens them too, at the first answer, and is kept as it worked.
+void TestPdf::accentedPasswordOfAnOlderPdf()
+{
+    const QString password = QStringLiteral("caf\u00e9");
+    const QByteArray data = PdfFixtures::pages({page()}, password.toLatin1(), PdfFixtures::Encryption::Aes128);
+    QCOMPARE(Pdf::inspect(data, password.toLatin1()).status, Pdf::OpenStatus::Ok);
+    Answers answers{{password.toUtf8()}, {}};
+    const Pdf::OpenedFile opened = Pdf::open(data, QStringLiteral("old.pdf"), answers.prompt());
+    QVERIFY(opened.source);
+    QCOMPARE(answers.retries, QList<bool>{false});
+    QCOMPARE(opened.source->password, password.toLatin1());
+    Pdf::Reader reader(opened.source);
+    QVERIFY(!reader.render(0, QSize(200, 300)).isNull());
+
+    // AES-256 takes UTF-8, as given.
+    Answers modern{{password.toUtf8()}, {}};
+    const Pdf::OpenedFile current = Pdf::open(PdfFixtures::pages({page()}, password.toUtf8()), QStringLiteral("new.pdf"), modern.prompt());
+    QVERIFY(current.source);
+    QCOMPARE(current.source->password, password.toUtf8());
 }
 
 QTEST_MAIN(TestPdf)
