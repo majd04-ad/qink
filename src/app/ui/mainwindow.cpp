@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <optional>
 #include <tuple>
 
 #include "app/appsettings.h"
@@ -1198,7 +1199,24 @@ QString MainWindow::exportFileName() const
 {
     const QInkDoc::Document &document = m_mainWidget->editor().document();
     if (!document.docName().isEmpty()) {
-        return document.path() + QLatin1Char('/') + document.docName() + QStringLiteral(".pdf");
+        const QString fileName = document.path() + QLatin1Char('/') + document.docName() + QStringLiteral(".pdf");
+        // Saved under the name of a PDF it shows, beside it: never over that PDF.
+        // The file is read once, and only if it is as large as a PDF the document shows.
+        const QFileInfo existing(fileName);
+        std::optional<QString> existingEntry;
+        for (const QInkDoc::Page &page : document.pages) {
+            if (!page.hasPdf() || !existing.isFile() || existing.size() != page.pdf()->data.size()) {
+                continue;
+            }
+            if (!existingEntry) {
+                QFile file(fileName);
+                existingEntry = file.open(QIODevice::ReadOnly) ? QInkDoc::pdfEntryName(file.readAll()) : QString();
+            }
+            if (*existingEntry == page.pdf()->entryName) {
+                return document.path() + QLatin1Char('/') + tr("%1 annotated").arg(document.docName()) + QStringLiteral(".pdf");
+            }
+        }
+        return fileName;
     }
     // Never saved: beside the PDF it shows, but never over it (the user may choose that).
     for (const QInkDoc::Page &page : document.pages) {

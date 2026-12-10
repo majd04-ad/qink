@@ -5464,6 +5464,13 @@ void TestCommands::exportNameOfASavedDocument()
     QVERIFY(w.window.loadFile(redSquarePdf(dir, QStringLiteral("lecture.pdf"))));
     QVERIFY(w.window.saveAs(dir.filePath(QStringLiteral("notes.qink")), MainWindow::SaveWait::Yes));
     QCOMPARE(QFileInfo(w.window.exportFileName()), QFileInfo(dir.filePath(QStringLiteral("notes.pdf"))));
+    // Saved under the PDF's own name, beside it: the export would be the PDF it shows.
+    QVERIFY(w.window.saveAs(dir.filePath(QStringLiteral("lecture.qink")), MainWindow::SaveWait::Yes));
+    QCOMPARE(QFileInfo(w.window.exportFileName()), QFileInfo(dir.filePath(QStringLiteral("lecture annotated.pdf"))));
+    // Opened again, it is still told apart.
+    Window reopened;
+    QVERIFY(reopened.window.loadFile(dir.filePath(QStringLiteral("lecture.qink"))));
+    QCOMPARE(QFileInfo(reopened.window.exportFileName()), QFileInfo(dir.filePath(QStringLiteral("lecture annotated.pdf"))));
 }
 
 void TestCommands::exportWritesTheFile()
