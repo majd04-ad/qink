@@ -261,6 +261,7 @@ private Q_SLOTS:
     void exportOverTheOriginalPdf();
     void failedExportReturnsAnError();
     void passwordAskedOncePerPdf();
+    void passwordPromptNamesThePage();
     void unusedPdfIsNotSaved();
     void copiedPagePictureShowsThePdf();
 };
@@ -1845,6 +1846,32 @@ void TestFileFormat::damagedPdfEntryFails()
     Document doc;
     QVERIFY(!doc.loadQInk(qinkNamingPdf(dir, 0, {{QStringLiteral("pdfs/a.pdf"), QByteArray("not a PDF"), false}})));
     QVERIFY(!doc.pages[0].hasPdf());
+}
+
+// A document with two protected PDFs asks for each by the first page it lies under, not by the
+// document's file name, which is the same for both (and a recovery copy's own name on restoring).
+void TestFileFormat::passwordPromptNamesThePage()
+{
+    const QInkDoc::Pdf::PasswordPrompt answer = [](const QString &, bool) -> std::optional<QByteArray> {
+        return QByteArray("s3cr3t-word");
+    };
+    const QInkDoc::Pdf::OpenedFile first = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}, "s3cr3t-word"), answer);
+    const QInkDoc::Pdf::OpenedFile second = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(300, 200))}, "s3cr3t-word"), answer);
+    QVERIFY(first.source && second.source);
+    Document doc;
+    doc.pages = {pageOn(first, 0), QInkDoc::Page(), pageOn(second, 0), pageOn(first, 0)};
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("two.qink"));
+    QVERIFY(doc.saveQInk(fileName));
+
+    QStringList names;
+    const QInkDoc::Pdf::PasswordPrompt prompt = [&names](const QString &pdfName, bool) -> std::optional<QByteArray> {
+        names.append(pdfName);
+        return QByteArray("s3cr3t-word");
+    };
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(fileName, prompt));
+    QCOMPARE(names, (QStringList{QStringLiteral("the PDF under page 1"), QStringLiteral("the PDF under page 3")}));
 }
 
 void TestFileFormat::passwordAskedOncePerPdf()

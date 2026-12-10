@@ -12,7 +12,7 @@ QInkDoc::Pdf::PasswordPrompt askPdfPassword(QWidget *parent)
 {
     return [window = QPointer<QWidget>(parent)](const QString &pdfName, bool retry) -> std::optional<QByteArray> {
         const QString question = retry ? QCoreApplication::translate("PasswordPrompt", "Wrong password, try again. The password of %1:")
-                                       : QCoreApplication::translate("PasswordPrompt", "%1 is protected by a password. Its password:");
+                                       : QCoreApplication::translate("PasswordPrompt", "A password protects %1. Its password:");
         bool ok = false;
         const QString password = QInputDialog::getText(window,
                                                        QCoreApplication::translate("PasswordPrompt", "PDF Password"),

@@ -12,6 +12,7 @@
 #include "core/formats/gzip.h"
 #include "version.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -277,7 +278,10 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
                         qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
                         return false;
                     }
-                    const Pdf::OpenedFile opened = Pdf::open(*data, source, prompt);
+                    // Named by the page it lies under: a document may hold several, and its file
+                    // name is the same for all (a recovery copy's own, when restoring).
+                    const QString pdfName = QCoreApplication::translate("Document", "the PDF under page %1").arg(loaded.size());
+                    const Pdf::OpenedFile opened = Pdf::open(*data, pdfName, prompt);
                     if (!opened.source) {
                         qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is damaged or locked";
                         return false;
