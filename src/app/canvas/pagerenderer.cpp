@@ -153,9 +153,7 @@ void PageRenderer::paintStroke(size_t pageNum, QInkDoc::Stroke &stroke, qreal zo
     }
     QPainter painter;
     painter.begin(&m_buffers[pageNum]);
-#if !(defined(_WIN32) || defined(_WIN64)) // turn off antialiasing on windows to speed up drawing
     painter.setRenderHints(RenderHints);
-#endif
     stroke.paint(painter, zoom, last);
 }
 

@@ -524,6 +524,8 @@ private Q_SLOTS:
     void pagesFillTheirPlace();
     void shapePreviewFollowsThePen();
     void filledShapePreviewLeavesNoFillBehind();
+    void drawingIsSmoothWhileItIsDrawn_data();
+    void drawingIsSmoothWhileItIsDrawn();
     void dragTheSelection();
     void turnedSelectionKeepsItsBox();
     void textGoesOnThePageItWasStartedOn();
@@ -3002,6 +3004,45 @@ void TestCommands::filledShapePreviewLeavesNoFillBehind()
     const QColor page = canvas.page().backgroundColor();
     QVERIFY(image.pixelColor((QPointF(150, 350) * scale).toPoint()) != page); // inside the small one
     QCOMPARE(image.pixelColor((QPointF(350, 500) * scale).toPoint()), page); // where only the large one was
+}
+
+void TestCommands::drawingIsSmoothWhileItIsDrawn_data()
+{
+    QTest::addColumn<Widget::Tool>("tool");
+    QTest::newRow("pen") << Widget::Tool::PEN;
+    QTest::newRow("line") << Widget::Tool::LINE;
+    QTest::newRow("rectangle") << Widget::Tool::RECT;
+}
+
+// A stroke or shape is drawn smooth while the pen is still down, as it is once it is lifted: its
+// slanted edges have pixels between the ink and the page, on every system.
+void TestCommands::drawingIsSmoothWhileItIsDrawn()
+{
+    QFETCH(Widget::Tool, tool);
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.widget->setPenColor(Qt::black);
+    canvas.widget->setPenWidth(3.0);
+    canvas.widget->setCurrentTool(tool);
+    canvas.pen(QEvent::MouseButtonPress, {100, 300});
+    canvas.pen(QEvent::MouseMove, {200, 340});
+    canvas.pen(QEvent::MouseMove, {300, 380});
+    const QImage image = canvas.widget->grab().toImage();
+    canvas.pen(QEvent::MouseButtonRelease, {300, 380});
+
+    const qreal scale = image.devicePixelRatio();
+    const QRect drawn = QRectF(QPointF(90, 290) * scale, QPointF(310, 390) * scale).toRect();
+    int ink = 0;
+    int between = 0;
+    for (int y = drawn.top(); y <= drawn.bottom(); ++y) {
+        for (int x = drawn.left(); x <= drawn.right(); ++x) {
+            const int grey = qGray(image.pixel(x, y));
+            ink += grey < 16 ? 1 : 0;
+            between += grey >= 16 && grey < 240 ? 1 : 0;
+        }
+    }
+    QVERIFY(ink > 0);
+    QVERIFY2(between > ink / 4, qPrintable(QStringLiteral("%1 ink pixels, %2 between").arg(ink).arg(between)));
 }
 
 void TestCommands::eraserGrowsWithZoom_data()

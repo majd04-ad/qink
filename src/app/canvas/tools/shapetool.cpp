@@ -259,9 +259,7 @@ void ShapeTool::paintOverlay()
         overlay.markDrawn(rect);
     }
     QPainter painter(&overlay.pixmap());
-#if !(defined(_WIN32) || defined(_WIN64)) // turn off antialiasing on windows to speed up drawing
     painter.setRenderHints(PageRenderer::RenderHints);
-#endif
     m_stroke.paint(painter, zoom);
     painter.end();
 
@@ -372,9 +370,7 @@ void ShapeTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &t
             stroke.fill = -1; // not closed yet
             painter.save();
             painter.translate(target.topLeft());
-#if !(defined(_WIN32) || defined(_WIN64)) // as the overlay: no antialiasing on windows
             painter.setRenderHints(PageRenderer::RenderHints);
-#endif
             stroke.paint(painter, target.width() / pageRect().width());
             painter.restore();
         }
