@@ -132,7 +132,7 @@ QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the
 
 Saving never holds you up: you can keep writing while QInk writes the file, and the status bar says <b>Saving…</b> until it is written. What you write meanwhile is not in it, so the document stays unsaved. If the file cannot be written, QInk says so and the document keeps its changes, and its copy (below). Closing a window, or opening or starting another document, waits for a save under way first.
 
-Opening never holds the window up either: a file that takes a while to open, such as a large PDF or a document of many pages, shows how far it has come, and <b>Cancel</b> stops opening it and leaves the window as it was. Closing the window while a file opens stops opening it, and leaves the window open.
+Opening never holds the window up either: a file that takes a while to open, such as a large PDF or a document of many pages, shows how far it has come, and <b>Cancel</b> stops opening it and leaves the window as it was. While a file opens, the windows wait for it, and closing one stops opening the file, then closes the window.
 
 **PDFs**
 

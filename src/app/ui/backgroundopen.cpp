@@ -4,11 +4,15 @@
 #include "app/ui/backgroundopen.h"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QProgressDialog>
 #include <QThread>
+#include <QTimer>
 #include <QWidget>
 
+#include <limits>
 #include <memory>
 
 BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name)
@@ -19,37 +23,54 @@ BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name)
 
 bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read &read)
 {
-    // Shown only if reading lasts: the dialog shows itself after its minimum duration.
     QProgressDialog dialog(QCoreApplication::translate("BackgroundOpen", "Opening %1…").arg(m_name),
                            QCoreApplication::translate("BackgroundOpen", "Cancel"),
                            0,
                            100,
                            m_window);
-    dialog.setWindowModality(Qt::WindowModal);
-    dialog.setMinimumDuration(ShowAfterMilliseconds);
+    // Every window waits for the file: what is done in one meanwhile could be lost to it.
+    dialog.setWindowModality(Qt::ApplicationModal);
+    // Shown by showTimer below, or before a password is asked, never by the dialog itself: it
+    // would show again after a Cancel.
+    dialog.setMinimumDuration(std::numeric_limits<int>::max());
     dialog.setAutoClose(false);
     dialog.setAutoReset(false);
-    dialog.setValue(0);
     QObject::connect(&dialog, &QProgressDialog::canceled, &dialog, [this] {
         cancel();
     });
-    m_progress.onPercent = [&dialog](int percent) {
+    QElapsedTimer shown;
+    const auto show = [&] {
+        if (!dialog.isVisible() && !cancelled()) {
+            dialog.show();
+            shown.start();
+        }
+    };
+    QTimer showTimer;
+    showTimer.setSingleShot(true);
+    QObject::connect(&showTimer, &QTimer::timeout, &dialog, show);
+    m_progress.onPercent = [this, &dialog](int percent) {
         QMetaObject::invokeMethod(
             &dialog,
-            [&dialog, percent] {
-                dialog.setValue(percent);
+            [this, &dialog, percent] {
+                if (!cancelled()) {
+                    dialog.setValue(percent);
+                }
             },
             Qt::QueuedConnection);
     };
-    // Asked where the windows are, the reading thread waiting for the answer.
+    // Asked where the windows are, the reading thread waiting for the answer; over the progress,
+    // so that the prompt is not hidden behind it when it shows later.
     QObject *mainThread = m_window ? static_cast<QObject *>(m_window) : QCoreApplication::instance();
-    const QInkDoc::Pdf::PasswordPrompt askOnMainThread = [&prompt, mainThread](const QString &pdfName, bool retry) {
+    const QInkDoc::Pdf::PasswordPrompt askOnMainThread = [this, &prompt, &show, mainThread](const QString &pdfName, bool retry) {
         std::optional<QByteArray> answer;
         if (prompt) {
             QMetaObject::invokeMethod(
                 mainThread,
                 [&] {
-                    answer = prompt(pdfName, retry);
+                    if (!cancelled()) {
+                        show();
+                        answer = prompt(pdfName, retry);
+                    }
                 },
                 Qt::BlockingQueuedConnection);
         }
@@ -61,12 +82,35 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
         result = read(m_progress, askOnMainThread);
     }));
     QEventLoop loop;
-    // Queued: the loop ends even if reading ends before it starts.
-    QObject::connect(thread.get(), &QThread::finished, &loop, &QEventLoop::quit, Qt::QueuedConnection);
+    // Queued: the loop ends even if reading ends before it starts. Once shown, the dialog stays
+    // long enough to be read.
+    QObject::connect(
+        thread.get(),
+        &QThread::finished,
+        &loop,
+        [&] {
+            showTimer.stop();
+            const qint64 left = dialog.isVisible() ? ShowAtLeastMilliseconds - shown.elapsed() : 0;
+            if (left > 0) {
+                QTimer::singleShot(left, &loop, &QEventLoop::quit);
+            } else {
+                loop.quit();
+            }
+        },
+        Qt::QueuedConnection);
     thread->start();
+    showTimer.start(ShowAfterMilliseconds);
     loop.exec();
-    thread->wait();
+    if (!thread->isFinished()) {
+        // The loop ended early: the application is quitting. The reading stops, and a password it
+        // asks meanwhile is still answered (not asked: it was cancelled), or it would wait for good.
+        cancel();
+        while (!thread->wait(QDeadlineTimer(10))) {
+            QCoreApplication::processEvents();
+        }
+    }
     m_progress.onPercent = nullptr;
+    dialog.hide();
     return result;
 }
 

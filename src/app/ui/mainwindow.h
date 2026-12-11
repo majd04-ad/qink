@@ -61,6 +61,9 @@ public:
     // A PDF (.pdf) opens as a new document of its pages, never saved. A file with a copy of unsaved
     // changes to it (a leftover) offers the copy first; declined, the copy goes to discarded/.
     bool loadFile(const QString &fileName);
+    // Opens a file the system asks QInk to open (macOS), in a window of its own, and says so if it
+    // cannot; while a window reads a file, it waits for that to end.
+    static void openFromSystem(const QString &fileName);
     // Inserts every page of a PDF after the current page, in one undo step, and shows the first.
     // False if it could not be read, or its password was not given.
     bool insertPdf(const QString &fileName);
@@ -253,8 +256,12 @@ private:
     QStringList m_saveWarnings; // shown once the pen is up
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt = askPdfPassword(this);
     bool m_cancelled = false; // the last loadFile or insertPdf ended at a password not given, or a Cancel
-    // While a file is read: closing the window cancels it instead.
+    // While a file is read: closing the window cancels it, and closes the window after.
     BackgroundOpen *m_opening = nullptr;
+    bool m_closeWhenRead = false;
+    // Files being read, in any window: one at a time.
+    static int s_reading;
+    static bool reading();
     // Runs read on a thread of its own while the window stays painted, showing name if it takes a
     // while; a Cancel there counts as one at a password (wasCancelled()).
     bool readInBackground(const QString &name, const BackgroundOpen::Read &read);

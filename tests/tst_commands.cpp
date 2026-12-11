@@ -588,11 +588,15 @@ private Q_SLOTS:
     void closeWaitsForTheWrite();
     void offerLaterKeepsLeftovers();
     void offerDiscardAllMovesThem();
+    void restoreCancelledAtStartIsNotUnreadable();
     void dropWaitsForTextEditing();
     void backgroundOpenReadsOffTheMainThread();
     void backgroundOpenAsksOnTheMainThread();
     void backgroundOpenCancels();
     void backgroundOpenShowsProgressOnlyWhenSlow();
+    void backgroundOpenShowsProgressBeforeAskingAPassword();
+    void backgroundOpenShowsProgressLongEnoughToRead();
+    void backgroundOpenStaysHiddenAfterCancel();
     void droppedPhotoLiesUpright();
     void cloneOfWindowWritingText();
     void eraserGrowsWithZoom_data();
@@ -628,6 +632,10 @@ private Q_SLOTS:
     void closingWhileOpeningCancels();
     void quickFileShowsNoProgress();
     void textReadOnTheThreadShowsTheSame();
+    void inputIgnoredWhileOpening();
+    void inputToOtherWindowsIgnoredWhileOpening();
+    void secondOpenWhileOpeningIsRefused();
+    void openFromSystemWaitsForAnOpening();
     void openDamagedPdfChangesNothing();
     void insertPdfAddsAllPagesAfterTheCurrentOne();
     void insertPdfIsOneUndo();
@@ -660,6 +668,8 @@ private Q_SLOTS:
     void exportWritesTheFile();
     void failedExportIsTold();
     void xoppOnAProtectedPdfAsksThePassword();
+    // Last: it asks the application to quit, which ends every event loop until its own has run.
+    void backgroundOpenEndsWhenTheAppQuits();
 };
 
 void TestCommands::addElement()
@@ -2521,6 +2531,114 @@ void TestCommands::backgroundOpenCancels()
 }
 
 // A file read slowly shows its progress, named, within the window; one read at once never does.
+namespace
+{
+
+// When progress dialogs show and hide, from the moment it is made.
+class ProgressWatch : public QObject
+{
+public:
+    ProgressWatch()
+    {
+        clock.start();
+        qApp->installEventFilter(this);
+    }
+    ~ProgressWatch() override
+    {
+        qApp->removeEventFilter(this);
+    }
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if ((event->type() == QEvent::Show || event->type() == QEvent::Hide) && qobject_cast<QProgressDialog *>(watched)) {
+            events.append({event->type(), clock.elapsed()});
+        }
+        return false;
+    }
+    // How long the dialog showed the first time; -1 if it never did, or never hid.
+    qint64 firstShownFor() const
+    {
+        for (qsizetype i = 0; i + 1 < events.size(); ++i) {
+            if (events[i].first == QEvent::Show && events[i + 1].first == QEvent::Hide) {
+                return events[i + 1].second - events[i].second;
+            }
+        }
+        return -1;
+    }
+    QElapsedTimer clock;
+    QList<std::pair<QEvent::Type, qint64>> events;
+};
+
+}
+
+// A password is asked over the progress dialog: shown first, so that the prompt opens above it.
+void TestCommands::backgroundOpenShowsProgressBeforeAskingAPassword()
+{
+    QWidget window;
+    window.show();
+    bool progressShown = false;
+    const QInkDoc::Pdf::PasswordPrompt prompt = [&](const QString &, bool) -> std::optional<QByteArray> {
+        for (QProgressDialog *dialog : window.findChildren<QProgressDialog *>()) {
+            progressShown = progressShown || dialog->isVisible();
+        }
+        return QByteArray("secret");
+    };
+    BackgroundOpen opening(&window, QStringLiteral("locked.pdf"));
+    QVERIFY(opening.run(prompt, [](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &ask) {
+        return ask(QStringLiteral("locked.pdf"), false).has_value();
+    }));
+    QVERIFY(progressShown);
+}
+
+// Once shown, the dialog stays long enough to be read, not a flash.
+void TestCommands::backgroundOpenShowsProgressLongEnoughToRead()
+{
+    QWidget window;
+    window.show();
+    ProgressWatch watch;
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QVERIFY(opening.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        for (int step = 1; step <= 15; ++step) {
+            QThread::msleep(40);
+            progress.report(step / 15.0);
+        }
+        return true;
+    }));
+    const qint64 shownFor = watch.firstShownFor();
+    if (!watch.events.isEmpty()) { // a slow machine may not have shown it at all
+        QVERIFY2(shownFor >= 250, qPrintable(QString::number(shownFor)));
+    }
+}
+
+// After Cancel the dialog does not come back while the reading comes to its stop.
+void TestCommands::backgroundOpenStaysHiddenAfterCancel()
+{
+    QWidget window;
+    window.show();
+    ProgressWatch watch;
+    std::optional<qint64> cancelledAt;
+    QTimer::singleShot(800, &window, [&] {
+        for (QProgressDialog *dialog : window.findChildren<QProgressDialog *>()) {
+            if (auto *cancel = dialog->findChild<QPushButton *>(); cancel && dialog->isVisible()) {
+                cancelledAt = watch.clock.elapsed();
+                cancel->click();
+            }
+        }
+    });
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QVERIFY(!opening.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        // Reports on for a while after Cancel, as a reader does until its next check.
+        for (int step = 1; step <= 50; ++step) {
+            QThread::msleep(30);
+            progress.report(step / 50.0);
+        }
+        return !progress.cancelled();
+    }));
+    QVERIFY(cancelledAt);
+    for (const auto &[type, at] : watch.events) {
+        QVERIFY2(!(type == QEvent::Show && at > *cancelledAt), qPrintable(QString::number(at)));
+    }
+}
+
 void TestCommands::backgroundOpenShowsProgressOnlyWhenSlow()
 {
     QWidget window;
@@ -5245,6 +5363,95 @@ void TestCommands::closingWhileOpeningCancels()
     QVERIFY(w.window.wasCancelled());
     QVERIFY(w.window.isVisible());
     QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
+    QTRY_VERIFY(!w.window.isVisible()); // closed once the reading has stopped
+}
+
+// While a file is read, the window takes no input: what was drawn would be lost to the file opened.
+void TestCommands::inputIgnoredWhileOpening()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    std::optional<size_t> drawn;
+    w.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        w.pen(QEvent::MouseButtonPress, {100, 100});
+        w.pen(QEvent::MouseMove, {150, 120});
+        w.pen(QEvent::MouseButtonRelease, {150, 120});
+        drawn = w.widget->editor().document().pages.at(0).elements().size();
+        return QByteArray("secret");
+    });
+    QVERIFY(w.window.loadFile(pdf));
+    QCOMPARE(drawn, std::optional<size_t>(0));
+}
+
+// Nor do other windows: their dialog, once shown, blocks them too.
+void TestCommands::inputToOtherWindowsIgnoredWhileOpening()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    Window other;
+    w.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        other.pen(QEvent::MouseButtonPress, {100, 100});
+        other.pen(QEvent::MouseMove, {150, 120});
+        other.pen(QEvent::MouseButtonRelease, {150, 120});
+        return QByteArray("secret");
+    });
+    QVERIFY(w.window.loadFile(pdf));
+    QCOMPARE(other.widget->editor().document().pages.at(0).elements().size(), size_t(0));
+}
+
+// A second file asked for while one is read is refused, not read inside the first.
+void TestCommands::secondOpenWhileOpeningIsRefused()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    std::optional<bool> second;
+    w.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        second = w.window.loadFile(dataFile(QStringLiteral("MrWriter.moj")));
+        return QByteArray("secret");
+    });
+    QVERIFY(w.window.loadFile(pdf));
+    QCOMPARE(second, std::optional<bool>(false));
+    QVERIFY(w.widget->editor().document().pages[0].hasPdf());
+}
+
+// A file the system asks QInk to open (macOS) while a window reads one waits for that to end.
+void TestCommands::openFromSystemWaitsForAnOpening()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    const auto openWindows = [] {
+        QList<MainWindow *> windows;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *window = qobject_cast<MainWindow *>(widget); window && window->isVisible()) {
+                windows << window;
+            }
+        }
+        return windows;
+    };
+    Window w;
+    const qsizetype before = openWindows().size();
+    std::optional<qsizetype> during;
+    w.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        MainWindow::openFromSystem(dataFile(QStringLiteral("MrWriter.moj")));
+        during = openWindows().size();
+        return QByteArray("secret");
+    });
+    QVERIFY(w.window.loadFile(pdf));
+    QCOMPARE(during, std::optional<qsizetype>(before));
+    QTRY_COMPARE(openWindows().size(), before + 1);
+    for (MainWindow *window : openWindows()) {
+        if (window != &w.window) {
+            QVERIFY(window->close());
+            delete window;
+        }
+    }
 }
 
 // A file that opens at once shows no progress at any moment.
@@ -5997,6 +6204,87 @@ void TestCommands::xoppOnAProtectedPdfAsksThePassword()
     QVERIFY(!other.window.loadFile(xopp));
     QVERIFY(other.window.wasCancelled());
     QVERIFY(!other.widget->editor().document().pages[0].hasPdf());
+}
+
+// A copy whose PDF's password is not given at start is skipped: not told as unreadable, not asked
+// again in a window of its own, and kept.
+void TestCommands::restoreCancelledAtStartIsNotUnreadable()
+{
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    const QString saved = dir.filePath(QStringLiteral("locked.qink"));
+    {
+        Window source;
+        source.window.setPasswordPrompt([](const QString &, bool) -> std::optional<QByteArray> {
+            return QByteArray("secret");
+        });
+        QVERIFY(source.window.loadFile(pdf));
+        QVERIFY(source.widget->editor().document().saveQInk(saved));
+    }
+    const QString folder = emptyRecoveryFolder();
+    {
+        QInkDoc::Document document;
+        QVERIFY(document.loadQInk(saved, [](const QString &, bool) -> std::optional<QByteArray> {
+            return QByteArray("secret");
+        }));
+        QInkDoc::Recovery::Copy copy(folder, QStringLiteral("locked"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(document, {QStringLiteral("locked"), QString(), QInkDoc::Recovery::fingerprint(QString()), QDateTime::currentDateTimeUtc()}));
+    }
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    Window w(60000, 60000);
+    w.window.setPasswordPrompt([](const QString &, bool) -> std::optional<QByteArray> {
+        return std::nullopt;
+    });
+    int more = 0;
+    const auto refuse = [&more](QWidget *modal) {
+        if (qobject_cast<QProgressDialog *>(modal)) {
+            return; // the opening's own, not a question
+        }
+        ++more;
+        if (auto dialog = qobject_cast<QDialog *>(modal)) {
+            dialog->reject();
+        }
+    };
+    const auto answering = answerModals({clickNamed(QStringLiteral("restoreButton")), refuse, refuse, refuse, refuse, refuse});
+    MainWindow::offerRecovery(&w.window);
+    QCOMPARE(more, 0);
+    QCOMPARE(otherWindows(before).size(), 1); // w's own window
+    QCOMPARE(QInkDoc::Recovery::leftovers(folder).size(), size_t(1));
+}
+
+// Asked to quit while a file is read, the reading is stopped and nothing waits for good: not even
+// a reading thread asking a password on the main thread.
+void TestCommands::backgroundOpenEndsWhenTheAppQuits()
+{
+    QWidget window;
+    window.show();
+    bool asked = false;
+    const QInkDoc::Pdf::PasswordPrompt prompt = [&asked](const QString &, bool) -> std::optional<QByteArray> {
+        asked = true;
+        return QByteArray("secret");
+    };
+    QTimer::singleShot(50, qApp, [] {
+        QCoreApplication::exit(0);
+    });
+    QElapsedTimer clock;
+    clock.start();
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QVERIFY(!opening.run(prompt, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &ask) {
+        QThread::msleep(150); // after the quit
+        ask(QStringLiteral("locked.pdf"), false);
+        for (int i = 0; i < 300 && !progress.cancelled(); ++i) {
+            QThread::msleep(10);
+        }
+        return !progress.cancelled();
+    }));
+    QVERIFY(opening.cancelled());
+    QVERIFY(!asked); // the reading was stopped: nothing to ask
+    QVERIFY2(clock.elapsed() < 2000, qPrintable(QString::number(clock.elapsed())));
+    // The quit asked ends once the application's own loop has run: later loops run again.
+    QTimer::singleShot(0, qApp, [] {
+        QCoreApplication::exit(0);
+    });
+    QCoreApplication::exec();
 }
 
 #include "tst_commands.moc"

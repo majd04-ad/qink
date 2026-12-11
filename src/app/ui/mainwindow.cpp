@@ -1327,17 +1327,110 @@ bool MainWindow::insertPdf(const QString &fileName)
     return true;
 }
 
+void MainWindow::openFromSystem(const QString &fileName)
+{
+    if (reading()) {
+        QTimer::singleShot(100, qApp, [fileName] {
+            openFromSystem(fileName);
+        });
+        return;
+    }
+    auto window = std::make_unique<MainWindow>();
+    // Shown first, so that what opening the file asks has a window to belong to.
+    window->show();
+    if (window->loadFile(fileName)) {
+        window->updateGUI();
+        if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
+            app->mainWindows.append(window.get());
+        }
+        window.release(); // closing it ends it
+    } else if (!window->wasCancelled()) {
+        QMessageBox::warning(nullptr, tr("Open File"), tr("Couldn't open file"));
+    }
+}
+
 bool MainWindow::wasCancelled() const
 {
     return m_cancelled;
 }
 
+namespace
+{
+
+// While a file is read, QInk's windows take no input: what is done in them meanwhile could be lost
+// to the file, or start reading another. The progress dialog, the prompts and their popups are
+// windows of their own, and take theirs.
+class InputWhileReading : public QObject
+{
+public:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        switch (event->type()) {
+        case QEvent::Shortcut:
+            // Sent to the action, whose parents lead to its window.
+            for (QObject *object = watched; object; object = object->parent()) {
+                if (qobject_cast<MainWindow *>(object)) {
+                    return true;
+                }
+            }
+            return false;
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::Wheel:
+        case QEvent::KeyPress:
+        case QEvent::KeyRelease:
+        case QEvent::ShortcutOverride:
+        case QEvent::TabletPress:
+        case QEvent::TabletMove:
+        case QEvent::TabletRelease:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::ContextMenu:
+        case QEvent::DragEnter:
+        case QEvent::DragMove:
+        case QEvent::Drop:
+        case QEvent::NativeGesture: {
+            auto *widget = qobject_cast<QWidget *>(watched);
+            return widget && qobject_cast<MainWindow *>(widget->window());
+        }
+        default:
+            return false;
+        }
+    }
+};
+
+}
+
+int MainWindow::s_reading = 0;
+
+bool MainWindow::reading()
+{
+    return s_reading > 0;
+}
+
 bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Read &read)
 {
+    if (reading()) {
+        // One file at a time: read inside another's reading, it would end before it.
+        m_cancelled = true;
+        return false;
+    }
+    InputWhileReading noInput;
+    qApp->installEventFilter(&noInput);
     BackgroundOpen opening(this, name);
     m_opening = &opening;
+    ++s_reading;
     const bool done = opening.run(passwordPrompt(), read);
+    --s_reading;
     m_opening = nullptr;
+    qApp->removeEventFilter(&noInput);
+    if (m_closeWhenRead) {
+        m_closeWhenRead = false;
+        QTimer::singleShot(0, this, &QWidget::close);
+    }
     if (opening.cancelled()) {
         m_cancelled = true;
         return false;
@@ -1792,6 +1885,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (m_opening) {
         // Closed once the file is no longer being read: the reading cannot be left behind.
         m_opening->cancel();
+        m_closeWhenRead = true;
         event->ignore();
         return;
     }
@@ -2094,15 +2188,23 @@ void MainWindow::offerRecovery(MainWindow *first)
     bool firstFree = editor.document().docName().isEmpty() && !editor.isModified() && !first->m_mainWidget->hasUnsavedText();
     QStringList unreadable;
     for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
-        if (firstFree && first->restore(leftover)) {
-            firstFree = false;
-            first->updateGUI();
-            continue;
+        if (firstFree) {
+            first->m_cancelled = false;
+            if (first->restore(leftover)) {
+                firstFree = false;
+                first->updateGUI();
+                continue;
+            }
+            if (first->m_cancelled) {
+                continue; // kept for later: a password not given, or a Cancel
+            }
         }
         auto window = std::make_unique<MainWindow>();
         window->show();
         if (!window->restore(leftover)) {
-            unreadable << (leftover.info.docName.isEmpty() ? tr("Untitled") : leftover.info.docName);
+            if (!window->m_cancelled) {
+                unreadable << (leftover.info.docName.isEmpty() ? tr("Untitled") : leftover.info.docName);
+            }
             continue; // the window goes
         }
         window->updateGUI();
