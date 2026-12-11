@@ -37,7 +37,8 @@ public:
     // from now on, written at once if it is unsaved already. file: the file it was opened from,
     // if any; otherwise the one Save would write.
     void documentShown(const QString &file = QString());
-    // The document is let go of without saving: its copy, brought up to date, goes to discarded/.
+    // The document is let go of without saving: its copy goes to discarded/ as it is, a copy being
+    // written stopped. Not brought up to date: a copy of a large document takes long.
     void discard();
     // Writes a copy now if changes are not in one, unless a stroke or drag is under way (then
     // when it ends).
@@ -53,8 +54,11 @@ public:
     void save(const QString &fileName);
     // Whether a save of the document shown has not finished.
     bool isSaving() const;
-    // Waits for the saves asked for and finishes them now.
+    // Waits for the saves asked for and finishes them now; not for copies. While it waits the
+    // windows are painted and take no input, and a save that takes a while shows its progress.
     void finishSaves();
+    // How long a save is waited for before its progress shows.
+    static constexpr int ShowSavingAfterMilliseconds = 500;
 
     // Whether the copy holds every change.
     bool isProtected() const;
@@ -77,6 +81,7 @@ private:
     struct Saving {
         quint64 stamp = 0; // the changes it holds
         quint64 document = 0; // the document it is of
+        QString fileName;
     };
 
     void changed();

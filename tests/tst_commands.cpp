@@ -587,7 +587,7 @@ private Q_SLOTS:
     void saveAfterStopMarksSaved();
     void discardOnNewMovesTheCopy();
     void cloneWindowWritesACopy();
-    void closeWaitsForTheWrite();
+    void closeDoesNotWaitForACopy();
     void offerLaterKeepsLeftovers();
     void offerDiscardAllMovesThem();
     void restoreCancelledAtStartIsNotUnreadable();
@@ -632,6 +632,8 @@ private Q_SLOTS:
     void cancelWhileOpeningLeavesTheWindowAsItWas();
     void passwordAskedOnMainThreadWhileOpening();
     void closingWhileOpeningCancels();
+    void exitDoesNotWaitForACopy();
+    void saveOnExitShowsProgress();
     void quickFileShowsNoProgress();
     void textReadOnTheThreadShowsTheSame();
     void inputIgnoredWhileOpening();
@@ -4380,10 +4382,14 @@ void TestCommands::undoToSavedRemovesTheCopy()
 void TestCommands::discardKeepsTheCopyInDiscarded()
 {
     const QString folder = emptyRecoveryFolder();
-    // Long delays: closing brings the copy up to date itself.
+    // Long delays: the copy is brought up to date when the question takes the window's focus, and
+    // answered once it is written (a copy still being written would be let go of).
     Window w(60000, 60000);
     w.draw(100);
-    const auto answering = answerNextMessageBox(QMessageBox::Discard);
+    const auto answering = answerModals({[&w](QWidget *modal) {
+        QTRY_VERIFY(w.window.autosave().isProtected());
+        clickButton(QMessageBox::Discard)(modal);
+    }});
     QVERIFY(w.window.close());
     QVERIFY(recoveryCopies(folder).isEmpty());
     QVERIFY(QInkDoc::Recovery::leftovers(folder).empty());
@@ -5183,7 +5189,10 @@ void TestCommands::discardOnNewMovesTheCopy()
     const QString folder = emptyRecoveryFolder();
     Window w(60000, 60000);
     w.draw(100);
-    const auto answering = answerNextMessageBox(QMessageBox::Discard);
+    const auto answering = answerModals({[&w](QWidget *modal) {
+        QTRY_VERIFY(w.window.autosave().isProtected()); // the copy is written, as in the test above
+        clickButton(QMessageBox::Discard)(modal);
+    }});
     QVERIFY(QMetaObject::invokeMethod(&w.window, "newFile"));
     QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
     w.window.autosave().finish();
@@ -5207,7 +5216,10 @@ void TestCommands::cloneWindowWritesACopy()
 }
 
 // Closing waits for the copy being written.
-void TestCommands::closeWaitsForTheWrite()
+// Closing does not wait for a copy still to be written (as one of a large document takes long):
+// asked to discard, the copy not yet written is let go of, and closing goes on as soon as the
+// writer is free.
+void TestCommands::closeDoesNotWaitForACopy()
 {
     const QString folder = emptyRecoveryFolder();
     Window w(60000, 60000);
@@ -5215,14 +5227,22 @@ void TestCommands::closeWaitsForTheWrite()
     Blocker blocker;
     blocker.block(w.window.autosave().writer());
     w.window.autosave().writeNow();
-    std::thread releaser([&blocker]() {
+    std::optional<bool> heldWhenAsked;
+    std::atomic_bool released = false;
+    std::thread releaser([&blocker, &released]() {
         QThread::msleep(300);
+        released = true;
         blocker.release.release();
     });
-    const auto answering = answerNextMessageBox(QMessageBox::Discard);
+    const auto answering = answerModals({[&](QWidget *modal) {
+        heldWhenAsked = !released;
+        clickButton(QMessageBox::Discard)(modal);
+    }});
     QVERIFY(w.window.close());
     releaser.join();
-    QCOMPARE(::elementsInCopy(folder + QStringLiteral("/discarded")), size_t(1));
+    QCOMPARE(heldWhenAsked, std::optional<bool>(true)); // asked while the writer was still busy
+    QVERIFY(QDir(folder + QStringLiteral("/discarded")).entryList({QStringLiteral("*.qink")}, QDir::Files).isEmpty());
+    QVERIFY(QInkDoc::Recovery::leftovers(folder).empty());
 }
 
 void TestCommands::offerLaterKeepsLeftovers()
@@ -5444,6 +5464,77 @@ void TestCommands::closingWhileOpeningCancels()
     QVERIFY(w.window.isVisible());
     QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
     QTRY_VERIFY(!w.window.isVisible()); // closed once the reading has stopped
+}
+
+namespace
+{
+
+// A document that takes a while to turn into a file: many pages of many strokes.
+QInkDoc::Document longDocument()
+{
+    QInkDoc::Document doc;
+    doc.pages.clear();
+    for (int p = 0; p < 400; ++p) {
+        QInkDoc::Page page;
+        for (int i = 0; i < 300; ++i) {
+            page.appendElement(strokeAt(20 + i % 50, 20 + i));
+        }
+        doc.pages.push_back(std::move(page));
+    }
+    return doc;
+}
+
+}
+
+// Exit asks about unsaved changes at once, even while a copy of a large document is written: the
+// copy, no longer wanted once the answer is Discard, stops.
+void TestCommands::exitDoesNotWaitForACopy()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.widget->setDocument(longDocument());
+    w.draw(100);
+    QElapsedTimer whole;
+    whole.start();
+    w.window.autosave().writeNow();
+    w.window.autosave().finish();
+    const qint64 wholeMs = whole.elapsed();
+    w.draw(200);
+    w.window.autosave().writeNow();
+    QInkDoc::Recovery::Writer &writer = w.window.autosave().writer();
+    while (writer.waitingStamp() != 0 || writer.postedJobs() != 0) {
+        QThread::yieldCurrentThread(); // until the copy is being written
+    }
+    QElapsedTimer clock;
+    clock.start();
+    std::optional<qint64> askedAt;
+    const auto answering = answerModals({[&](QWidget *modal) {
+        askedAt = clock.elapsed();
+        clickButton(QMessageBox::Discard)(modal);
+    }});
+    QVERIFY(w.window.close());
+    QVERIFY(askedAt);
+    QVERIFY2(*askedAt < wholeMs / 2, qPrintable(QStringLiteral("asked after %1 ms; a copy takes %2 ms").arg(*askedAt).arg(wholeMs)));
+    QVERIFY2(clock.elapsed() < wholeMs / 2, qPrintable(QStringLiteral("closed after %1 ms").arg(clock.elapsed())));
+}
+
+// While QInk waits for a long save to end (Save on Exit), it says so, rather than seem stuck.
+void TestCommands::saveOnExitShowsProgress()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString file = dir.filePath(QStringLiteral("long.qink"));
+    QVERIFY(longDocument().saveQInk(file));
+    Window w(60000, 60000);
+    QVERIFY(w.window.loadFile(file));
+    w.draw(100);
+    ProgressWatch watch;
+    const auto answering = answerModals({clickButton(QMessageBox::Save)});
+    QVERIFY(w.window.close());
+    QVERIFY2(!watch.events.isEmpty() && watch.events.first().first == QEvent::Show, "no progress shown");
+    QInkDoc::Document saved;
+    QVERIFY(saved.loadQInk(file));
+    QCOMPARE(saved.pages.at(0).elements().size(), size_t(301));
 }
 
 // While a file is read, the window takes no input: what was drawn would be lost to the file opened.

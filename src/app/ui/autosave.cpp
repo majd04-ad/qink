@@ -6,9 +6,12 @@
 #include "core/formats/gzip.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
+#include <QProgressDialog>
 
 #include <algorithm>
+#include <limits>
 
 Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     : QObject(parent)
@@ -68,10 +71,6 @@ void Autosave::discard()
     if (!m_writer) {
         return;
     }
-    if (hasUnsavedChanges() && m_protected != m_changes) {
-        write();
-        m_writer->finish();
-    }
     m_writer->discard();
     m_idle.stop();
     m_unprotectedSince.invalidate();
@@ -104,7 +103,7 @@ void Autosave::stop()
 
 void Autosave::save(const QString &fileName)
 {
-    const Saving saving{m_changes, m_document};
+    const Saving saving{m_changes, m_document, fileName};
     if (!m_writer) {
         // Stopped: the window is closing, nothing waits for a thread.
         const std::optional<QByteArray> data = m_canvas.snapshot().qinkFileData();
@@ -125,10 +124,42 @@ bool Autosave::isSaving() const
 
 void Autosave::finishSaves()
 {
-    if (m_writer) {
-        m_writer->finish();
+    saveDone(); // those done already
+    if (!m_writer || m_saving.empty()) {
+        return;
     }
-    saveDone();
+    QProgressDialog dialog(tr("Saving %1…").arg(QFileInfo(m_saving.begin()->second.fileName).fileName()), QString(), 0, 100, m_canvas.window());
+    dialog.setCancelButton(nullptr); // the file is written whole, or the save fails
+    dialog.setWindowModality(Qt::ApplicationModal);
+    // Shown by the timer below, not by the dialog itself.
+    dialog.setMinimumDuration(std::numeric_limits<int>::max());
+    dialog.setAutoClose(false);
+    dialog.setAutoReset(false);
+    QTimer showTimer;
+    showTimer.setSingleShot(true);
+    connect(&showTimer, &QTimer::timeout, &dialog, &QWidget::show);
+    QEventLoop loop;
+    connect(m_writer.get(), &QInkDoc::Recovery::Writer::saveProgress, &dialog, [&dialog, this](quint64 id, int percent) {
+        if (!m_saving.empty() && id == m_saving.begin()->first) {
+            dialog.setValue(percent);
+        }
+    });
+    connect(m_writer.get(), &QInkDoc::Recovery::Writer::saveDone, &loop, [&loop, this]() {
+        saveDone();
+        if (m_saving.empty()) {
+            loop.quit();
+        }
+    });
+    saveDone(); // one done before the connection
+    if (!m_saving.empty()) {
+        showTimer.start(ShowSavingAfterMilliseconds);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    }
+    if (!m_saving.empty()) {
+        // The loop ended early: the application is quitting. The saves still end first.
+        m_writer->finish();
+        saveDone();
+    }
 }
 
 void Autosave::saveDone()
