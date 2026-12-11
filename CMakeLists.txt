@@ -208,6 +208,8 @@ add_library(QInkApp STATIC
     src/app/penpresets.h
     src/app/ui/autosave.cpp
     src/app/ui/autosave.h
+    src/app/ui/backgroundopen.cpp
+    src/app/ui/backgroundopen.h
     src/app/ui/colorbutton.cpp
     src/app/ui/colorbutton.h
     src/app/ui/dropdownbutton.cpp

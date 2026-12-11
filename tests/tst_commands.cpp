@@ -16,6 +16,7 @@
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
 #include "app/ui/autosave.h"
+#include "app/ui/backgroundopen.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
 #include "app/ui/quickmenu.h"
@@ -51,6 +52,7 @@
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -586,6 +588,10 @@ private Q_SLOTS:
     void offerLaterKeepsLeftovers();
     void offerDiscardAllMovesThem();
     void dropWaitsForTextEditing();
+    void backgroundOpenReadsOffTheMainThread();
+    void backgroundOpenAsksOnTheMainThread();
+    void backgroundOpenCancels();
+    void backgroundOpenShowsProgressOnlyWhenSlow();
     void droppedPhotoLiesUpright();
     void cloneOfWindowWritingText();
     void eraserGrowsWithZoom_data();
@@ -2439,6 +2445,106 @@ void TestCommands::savingEndsTextEditing()
     QVERIFY(saved.loadQInk(fileName));
     QCOMPARE(saved.pages[0].elements().size(), size_t(1));
     QCOMPARE(dynamic_cast<const QInkDoc::Text *>(saved.pages[0].elements().at(0).get())->m_text, QStringLiteral("Hello again"));
+}
+
+void TestCommands::backgroundOpenReadsOffTheMainThread()
+{
+    QWidget window;
+    window.show();
+    QThread *readOn = nullptr;
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QVERIFY(opening.run({}, [&readOn](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &) {
+        readOn = QThread::currentThread();
+        return true;
+    }));
+    QVERIFY(readOn);
+    QVERIFY(readOn != qApp->thread());
+    QVERIFY(!opening.run({}, [](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &) {
+        return false;
+    }));
+}
+
+// The password is asked on the main thread, where windows are, and reaches the reading thread.
+void TestCommands::backgroundOpenAsksOnTheMainThread()
+{
+    QWidget window;
+    window.show();
+    QThread *askedOn = nullptr;
+    const QInkDoc::Pdf::PasswordPrompt prompt = [&askedOn](const QString &, bool) -> std::optional<QByteArray> {
+        askedOn = QThread::currentThread();
+        return QByteArray("secret");
+    };
+    std::optional<QByteArray> given;
+    BackgroundOpen opening(&window, QStringLiteral("locked.pdf"));
+    QVERIFY(opening.run(prompt, [&given](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &ask) {
+        given = ask(QStringLiteral("locked.pdf"), false);
+        return true;
+    }));
+    QCOMPARE(askedOn, qApp->thread());
+    QCOMPARE(given, std::optional<QByteArray>(QByteArray("secret")));
+}
+
+void TestCommands::backgroundOpenCancels()
+{
+    QWidget window;
+    window.show();
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QTimer::singleShot(50, &window, [&opening] {
+        opening.cancel();
+    });
+    QVERIFY(!opening.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        while (!progress.cancelled()) {
+            QThread::msleep(5);
+        }
+        return false;
+    }));
+    QVERIFY(opening.cancelled());
+}
+
+// A file read slowly shows its progress, named, within the window; one read at once never does.
+void TestCommands::backgroundOpenShowsProgressOnlyWhenSlow()
+{
+    QWidget window;
+    window.show();
+    const auto visibleDialog = [&window]() -> QProgressDialog * {
+        for (QProgressDialog *dialog : window.findChildren<QProgressDialog *>()) {
+            if (dialog->isVisible()) {
+                return dialog;
+            }
+        }
+        return nullptr;
+    };
+    bool seen = false;
+    QString label;
+    QTimer probe;
+    probe.setInterval(10);
+    QObject::connect(&probe, &QTimer::timeout, &window, [&] {
+        if (QProgressDialog *dialog = visibleDialog()) {
+            seen = true;
+            label = dialog->labelText();
+        }
+    });
+    probe.start();
+
+    BackgroundOpen quick(&window, QStringLiteral("quick.qink"));
+    QVERIFY(quick.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        progress.report(1.0);
+        return true;
+    }));
+    QTest::qWait(BackgroundOpen::ShowAfterMilliseconds + 200); // nothing shows later either
+    QVERIFY(!seen);
+
+    BackgroundOpen slow(&window, QStringLiteral("slow.qink"));
+    QVERIFY(slow.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        for (int step = 1; step <= 20; ++step) {
+            QThread::msleep(40);
+            progress.report(step / 20.0);
+        }
+        return true;
+    }));
+    QVERIFY(seen);
+    QVERIFY2(label.contains(QStringLiteral("slow.qink")), qPrintable(label));
+    QVERIFY(!visibleDialog()); // gone once read
 }
 
 // A picture dropped while text is being written is not taken, as a paste is not.
