@@ -12,9 +12,10 @@
 namespace QInkDoc
 {
 
-// Where a document's pages lie on the canvas at a zoom: one below the other, a gap apart, at the
-// left edge. Canvas positions are in logical pixels; page positions in page units (points). Page
-// heights on the canvas are whole pixels, rounded up as for the page buffers.
+// Where a document's pages lie on the canvas at a zoom: one below the other, a gap apart, each in
+// the middle of the canvas's width. Canvas positions are in logical pixels; page positions in page
+// units (points). Pages lie on whole pixels, and their sizes on the canvas are whole pixels,
+// rounded up as for the page buffers.
 class PageLayout
 {
 public:
@@ -26,6 +27,8 @@ public:
 
     // The top of a page on the canvas.
     qreal pageTop(size_t pageNum) const;
+    // The left of a page on the canvas: half the room beside it, rounded down.
+    qreal pageLeft(size_t pageNum) const;
     // The page at a height on the canvas. The gap below a page belongs to it; heights above the
     // first page give the first page, and heights below the last page the last.
     size_t pageAt(qreal canvasY) const;
@@ -38,6 +41,9 @@ public:
     QSize canvasSize() const;
 
 private:
+    // The width of the widest page on the canvas.
+    int widestPage() const;
+
     const Document &m_document;
     qreal m_zoom;
 };

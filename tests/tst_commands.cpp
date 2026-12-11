@@ -460,6 +460,7 @@ private Q_SLOTS:
     void rotatingNothingIsNoUndoStep();
     void addPage();
     void removePage();
+    void narrowerPageIsCentred();
     void removedPageIsReplacedInView();
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
@@ -874,6 +875,38 @@ void TestCommands::removePage()
     canvas.stack().undo();
     QCOMPARE(canvas.widget->pageBuffers().size(), size_t(2));
     QCOMPARE(snapshot(canvas.document()), before);
+}
+
+void TestCommands::narrowerPageIsCentred()
+{
+    // A page 300 wide above an A4 page (595 wide) lies in the middle of the canvas, 147 from its
+    // left: painted there, and drawn on there, while the pen is down and after.
+    Canvas canvas{QString()};
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
+    canvas.page(0).setWidth(300);
+    canvas.page(0).setBackgroundColor(QInkDoc::yellow);
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->updateAllPageBuffers(true);
+
+    const auto paintedOnlyOnThePage = [&canvas] {
+        const QImage image = canvas.widget->grab().toImage();
+        const auto at = [&image](qreal x) {
+            return image.pixelColor((QPointF(x, 300) * image.devicePixelRatio()).toPoint()); // the image has device pixels
+        };
+        return at(140) != QInkDoc::yellow && at(150) == QInkDoc::yellow && at(445) == QInkDoc::yellow && at(450) != QInkDoc::yellow;
+    };
+    QVERIFY(paintedOnlyOnThePage());
+
+    QTest::mousePress(canvas.widget, Qt::LeftButton, {}, QPoint(200, 100));
+    QTest::mouseMove(canvas.widget, QPoint(225, 100));
+    QTest::mouseMove(canvas.widget, QPoint(250, 100));
+    QCOMPARE(canvas.widget->currentState(), State::DRAWING);
+    QVERIFY(paintedOnlyOnThePage());
+    QTest::mouseRelease(canvas.widget, Qt::LeftButton, {}, QPoint(250, 100));
+
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    const QRectF drawn = canvas.page(0).elements().at(0)->boundingRect();
+    QVERIFY2(qAbs(drawn.center().x() - 78.0) < 2.0, qPrintable(QString::number(drawn.center().x()))); // (200 + 250) / 2 - 147
 }
 
 void TestCommands::removedPageIsReplacedInView()

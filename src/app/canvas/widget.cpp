@@ -577,10 +577,11 @@ void Widget::paintEvent(QPaintEvent *event)
         // the one being drawn on, so that a repaint while the pen is down shows all of them.
         const qreal dpr = devicePixelRatio();
         CanvasTool *chosen = canvasTool(m_currentTool);
+        const QInkDoc::PageLayout layout = pageLayout();
         qreal pageTop = 0.0;
         for (size_t i = 0; i < buffers.size(); ++i) {
             const QPixmap &buffer = buffers.at(i);
-            const QRectF pageRect(0.0, pageTop, buffer.width() / dpr, buffer.height() / dpr);
+            const QRectF pageRect(layout.pageLeft(i), pageTop, buffer.width() / dpr, buffer.height() / dpr);
             const QRectF rectTarget = pageRect.intersected(event->rect());
             if (!rectTarget.isEmpty()) {
                 const QRectF rectSource((rectTarget.topLeft() - pageRect.topLeft()) * dpr, rectTarget.size() * dpr);
@@ -598,9 +599,14 @@ void Widget::paintEvent(QPaintEvent *event)
     }
 
     const qreal dpr = devicePixelRatio();
+    const QInkDoc::PageLayout layout = pageLayout();
+    qreal pageTop = 0.0;
     for (size_t i = 0; i < buffers.size(); ++i) {
         const QPixmap &buffer = buffers.at(i);
         const QInkDoc::Page &page = m_editor.document().pages.at(i);
+        // Each page painted with the painter's origin at its top left.
+        painter.save();
+        painter.translate(layout.pageLeft(i), pageTop);
         const QRectF rectSource(0.0, 0.0, buffer.width(), buffer.height());
         const QRectF rectTarget(0.0, 0.0, page.pixelWidth(m_zoom, dpr) / dpr, page.pixelHeight(m_zoom, dpr) / dpr);
 
@@ -630,8 +636,8 @@ void Widget::paintEvent(QPaintEvent *event)
             m_editor.selection().paint(painter, m_zoom);
         }
 
-        int pixelHeight = page.pixelHeight(m_zoom, 1);
-        painter.translate(QPointF(0.0, pixelHeight + QInkDoc::PageLayout::PageGap));
+        painter.restore();
+        pageTop += page.pixelHeight(m_zoom, 1) + QInkDoc::PageLayout::PageGap;
     }
 }
 

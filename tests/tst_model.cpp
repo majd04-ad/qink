@@ -156,6 +156,7 @@ private Q_SLOTS:
     void layoutRoundsPageHeightsUp();
     void droppedPhotoIsUpright_data();
     void droppedPhotoIsUpright();
+    void layoutCentresNarrowerPages();
     void copiedPageSharesItsPdf();
     void setPdfTakesARevision();
 };
@@ -1026,14 +1027,15 @@ void TestModel::layoutConvertsPositions()
     // Pages above of other heights than the page itself.
     const QInkDoc::Document document = mixedPages();
     const QInkDoc::PageLayout layout(document, 1.0);
-    const QPointF onLastPage(30, 1460); // 400 + 10 + 1000 + 10 + 40
+    // The last page is 200 wide, so 50 from the left of the 300 wide canvas.
+    const QPointF onLastPage(80, 1460); // 400 + 10 + 1000 + 10 + 40
     QCOMPARE(layout.pageAt(onLastPage.y()), size_t(2));
     QCOMPARE(layout.toPage(onLastPage, 2), QPointF(30, 40));
     QCOMPARE(layout.toCanvas(QPointF(30, 40), 2), onLastPage);
 
     const QInkDoc::PageLayout zoomed(document, 2.0);
-    QCOMPARE(zoomed.toPage(QPointF(60, 2900), 2), QPointF(30, 40));
-    QCOMPARE(zoomed.toCanvas(QPointF(30, 40), 2), QPointF(60, 2900));
+    QCOMPARE(zoomed.toPage(QPointF(160, 2900), 2), QPointF(30, 40));
+    QCOMPARE(zoomed.toCanvas(QPointF(30, 40), 2), QPointF(160, 2900));
 }
 
 void TestModel::layoutRoundsPageHeightsUp()
@@ -1101,6 +1103,24 @@ void TestModel::droppedPhotoIsUpright()
     QInkDoc::Image read(QPointF(0, 0));
     QVERIFY(read.loadFromData(jpeg));
     QCOMPARE(read.boundingRect(), QRectF(0, 0, 80, 40));
+}
+
+void TestModel::layoutCentresNarrowerPages()
+{
+    // Pages 100, 300 and 200 wide on a canvas as wide as the widest, each in its middle.
+    const QInkDoc::Document document = mixedPages();
+    const QInkDoc::PageLayout layout(document, 1.0);
+    QCOMPARE(layout.pageLeft(0), 100.0);
+    QCOMPARE(layout.pageLeft(1), 0.0);
+    QCOMPARE(layout.pageLeft(2), 50.0);
+    QCOMPARE(layout.toCanvas(QPointF(0, 0), 0), QPointF(100, 0));
+    QCOMPARE(layout.toPage(QPointF(100, 0), 0), QPointF(0, 0));
+
+    // On whole pixels, as the page buffers are copied: at 1.25 the pages are 125, 375 and 250
+    // wide, so the last lies 62.5 from the left and is put at 62.
+    const QInkDoc::PageLayout zoomed(document, 1.25);
+    QCOMPARE(zoomed.pageLeft(0), 125.0);
+    QCOMPARE(zoomed.pageLeft(2), 62.0);
 }
 
 namespace

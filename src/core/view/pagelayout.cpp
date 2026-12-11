@@ -23,6 +23,23 @@ qreal PageLayout::pageTop(size_t pageNum) const
     return top;
 }
 
+qreal PageLayout::pageLeft(size_t pageNum) const
+{
+    if (pageNum >= m_document.pages.size()) {
+        return 0.0;
+    }
+    return (widestPage() - m_document.pages[pageNum].pixelWidth(m_zoom)) / 2;
+}
+
+int PageLayout::widestPage() const
+{
+    int width = 0;
+    for (const Page &page : m_document.pages) {
+        width = std::max(width, page.pixelWidth(m_zoom));
+    }
+    return width;
+}
+
 size_t PageLayout::pageAt(qreal canvasY) const
 {
     if (m_document.pages.empty()) {
@@ -41,26 +58,24 @@ size_t PageLayout::pageAt(qreal canvasY) const
 
 QPointF PageLayout::toPage(QPointF canvasPos, size_t pageNum) const
 {
-    return QPointF(canvasPos.x(), canvasPos.y() - pageTop(pageNum)) / m_zoom;
+    return QPointF(canvasPos.x() - pageLeft(pageNum), canvasPos.y() - pageTop(pageNum)) / m_zoom;
 }
 
 QPointF PageLayout::toCanvas(QPointF pagePos, size_t pageNum) const
 {
-    return QPointF(pagePos.x() * m_zoom, pagePos.y() * m_zoom + pageTop(pageNum));
+    return QPointF(pagePos.x() * m_zoom + pageLeft(pageNum), pagePos.y() * m_zoom + pageTop(pageNum));
 }
 
 QSize PageLayout::canvasSize() const
 {
-    int width = 0;
     int height = 0;
     for (const Page &page : m_document.pages) {
-        width = std::max(width, page.pixelWidth(m_zoom));
         height += page.pixelHeight(m_zoom) + static_cast<int>(PageGap);
     }
     if (!m_document.pages.empty()) {
         height -= static_cast<int>(PageGap);
     }
-    return QSize(width, height);
+    return QSize(widestPage(), height);
 }
 
 }
