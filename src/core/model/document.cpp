@@ -98,7 +98,28 @@ QString Document::pdfFolderOf(const QString &fileName)
     return info.path() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(".pdfs");
 }
 
-bool Document::loadXOJ(QString fileName)
+namespace
+{
+
+// Reading a file, reported through progress if there is one; true when it is to stop.
+bool reportAndCheck(LoadProgress *progress, qreal fraction)
+{
+    if (!progress) {
+        return false;
+    }
+    progress->report(fraction);
+    return progress->cancelled();
+}
+
+// How far a reader has come through its XML, 0-1.
+qreal readThrough(const QXmlStreamReader &reader, const QByteArray &xml)
+{
+    return xml.isEmpty() ? 1.0 : static_cast<qreal>(reader.characterOffset()) / static_cast<qreal>(xml.size());
+}
+
+}
+
+bool Document::loadXOJ(QString fileName, LoadProgress *progress)
 {
     const std::optional<QByteArray> xml = readXml(fileName);
     if (!xml) {
@@ -113,6 +134,9 @@ bool Document::loadXOJ(QString fileName)
     while (!reader.atEnd()) {
         reader.readNext();
         if (isStart(reader, u"page")) {
+            if (reportAndCheck(progress, readThrough(reader, *xml))) {
+                return false;
+            }
             loaded.push_back(pageOf(reader));
             continue;
         }
@@ -157,6 +181,9 @@ bool Document::loadXOJ(QString fileName)
         qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
         return false;
     }
+    if (reportAndCheck(progress, 1.0)) {
+        return false;
+    }
     qCDebug(lcDocument) << "Loaded" << loaded.size() << "pages and" << strokeCount << "strokes from" << fileName;
 
     for (auto &page : loaded) {
@@ -167,14 +194,24 @@ bool Document::loadXOJ(QString fileName)
     return true;
 }
 
-bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
+bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, LoadProgress *progress)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
         return false;
     }
+    // Parts of the work, for progress: reading the file, unpacking its XML, and reading that.
+    if (progress) {
+        progress->setPart(0.0, 0.05);
+    }
     QByteArray content = file.readAll();
     file.close();
+    if (reportAndCheck(progress, 1.0)) {
+        return false;
+    }
+    if (progress) {
+        progress->setPart(0.05, 0.10);
+    }
     if (Container::isZip(content)) {
         const std::unique_ptr<Container::Reader> reader = Container::Reader::open(std::move(content));
         if (!reader) {
@@ -186,6 +223,12 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
             return false;
         }
         const std::optional<QByteArray> xml = reader->read(QStringLiteral("document.xml"));
+        if (reportAndCheck(progress, 1.0)) {
+            return false;
+        }
+        if (progress) {
+            progress->setPart(0.10, 1.0);
+        }
         if (!xml
             || !fromQInkXml(
                 *xml,
@@ -193,12 +236,20 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
                 [&reader, &fileName](const QString &name) {
                     return reader->contains(name) ? reader->read(name) : pdfBeside(fileName, name);
                 },
-                prompt)) {
+                prompt,
+                {},
+                progress)) {
             return false;
         }
     } else {
         const std::optional<QByteArray> xml = readXml(content);
-        if (!xml || !fromQInkXml(*xml, fileName)) {
+        if (reportAndCheck(progress, 1.0)) {
+            return false;
+        }
+        if (progress) {
+            progress->setPart(0.10, 1.0);
+        }
+        if (!xml || !fromQInkXml(*xml, fileName, {}, {}, {}, progress)) {
             return false;
         }
     }
@@ -206,7 +257,12 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt)
     return true;
 }
 
-bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt, const PdfLookup &known)
+bool Document::fromQInkXml(const QByteArray &xml,
+                           const QString &source,
+                           const EntryLookup &entries,
+                           const Pdf::PasswordPrompt &prompt,
+                           const PdfLookup &known,
+                           LoadProgress *progress)
 {
     QXmlStreamReader reader(xml);
 
@@ -236,6 +292,9 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
             continue;
         }
         if (isStart(reader, u"page")) {
+            if (reportAndCheck(progress, readThrough(reader, xml))) {
+                return false;
+            }
             loaded.push_back(pageOf(reader));
             continue;
         }
@@ -269,7 +328,8 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
                     // One the reader has open already: neither read again nor asked about.
                     if (const PdfRef open = known ? known(name) : nullptr) {
                         // Its page count as it was opened with; read again only if not known.
-                        const int pageCount = open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
+                        const int pageCount =
+                            open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
                         if (pageCount > 0) {
                             it = pdfs.insert(name, {open, pageCount});
                         }
@@ -353,6 +413,9 @@ bool Document::fromQInkXml(const QByteArray &xml, const QString &source, const E
 
     if (reader.hasError() || loaded.empty()) {
         qCDebug(lcDocument) << "Could not open" << source << reader.errorString();
+        return false;
+    }
+    if (reportAndCheck(progress, 1.0)) {
         return false;
     }
     qCDebug(lcDocument) << "Loaded" << loaded.size() << "pages and" << strokeCount << "strokes from" << source;

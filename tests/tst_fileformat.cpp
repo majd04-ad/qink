@@ -8,6 +8,7 @@
 #include "core/formats/clipboardformat.h"
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
+#include "core/formats/loadprogress.h"
 #include "core/formats/pdfexport.h"
 #include "core/formats/pdfreader.h"
 #include "core/geometry.h"
@@ -212,6 +213,9 @@ private Q_SLOTS:
     void qinkDamagedBackgroundsOpen();
     void xojLoadReadsStrokes();
     void loadFailsForMissingFile();
+    void qinkReadReportsProgress();
+    void qinkReadStops();
+    void xojReadStops();
     void malformedFilesAreRefused_data();
     void malformedFilesAreRefused();
     void copyKeepsDocumentState();
@@ -644,6 +648,98 @@ void TestFileFormat::xojLoadReadsStrokes()
         QVERIFY2(qAbs(actual->pressures.at(i) - pressures.at(i)) < 1e-5,
                  qPrintable(QStringLiteral("pressure %1: %2 != %3").arg(i).arg(actual->pressures.at(i)).arg(pressures.at(i))));
     }
+}
+
+namespace
+{
+
+// A .qink of 50 pages, each with a few strokes, saved in folder.
+QString fiftyPages(const QTemporaryDir &folder)
+{
+    Document doc;
+    doc.pages.clear();
+    for (int i = 0; i < 50; ++i) {
+        QInkDoc::Page page;
+        for (int j = 0; j < 20; ++j) {
+            Stroke stroke;
+            stroke.points = QPolygonF({QPointF(10 + j, 10), QPointF(100, 50 + j), QPointF(200, 80)});
+            stroke.pressures = {1.0, 0.8, 0.6};
+            page.appendElement(stroke.clone());
+        }
+        doc.pages.push_back(std::move(page));
+    }
+    const QString file = folder.filePath(QStringLiteral("fifty.qink"));
+    return doc.saveQInk(file) ? file : QString();
+}
+
+}
+
+void TestFileFormat::qinkReadReportsProgress()
+{
+    QTemporaryDir folder;
+    const QString file = fiftyPages(folder);
+    QVERIFY(!file.isEmpty());
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&percents](int percent) {
+        percents.append(percent);
+    };
+    Document doc;
+    QVERIFY(doc.loadQInk(file, {}, &progress));
+    QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
+    for (qsizetype i = 1; i < percents.size(); ++i) {
+        QVERIFY(percents.at(i) > percents.at(i - 1));
+    }
+    QCOMPARE(percents.last(), 100);
+}
+
+// Cancelled while reading, a file is not read, and the document stays as it was.
+void TestFileFormat::qinkReadStops()
+{
+    QTemporaryDir folder;
+    const QString file = fiftyPages(folder);
+    QVERIFY(!file.isEmpty());
+    QInkDoc::LoadProgress progress;
+    progress.onPercent = [&progress](int percent) {
+        if (percent >= 30) {
+            progress.cancel();
+        }
+    };
+    Document doc;
+    const QString before = pageSummary(doc.pages.at(0));
+    QVERIFY(!doc.loadQInk(file, {}, &progress));
+    QVERIFY(progress.cancelled());
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QCOMPARE(pageSummary(doc.pages.at(0)), before);
+}
+
+void TestFileFormat::xojReadStops()
+{
+    // A Xournal file of 50 pages, a stroke on each.
+    QTemporaryDir folder;
+    QFile xoj(folder.filePath(QStringLiteral("fifty.xoj")));
+    QVERIFY(xoj.open(QIODevice::WriteOnly));
+    xoj.write("<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal version=\"0.4.8\">\n");
+    for (int i = 0; i < 50; ++i) {
+        xoj.write(
+            "<page width=\"595\" height=\"842\"><background type=\"solid\" color=\"white\" style=\"plain\"/><layer>"
+            "<stroke tool=\"pen\" color=\"black\" width=\"2 2\">10 10 100 100 200 50</stroke></layer></page>\n");
+    }
+    xoj.write("</xournal>\n");
+    xoj.close();
+    Document whole;
+    QVERIFY(whole.loadXOJ(xoj.fileName()));
+    QCOMPARE(whole.pages.size(), size_t(50));
+
+    QInkDoc::LoadProgress progress;
+    progress.onPercent = [&progress](int percent) {
+        if (percent >= 30) {
+            progress.cancel();
+        }
+    };
+    Document doc;
+    QVERIFY(!doc.loadXOJ(xoj.fileName(), &progress));
+    QCOMPARE(doc.pages.size(), size_t(1));
 }
 
 void TestFileFormat::loadFailsForMissingFile()

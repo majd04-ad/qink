@@ -4,6 +4,7 @@
 #ifndef DOCUMENT_H
 #define DOCUMENT_H
 
+#include "core/formats/loadprogress.h"
 #include "core/formats/pdfreader.h"
 #include "core/model/page.h"
 
@@ -38,7 +39,7 @@ public:
 
     // Imports a Xournal document (.xoj): its pages and pen strokes. QInk exports Xournal++
     // documents instead (xopp.h).
-    bool loadXOJ(QString fileName);
+    bool loadXOJ(QString fileName, LoadProgress *progress = nullptr);
 
     // Opens a QInk document (.qink, or .moj from MrWriter): a ZIP container since docversion 6,
     // gzipped or plain XML before.
@@ -47,7 +48,7 @@ public:
     // that needs a password asks prompt for it, once however many pages show it; without a
     // prompt, or cancelled, the file is not opened. A PDF not inside the file is looked for beside
     // it (pdfFolderOf(fileName)), and taken only if it is the very one named (its SHA-256).
-    bool loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt = {});
+    bool loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt = {}, LoadProgress *progress = nullptr);
     // The folder beside a .qink file where it keeps its PDFs when not inside: <name>.pdfs/.
     static QString pdfFolderOf(const QString &fileName);
     // True after loadQInk read a file whose docversion is higher than DOC_VERSION: it may hold
@@ -77,7 +78,8 @@ public:
                      const QString &source = QString(),
                      const EntryLookup &entries = {},
                      const Pdf::PasswordPrompt &prompt = {},
-                     const PdfLookup &known = {});
+                     const PdfLookup &known = {},
+                     LoadProgress *progress = nullptr);
 
     bool setDocName(QString docName);
     QString docName() const;
