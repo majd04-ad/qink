@@ -87,8 +87,9 @@ public:
 
     // Writes the snapshot's PDFs not yet beside the copy, then the snapshot and its description,
     // each replacing the last only once complete; then drops the PDFs it no longer shows. The
-    // lock is taken at the first write. False if anything could not be written.
-    bool write(const Document &snapshot, const Info &info);
+    // lock is taken at the first write. False if anything could not be written, or if progress
+    // (if given) was cancelled before anything was: then the copy before stays as it was.
+    bool write(const Document &snapshot, const Info &info, LoadProgress *progress = nullptr);
     // Deletes the copy and lets go of the lock.
     void remove();
     // Moves the copy to discarded/ and lets go of the lock.

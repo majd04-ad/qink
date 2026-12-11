@@ -46,6 +46,9 @@ void Writer::newGeneration()
     const std::lock_guard lock(m_mutex);
     m_waiting.reset();
     ++m_generation;
+    if (m_copyUnderWay) {
+        m_copyUnderWay->cancel();
+    }
 }
 
 void Writer::begin(const QString &docName, const QString &original)
@@ -90,18 +93,24 @@ void Writer::write(Document snapshot, quint64 stamp)
 void Writer::writeWaiting(quint64 generation)
 {
     std::optional<Waiting> waiting;
+    LoadProgress progress;
     {
         const std::lock_guard lock(m_mutex);
         if (!m_waiting || m_waiting->generation != generation) {
             return;
         }
         waiting.swap(m_waiting);
+        m_copyUnderWay = &progress; // under the same lock: a newer generation stops it
     }
     if (!m_copy) {
         m_copy = std::make_unique<Copy>(m_folder, m_docName, QDateTime::currentDateTime());
     }
     const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc()};
-    const bool done = m_copy->write(waiting->snapshot, info);
+    const bool done = m_copy->write(waiting->snapshot, info, &progress);
+    {
+        const std::lock_guard lock(m_mutex);
+        m_copyUnderWay = nullptr;
+    }
     // Freed where it was made: its pictures and fonts are the main thread's.
     QMetaObject::invokeMethod(
         this,
@@ -111,6 +120,8 @@ void Writer::writeWaiting(quint64 generation)
         Qt::QueuedConnection);
     if (done) {
         emit written(waiting->stamp);
+    } else if (progress.cancelled()) {
+        qCDebug(lcDocument) << "Stopped the recovery copy" << m_copy->path() << "no longer wanted";
     } else {
         qCWarning(lcDocument) << "Could not write the recovery copy" << m_copy->path();
         emit failed(tr("Could not keep a copy of unsaved changes in %1").arg(QDir::toNativeSeparators(m_folder)));
@@ -146,10 +157,15 @@ void Writer::finish()
 
 void Writer::save(Document snapshot, const QString &fileName, quint64 id)
 {
+    newGeneration();
     // Held by a shared_ptr so that the job can be copied, as std::function wants.
     auto held = std::make_shared<Document>(std::move(snapshot));
     post([this, held = std::move(held), fileName, id]() mutable {
-        const std::optional<QByteArray> data = held->qinkFileData();
+        LoadProgress progress;
+        progress.onPercent = [this, id](int percent) {
+            emit saveProgress(id, percent);
+        };
+        const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
         const bool ok = data && writeFileSafely(fileName, *data);
         if (!ok) {
             qCWarning(lcDocument) << "Could not save" << fileName;

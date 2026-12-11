@@ -285,7 +285,7 @@ Copy::Copy(QString folder, const QString &docName, const QDateTime &sessionStart
 
 Copy::~Copy() = default;
 
-bool Copy::write(const Document &snapshot, const Info &info)
+bool Copy::write(const Document &snapshot, const Info &info, LoadProgress *progress)
 {
     if (!m_lock) {
         if (!QDir().mkpath(m_folder)) {
@@ -301,7 +301,7 @@ bool Copy::write(const Document &snapshot, const Info &info)
     }
     // The PDFs beside it, each written once, before the copy naming them.
     PdfEntries pdfs;
-    const std::optional<QByteArray> data = snapshot.qinkFileData(PdfStorage::Beside, &pdfs);
+    const std::optional<QByteArray> data = snapshot.qinkFileData(PdfStorage::Beside, &pdfs, progress);
     if (!data || !writePdfs(pdfs) || !writeFileSafely(m_base + CopySuffix, *data) || !writeFileSafely(m_base + InfoSuffix, info.toJson())) {
         return false;
     }

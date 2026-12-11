@@ -12,6 +12,7 @@
 #include "core/model/image.h"
 #include "core/model/stroke.h"
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QLockFile>
 #include <QRegularExpression>
@@ -40,6 +41,26 @@ Document documentWithStrokes(int strokes)
         stroke.color = Qt::black;
         stroke.penWidth = 2.0;
         doc.pages[0].appendElement(stroke.clone());
+    }
+    return doc;
+}
+
+// A document that takes a while to turn into a file: many pages of many strokes.
+Document longDocument()
+{
+    Document doc;
+    doc.pages.clear();
+    for (int p = 0; p < 400; ++p) {
+        QInkDoc::Page page;
+        for (int i = 0; i < 300; ++i) {
+            Stroke stroke;
+            stroke.points = QPolygonF({QPointF(10, 10 + i), QPointF(30, 40 + i), QPointF(50, 60 + i), QPointF(70, 20 + i)});
+            stroke.pressures = {1.0, 0.9, 0.8, 0.7};
+            stroke.color = Qt::black;
+            stroke.penWidth = 2.0;
+            page.appendElement(stroke.clone());
+        }
+        doc.pages.push_back(std::move(page));
     }
     return doc;
 }
@@ -188,6 +209,9 @@ private slots:
     void pruneDeletesOrphanPdfFolders();
     void unusedPdfLeavesTheCopyFolder();
     void saveKeepsThePdfInside();
+    void copyUnderWayStops_data();
+    void copyUnderWayStops();
+    void saveReportsProgress();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -991,6 +1015,84 @@ void TestRecovery::saveKeepsThePdfInside()
     QVERIFY(reader);
     QVERIFY(reader->contains(entry));
     QVERIFY(!QDir(dir.filePath(QStringLiteral("saved.pdfs"))).exists());
+}
+
+void TestRecovery::copyUnderWayStops_data()
+{
+    QTest::addColumn<QString>("then");
+    QTest::newRow("discard") << QStringLiteral("discard");
+    QTest::newRow("remove") << QStringLiteral("remove");
+    QTest::newRow("begin") << QStringLiteral("begin");
+    QTest::newRow("save") << QStringLiteral("save");
+}
+
+// A copy being written stops when it is no longer wanted: the document is saved, discarded, let go
+// of or replaced. Nothing waits for it, the copy before stays as it was, and stopping it is no
+// failure.
+void TestRecovery::copyUnderWayStops()
+{
+    QFETCH(QString, then);
+    QTemporaryDir dir;
+    const QString folder = dir.filePath(QStringLiteral("recovery"));
+    Recovery::Writer writer(folder);
+    Told told(writer);
+    writer.begin(QStringLiteral("notes"), QString());
+    writer.write(documentWithStrokes(1), 1);
+    writer.finish();
+    // How long a whole copy of the long document takes.
+    QElapsedTimer whole;
+    whole.start();
+    writer.write(longDocument(), 2);
+    writer.finish();
+    const qint64 wholeMs = whole.elapsed();
+    QTRY_COMPARE(told.written, (std::vector<quint64>{1, 2}));
+    writer.write(documentWithStrokes(1), 3);
+    writer.finish();
+
+    writer.write(longDocument(), 4);
+    while (writer.waitingStamp() != 0 || writer.postedJobs() != 0) {
+        QThread::yieldCurrentThread(); // until the thread has taken it
+    }
+    QElapsedTimer stopping;
+    stopping.start();
+    if (then == QLatin1String("discard")) {
+        writer.discard();
+    } else if (then == QLatin1String("remove")) {
+        writer.remove();
+    } else if (then == QLatin1String("begin")) {
+        writer.begin(QStringLiteral("other"), QString());
+    } else {
+        writer.save(documentWithStrokes(5), dir.filePath(QStringLiteral("saved.qink")), 1);
+    }
+    writer.finish();
+    QVERIFY2(stopping.elapsed() < wholeMs / 2, qPrintable(QStringLiteral("%1 of %2 ms").arg(stopping.elapsed()).arg(wholeMs)));
+    QCoreApplication::processEvents();
+    QCOMPARE(told.written, (std::vector<quint64>{1, 2, 3}));
+    QVERIFY(told.failed.isEmpty());
+    if (then == QLatin1String("discard")) {
+        const QString discarded = folder + QStringLiteral("/discarded");
+        QCOMPARE(strokesIn(discarded + QLatin1Char('/') + copiesIn(discarded).value(0)), size_t(1)); // stamp 3's
+    } else if (then == QLatin1String("save")) {
+        QCOMPARE(strokesIn(dir.filePath(QStringLiteral("saved.qink"))), size_t(5));
+        QCOMPARE(strokesIn(folder + QLatin1Char('/') + copiesIn(folder).value(0)), size_t(1)); // stamp 3's
+    }
+}
+
+// A save tells how far it has come, up to 100, by its id.
+void TestRecovery::saveReportsProgress()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    QList<int> percents;
+    QObject context;
+    QObject::connect(&writer, &Recovery::Writer::saveProgress, &context, [&percents](quint64 id, int percent) {
+        QCOMPARE(id, quint64(7));
+        percents.append(percent);
+    });
+    writer.save(longDocument(), dir.filePath(QStringLiteral("saved.qink")), 7);
+    writer.finish();
+    QTRY_VERIFY(!percents.isEmpty() && percents.last() == 100);
+    QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
 }
 
 QTEST_GUILESS_MAIN(TestRecovery)

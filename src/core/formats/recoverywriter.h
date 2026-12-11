@@ -24,7 +24,9 @@ namespace QInkDoc::Recovery
 // a document into a file never holds up the pen. Jobs run in the order they are asked for, so a
 // copy removed after a save goes only once the file is written. Copies' snapshots wait in one slot:
 // a newer one replaces the one waiting, so only the newest is written and at most two documents
-// (one being written, one waiting) are held. Every save asked for is written.
+// (one being written, one waiting) are held. A copy no longer wanted (a save, remove, discard or
+// begin is asked for) is let go of, even while it is written: turning a large document into a file
+// takes long, and nothing need wait for it. Every save asked for is written.
 class Writer : public QObject
 {
     Q_OBJECT
@@ -57,7 +59,8 @@ public:
         bool ok = false;
     };
     // Writes the snapshot as the file fileName, as Document::saveQInk does. Copies' remove,
-    // discard and begin do not drop it. id comes back with its result.
+    // discard and begin do not drop it. id comes back with its result, and with saveProgress.
+    // A copy asked for before is not written: the file has more.
     void save(Document snapshot, const QString &fileName, quint64 id);
     // The first save done and not yet taken, in the order they were asked for.
     std::optional<SaveResult> takeSaveResult();
@@ -75,6 +78,8 @@ signals:
     void failed(const QString &message);
     // A save is done: takeSaveResult() has it, unless it was taken already.
     void saveDone();
+    // How far the save asked with id has come, 0-100, each time the whole percent grows.
+    void saveProgress(quint64 id, int percent);
 
 private:
     struct Waiting {
@@ -84,8 +89,8 @@ private:
     };
 
     void post(std::function<void()> job);
-    // Lets go of the snapshot waiting: what was asked before a remove, discard or begin is not
-    // written after it.
+    // Lets go of the snapshot waiting, and stops the one being written: what was asked before a
+    // save, remove, discard or begin is not written after it.
     void newGeneration();
     void writeWaiting(quint64 generation);
 
@@ -98,6 +103,7 @@ private:
     quint64 m_generation = 0;
     std::atomic<int> m_posted = 0;
     std::deque<SaveResult> m_saveResults;
+    LoadProgress *m_copyUnderWay = nullptr; // while a copy is written
 
     // Used on the thread only.
     std::unique_ptr<Copy> m_copy;
