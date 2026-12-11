@@ -1792,11 +1792,11 @@ Widget::Tool Widget::chosenTool() const
     return m_currentTool;
 }
 
-void Widget::setDocument(const QInkDoc::Document &newDocument)
+void Widget::setDocument(QInkDoc::Document newDocument)
 {
     finishEditing();
     setRulerShown(false);
-    m_editor.setDocument(newDocument);
+    m_editor.setDocument(std::move(newDocument));
     m_renderer.clear();
     m_zoom = 0.0; // otherwise zoomTo() doesn't do anything if zoom == newZoom
     zoomFitWidth();

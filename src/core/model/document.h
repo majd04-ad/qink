@@ -36,6 +36,8 @@ public:
     Document();
     Document(const Document &doc) = default;
     Document &operator=(const Document &doc) = default;
+    Document(Document &&doc) noexcept = default;
+    Document &operator=(Document &&doc) noexcept = default;
 
     // Imports a Xournal document (.xoj): its pages and pen strokes. QInk exports Xournal++
     // documents instead (xopp.h).

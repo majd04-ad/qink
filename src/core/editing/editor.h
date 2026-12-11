@@ -31,7 +31,7 @@ public:
     Document &document();
     const Document &document() const;
     // Replaces the document and forgets the undo history.
-    void setDocument(const Document &document);
+    void setDocument(Document document);
 
     // The selection: elements taken off a page to be moved, changed, cut or copied together.
     Selection &selection();

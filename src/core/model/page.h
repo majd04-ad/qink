@@ -21,6 +21,9 @@ public:
     Page();
     Page(const Page &page);
     Page &operator=(Page const &page);
+    // Moved, its elements are taken as they are, not copied.
+    Page(Page &&page) noexcept = default;
+    Page &operator=(Page &&page) noexcept = default;
     virtual ~Page()
     {
     }

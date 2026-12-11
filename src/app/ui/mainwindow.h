@@ -264,7 +264,7 @@ private:
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
     // file: the file it was read from, if any.
-    void showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses, const QString &file = QString());
+    void showDocument(QInkDoc::Document document, const QInkDoc::XoppLosses &losses, const QString &file = QString());
     // Moves the copy to discarded/ if the user chose Discard for the document going now.
     void discardIfAsked();
     // Removes the leftover this window restored, once it holds nothing the window lacks.

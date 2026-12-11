@@ -32,9 +32,9 @@ const Document &Editor::document() const
     return m_document;
 }
 
-void Editor::setDocument(const Document &document)
+void Editor::setDocument(Document document)
 {
-    m_document = document;
+    m_document = std::move(document);
     m_undoStack.clear();
     emit modifiedChanged(); // whether or not the undo stack was clean, the document may differ
 }

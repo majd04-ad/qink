@@ -1263,7 +1263,7 @@ void MainWindow::importXournal()
         return xopp ? QInkDoc::loadXopp(openDocument, fileName, losses, prompt, &progress) : openDocument.loadXOJ(fileName, &progress);
     });
     if (loaded) {
-        showDocument(openDocument, losses);
+        showDocument(std::move(openDocument), losses);
     } else if (!wasCancelled()) {
         QMessageBox errMsgBox;
         errMsgBox.setText("Couldn't open file");
@@ -2046,10 +2046,10 @@ bool MainWindow::loadFile(const QString &fileName)
         // A new document to write on, never saved: Save asks where.
         document.pages = pagesOf(opened);
         document.setDocumentChanged(true);
-        showDocument(document, losses);
+        showDocument(std::move(document), losses);
         return true;
     }
-    showDocument(document, losses, fileName);
+    showDocument(std::move(document), losses, fileName);
     return true;
 }
 
@@ -2070,7 +2070,7 @@ bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
     // offered again.
     restoredCopies().insert(leftover.copyPath);
     m_restored = leftover;
-    showDocument(document, {}, fileAsItWas ? original : QString());
+    showDocument(std::move(document), {}, fileAsItWas ? original : QString());
     m_restoredStamp = m_autosave->askedStamp();
     return true;
 }
@@ -2119,14 +2119,15 @@ void MainWindow::offerRecovery(MainWindow *first)
     }
 }
 
-void MainWindow::showDocument(const QInkDoc::Document &document, const QInkDoc::XoppLosses &losses, const QString &file)
+void MainWindow::showDocument(QInkDoc::Document document, const QInkDoc::XoppLosses &losses, const QString &file)
 {
     discardIfAsked();
-    m_mainWidget->setDocument(document);
+    const bool fromNewerVersion = document.isFromNewerVersion();
+    m_mainWidget->setDocument(std::move(document));
     m_autosave->documentShown(file);
     setTitle();
     modified();
-    if (document.isFromNewerVersion()) {
+    if (fromNewerVersion) {
         warnAboutNewerVersion();
     }
     tellXoppLosses(tr("Imported with changes"), tr("Some of this Xournal++ document could not be imported as it was:"), losses);

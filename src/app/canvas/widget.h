@@ -149,7 +149,7 @@ public:
     // written. Work that can wait, such as thumbnails, waits for settled().
     bool busy() const;
 
-    void setDocument(const QInkDoc::Document &newDocument);
+    void setDocument(QInkDoc::Document newDocument);
 
     void newFile();
 

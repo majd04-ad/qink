@@ -464,6 +464,7 @@ private Q_SLOTS:
     void removePage();
     void narrowerPageIsCentred();
     void removedPageIsReplacedInView();
+    void documentShownWithoutCopyingItsElements();
     void pagesLieOnADeskWithAShadow_data();
     void pagesLieOnADeskWithAShadow();
     void undoingPageChangesResizesCanvas();
@@ -920,6 +921,19 @@ void TestCommands::narrowerPageIsCentred()
     QCOMPARE(canvas.page(0).elements().size(), size_t(1));
     const QRectF drawn = canvas.page(0).elements().at(0)->boundingRect();
     QVERIFY2(qAbs(drawn.center().x() - 78.0) < 2.0, qPrintable(QString::number(drawn.center().x()))); // (200 + 250) / 2 - 147
+}
+
+// A document handed to the canvas is taken as it is: its elements are not copied, which for a
+// document of a million strokes took most of a second after opening it.
+void TestCommands::documentShownWithoutCopyingItsElements()
+{
+    Canvas canvas{QString()};
+    QInkDoc::Document document;
+    document.pages.at(0).appendElement(strokeAt(10, 10));
+    const QInkDoc::Element *read = document.pages.at(0).elements().at(0).get();
+    canvas.widget->setDocument(std::move(document));
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.page(0).elements().at(0).get(), read);
 }
 
 void TestCommands::removedPageIsReplacedInView()
