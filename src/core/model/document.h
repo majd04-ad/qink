@@ -61,7 +61,8 @@ public:
     bool saveQInk(QString fileName);
     // The bytes saveQInk writes, or std::nullopt; the document stays as it is. With Beside, the
     // PDFs are left out and put in beside (if given), for the caller to write beside the file.
-    std::optional<QByteArray> qinkFileData(PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr) const;
+    // Reported through progress, if given; std::nullopt once it is cancelled.
+    std::optional<QByteArray> qinkFileData(PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr, LoadProgress *progress = nullptr) const;
 
     // The XML of a QInk document, as in a .qink file's document.xml; empty if it could not be
     // written. Without pictures, each picture is written in it (base64), as on the clipboard;
@@ -74,8 +75,9 @@ public:
     // once, through entries, asking prompt for a password it needs; a PDF missing, damaged, without
     // the page named or whose password is not given makes reading fail. Without pdfs, each PDF is
     // written in it once (<pdf name="pdfs/...">, base64), before the pages, as on the clipboard;
-    // a PDF known already (known) is used as it is, neither read nor asked about.
-    QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr) const;
+    // a PDF known already (known) is used as it is, neither read nor asked about. Writing is
+    // reported through progress, page by page, and gives an empty XML once it is cancelled.
+    QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr, LoadProgress *progress = nullptr) const;
     bool fromQInkXml(const QByteArray &xml,
                      const QString &source = QString(),
                      const EntryLookup &entries = {},

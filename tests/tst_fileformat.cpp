@@ -215,6 +215,9 @@ private Q_SLOTS:
     void loadFailsForMissingFile();
     void qinkReadReportsProgress();
     void qinkReadStops();
+    void qinkWriteReportsProgress();
+    void qinkWriteStops();
+    void containerBuildReportsProgressAndStops();
     void xojReadStops();
     void malformedFilesAreRefused_data();
     void malformedFilesAreRefused();
@@ -711,6 +714,78 @@ void TestFileFormat::qinkReadStops()
     QVERIFY(progress.cancelled());
     QCOMPARE(doc.pages.size(), size_t(1));
     QCOMPARE(pageSummary(doc.pages.at(0)), before);
+}
+
+// Turned into a file, a document of many pages tells how far it has come, up to 100, and the file
+// reads back.
+void TestFileFormat::qinkWriteReportsProgress()
+{
+    QTemporaryDir folder;
+    const QString file = fiftyPages(folder);
+    QVERIFY(!file.isEmpty());
+    Document doc;
+    QVERIFY(doc.loadQInk(file));
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&percents](int percent) {
+        percents.append(percent);
+    };
+    const std::optional<QByteArray> data = doc.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress);
+    QVERIFY(data);
+    QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
+    for (qsizetype i = 1; i < percents.size(); ++i) {
+        QVERIFY(percents.at(i) > percents.at(i - 1));
+    }
+    QCOMPARE(percents.last(), 100);
+    QCOMPARE(*data, *doc.qinkFileData()); // the same file as without progress
+}
+
+// Stopped while it is turned into a file, a document gives none.
+void TestFileFormat::qinkWriteStops()
+{
+    QTemporaryDir folder;
+    const QString file = fiftyPages(folder);
+    QVERIFY(!file.isEmpty());
+    Document doc;
+    QVERIFY(doc.loadQInk(file));
+    QInkDoc::LoadProgress progress;
+    int last = -1;
+    progress.onPercent = [&progress, &last](int percent) {
+        last = percent;
+        if (percent >= 30) {
+            progress.cancel();
+        }
+    };
+    QVERIFY(!doc.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress));
+    QVERIFY(progress.cancelled());
+    QVERIFY2(last < 50, qPrintable(QString::number(last))); // stopped soon after
+}
+
+// Compressing a large entry is reported as it goes, and can be stopped on the way.
+void TestFileFormat::containerBuildReportsProgressAndStops()
+{
+    QByteArray text;
+    for (int i = 0; text.size() < 8 * 1024 * 1024; ++i) {
+        text += QByteArray::number(i * 2654435761u) + ' ';
+    }
+    const std::vector<QInkDoc::Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray("application/x-qink"), false},
+                                                         {QStringLiteral("document.xml"), text, true}};
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&percents](int percent) {
+        percents.append(percent);
+    };
+    QVERIFY(QInkDoc::Container::build(entries, &progress));
+    QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
+    QCOMPARE(percents.last(), 100);
+
+    QInkDoc::LoadProgress stopping;
+    stopping.onPercent = [&stopping](int percent) {
+        if (percent >= 20) {
+            stopping.cancel();
+        }
+    };
+    QVERIFY(!QInkDoc::Container::build(entries, &stopping));
 }
 
 void TestFileFormat::xojReadStops()

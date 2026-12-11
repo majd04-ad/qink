@@ -43,7 +43,7 @@ std::optional<QByteArray> sourceBytes(zip_source_t *source)
 
 }
 
-std::optional<QByteArray> build(const std::vector<Entry> &entries)
+std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress *progress)
 {
     zip_error_t error;
     zip_error_init(&error);
@@ -78,8 +78,28 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries)
             break;
         }
     }
+    if (progress) {
+        // Called by zip_close as it compresses, every hundredth of the way.
+        zip_register_progress_callback_with_state(
+            zip,
+            0.01,
+            [](zip_t *, double fraction, void *state) {
+                static_cast<LoadProgress *>(state)->report(fraction);
+            },
+            nullptr,
+            progress);
+        zip_register_cancel_callback_with_state(
+            zip,
+            [](zip_t *, void *state) {
+                return static_cast<LoadProgress *>(state)->cancelled() ? 1 : 0;
+            },
+            nullptr,
+            progress);
+    }
     if (!added || zip_close(zip) < 0) {
-        qCWarning(lcDocument) << "Could not write a ZIP archive:" << zip_strerror(zip);
+        if (!progress || !progress->cancelled()) {
+            qCWarning(lcDocument) << "Could not write a ZIP archive:" << zip_strerror(zip);
+        }
         zip_discard(zip);
         zip_source_free(archive);
         return std::nullopt;

@@ -5,6 +5,7 @@
 #define CONTAINER_H
 
 #include "core/formats/gzip.h"
+#include "core/formats/loadprogress.h"
 
 #include <QByteArray>
 #include <QByteArrayView>
@@ -36,8 +37,9 @@ struct Entry {
 
 // A ZIP archive of the entries, in their order; std::nullopt if libzip fails. An entry stored
 // without compression has no extra field, so that the first entry's name and content sit at fixed
-// offsets (30 and 30 + its name's length).
-std::optional<QByteArray> build(const std::vector<Entry> &entries);
+// offsets (30 and 30 + its name's length). Compressing is reported through progress, if given, and
+// stops (std::nullopt) once it is cancelled.
+std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress *progress = nullptr);
 
 // True if data starts with a ZIP local file header, "PK\x03\x04".
 bool isZip(QByteArrayView data);

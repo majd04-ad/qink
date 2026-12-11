@@ -101,7 +101,7 @@ QString Document::pdfFolderOf(const QString &fileName)
 namespace
 {
 
-// Reading a file, reported through progress if there is one; true when it is to stop.
+// Reading or writing a file, reported through progress if there is one; true when it is to stop.
 bool reportAndCheck(LoadProgress *progress, qreal fraction)
 {
     if (!progress) {
@@ -428,13 +428,20 @@ bool Document::fromQInkXml(const QByteArray &xml,
     return true;
 }
 
-std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries *beside) const
+std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries *beside, LoadProgress *progress) const
 {
     PictureEntries pictures;
     PdfEntries pdfs;
-    const QByteArray xml = toQInkXml(&pictures, &pdfs);
+    // About as long to write the XML as to compress it.
+    if (progress) {
+        progress->setPart(0.0, 0.6);
+    }
+    const QByteArray xml = toQInkXml(&pictures, &pdfs, progress);
     if (xml.isEmpty()) {
         return std::nullopt;
+    }
+    if (progress) {
+        progress->setPart(0.6, 1.0);
     }
     // The mimetype first and stored, so that the file's type shows in its first bytes; pictures
     // stored, as they are compressed already.
@@ -446,13 +453,13 @@ std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries 
         if (beside) {
             *beside = std::move(pdfs);
         }
-        return Container::build(entries);
+        return Container::build(entries, progress);
     }
     // PDFs as they came, stored: they are compressed already.
     for (const auto &[name, pdf] : pdfs) {
         entries.push_back({name, pdf->data, false});
     }
-    return Container::build(entries);
+    return Container::build(entries, progress);
 }
 
 bool Document::saveQInk(QString fileName)
@@ -466,7 +473,7 @@ bool Document::saveQInk(QString fileName)
     return true;
 }
 
-QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs) const
+QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadProgress *progress) const
 {
     QByteArray uncompressedData;
 
@@ -499,6 +506,9 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs) const
     }
 
     for (size_t i = 0; i < pages.size(); ++i) {
+        if (reportAndCheck(progress, static_cast<qreal>(i) / static_cast<qreal>(pages.size()))) {
+            return {};
+        }
         writer.writeStartElement("page");
         writer.writeAttribute(QXmlStreamAttribute("width", QString::number(pages[i].width())));
         writer.writeAttribute(QXmlStreamAttribute("height", QString::number(pages[i].height())));
@@ -542,7 +552,7 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs) const
 
     writer.writeEndDocument();
 
-    if (writer.hasError()) {
+    if (writer.hasError() || reportAndCheck(progress, 1.0)) {
         return QByteArray();
     }
     return uncompressedData;
