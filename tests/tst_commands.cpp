@@ -5523,18 +5523,27 @@ void TestCommands::saveOnExitShowsProgress()
 {
     emptyRecoveryFolder();
     QTemporaryDir dir;
-    const QString file = dir.filePath(QStringLiteral("long.qink"));
-    QVERIFY(longDocument().saveQInk(file));
+    const QString file = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(documentWith(1).saveQInk(file));
     Window w(60000, 60000);
     QVERIFY(w.window.loadFile(file));
     w.draw(100);
+    // The writer held longer than a save is waited for before its progress shows: a slow save on
+    // any machine.
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    std::thread releaser([&blocker]() {
+        QThread::msleep(Autosave::ShowSavingAfterMilliseconds + 300);
+        blocker.release.release();
+    });
     ProgressWatch watch;
     const auto answering = answerModals({clickButton(QMessageBox::Save)});
     QVERIFY(w.window.close());
+    releaser.join();
     QVERIFY2(!watch.events.isEmpty() && watch.events.first().first == QEvent::Show, "no progress shown");
     QInkDoc::Document saved;
     QVERIFY(saved.loadQInk(file));
-    QCOMPARE(saved.pages.at(0).elements().size(), size_t(301));
+    QCOMPARE(saved.pages.at(0).elements().size(), size_t(2));
 }
 
 // While a file is read, the window takes no input: what was drawn would be lost to the file opened.
