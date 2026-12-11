@@ -48,7 +48,10 @@ std::optional<PointerEvent> PointerInput::fromMouse(const QMouseEvent &event)
     default:
         return std::nullopt;
     }
-    const bool ignored = PenProximity::isNear() || m_penDown;
+    // A finger's mouse events come with the touch screen as their device: from Windows, and from Qt
+    // for touches no one took. The finger is read from the touch events instead.
+    const bool fromFinger = event.pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen;
+    const bool ignored = PenProximity::isNear() || m_penDown || fromFinger;
     if (phase == PointerEvent::Phase::Release) {
         m_penDown = false; // in case the pen's release never came
     }

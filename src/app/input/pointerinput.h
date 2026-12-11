@@ -44,7 +44,7 @@ struct TouchPinch {
 
 // Turns the canvas's tablet, mouse and touch events into what the canvas acts on. Mouse events are
 // left out while a tablet pen is near the screen or touches it: a hand on a touch screen, or the
-// pen itself, can cause them too.
+// pen itself, can cause them too. Mouse events a finger made are always left out.
 class PointerInput
 {
 public:
@@ -53,7 +53,7 @@ public:
 
     // A press, move or release; other tablet events give nothing.
     std::optional<PointerEvent> fromTablet(const QTabletEvent &event);
-    // A press, move or release, unless the pen is near or down.
+    // A press, move or release, unless the pen is near or down or a finger made it.
     std::optional<PointerEvent> fromMouse(const QMouseEvent &event);
     // How far one finger moved on the screen since the last touch event, to scroll the view by;
     // nothing for more fingers.

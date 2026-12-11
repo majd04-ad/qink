@@ -496,6 +496,7 @@ private slots:
     void pointerInputTurnsTabletEventsIntoPhases();
     void pointerInputLeavesOutTheMouseWhileThePenIsDown();
     void pointerInputLeavesOutTheMouseWhileThePenIsNear();
+    void pointerInputLeavesOutTheMouseAFingerMade();
     void pointerInputPinchesOnlyWithTwoFingers();
     void oneFingerScrolls();
     void twoFingersScroll();
@@ -3605,6 +3606,21 @@ void TestInput::pointerInputLeavesOutTheMouseWhileThePenIsNear()
     });
     QVERIFY(!input.fromMouse(mouseEvent(QEvent::MouseButtonPress)));
     Window::proximity(false);
+    QVERIFY(input.fromMouse(mouseEvent(QEvent::MouseButtonPress)));
+}
+
+void TestInput::pointerInputLeavesOutTheMouseAFingerMade()
+{
+    // Windows passes the mouse messages a finger makes on with the touch screen as their device,
+    // and Qt does the same with the mouse events it makes from touches no one took.
+    PointerInput input;
+    const QPointingDevice *screen = QTest::createTouchDevice();
+    for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseMove, QEvent::MouseButtonRelease}) {
+        const Qt::MouseButton changed = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(Qt::LeftButton);
+        const QMouseEvent event(type, QPointF(10, 10), QPointF(10, 10), changed, buttons, Qt::NoModifier, screen);
+        QVERIFY(!input.fromMouse(event));
+    }
     QVERIFY(input.fromMouse(mouseEvent(QEvent::MouseButtonPress)));
 }
 
