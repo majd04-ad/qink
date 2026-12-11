@@ -42,7 +42,7 @@ bool aborted(const QVariant &payload)
 
 }
 
-Opened inspect(const QByteArray &data, const QByteArray &password)
+Opened inspect(const QByteArray &data, const QByteArray &password, LoadProgress *progress)
 {
     std::unique_ptr<QBuffer> buffer;
     const std::unique_ptr<Poppler::Document> document = load(data, password, buffer);
@@ -65,26 +65,32 @@ Opened inspect(const QByteArray &data, const QByteArray &password)
             return {};
         }
         opened.pageSizes.push_back(size);
+        if (progress) {
+            progress->report(static_cast<qreal>(i + 1) / count);
+            if (progress->cancelled()) {
+                return {};
+            }
+        }
     }
     return opened;
 }
 
-OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prompt)
+OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prompt, LoadProgress *progress)
 {
     QByteArray password;
-    Opened opened = inspect(data);
+    Opened opened = inspect(data, {}, progress);
     while (opened.status == OpenStatus::NeedsPassword || opened.status == OpenStatus::WrongPassword) {
         const std::optional<QByteArray> answer = prompt ? prompt(QFileInfo(name).fileName(), opened.status == OpenStatus::WrongPassword) : std::nullopt;
         if (!answer) {
             return {nullptr, {}, true};
         }
         password = *answer;
-        opened = inspect(data, password);
+        opened = inspect(data, password, progress);
         // PDFs encrypted before PDF 2.0 take their password in Latin-1; the answer is UTF-8.
         const QString text = QString::fromUtf8(password);
         const QByteArray latin1 = text.toLatin1();
         if (opened.status == OpenStatus::WrongPassword && latin1 != password && QString::fromLatin1(latin1) == text) {
-            Opened inLatin1 = inspect(data, latin1);
+            Opened inLatin1 = inspect(data, latin1, progress);
             if (inLatin1.status == OpenStatus::Ok) {
                 password = latin1;
                 opened = std::move(inLatin1);
@@ -94,6 +100,9 @@ OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prom
             opened.status = OpenStatus::WrongPassword; // an empty answer is a wrong one
         }
     }
+    if (progress && progress->cancelled()) {
+        return {nullptr, {}, true};
+    }
     if (opened.status != OpenStatus::Ok) {
         return {};
     }
@@ -101,13 +110,13 @@ OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prom
     return {makePdfSource(std::move(data), name, password, pageCount), std::move(opened.pageSizes), false};
 }
 
-OpenedFile openFile(const QString &fileName, const PasswordPrompt &prompt)
+OpenedFile openFile(const QString &fileName, const PasswordPrompt &prompt, LoadProgress *progress)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
-    return open(file.readAll(), fileName, prompt);
+    return open(file.readAll(), fileName, prompt, progress);
 }
 
 Reader::Reader(PdfRef source)
@@ -144,7 +153,17 @@ QImage Reader::render(int pageIndex, QSize size, const std::atomic<bool> *abort)
     }
     const double xres = 72.0 * size.width() / points.width();
     const double yres = 72.0 * size.height() / points.height();
-    QImage image = abort ? page->renderToImage(xres, yres, -1, -1, -1, -1, Poppler::Page::Rotate0, nullptr, nullptr, aborted, QVariant::fromValue(reinterpret_cast<quintptr>(abort)))
+    QImage image = abort ? page->renderToImage(xres,
+                                               yres,
+                                               -1,
+                                               -1,
+                                               -1,
+                                               -1,
+                                               Poppler::Page::Rotate0,
+                                               nullptr,
+                                               nullptr,
+                                               aborted,
+                                               QVariant::fromValue(reinterpret_cast<quintptr>(abort)))
                          : page->renderToImage(xres, yres);
     if (image.isNull() || (abort && *abort)) {
         return QImage(); // stopped: what poppler drew so far is no picture of the page

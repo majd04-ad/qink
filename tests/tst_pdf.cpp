@@ -3,6 +3,7 @@
 
 // Reading PDFs: the libraries in the build, the PDFs the tests make, and QInk's reader.
 
+#include "core/formats/loadprogress.h"
 #include "core/formats/pdfreader.h"
 #include "core/model/pdfsource.h"
 #include "pdffixtures.h"
@@ -73,6 +74,7 @@ class TestPdf : public QObject
 
 private slots:
     void fixtureOpens();
+    void pdfOpenReportsProgressAndStops();
     void inspectReadsSizes();
     void rotatedPageIsShownUpright();
     void cropBoxDecidesTheSize();
@@ -90,6 +92,32 @@ private slots:
     void accentedPasswordOfAnOlderPdf();
     void renderStopsWhenAborted();
 };
+
+// Reading a PDF's page sizes reports how far it has come, page by page, and stops when asked.
+void TestPdf::pdfOpenReportsProgressAndStops()
+{
+    const QByteArray data = PdfFixtures::pages(std::vector<PdfFixtures::Spec>(200));
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&percents](int percent) {
+        percents.append(percent);
+    };
+    const Pdf::OpenedFile opened = Pdf::open(data, QStringLiteral("many.pdf"), {}, &progress);
+    QVERIFY(opened.source);
+    QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
+    for (qsizetype i = 1; i < percents.size(); ++i) {
+        QVERIFY(percents.at(i) > percents.at(i - 1));
+    }
+    QCOMPARE(percents.last(), 100);
+
+    QInkDoc::LoadProgress stopping;
+    stopping.onPercent = [&stopping](int percent) {
+        if (percent >= 30) {
+            stopping.cancel();
+        }
+    };
+    QVERIFY(!Pdf::open(data, QStringLiteral("many.pdf"), {}, &stopping).source);
+}
 
 void TestPdf::fixtureOpens()
 {
@@ -246,7 +274,8 @@ void TestPdf::damagedIsRefused()
 void TestPdf::entryNameIsTheHash()
 {
     const QByteArray data = PdfFixtures::pages({page()});
-    const QString expected = QStringLiteral("pdfs/") + QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".pdf");
+    const QString expected =
+        QStringLiteral("pdfs/") + QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".pdf");
     QCOMPARE(pdfEntryName(data), expected);
     QCOMPARE(source(data)->entryName, expected);
 }

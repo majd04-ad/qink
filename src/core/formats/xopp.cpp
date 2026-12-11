@@ -341,7 +341,12 @@ QStringList pdfCandidates(const QString &xopp, const PdfBackgrounds &pdfs)
 
 // Puts the PDF under the pages drawn on it; pages whose PDF is not found, cannot be read or lacks
 // their page stay blank (a loss of either kind). False if the user cancelled its password.
-bool placePdf(Document &imported, const QString &xopp, const PdfBackgrounds &pdfs, XoppLosses &losses, const Pdf::PasswordPrompt &prompt)
+bool placePdf(Document &imported,
+              const QString &xopp,
+              const PdfBackgrounds &pdfs,
+              XoppLosses &losses,
+              const Pdf::PasswordPrompt &prompt,
+              LoadProgress *progress)
 {
     if (pdfs.pages.empty()) {
         return true;
@@ -354,7 +359,7 @@ bool placePdf(Document &imported, const QString &xopp, const PdfBackgrounds &pdf
                 continue;
             }
             found = true;
-            opened = Pdf::openFile(candidate, prompt);
+            opened = Pdf::openFile(candidate, prompt, progress);
             if (opened.cancelled) {
                 return false;
             }
@@ -545,11 +550,19 @@ void writeImage(QXmlStreamWriter &writer, const Image &image)
 
 }
 
-bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt)
+bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt, LoadProgress *progress)
 {
+    // Parts of the work, for progress: unpacking the file, reading its XML, and its PDF.
+    if (progress) {
+        progress->setPart(0.0, 0.10);
+    }
     const std::optional<QByteArray> xml = readXml(fileName);
     if (!xml) {
         return false;
+    }
+    if (progress) {
+        progress->report(1.0);
+        progress->setPart(0.10, 0.95);
     }
     QXmlStreamReader reader(*xml);
     if (!reader.readNextStartElement() || reader.name() != u"xournal") {
@@ -562,6 +575,12 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     PdfBackgrounds pdfs;
     while (reader.readNextStartElement()) {
         if (reader.name() == u"page") {
+            if (progress) {
+                progress->report(static_cast<qreal>(reader.characterOffset()) / static_cast<qreal>(xml->size()));
+                if (progress->cancelled()) {
+                    return false;
+                }
+            }
             if (!readPage(reader, imported, found, pdfs)) {
                 return false;
             }
@@ -573,8 +592,17 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
         return false;
     }
-    if (!placePdf(imported, fileName, pdfs, found, prompt)) {
+    if (progress) {
+        progress->setPart(0.95, 1.0);
+    }
+    if (!placePdf(imported, fileName, pdfs, found, prompt, progress)) {
         return false;
+    }
+    if (progress) {
+        progress->report(1.0);
+        if (progress->cancelled()) {
+            return false;
+        }
     }
     qCDebug(lcDocument) << "Imported" << imported.pages.size() << "pages from" << fileName;
 

@@ -4,6 +4,7 @@
 #ifndef PDFREADER_H
 #define PDFREADER_H
 
+#include "core/formats/loadprogress.h"
 #include "core/model/pdfsource.h"
 
 #include <QImage>
@@ -28,7 +29,12 @@ class Document;
 namespace QInkDoc::Pdf
 {
 
-enum class OpenStatus { Ok, NeedsPassword, WrongPassword, Damaged };
+enum class OpenStatus {
+    Ok,
+    NeedsPassword,
+    WrongPassword,
+    Damaged
+};
 
 struct Opened {
     OpenStatus status = OpenStatus::Damaged;
@@ -38,7 +44,7 @@ struct Opened {
 };
 
 // Reads the page count and sizes only; draws nothing. A PDF without pages is damaged.
-Opened inspect(const QByteArray &data, const QByteArray &password = {});
+Opened inspect(const QByteArray &data, const QByteArray &password = {}, LoadProgress *progress = nullptr);
 
 // Asks for the password of the PDF named; std::nullopt when the user cancels. retry: the last one
 // given was wrong.
@@ -52,9 +58,9 @@ struct OpenedFile {
 
 // Opens a PDF for a document, asking for its password until it is right or the prompt cancels; a
 // missing prompt cancels. name names it in the prompt and becomes its originalName.
-OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prompt);
+OpenedFile open(QByteArray data, const QString &name, const PasswordPrompt &prompt, LoadProgress *progress = nullptr);
 // The same for a file.
-OpenedFile openFile(const QString &fileName, const PasswordPrompt &prompt);
+OpenedFile openFile(const QString &fileName, const PasswordPrompt &prompt, LoadProgress *progress = nullptr);
 
 // Draws the pages of one PDF. Opens its own poppler document when first asked, so each thread
 // drawing has a reader of its own.

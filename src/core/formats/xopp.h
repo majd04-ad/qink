@@ -38,7 +38,7 @@ using XoppLosses = std::set<XoppLoss>;
 // cannot be read or is not a Xournal++ document. The document gets no name: it was imported.
 // A PDF the pages are drawn on is looked for where the file names it, then beside the file; its
 // password, if it has one, is asked of prompt; cancelled, nothing is imported (false).
-bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt = {});
+bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt = {}, LoadProgress *progress = nullptr);
 
 // Writes document as a Xournal++ document. Images that are rotated, flipped or stretched are saved
 // as pictures of how they look; see-through strokes are saved as highlighter strokes. The first

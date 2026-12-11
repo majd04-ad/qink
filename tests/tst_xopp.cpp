@@ -8,6 +8,7 @@
 #include "core/model/pagebackground.h"
 
 #include "core/formats/gzip.h"
+#include "core/formats/loadprogress.h"
 #include "core/formats/pdfreader.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
@@ -181,6 +182,7 @@ class TestXopp : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void xoppReadReportsProgressAndStops();
     void importFindsThePdfWhereNamed();
     void importFindsThePdfBeside();
     void importFindsAnAttachedPdf();
@@ -1043,6 +1045,48 @@ void TestXopp::exportRoundTripKeepsBackgrounds()
 
 // The PDF is where the .xopp names it: a path, or one relative to the .xopp's folder. Only the
 // first PDF page names it; each says its page, counted from 1.
+// Importing an .xopp reports how far it has come and stops when asked, changing nothing.
+void TestXopp::xoppReadReportsProgressAndStops()
+{
+    QTemporaryDir folder;
+    QInkDoc::Document saved;
+    saved.pages.clear();
+    for (int i = 0; i < 50; ++i) {
+        QInkDoc::Page page;
+        QInkDoc::Stroke stroke;
+        stroke.points = QPolygonF({QPointF(10, 10), QPointF(100, 50), QPointF(200, 80)});
+        stroke.pressures = {1.0, 0.8, 0.6};
+        page.appendElement(stroke.clone());
+        saved.pages.push_back(std::move(page));
+    }
+    const QString file = folder.filePath(QStringLiteral("fifty.xopp"));
+    QInkDoc::XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(saved, file, losses));
+
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&percents](int percent) {
+        percents.append(percent);
+    };
+    QInkDoc::Document imported;
+    QVERIFY(QInkDoc::loadXopp(imported, file, losses, {}, &progress));
+    QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
+    for (qsizetype i = 1; i < percents.size(); ++i) {
+        QVERIFY(percents.at(i) > percents.at(i - 1));
+    }
+    QCOMPARE(percents.last(), 100);
+
+    QInkDoc::LoadProgress stopping;
+    stopping.onPercent = [&stopping](int percent) {
+        if (percent >= 30) {
+            stopping.cancel();
+        }
+    };
+    QInkDoc::Document stopped;
+    QVERIFY(!QInkDoc::loadXopp(stopped, file, losses, {}, &stopping));
+    QCOMPARE(stopped.pages.size(), size_t(1));
+}
+
 void TestXopp::importFindsThePdfWhereNamed()
 {
     QTemporaryDir dir;
@@ -1117,10 +1161,8 @@ void TestXopp::importWithoutThePdfIsBlank()
 
     // Found, but damaged.
     QVERIFY(PdfFixtures::write(dir.filePath(QStringLiteral("broken.pdf")), QByteArray("%PDF-1.7 not really")));
-    const QString broken = writeFile(dir,
-                                     xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="broken.pdf" pageno="1"/>)")),
-                                     true,
-                                     QStringLiteral("broken.xopp"));
+    const QString broken =
+        writeFile(dir, xournal(pdfPage(R"(<background type="pdf" domain="absolute" filename="broken.pdf" pageno="1"/>)")), true, QStringLiteral("broken.xopp"));
     Document damaged;
     XoppLosses unread;
     QVERIFY(QInkDoc::loadXopp(damaged, broken, unread));
