@@ -468,6 +468,7 @@ private Q_SLOTS:
     void pagesLieOnADeskWithAShadow_data();
     void pagesLieOnADeskWithAShadow();
     void shadowsLeaveNothingBehind();
+    void viewCentredOnThePages();
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
     void eraserStrokeIsOneUndoStep();
@@ -1470,6 +1471,43 @@ void TestCommands::shadowsLeaveNothingBehind()
     canvas.area.verticalScrollBar()->setValue(200); // moved
     std::tie(shown, repainted) = shownAndRepainted();
     QCOMPARE(shown, repainted);
+}
+
+// Pages much wider and narrower than the first (A0 and small paper among A3 pages): a document
+// shown fits its first page to the view, in its middle, and wider pages reach past it on both
+// sides alike. Fit Width puts the view back there after scrolling sideways.
+void TestCommands::viewCentredOnThePages()
+{
+    Canvas canvas{QString()};
+    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
+    QInkDoc::Document document;
+    document.pages[0].setWidth(842);
+    document.pages[0].setHeight(1191);
+    QInkDoc::Page wide;
+    wide.setWidth(2384);
+    wide.setHeight(3370);
+    document.pages.push_back(wide);
+    QInkDoc::Page narrow;
+    narrow.setWidth(300);
+    narrow.setHeight(300);
+    document.pages.push_back(narrow);
+    canvas.widget->setDocument(std::move(document));
+    QCoreApplication::processEvents();
+    QWidget *viewport = canvas.area.viewport();
+    const auto firstPageInView = [&canvas, viewport] {
+        const QRectF onCanvas(canvas.widget->pageLayout().pageLeft(0), 0, canvas.page(0).pixelWidth(canvas.widget->zoom()), 10);
+        return QRectF(canvas.widget->mapTo(viewport, onCanvas.topLeft().toPoint()), onCanvas.size());
+    };
+    const auto centred = [&] {
+        const QRectF page = firstPageInView();
+        // As wide as the view, give or take a pixel, and in its middle.
+        return qAbs(page.width() - viewport->width()) <= 2.0 && qAbs(page.center().x() - viewport->width() / 2.0) <= 1.0;
+    };
+    QVERIFY2(centred(),
+             qPrintable(QStringLiteral("first page at %1 to %2, view %3").arg(firstPageInView().left()).arg(firstPageInView().right()).arg(viewport->width())));
+    canvas.area.horizontalScrollBar()->setValue(0);
+    canvas.widget->zoomFitWidth();
+    QVERIFY(centred());
 }
 
 // The ruler is painted over the page, and nothing else changes.

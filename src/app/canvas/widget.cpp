@@ -1583,12 +1583,13 @@ void Widget::setMaxZoom(qreal maxZoom)
 
 void Widget::zoomFitWidth()
 {
-    size_t pageNum = currentPage();
+    fitWidthOf(currentPage());
+}
 
-    QSize widgetSize = this->parentWidget()->size();
-    qreal newZoom = widgetSize.width() / m_editor.document().pages[pageNum].width();
-
-    zoomTo(newZoom);
+void Widget::fitWidthOf(size_t pageNum)
+{
+    zoomTo(parentWidget()->width() / m_editor.document().pages[pageNum].width());
+    centreSideways();
 }
 
 void Widget::zoomFitHeight()
@@ -1599,6 +1600,14 @@ void Widget::zoomFitHeight()
     qreal newZoom = widgetSize.height() / m_editor.document().pages[pageNum].height();
 
     zoomTo(newZoom);
+    centreSideways();
+}
+
+void Widget::centreSideways()
+{
+    // Every page is centred on the canvas, so the view's middle is every page's middle.
+    QScrollBar *sideways = m_scrollArea->horizontalScrollBar();
+    sideways->setValue((sideways->minimum() + sideways->maximum()) / 2);
 }
 
 void Widget::toggleSnapToGrid()
@@ -1817,7 +1826,8 @@ void Widget::setDocument(QInkDoc::Document newDocument)
     m_editor.setDocument(std::move(newDocument));
     m_renderer.clear();
     m_zoom = 0.0; // otherwise zoomTo() doesn't do anything if zoom == newZoom
-    zoomFitWidth();
+    // The first page, shown first: which page is current is not known before there is a zoom.
+    fitWidthOf(0);
     pageFirst();
 }
 

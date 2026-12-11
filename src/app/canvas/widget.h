@@ -341,6 +341,10 @@ private:
     bool viewEvent(QEvent *event);
     // Paints the desk the pages lie on, on the viewport under the canvas: the theme's window colour
     // set apart from it, darker in a light theme and lighter in a dark one, and each page's shadow.
+    // Zooms so that the page fills the view's width, the view on the pages' middle.
+    void fitWidthOf(size_t pageNum);
+    // Scrolls sideways to the middle of the canvas, where every page's middle lies.
+    void centreSideways();
     void paintDesk(const QPaintEvent &event);
     // Repaints the desk around the canvas where it was and is: the pages' shadows reach past it.
     void repaintShadowRing();
