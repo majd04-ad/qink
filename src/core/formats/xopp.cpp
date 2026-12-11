@@ -608,7 +608,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
 
     // Imported, not yet saved as a QInk document.
     imported.setDocumentChanged(true);
-    document = imported;
+    document = std::move(imported);
     losses.insert(found.begin(), found.end());
     return true;
 }
