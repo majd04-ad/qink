@@ -1,0 +1,3 @@
+# Left out of source archives (git archive: the release tarball, GitHub's own downloads):
+# notes for Claude Code, not part of QInk.
+CLAUDE.md export-ignore
