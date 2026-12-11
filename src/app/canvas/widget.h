@@ -342,6 +342,9 @@ private:
     // Paints the desk the pages lie on, on the viewport under the canvas: the theme's window colour
     // set apart from it, darker in a light theme and lighter in a dark one, and each page's shadow.
     void paintDesk(const QPaintEvent &event);
+    // Repaints the desk around the canvas where it was and is: the pages' shadows reach past it.
+    void repaintShadowRing();
+    QRect m_placed; // where the canvas was when repaintShadowRing last ran
     // How far a page's shadow reaches, in logical pixels: within the gap between pages.
     static constexpr int ShadowReach = 5;
     // One finger moves the view, two zoom and move it, none while the pen is near or down.

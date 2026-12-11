@@ -1149,9 +1149,12 @@ bool Widget::event(QEvent *p_event)
         return true;
     }
     switch (p_event->type()) {
-    case QEvent::PaletteChange: // in the new colours
     case QEvent::Move: // scrolled
     case QEvent::Resize: // zoomed, or pages added or removed
+        repaintShadowRing();
+        placeRulerLayer();
+        break;
+    case QEvent::PaletteChange: // in the new colours
         placeRulerLayer(); // not yet while the scroll area takes the canvas: there is none
         break;
     default:
@@ -1170,6 +1173,21 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
         return true;
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void Widget::repaintShadowRing()
+{
+    // Qt repaints what the canvas covered and covers, not the shadows paintDesk draws around it.
+    // Where it was is kept here: Qt moves and resizes it at once, then tells of each, so neither
+    // event knows the whole of the old place.
+    QRegion ring;
+    for (const QRect &canvas : {m_placed, geometry()}) {
+        ring += QRegion(canvas.adjusted(-ShadowReach, -ShadowReach, ShadowReach, ShadowReach + 1)) - QRegion(canvas);
+    }
+    m_placed = geometry();
+    if (QWidget *desk = parentWidget()) {
+        desk->update(ring);
+    }
 }
 
 void Widget::paintDesk(const QPaintEvent &event)

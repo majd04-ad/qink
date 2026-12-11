@@ -467,6 +467,7 @@ private Q_SLOTS:
     void documentShownWithoutCopyingItsElements();
     void pagesLieOnADeskWithAShadow_data();
     void pagesLieOnADeskWithAShadow();
+    void shadowsLeaveNothingBehind();
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
     void eraserStrokeIsOneUndoStep();
@@ -1428,6 +1429,47 @@ void TestCommands::pagesLieOnADeskWithAShadow()
     QVERIFY(darkness(below) >= darkness(beside));
     // Farther than the shadow reaches, the desk again.
     QCOMPARE(pixelAt(image, inView(QPointF(306, 200))), desk.rgb());
+}
+
+// What the view shows once a page shrinks or moves is what a full repaint would show: its old
+// shadow, outside the canvas, is painted over too.
+void TestCommands::shadowsLeaveNothingBehind()
+{
+    Canvas canvas{QString()};
+    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
+    canvas.area.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn); // the view keeps its size
+    canvas.area.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
+    QWidget *viewport = canvas.area.viewport();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas.area));
+    if (canvas.area.screen()->grabWindow(canvas.area.winId()).width() < qRound(canvas.area.width() * canvas.area.devicePixelRatio())) {
+        // The offscreen platform grabs at one pixel per unit at any scale, so it does not hold
+        // the pixels a stale shadow leaves; the canvas is placed alike at any scale.
+        QSKIP("the platform's window grab is not at the display's scale");
+    }
+    // What the window holds (the offscreen platform's backing store), and what a full repaint
+    // would show.
+    const auto shownAndRepainted = [&canvas, viewport] {
+        QCoreApplication::processEvents();
+        QWidget *window = canvas.area.window();
+        const QImage whole = canvas.area.screen()->grabWindow(window->winId()).toImage();
+        const qreal scale = qreal(whole.width()) / window->width(); // pixels per unit, as grabbed
+        const QRect inWindow(viewport->mapTo(window, QPoint(0, 0)), viewport->size());
+        QImage shown = whole.copy(QRectF(QPointF(inWindow.topLeft()) * scale, QSizeF(inWindow.size()) * scale).toRect());
+        QImage repainted = viewport->grab().toImage();
+        shown.setDevicePixelRatio(repainted.devicePixelRatio());
+        return std::pair{shown.convertToFormat(QImage::Format_RGB32), repainted.convertToFormat(QImage::Format_RGB32)};
+    };
+    canvas.widget->zoomTo(0.5);
+    shownAndRepainted();
+    canvas.widget->zoomTo(0.25); // narrower and shorter
+    auto [shown, repainted] = shownAndRepainted();
+    QCOMPARE(shown, repainted);
+    canvas.widget->zoomTo(0.5);
+    shownAndRepainted();
+    canvas.area.verticalScrollBar()->setValue(200); // moved
+    std::tie(shown, repainted) = shownAndRepainted();
+    QCOMPARE(shown, repainted);
 }
 
 // The ruler is painted over the page, and nothing else changes.
