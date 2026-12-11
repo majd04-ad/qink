@@ -622,6 +622,11 @@ private Q_SLOTS:
     void textEditorMatchesThePage();
     void openPdfMakesAnUnsavedDocument();
     void openPdfAsksForThePassword();
+    void cancelWhileOpeningLeavesTheWindowAsItWas();
+    void passwordAskedOnMainThreadWhileOpening();
+    void closingWhileOpeningCancels();
+    void quickFileShowsNoProgress();
+    void textReadOnTheThreadShowsTheSame();
     void openDamagedPdfChangesNothing();
     void insertPdfAddsAllPagesAfterTheCurrentOne();
     void insertPdfIsOneUndo();
@@ -5161,6 +5166,114 @@ void TestCommands::openPdfAsksForThePassword()
     QVERIFY(!w.window.wasCancelled());
     QCOMPARE(asked, 2);
     QVERIFY(w.widget->editor().document().pages[0].hasPdf());
+}
+
+// Cancel in the progress dialog while a file opens: the window's document stays as it was, and
+// nothing is said about a file that could not be opened.
+void TestCommands::cancelWhileOpeningLeavesTheWindowAsItWas()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    w.draw(100);
+    const QByteArray before = snapshot(w.widget->editor().document().pages.at(0));
+    bool dialogFound = false;
+    w.window.setPasswordPrompt([&w, &dialogFound](const QString &, bool) -> std::optional<QByteArray> {
+        if (auto *dialog = w.window.findChild<QProgressDialog *>()) {
+            if (auto *cancel = dialog->findChild<QPushButton *>()) {
+                dialogFound = true;
+                cancel->click(); // as the user presses it
+            }
+        }
+        return QByteArray("secret");
+    });
+    QVERIFY(!w.window.loadFile(pdf));
+    QVERIFY(dialogFound);
+    QVERIFY(w.window.wasCancelled());
+    QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
+    QCOMPARE(snapshot(w.widget->editor().document().pages.at(0)), before);
+}
+
+void TestCommands::passwordAskedOnMainThreadWhileOpening()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    QThread *askedOn = nullptr;
+    bool opening = false;
+    w.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        askedOn = QThread::currentThread();
+        opening = w.window.findChild<QProgressDialog *>() != nullptr;
+        return QByteArray("secret");
+    });
+    QVERIFY(w.window.loadFile(pdf));
+    QCOMPARE(askedOn, qApp->thread());
+    QVERIFY(opening);
+    QVERIFY(w.widget->editor().document().pages[0].hasPdf());
+}
+
+// Closing the window while a file opens stops the opening; the window stays until it has ended.
+void TestCommands::closingWhileOpeningCancels()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    Window w;
+    std::optional<bool> closed;
+    w.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        closed = w.window.close();
+        return QByteArray("secret");
+    });
+    QVERIFY(!w.window.loadFile(pdf));
+    QCOMPARE(closed, std::optional<bool>(false));
+    QVERIFY(w.window.wasCancelled());
+    QVERIFY(w.window.isVisible());
+    QVERIFY(!w.widget->editor().document().pages[0].hasPdf());
+}
+
+// A file that opens at once shows no progress at any moment.
+void TestCommands::quickFileShowsNoProgress()
+{
+    emptyRecoveryFolder();
+    Window w;
+    bool seen = false;
+    QTimer probe;
+    probe.setInterval(10);
+    QObject::connect(&probe, &QTimer::timeout, &w.window, [&] {
+        for (QProgressDialog *dialog : w.window.findChildren<QProgressDialog *>()) {
+            seen = seen || dialog->isVisible();
+        }
+    });
+    probe.start();
+    QVERIFY(w.window.loadFile(dataFile(QStringLiteral("MrWriter.moj"))));
+    QTest::qWait(BackgroundOpen::ShowAfterMilliseconds + 200);
+    QVERIFY(!seen);
+}
+
+// Text read on the reading thread measures its fonts there, and shows as read on the main thread.
+void TestCommands::textReadOnTheThreadShowsTheSame()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    QInkDoc::Document saved;
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("Hello, threads");
+    text.m_color = QInkDoc::black;
+    text.m_font = QFont(QStringLiteral("Sans Serif"), 14);
+    text.m_transform = QTransform::fromTranslate(40, 60);
+    saved.pages.at(0).appendElement(text.clone());
+    const QString file = dir.filePath(QStringLiteral("text.qink"));
+    QVERIFY(saved.saveQInk(file));
+    QInkDoc::Document onMain;
+    QVERIFY(onMain.loadQInk(file));
+
+    Window w;
+    QThread *mainThread = qApp->thread();
+    QVERIFY(w.window.loadFile(file));
+    QCOMPARE(QThread::currentThread(), mainThread);
+    QCOMPARE(pageSummary(w.widget->editor().document().pages.at(0)), pageSummary(onMain.pages.at(0)));
 }
 
 void TestCommands::openDamagedPdfChangesNothing()

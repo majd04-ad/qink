@@ -1259,7 +1259,10 @@ void MainWindow::importXournal()
     QInkDoc::XoppLosses losses;
     const bool xopp = QFileInfo(fileName).suffix().compare(u"xopp", Qt::CaseInsensitive) == 0;
     m_cancelled = false;
-    if (xopp ? QInkDoc::loadXopp(openDocument, fileName, losses, passwordPrompt()) : openDocument.loadXOJ(fileName)) {
+    const bool loaded = readInBackground(QFileInfo(fileName).fileName(), [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
+        return xopp ? QInkDoc::loadXopp(openDocument, fileName, losses, prompt, &progress) : openDocument.loadXOJ(fileName, &progress);
+    });
+    if (loaded) {
         showDocument(openDocument, losses);
     } else if (!wasCancelled()) {
         QMessageBox errMsgBox;
@@ -1305,8 +1308,11 @@ bool MainWindow::insertPdf(const QString &fileName)
 {
     m_cancelled = false;
     m_mainWidget->finishEditing();
-    const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(fileName, passwordPrompt());
-    if (!opened.source) {
+    QInkDoc::Pdf::OpenedFile opened;
+    if (!readInBackground(QFileInfo(fileName).fileName(), [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
+            opened = QInkDoc::Pdf::openFile(fileName, prompt, &progress);
+            return opened.source != nullptr;
+        })) {
         return false;
     }
     QInkDoc::Editor &editor = m_mainWidget->editor();
@@ -1324,6 +1330,19 @@ bool MainWindow::insertPdf(const QString &fileName)
 bool MainWindow::wasCancelled() const
 {
     return m_cancelled;
+}
+
+bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Read &read)
+{
+    BackgroundOpen opening(this, name);
+    m_opening = &opening;
+    const bool done = opening.run(passwordPrompt(), read);
+    m_opening = nullptr;
+    if (opening.cancelled()) {
+        m_cancelled = true;
+        return false;
+    }
+    return done;
 }
 
 void MainWindow::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
@@ -1770,6 +1789,12 @@ void MainWindow::applyPressure(bool enabled)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_opening) {
+        // Closed once the file is no longer being read: the reading cannot be left behind.
+        m_opening->cancel();
+        event->ignore();
+        return;
+    }
     AppSettings settings;
     settings.setValue("cursorIcon", static_cast<int>(m_mainWidget->penCursor()));
     m_mainWidget->finishEditing();
@@ -1996,26 +2021,33 @@ bool MainWindow::loadFile(const QString &fileName)
     QInkDoc::Document document;
     QInkDoc::XoppLosses losses;
     const QString suffix = QFileInfo(fileName).suffix();
-    bool loaded = false;
-    if (suffix.compare(u"qink", Qt::CaseInsensitive) == 0 || suffix.compare(u"moj", Qt::CaseInsensitive) == 0) {
-        loaded = document.loadQInk(fileName, passwordPrompt());
-    } else if (suffix.compare(u"xoj", Qt::CaseInsensitive) == 0) {
-        loaded = document.loadXOJ(fileName);
-    } else if (suffix.compare(u"xopp", Qt::CaseInsensitive) == 0) {
-        loaded = QInkDoc::loadXopp(document, fileName, losses, passwordPrompt());
-    } else if (suffix.compare(u"pdf", Qt::CaseInsensitive) == 0) {
-        // A new document to write on, never saved: Save asks where.
-        const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(fileName, passwordPrompt());
-        if (!opened.source) {
-            return false;
+    const bool pdf = suffix.compare(u"pdf", Qt::CaseInsensitive) == 0;
+    QInkDoc::Pdf::OpenedFile opened;
+    const bool loaded = readInBackground(QFileInfo(fileName).fileName(), [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
+        if (suffix.compare(u"qink", Qt::CaseInsensitive) == 0 || suffix.compare(u"moj", Qt::CaseInsensitive) == 0) {
+            return document.loadQInk(fileName, prompt, &progress);
         }
+        if (suffix.compare(u"xoj", Qt::CaseInsensitive) == 0) {
+            return document.loadXOJ(fileName, &progress);
+        }
+        if (suffix.compare(u"xopp", Qt::CaseInsensitive) == 0) {
+            return QInkDoc::loadXopp(document, fileName, losses, prompt, &progress);
+        }
+        if (pdf) {
+            opened = QInkDoc::Pdf::openFile(fileName, prompt, &progress);
+            return opened.source != nullptr;
+        }
+        return false;
+    });
+    if (!loaded) {
+        return false;
+    }
+    if (pdf) {
+        // A new document to write on, never saved: Save asks where.
         document.pages = pagesOf(opened);
         document.setDocumentChanged(true);
         showDocument(document, losses);
         return true;
-    }
-    if (!loaded) {
-        return false;
     }
     showDocument(document, losses, fileName);
     return true;
@@ -2024,7 +2056,10 @@ bool MainWindow::loadFile(const QString &fileName)
 bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
 {
     QInkDoc::Document document;
-    if (!document.loadQInk(leftover.copyPath, passwordPrompt())) {
+    const QString name = leftover.info.docName.isEmpty() ? tr("Untitled") : leftover.info.docName;
+    if (!readInBackground(name, [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
+            return document.loadQInk(leftover.copyPath, prompt, &progress);
+        })) {
         return false;
     }
     const QString &original = leftover.info.original;

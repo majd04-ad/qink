@@ -23,6 +23,7 @@
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
+#include "app/ui/backgroundopen.h"
 #include "app/ui/passwordprompt.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/recovery.h"
@@ -251,7 +252,12 @@ private:
     bool m_lastSaveOk = false;
     QStringList m_saveWarnings; // shown once the pen is up
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt = askPdfPassword(this);
-    bool m_cancelled = false; // the last loadFile or insertPdf ended at a password not given
+    bool m_cancelled = false; // the last loadFile or insertPdf ended at a password not given, or a Cancel
+    // While a file is read: closing the window cancels it instead.
+    BackgroundOpen *m_opening = nullptr;
+    // Runs read on a thread of its own while the window stays painted, showing name if it takes a
+    // while; a Cancel there counts as one at a password (wasCancelled()).
+    bool readInBackground(const QString &name, const BackgroundOpen::Read &read);
     // m_passwordPrompt, noting a password not given in m_cancelled.
     QInkDoc::Pdf::PasswordPrompt passwordPrompt();
 
