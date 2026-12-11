@@ -423,10 +423,6 @@ private:
     QMenu *m_helpMenu;
     QMenu *m_penIconMenu;
     QMenu *m_penButtonsMenu;
-
-    // for android
-    QToolButton *m_mainMenuButton;
-    QMenu *m_mainMenu;
 };
 
 #endif // MAINWINDOW_H

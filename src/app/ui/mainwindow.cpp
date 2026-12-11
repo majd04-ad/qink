@@ -23,7 +23,6 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QStatusBar>
-#include <QSysInfo>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QToolBar>
@@ -898,29 +897,10 @@ void MainWindow::createMenus()
 
 void MainWindow::createToolBars()
 {
-    QSize iconSize;
-    if (QSysInfo::productType().compare("android") == 0) {
-        iconSize = QSize(48, 48);
-    } else {
-        iconSize = QSize(24, 24);
-    }
+    const QSize iconSize(24, 24);
 
     m_fileToolBar = addToolBar(tr("File"));
     m_fileToolBar->setObjectName("fileToolBar");
-    if (QSysInfo::productType().compare("android") == 0) {
-        m_mainMenuButton = new QToolButton();
-        m_mainMenuButton->setText("Menu");
-        m_mainMenuButton->setPopupMode(QToolButton::InstantPopup);
-        m_mainMenu = new QMenu("Menu");
-        m_mainMenu->addMenu(m_fileMenu);
-        m_mainMenu->addMenu(m_editMenu);
-        m_mainMenu->addMenu(m_pageMenu);
-        m_mainMenu->addMenu(m_toolsMenu);
-        m_mainMenu->addMenu(m_viewMenu);
-        m_mainMenu->addMenu(m_helpMenu);
-        m_mainMenuButton->setMenu(m_mainMenu);
-        m_fileToolBar->addWidget(m_mainMenuButton);
-    }
     m_fileToolBar->addAction(m_sidePanelAct);
     m_fileToolBar->addAction(m_newFileAct);
     m_fileToolBar->addAction(m_openFileAct);
