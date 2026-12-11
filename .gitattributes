@@ -1,3 +1,11 @@
-# Left out of source archives (git archive: the release tarball, GitHub's own downloads):
-# notes for Claude Code, not part of QInk.
+# Left out of source archives (git archive: the release tarball, GitHub's own downloads). Kept:
+# everything needed to build, test and change QInk, including the icons' sources, the manual's
+# Markdown, the ADRs, .clang-format, and .github/scripts (how the packages build their libraries).
+
+# Notes for Claude Code, not part of QInk.
 CLAUDE.md export-ignore
+# Only git and GitHub read these.
+.gitattributes export-ignore
+.gitignore export-ignore
+.git-blame-ignore-revs export-ignore
+.github/workflows export-ignore
