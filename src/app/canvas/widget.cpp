@@ -168,6 +168,8 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
 
     m_scrollArea->setWidget(this);
+    // The scroll area makes it fill its background, which would hide the desk between the pages.
+    setAutoFillBackground(false);
     // Touch, and the wheel and touchpad beside the pages, reach the canvas through its viewport,
     // which is as large as the view: fingers in the margins move and zoom the pages too, and two
     // fingers with one on a page and one beside it are one pinch. Qt's pan gesture of the scroll
@@ -1160,10 +1162,44 @@ bool Widget::event(QEvent *p_event)
 
 bool Widget::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_scrollArea->viewport() && event->type() == QEvent::Paint) {
+        paintDesk(*static_cast<QPaintEvent *>(event));
+        return true;
+    }
     if (watched == m_scrollArea->viewport() && viewEvent(event)) {
         return true;
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void Widget::paintDesk(const QPaintEvent &event)
+{
+    QWidget *viewport = m_scrollArea->viewport();
+    QPainter painter(viewport);
+    const QColor window = viewport->palette().color(QPalette::Window);
+    painter.fillRect(event.rect(), window.lightness() >= 128 ? window.darker(112) : window.lighter(130));
+
+    const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
+    if (pages.empty()) {
+        return;
+    }
+    // Only the pages whose shadow meets the area painted: while the pen draws, a small one.
+    const QPoint canvasOrigin = mapTo(viewport, QPoint(0, 0));
+    const QRect onCanvas = event.rect().translated(-canvasOrigin).adjusted(0, -ShadowReach - 1, 0, ShadowReach);
+    const QInkDoc::PageLayout layout = pageLayout();
+    painter.setPen(Qt::NoPen);
+    // Rings growing from the page, a pixel lower than it, each darkening the desk a little more
+    // nearer the page.
+    painter.setBrush(QColor(0, 0, 0, 16));
+    size_t pageNum = layout.pageAt(onCanvas.top());
+    for (qreal top = layout.pageTop(pageNum); pageNum < pages.size() && top <= onCanvas.bottom(); ++pageNum) {
+        const QInkDoc::Page &page = pages[pageNum];
+        const QRectF pageRect = QRectF(layout.pageLeft(pageNum), top, page.pixelWidth(m_zoom), page.pixelHeight(m_zoom)).translated(canvasOrigin);
+        for (int reach = 1; reach <= ShadowReach; ++reach) {
+            painter.drawRoundedRect(pageRect.adjusted(-reach, -reach + 1, reach, reach + 1), reach, reach);
+        }
+        top += page.pixelHeight(m_zoom) + QInkDoc::PageLayout::PageGap;
+    }
 }
 
 bool Widget::viewEvent(QEvent *event)

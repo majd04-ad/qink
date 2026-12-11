@@ -462,6 +462,8 @@ private Q_SLOTS:
     void removePage();
     void narrowerPageIsCentred();
     void removedPageIsReplacedInView();
+    void pagesLieOnADeskWithAShadow_data();
+    void pagesLieOnADeskWithAShadow();
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
     void eraserStrokeIsOneUndoStep();
@@ -1348,6 +1350,49 @@ QRgb pixelAt(const QImage &image, QPointF inView)
     return image.pixel((inView * image.devicePixelRatio()).toPoint());
 }
 
+}
+
+void TestCommands::pagesLieOnADeskWithAShadow_data()
+{
+    // Breeze's window colours: the desk is darker than a light one, lighter than a dark one.
+    QTest::addColumn<QColor>("window");
+    QTest::addColumn<QColor>("desk");
+    QTest::newRow("light") << QColor(0xef, 0xf0, 0xf1) << QColor(0xef, 0xf0, 0xf1).darker(112);
+    QTest::newRow("dark") << QColor(0x20, 0x23, 0x26) << QColor(0x20, 0x23, 0x26).lighter(130);
+}
+
+// Around the pages and between them lies a desk set apart from the theme's window, and each page
+// casts a small shadow on it, below more than beside.
+void TestCommands::pagesLieOnADeskWithAShadow()
+{
+    QFETCH(QColor, window);
+    QFETCH(QColor, desk);
+    Canvas canvas{QString()};
+    QPalette palette = canvas.area.palette();
+    palette.setColor(QPalette::Window, window);
+    canvas.area.setPalette(palette);
+    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
+    canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
+    canvas.widget->zoomTo(0.5); // A4 pages 298 wide, 421 high, in an 800 wide view
+    const QImage image = viewImage(canvas);
+    const auto inView = [&canvas](QPointF onCanvas) {
+        return QPointF(canvas.widget->mapTo(canvas.area.viewport(), onCanvas.toPoint()));
+    };
+    const auto darkness = [](QRgb rgb) {
+        return 255 * 3 - qRed(rgb) - qGreen(rgb) - qBlue(rgb);
+    };
+
+    QCOMPARE(pixelAt(image, QPointF(10, 100)), desk.rgb()); // beside the pages
+    QCOMPARE(pixelAt(image, inView(QPointF(150, 200))), qRgb(255, 255, 255)); // the paper
+    const QRgb deskRgb = desk.rgb();
+    // Just below the first page, and just beside it: darker than the desk, below more.
+    const QRgb below = pixelAt(image, inView(QPointF(150, 422)));
+    const QRgb beside = pixelAt(image, inView(QPointF(299, 200)));
+    QVERIFY(darkness(below) > darkness(deskRgb));
+    QVERIFY(darkness(beside) > darkness(deskRgb));
+    QVERIFY(darkness(below) >= darkness(beside));
+    // Farther than the shadow reaches, the desk again.
+    QCOMPARE(pixelAt(image, inView(QPointF(306, 200))), desk.rgb());
 }
 
 // The ruler is painted over the page, and nothing else changes.

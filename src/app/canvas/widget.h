@@ -339,6 +339,11 @@ private:
     // Zooms or moves the view for touch, the wheel with Ctrl or a touchpad pinch, from the canvas or
     // its viewport. False for an event that is not the view's, such as the wheel without Ctrl.
     bool viewEvent(QEvent *event);
+    // Paints the desk the pages lie on, on the viewport under the canvas: the theme's window colour
+    // set apart from it, darker in a light theme and lighter in a dark one, and each page's shadow.
+    void paintDesk(const QPaintEvent &event);
+    // How far a page's shadow reaches, in logical pixels: within the gap between pages.
+    static constexpr int ShadowReach = 5;
     // One finger moves the view, two zoom and move it, none while the pen is near or down.
     // Whether the canvas took the touch: not one that begins on the text being written.
     bool touchEvent(const QTouchEvent &touch);
