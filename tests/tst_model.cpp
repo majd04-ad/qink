@@ -9,15 +9,18 @@
 #include "core/geometry.h"
 #include "core/model/image.h"
 #include "core/model/page.h"
-#include "core/model/pdfsource.h"
 #include "core/model/pagebackground.h"
+#include "core/model/pdfsource.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "core/view/pagelayout.h"
+#include "photofixture.h"
 
+#include <QBuffer>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QImageReader>
 #include <QPainter>
 #include <QPicture>
 #include <QTest>
@@ -151,6 +154,8 @@ private Q_SLOTS:
     void layoutFindsThePageAtAHeight();
     void layoutConvertsPositions();
     void layoutRoundsPageHeightsUp();
+    void droppedPhotoIsUpright_data();
+    void droppedPhotoIsUpright();
     void copiedPageSharesItsPdf();
     void setPdfTakesARevision();
 };
@@ -1040,6 +1045,62 @@ void TestModel::layoutRoundsPageHeightsUp()
     const QInkDoc::PageLayout layout(document, 1.25);
     QCOMPARE(layout.pageTop(1), 1053.0 + 10.0);
     QCOMPARE(layout.canvasSize().height(), 1053 * 2 + 10);
+}
+
+void TestModel::droppedPhotoIsUpright_data()
+{
+    // The EXIF orientations: 1 upright, 2-4 mirrored or turned half way, 5-8 turned a quarter.
+    QTest::addColumn<int>("orientation");
+    for (int orientation = 1; orientation <= 8; ++orientation) {
+        QTest::addRow("%d", orientation) << orientation;
+    }
+}
+
+void TestModel::droppedPhotoIsUpright()
+{
+    // A photo stored sideways, its EXIF saying how to turn it, shows as Qt reads it turned; its
+    // file and pixels are kept as they came.
+    QFETCH(int, orientation);
+    QImage stored(80, 40, QImage::Format_RGB32);
+    QPainter quarters(&stored);
+    quarters.fillRect(0, 0, 40, 20, Qt::red);
+    quarters.fillRect(40, 0, 40, 20, Qt::blue);
+    quarters.fillRect(0, 20, 40, 20, Qt::green);
+    quarters.fillRect(40, 20, 40, 20, Qt::yellow);
+    quarters.end();
+    const QByteArray jpeg = jpegWithOrientation(stored, orientation);
+    QVERIFY(!jpeg.isEmpty());
+
+    QBuffer in;
+    in.setData(jpeg);
+    QImageReader reader(&in);
+    reader.setAutoTransform(true);
+    const QImage upright = reader.read();
+    QCOMPARE(upright.size(), orientation >= 5 ? QSize(40, 80) : QSize(80, 40)); // Qt reads the tag
+
+    QInkDoc::Image photo(QPointF(0, 0));
+    QVERIFY(photo.loadDropped(jpeg));
+    QCOMPARE(photo.m_image.size(), QSize(80, 40));
+    QCOMPARE(photo.fileData(), jpeg);
+    QCOMPARE(photo.boundingRect(), QRectF(QPointF(0, 0), upright.size()));
+
+    QImage shown(upright.size(), QImage::Format_RGB32);
+    shown.fill(Qt::black);
+    QPainter painter(&shown);
+    photo.paint(painter, 1.0);
+    painter.end();
+    for (const QPoint quarter : {QPoint(1, 1), QPoint(3, 1), QPoint(1, 3), QPoint(3, 3)}) {
+        const QPoint at(quarter.x() * upright.width() / 4, quarter.y() * upright.height() / 4);
+        const QColor want = upright.pixelColor(at);
+        const QColor got = shown.pixelColor(at);
+        QVERIFY2(qAbs(want.red() - got.red()) + qAbs(want.green() - got.green()) + qAbs(want.blue() - got.blue()) < 30,
+                 qPrintable(QStringLiteral("at %1,%2: %3, not %4").arg(at.x()).arg(at.y()).arg(got.name(), want.name())));
+    }
+
+    // A picture read from a file is placed as stored: its matrix already holds how it is shown.
+    QInkDoc::Image read(QPointF(0, 0));
+    QVERIFY(read.loadFromData(jpeg));
+    QCOMPARE(read.boundingRect(), QRectF(0, 0, 80, 40));
 }
 
 namespace

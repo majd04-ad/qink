@@ -2097,7 +2097,7 @@ void Widget::dropEvent(QDropEvent *event)
         if (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1) {
             QFile file(event->mimeData()->urls().at(0).toLocalFile());
             if (file.open(QIODevice::ReadOnly)) {
-                image.loadFromData(file.readAll()); // a photo keeps its data
+                image.loadDropped(file.readAll()); // a photo keeps its data, and is shown upright
             }
         }
 
@@ -2107,7 +2107,8 @@ void Widget::dropEvent(QDropEvent *event)
         tmpSelection.setPageNum(pageNum);
 
         // center the selection
-        pagePos -= QPointF(image.m_image.width(), image.m_image.height()) / 2.0;
+        const QSizeF size = image.boundingRect().size(); // upright, as it is shown
+        pagePos -= QPointF(size.width(), size.height()) / 2.0;
 
         if (m_snapToGrid) {
             pagePos = pagePosToGrid(pagePos);

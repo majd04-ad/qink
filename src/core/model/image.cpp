@@ -110,6 +110,34 @@ bool Image::loadFromData(const QByteArray &data)
     return true;
 }
 
+bool Image::loadDropped(const QByteArray &data)
+{
+    if (!loadFromData(data)) {
+        return false;
+    }
+    // The turn goes into the matrix, which a file keeps, so the file stays as it came and a
+    // picture read from a file is never turned twice. Qt mirrors or flips first, then turns a
+    // quarter clockwise.
+    QBuffer buffer;
+    buffer.setData(data);
+    buffer.open(QIODevice::ReadOnly);
+    const QImageIOHandler::Transformations turn = QImageReader(&buffer).transformation();
+    const qreal width = m_image.width();
+    const qreal height = m_image.height();
+    QTransform upright;
+    if (turn & QImageIOHandler::TransformationMirror) {
+        upright *= QTransform(-1, 0, 0, 1, width, 0);
+    }
+    if (turn & QImageIOHandler::TransformationFlip) {
+        upright *= QTransform(1, 0, 0, -1, 0, height);
+    }
+    if (turn & QImageIOHandler::TransformationRotate90) {
+        upright *= QTransform(0, 1, -1, 0, height, 0);
+    }
+    m_transform = upright * m_transform;
+    return true;
+}
+
 std::unique_ptr<Element> Image::clone() const
 {
     return std::make_unique<Image>(*this);

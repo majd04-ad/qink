@@ -30,6 +30,7 @@
 #include "core/model/text.h"
 #include "pagesummary.h"
 #include "pdffixtures.h"
+#include "photofixture.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -582,6 +583,7 @@ private Q_SLOTS:
     void offerLaterKeepsLeftovers();
     void offerDiscardAllMovesThem();
     void dropWaitsForTextEditing();
+    void droppedPhotoLiesUpright();
     void cloneOfWindowWritingText();
     void eraserGrowsWithZoom_data();
     void eraserGrowsWithZoom();
@@ -2381,6 +2383,38 @@ void TestCommands::dropWaitsForTextEditing()
     QApplication::sendEvent(canvas.widget, &drop);
     QCOMPARE(canvas.widget->currentState(), State::TEXTING);
     QVERIFY(!canvas.widget->editor().isSelectionShown());
+}
+
+// A photo its camera stored sideways (EXIF orientation 6) is dropped as the upright picture it
+// is: where and as large as a picture stored upright.
+void TestCommands::droppedPhotoLiesUpright()
+{
+    QTemporaryDir folder;
+    QImage sideways(80, 40, QImage::Format_RGB32);
+    sideways.fill(Qt::red);
+    QFile photo(folder.filePath(QStringLiteral("photo.jpg")));
+    QVERIFY(photo.open(QIODevice::WriteOnly));
+    photo.write(jpegWithOrientation(sideways, 6));
+    photo.close();
+    QImage upright(40, 80, QImage::Format_RGB32);
+    upright.fill(Qt::red);
+    const QString uprightFile = folder.filePath(QStringLiteral("upright.png"));
+    QVERIFY(upright.save(uprightFile));
+
+    const auto dropped = [](const QString &file) {
+        Canvas canvas{QString()};
+        canvas.widget->zoomTo(1.0);
+        QMimeData mimeData;
+        mimeData.setUrls({QUrl::fromLocalFile(file)});
+        const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+        QApplication::sendEvent(canvas.widget, enter.get());
+        QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas.widget, &drop);
+        return canvas.widget->editor().selection().boundingRect();
+    };
+    const QRectF fromPhoto = dropped(photo.fileName());
+    QVERIFY(fromPhoto.isValid());
+    QCOMPARE(fromPhoto, dropped(uprightFile));
 }
 
 // A window cloned while text is being written shows the document without the text editor, ready
