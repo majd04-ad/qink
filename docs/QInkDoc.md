@@ -80,9 +80,11 @@ Your choices apply to every QInk window, and QInk remembers them.
 
 On a touch screen, drag one finger to move the document. Pinch two fingers apart or together to zoom in or out around the point between them; moving both fingers moves the page with them, so you can zoom and move in one go. Fingers never draw; with the Text tool, a tap of one finger starts or ends text, as the pen does.
 
+Flick the document with one finger and it glides on after you lift it, slowing down until it stops; a slow drag, or a finger held still before it lifts, stops where you leave it. Put a finger down to catch a glide: it stops at once, and that finger then drags the document as ever (it never starts text). Flick again the same way while it glides and it goes faster, so a few quick flicks take you far. The Hand tool glides the same way with the pen, and so does a touchpad where your system tells QInk when your fingers lift. The pen landing, or coming near the screen, stops a glide, and the pen writes where the page is.
+
 While the pen is near the screen or on it, touch does nothing, so the hand that rests on the screen as you write neither moves nor zooms the page. A touch that began then stays ignored until you lift its fingers, and a touch under way stops when the pen comes near.
 
-With a mouse, hold <kbd>Ctrl</kbd> and turn the wheel to zoom around the pointer. On a touchpad, pinch to zoom, if your system passes touchpad gestures on to applications. While you zoom, the pages are stretched; they are drawn sharp as soon as you stop.
+Each notch of a mouse wheel moves the document smoothly by your system's scroll step; turn the wheel quickly and each notch goes further, so a quick spin gets you far while single notches stay exact. With a mouse, hold <kbd>Ctrl</kbd> and turn the wheel to zoom around the pointer. On a touchpad, pinch to zoom, if your system passes touchpad gestures on to applications. While you zoom, the pages are stretched; they are drawn sharp as soon as you stop.
 
 At 100%, a page shows at its paper's real size: an A4 page is as wide on the screen as a sheet of A4. QInk reads the size of the screen from your system. If a ruler held against the screen disagrees, choose <b>View › Calibrate Real Size…</b> and move the slider until the line is 10 cm long by the ruler; QInk remembers this for each screen. <b>View › Real Size</b> zooms to 100%.
 
