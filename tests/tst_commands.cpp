@@ -689,6 +689,8 @@ private Q_SLOTS:
     void tooLargeSaveDuringCloseIsAsked();
     void largeButOpenableSaveNotAsked();
     void tooLargeSaveWaitsForThePenToLift();
+    void twoTooLargeSavesInFlightAskOnce();
+    void cancelWinsOverASaveFinishedMeanwhile();
     void exportTooLargeAsksThenWrites();
     void exportTooLargeCancelWritesNothing();
     // Last: it asks the application to quit, which ends every event loop until its own has run.
@@ -6820,6 +6822,56 @@ void TestCommands::exportTooLargeCancelWritesNothing()
     QTest::qWait(100);
     QCOMPARE(titles, QStringList{QStringLiteral("Export Very Large Document")});
     QVERIFY(!QFile::exists(fileName));
+}
+
+namespace
+{
+
+// Two saves of a document too large to open here, both under way before either is answered.
+void twoSavesInFlight(Window &w, const QString &fileName)
+{
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(fileName));
+    QVERIFY(w.window.saveAs(fileName));
+    blocker.release.release();
+    w.window.autosave().writer().finish();
+    w.window.autosave().finishSaves();
+}
+
+}
+
+// The second save, done while the first is being asked about, is not asked about again.
+void TestCommands::twoTooLargeSavesInFlightAskOnce()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    twoSavesInFlight(w, fileName);
+    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QVERIFY(!w.window.autosave().isSaving());
+    QVERIFY(!w.widget->editor().isModified());
+    QCOMPARE(strokesSaved(fileName), size_t(1));
+}
+
+// Cancel is the answer for both: nothing is written.
+void TestCommands::cancelWinsOverASaveFinishedMeanwhile()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Cancel, titles);
+    twoSavesInFlight(w, fileName);
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QVERIFY(!QFile::exists(fileName));
+    QVERIFY(w.widget->editor().isModified());
+    QVERIFY(!w.window.autosave().isSaving());
 }
 
 #include "tst_commands.moc"

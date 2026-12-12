@@ -127,6 +127,9 @@ private:
         QInkDoc::SizeLimit::Size size;
     };
     std::optional<HeldTooLarge> m_heldTooLarge;
+    // The save being asked about: saves past the limit done meanwhile wait, and its answer is
+    // theirs too.
+    std::optional<HeldTooLarge> m_askingTooLarge;
     bool m_finishingSaves = false;
 };
 

@@ -9,9 +9,11 @@
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QProgressDialog>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     : QObject(parent)
@@ -157,22 +159,32 @@ void Autosave::tooLarge(const QString &fileName, const Saving &saving, const QIn
 void Autosave::askHeldTooLarge()
 {
     // Not while the pen is down: the question would take the rest of the stroke. Asked when it
-    // lifts, or at once while the window waits for its saves (it takes no input then).
-    if (!m_heldTooLarge || (!m_finishingSaves && m_canvas.gestureUnderWay())) {
+    // lifts, or at once while the window waits for its saves (it takes no input then). Never a
+    // second question over the first: a save done meanwhile waits for its answer.
+    if (!m_heldTooLarge || m_askingTooLarge || (!m_finishingSaves && m_canvas.gestureUnderWay())) {
         return;
     }
-    const HeldTooLarge held = *m_heldTooLarge;
-    m_heldTooLarge.reset();
-    if (held.saving.document != m_document) {
-        finishSave(held.fileName, false, held.saving, true);
-        return;
+    m_askingTooLarge = std::exchange(m_heldTooLarge, std::nullopt);
+    const HeldTooLarge &asking = *m_askingTooLarge;
+    bool save = asking.saving.document == m_document;
+    if (save && m_tooLargeQuestion) {
+        // Runs an event loop: saves finishing meanwhile are held (tooLarge) for this answer.
+        save = m_tooLargeQuestion(asking.fileName, asking.size);
     }
-    if (m_tooLargeQuestion && !m_tooLargeQuestion(held.fileName, held.size)) {
-        finishSave(held.fileName, false, held.saving, true);
+    const HeldTooLarge asked = *std::exchange(m_askingTooLarge, std::nullopt);
+    // Held meanwhile: the answer is theirs too. Saved, the save asked again below has what they
+    // have; cancelled, they are not written either.
+    if (m_heldTooLarge && m_heldTooLarge->saving.document == asked.saving.document) {
+        const HeldTooLarge meanwhile = *std::exchange(m_heldTooLarge, std::nullopt);
+        finishSave(meanwhile.fileName, false, meanwhile.saving, true);
+    }
+    if (!save) {
+        finishSave(asked.fileName, false, asked.saving, true);
+        askHeldTooLarge(); // one of another document, if any
         return;
     }
     m_tooLargeConfirmed = m_document;
-    saveAgainConfirmed(held.fileName);
+    saveAgainConfirmed(asked.fileName);
 }
 
 void Autosave::saveAgainConfirmed(const QString &fileName)
@@ -183,8 +195,10 @@ void Autosave::saveAgainConfirmed(const QString &fileName)
 
 bool Autosave::isSaving() const
 {
-    if (m_heldTooLarge && m_heldTooLarge->saving.document == m_document) {
-        return true;
+    for (const auto &waiting : {m_heldTooLarge, m_askingTooLarge}) {
+        if (waiting && waiting->saving.document == m_document) {
+            return true;
+        }
     }
     return std::any_of(m_saving.cbegin(), m_saving.cend(), [this](const auto &entry) {
         return entry.second.document == m_document;
