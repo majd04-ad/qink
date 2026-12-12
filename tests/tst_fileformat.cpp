@@ -276,7 +276,7 @@ private Q_SLOTS:
 
     // Very large documents (SizeLimit).
     void cleanup();
-    void estimateIsSixTimesXmlPlusOther();
+    void estimateIsSevenTimesXmlPlusOther();
     void verdictOpenAskStop();
     void stopBeforeAsk();
     void machineMemoryIsReal();
@@ -2345,11 +2345,11 @@ void TestFileFormat::cleanup()
     SizeLimit::setAskAboveForTests(0);
 }
 
-// What a document needs in memory: its page XML six times over, the rest as it is.
-void TestFileFormat::estimateIsSixTimesXmlPlusOther()
+// What a document needs in memory: its page XML seven times over, the rest as it is.
+void TestFileFormat::estimateIsSevenTimesXmlPlusOther()
 {
     const SizeLimit::Size size{100, 50};
-    QCOMPARE(size.needed(), qint64(650));
+    QCOMPARE(size.needed(), qint64(750));
     QCOMPARE(size.unpacked(), qint64(150));
 }
 

@@ -18,8 +18,10 @@ namespace SizeLimit
 {
 
 // What a document needs in memory, for each byte of its page XML: points, buffers and undo
-// history take several times the XML they come from (measured on the stress benchmark).
-inline constexpr qint64 XmlFactor = 6;
+// history take several times the XML they come from. Measured on the stress benchmark
+// (2026-12-12): file A opened at 6.25 times its XML (besides its pictures and PDF), file E at 5.4;
+// rounded up, to be strict.
+inline constexpr qint64 XmlFactor = 7;
 // Past this much unpacked, opening asks first: 1 GiB.
 inline constexpr qint64 DefaultAskAbove = qint64(1) << 30;
 // The memory assumed when the machine's cannot be read: a common laptop's.
