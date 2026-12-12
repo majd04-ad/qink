@@ -154,6 +154,12 @@ While a document has changes you have not saved, QInk keeps a copy of it a few s
 
 The copies are in QInk's data folder, in `recovery`: `~/.local/share/QInk/recovery` on Linux, `~/Library/Application Support/QInk/recovery` on macOS, `%APPDATA%\QInk\recovery` on Windows. When you close a document with **Discard**, or discard a copy QInk offers, the copy moves to `recovery/discarded` and is deleted a week later: if you discarded something by mistake, open it from there. A copy of a document that shows PDFs keeps them in a folder beside it, named as the copy with `.pdfs` at the end, each PDF written once rather than with every copy; the folder goes wherever its copy goes.
 
+**Very large documents**
+
+A document that unpacks to more than 1 GB asks before it opens: it may need several GB of memory. **Yes** opens it, **No** leaves everything as it was. A document that needs more than half of your computer's memory is not opened at all, and QInk says how much it needs and how much the computer has. The file is never changed: it still opens on a computer with more memory. QInk decides this before it reads the pages, so you never wait minutes to be told. The same goes for restoring unsaved work, importing a Xournal++ document and opening or inserting a PDF.
+
+QInk never refuses to save. When you save or export a document that this computer could no longer open, QInk tells you first; **Save** writes it all the same, **Cancel** leaves it unsaved. It asks once a document: later saves of it are written without asking.
+
 ## Keyboard shortcuts
 
 QInk makes heavy use of keyboard shortcuts; these tables list all of them. On macOS, press <kbd>Cmd</kbd> where they say <kbd>Ctrl</kbd>.
