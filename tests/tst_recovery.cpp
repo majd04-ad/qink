@@ -8,6 +8,7 @@
 #include "core/formats/pdfreader.h"
 #include "core/formats/recovery.h"
 #include "core/formats/recoverywriter.h"
+#include "core/formats/sizelimit.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
@@ -212,6 +213,9 @@ private slots:
     void copyUnderWayStops_data();
     void copyUnderWayStops();
     void saveReportsProgress();
+    void cleanup();
+    void saveStopsPastLimitUnlessConfirmed();
+    void copiesNeverStopForSize();
 };
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
@@ -1093,6 +1097,55 @@ void TestRecovery::saveReportsProgress()
     writer.finish();
     QTRY_VERIFY(!percents.isEmpty() && percents.last() == 100);
     QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
+}
+
+void TestRecovery::cleanup()
+{
+    QInkDoc::SizeLimit::setMachineMemoryForTests(0);
+}
+
+// A save not yet confirmed stops before writing a file this machine would not open, and says how
+// large it is; confirmed, it is written. The thread never waits for an answer.
+void TestRecovery::saveStopsPastLimitUnlessConfirmed()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("saved.qink"));
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    QInkDoc::SizeLimit::setMachineMemoryForTests(2);
+    writer.save(documentWithStrokes(3), fileName, 1, false);
+    writer.finish();
+    std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
+    QVERIFY(result);
+    QVERIFY(!result->ok);
+    QVERIFY(result->tooLarge);
+    QVERIFY(result->measured);
+    QVERIFY(result->measured->xml > 0);
+    QVERIFY(!QFile::exists(fileName));
+
+    writer.save(documentWithStrokes(3), fileName, 2, true);
+    writer.finish();
+    result = writer.takeSaveResult();
+    QVERIFY(result);
+    QVERIFY(result->ok);
+    QVERIFY(!result->tooLarge);
+    QVERIFY(result->measured);
+    QInkDoc::SizeLimit::setMachineMemoryForTests(0); // to read it back
+    QCOMPARE(strokesIn(fileName), size_t(3));
+}
+
+// Copies of unsaved work are written whatever their size: they never ask.
+void TestRecovery::copiesNeverStopForSize()
+{
+    QTemporaryDir dir;
+    Recovery::Writer writer(dir.path());
+    QInkDoc::SizeLimit::setMachineMemoryForTests(2);
+    writer.begin(QStringLiteral("notes"), QString());
+    writer.write(documentWithStrokes(2), 7);
+    writer.finish();
+    QInkDoc::SizeLimit::setMachineMemoryForTests(0); // to read it back
+    const QStringList copies = copiesIn(dir.path());
+    QCOMPARE(copies.size(), 1);
+    QCOMPARE(strokesIn(dir.filePath(copies[0])), size_t(2));
 }
 
 QTEST_GUILESS_MAIN(TestRecovery)

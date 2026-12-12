@@ -264,6 +264,17 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         }
     });
     connect(m_autosave, &Autosave::saveFinished, this, &MainWindow::saveFinished);
+    m_autosave->setTooLargeQuestion([this](const QString &fileName, const QInkDoc::SizeLimit::Size &size) {
+        const QLocale locale;
+        QMessageBox box(QMessageBox::Warning,
+                        tr("Save Very Large Document"),
+                        tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
+                            .arg(QFileInfo(fileName).fileName(), locale.formattedDataSize(size.needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+                        QMessageBox::Save | QMessageBox::Cancel,
+                        this);
+        box.setDefaultButton(QMessageBox::Save);
+        return box.exec() == QMessageBox::Save;
+    });
     connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showSaveWarnings);
     connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::showSaveWarnings);
     m_autosave->documentShown();
@@ -1103,17 +1114,18 @@ void MainWindow::waitForSaves()
     m_autosave->finishSaves();
 }
 
-void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown)
+void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled)
 {
     m_lastSaveOk = ok;
     if (shown && ok) {
         m_goodFile = fileName;
         forgetRestored();
     } else if (shown && !m_autosave->isSaving()) {
-        // A later save that worked named it; the last one failed: the name before them all.
+        // A later save that worked named it; the last one failed or was cancelled: the name before
+        // them all.
         m_mainWidget->editor().document().setFileName(m_goodFile);
     }
-    if (!ok) {
+    if (!ok && !cancelled) {
         m_saveWarnings << tr("Couldn't save %1.").arg(QDir::toNativeSeparators(fileName));
         showSaveWarnings();
     }

@@ -37,6 +37,8 @@ Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     connect(&editor, &QInkDoc::Editor::modifiedChanged, this, &Autosave::modifiedChanged);
     connect(&m_canvas, &Widget::stateChanged, this, &Autosave::writeIfDue);
     connect(&m_canvas, &Widget::gestureFinished, this, &Autosave::writeIfDue);
+    connect(&m_canvas, &Widget::stateChanged, this, &Autosave::askHeldTooLarge);
+    connect(&m_canvas, &Widget::gestureFinished, this, &Autosave::askHeldTooLarge);
 }
 
 Autosave::~Autosave() = default;
@@ -104,19 +106,86 @@ void Autosave::stop()
 void Autosave::save(const QString &fileName)
 {
     const Saving saving{m_changes, m_document, fileName};
+    const bool confirmed = m_tooLargeConfirmed == m_document;
     if (!m_writer) {
         // Stopped: the window is closing, nothing waits for a thread.
-        const std::optional<QByteArray> data = m_canvas.snapshot().qinkFileData();
+        const QInkDoc::Document snapshot = m_canvas.snapshot();
+        QInkDoc::LoadProgress progress;
+        progress.stopIfTooLargeToOpen = !confirmed;
+        std::optional<QByteArray> data = snapshot.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress);
+        if (progress.stoppedForSize && progress.measured) {
+            if (m_tooLargeQuestion && !m_tooLargeQuestion(fileName, *progress.measured)) {
+                finishSave(fileName, false, saving, true);
+                return;
+            }
+            m_tooLargeConfirmed = m_document;
+            data = snapshot.qinkFileData();
+        }
         finishSave(fileName, data && QInkDoc::writeFileSafely(fileName, *data), saving);
         return;
     }
     const quint64 id = ++m_lastSaveId;
     m_saving.emplace(id, saving);
-    m_writer->save(m_canvas.snapshot(), fileName, id);
+    m_writer->save(m_canvas.snapshot(), fileName, id, confirmed);
+}
+
+void Autosave::setTooLargeQuestion(std::function<bool(const QString &fileName, const QInkDoc::SizeLimit::Size &size)> question)
+{
+    m_tooLargeQuestion = std::move(question);
+}
+
+void Autosave::tooLarge(const QString &fileName, const Saving &saving, const QInkDoc::SizeLimit::Size &size)
+{
+    if (saving.document != m_document) {
+        // Another document is shown now: it is not asked about one gone.
+        finishSave(fileName, false, saving, true);
+        return;
+    }
+    if (m_tooLargeConfirmed == m_document) {
+        // Confirmed meanwhile, for a save asked after this one.
+        finishSave(fileName, false, saving, true);
+        return;
+    }
+    if (m_heldTooLarge) {
+        // Asked about once: the later save stands for both.
+        finishSave(m_heldTooLarge->fileName, false, m_heldTooLarge->saving, true);
+    }
+    m_heldTooLarge = HeldTooLarge{fileName, saving, size};
+    askHeldTooLarge();
+}
+
+void Autosave::askHeldTooLarge()
+{
+    // Not while the pen is down: the question would take the rest of the stroke. Asked when it
+    // lifts, or at once while the window waits for its saves (it takes no input then).
+    if (!m_heldTooLarge || (!m_finishingSaves && m_canvas.gestureUnderWay())) {
+        return;
+    }
+    const HeldTooLarge held = *m_heldTooLarge;
+    m_heldTooLarge.reset();
+    if (held.saving.document != m_document) {
+        finishSave(held.fileName, false, held.saving, true);
+        return;
+    }
+    if (m_tooLargeQuestion && !m_tooLargeQuestion(held.fileName, held.size)) {
+        finishSave(held.fileName, false, held.saving, true);
+        return;
+    }
+    m_tooLargeConfirmed = m_document;
+    saveAgainConfirmed(held.fileName);
+}
+
+void Autosave::saveAgainConfirmed(const QString &fileName)
+{
+    // What is on the canvas now: it has all the held one had, and maybe more.
+    save(fileName);
 }
 
 bool Autosave::isSaving() const
 {
+    if (m_heldTooLarge && m_heldTooLarge->saving.document == m_document) {
+        return true;
+    }
     return std::any_of(m_saving.cbegin(), m_saving.cend(), [this](const auto &entry) {
         return entry.second.document == m_document;
     });
@@ -124,6 +193,12 @@ bool Autosave::isSaving() const
 
 void Autosave::finishSaves()
 {
+    // A save past the limit is asked about now, the pen down or not: the window waits for it.
+    m_finishingSaves = true;
+    const auto finishing = qScopeGuard([this]() {
+        m_finishingSaves = false;
+    });
+    askHeldTooLarge();
     saveDone(); // those done already
     if (!m_writer || m_saving.empty()) {
         return;
@@ -155,8 +230,9 @@ void Autosave::finishSaves()
         showTimer.start(ShowSavingAfterMilliseconds);
         loop.exec(QEventLoop::ExcludeUserInputEvents);
     }
-    if (!m_saving.empty()) {
-        // The loop ended early: the application is quitting. The saves still end first.
+    // The loop ended early: the application is quitting. The saves still end first, a save asked
+    // again after its question too.
+    while (m_writer && !m_saving.empty()) {
         m_writer->finish();
         saveDone();
     }
@@ -176,11 +252,19 @@ void Autosave::saveDone()
         }
         const Saving saving = found->second;
         m_saving.erase(found);
+        // Back within the limit: the next time past it is asked about again.
+        if (result->measured && saving.document == m_document && QInkDoc::SizeLimit::verdict(*result->measured) != QInkDoc::SizeLimit::Verdict::Stop) {
+            m_tooLargeConfirmed.reset();
+        }
+        if (result->tooLarge && result->measured) {
+            tooLarge(result->fileName, saving, *result->measured);
+            continue;
+        }
         finishSave(result->fileName, result->ok, saving);
     }
 }
 
-void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving)
+void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving, bool cancelled)
 {
     const bool shown = saving.document == m_document;
     if (ok && shown) {
@@ -201,7 +285,7 @@ void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving
             }
         }
     }
-    emit saveFinished(fileName, ok, shown);
+    emit saveFinished(fileName, ok, shown, cancelled);
 }
 
 bool Autosave::isProtected() const

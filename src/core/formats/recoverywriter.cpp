@@ -155,19 +155,20 @@ void Writer::finish()
     }
 }
 
-void Writer::save(Document snapshot, const QString &fileName, quint64 id)
+void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool sizeConfirmed)
 {
     newGeneration();
     // Held by a shared_ptr so that the job can be copied, as std::function wants.
     auto held = std::make_shared<Document>(std::move(snapshot));
-    post([this, held = std::move(held), fileName, id]() mutable {
+    post([this, held = std::move(held), fileName, id, sizeConfirmed]() mutable {
         LoadProgress progress;
+        progress.stopIfTooLargeToOpen = !sizeConfirmed;
         progress.onPercent = [this, id](int percent) {
             emit saveProgress(id, percent);
         };
         const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
         const bool ok = data && writeFileSafely(fileName, *data);
-        if (!ok) {
+        if (!ok && !progress.stoppedForSize) {
             qCWarning(lcDocument) << "Could not save" << fileName;
         }
         // Freed where it was made: its pictures and fonts are the main thread's.
@@ -179,7 +180,7 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id)
             Qt::QueuedConnection);
         {
             const std::lock_guard lock(m_mutex);
-            m_saveResults.push_back(SaveResult{fileName, id, ok});
+            m_saveResults.push_back(SaveResult{fileName, id, ok, progress.stoppedForSize, progress.measured});
         }
         emit saveDone();
     });

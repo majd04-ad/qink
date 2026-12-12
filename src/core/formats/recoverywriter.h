@@ -5,6 +5,7 @@
 #define RECOVERYWRITER_H
 
 #include "core/formats/recovery.h"
+#include "core/formats/sizelimit.h"
 #include "core/model/document.h"
 
 #include <QObject>
@@ -57,11 +58,17 @@ public:
         QString fileName;
         quint64 id = 0; // as asked
         bool ok = false;
+        // Not written: this machine would not open it (SizeLimit), and the size was not confirmed.
+        bool tooLarge = false;
+        // The document's size, once its file was made.
+        std::optional<SizeLimit::Size> measured;
     };
     // Writes the snapshot as the file fileName, as Document::saveQInk does. Copies' remove,
     // discard and begin do not drop it. id comes back with its result, and with saveProgress.
-    // A copy asked for before is not written: the file has more.
-    void save(Document snapshot, const QString &fileName, quint64 id);
+    // A copy asked for before is not written: the file has more. Unless sizeConfirmed, a document
+    // past SizeLimit::stopAbove() is not written but comes back tooLarge, for the user to be asked
+    // and the save asked again; the thread never waits for that answer.
+    void save(Document snapshot, const QString &fileName, quint64 id, bool sizeConfirmed = true);
     // The first save done and not yet taken, in the order they were asked for.
     std::optional<SaveResult> takeSaveResult();
 

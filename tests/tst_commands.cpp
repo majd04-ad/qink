@@ -683,6 +683,12 @@ private Q_SLOTS:
     void restoreLargeCopyAsks();
     void insertPdfAsks();
     void importXoppTooLargeTells();
+    void tooLargeSaveAskedThenWritten();
+    void tooLargeSaveCancelLeavesUnsaved();
+    void tooLargeSaveAskedOnce();
+    void tooLargeSaveDuringCloseIsAsked();
+    void largeButOpenableSaveNotAsked();
+    void tooLargeSaveWaitsForThePenToLift();
     // Last: it asks the application to quit, which ends every event loop until its own has run.
     void backgroundOpenEndsWhenTheAppQuits();
 };
@@ -6658,6 +6664,130 @@ void TestCommands::importXoppTooLargeTells()
     QVERIFY(!w.window.loadFile(fileName));
     QTest::qWait(100);
     QCOMPARE(titles, QStringList{QStringLiteral("Document Too Large")});
+}
+
+namespace
+{
+
+size_t strokesSaved(const QString &fileName)
+{
+    SizeLimit::setMachineMemoryForTests(0); // to read it back
+    SizeLimit::setAskAboveForTests(0);
+    QInkDoc::Document document;
+    return document.loadQInk(fileName) ? document.pages.at(0).elements().size() : 0;
+}
+
+}
+
+// Saving a document this machine would not open warns first; Save writes it all the same.
+void TestCommands::tooLargeSaveAskedThenWritten()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    QVERIFY(w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
+    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QVERIFY(!w.widget->editor().isModified());
+    QCOMPARE(strokesSaved(fileName), size_t(1));
+}
+
+// Cancel leaves the document unsaved, as before the click, with no word of a failure.
+void TestCommands::tooLargeSaveCancelLeavesUnsaved()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Cancel, titles);
+    QVERIFY(!w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QVERIFY(!QFile::exists(fileName));
+    QVERIFY(w.widget->editor().isModified());
+    QVERIFY(w.widget->editor().document().docName().isEmpty());
+}
+
+// Once saved anyway, the same document is not asked about again at every Ctrl+S.
+void TestCommands::tooLargeSaveAskedOnce()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    QVERIFY(w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
+    w.draw(200);
+    QVERIFY(w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(strokesSaved(fileName), size_t(2));
+}
+
+// Closing waits for a save under way, and its question is asked then: no hang, the file written.
+void TestCommands::tooLargeSaveDuringCloseIsAsked()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    QVERIFY(w.window.saveAs(fileName));
+    QVERIFY(w.window.close());
+    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(strokesSaved(fileName), size_t(1));
+}
+
+// Past the question's size but within the stop, saving says nothing: opening will ask.
+void TestCommands::largeButOpenableSaveNotAsked()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setAskAboveForTests(100);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    QVERIFY(w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
+    QTest::qWait(100);
+    QVERIFY(titles.isEmpty());
+    QCOMPARE(strokesSaved(fileName), size_t(1));
+}
+
+// The question waits for the pen to lift: it would take the rest of the stroke.
+void TestCommands::tooLargeSaveWaitsForThePenToLift()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    Blocker blocker;
+    blocker.block(w.window.autosave().writer());
+    QVERIFY(w.window.saveAs(fileName));
+    w.pen(QEvent::MouseButtonPress, QPointF(100, 300));
+    w.pen(QEvent::MouseMove, QPointF(150, 310));
+    blocker.release.release();
+    w.window.autosave().writer().finish();
+    QTest::qWait(200);
+    QVERIFY(titles.isEmpty());
+    QVERIFY(w.window.autosave().isSaving());
+    w.pen(QEvent::MouseMove, QPointF(200, 320));
+    w.pen(QEvent::MouseButtonRelease, QPointF(200, 320));
+    QTRY_COMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    w.window.autosave().finishSaves();
+    QCOMPARE(strokesSaved(fileName), size_t(2));
 }
 
 #include "tst_commands.moc"

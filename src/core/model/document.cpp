@@ -464,6 +464,23 @@ std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries 
     for (const auto &[name, data] : pictures) {
         entries.push_back({name, data, false});
     }
+    // Measured as opening will measure it (SizeLimit): every entry, PDFs beside it too.
+    if (progress) {
+        SizeLimit::Size size{xml.size(), 0};
+        for (const Container::Entry &entry : entries) {
+            if (entry.name != u"document.xml") {
+                size.other += entry.data.size();
+            }
+        }
+        for (const auto &[name, pdf] : pdfs) {
+            size.other += pdf->data.size();
+        }
+        progress->measured = size;
+        if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(size) == SizeLimit::Verdict::Stop) {
+            progress->stoppedForSize = true;
+            return std::nullopt;
+        }
+    }
     if (storage == PdfStorage::Beside) {
         if (beside) {
             *beside = std::move(pdfs);

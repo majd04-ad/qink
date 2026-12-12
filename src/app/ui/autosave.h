@@ -10,8 +10,10 @@
 #include <QObject>
 #include <QTimer>
 
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 
 class Widget;
 
@@ -54,6 +56,10 @@ public:
     void save(const QString &fileName);
     // Whether a save of the document shown has not finished.
     bool isSaving() const;
+    // Asked, on the main thread, before a document this machine would not open (SizeLimit) is
+    // saved; true saves it. Asked once a document: its later saves are written without asking,
+    // until it is back within the limit. Unset: saved without asking.
+    void setTooLargeQuestion(std::function<bool(const QString &fileName, const QInkDoc::SizeLimit::Size &size)> question);
     // Waits for the saves asked for and finishes them now; not for copies. While it waits the
     // windows are painted and take no input, and a save that takes a while shows its progress.
     void finishSaves();
@@ -74,8 +80,8 @@ signals:
     void written(quint64 stamp);
     void failed(const QString &message);
     // A save asked for is finished: written, or not (ok false). shown: the document saved is still
-    // the one on the canvas.
-    void saveFinished(const QString &fileName, bool ok, bool shown);
+    // the one on the canvas. cancelled: not written, as the user chose when asked.
+    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled);
 
 private:
     struct Saving {
@@ -90,7 +96,12 @@ private:
     void writeIfDue();
     void write();
     void saveDone();
-    void finishSave(const QString &fileName, bool ok, const Saving &saving);
+    void finishSave(const QString &fileName, bool ok, const Saving &saving, bool cancelled = false);
+    // A save stopped as too large to open here: asked about, then saved again or not.
+    void tooLarge(const QString &fileName, const Saving &saving, const QInkDoc::SizeLimit::Size &size);
+    // Asks about the save held while a gesture was under way, if any.
+    void askHeldTooLarge();
+    void saveAgainConfirmed(const QString &fileName);
     bool hasUnsavedChanges() const;
     QString originalFile() const;
 
@@ -106,6 +117,17 @@ private:
     quint64 m_document = 0; // goes up with every document shown
     std::map<quint64, Saving> m_saving; // by id: asked for, not yet finished
     quint64 m_lastSaveId = 0;
+    std::function<bool(const QString &, const QInkDoc::SizeLimit::Size &)> m_tooLargeQuestion;
+    // The document whose saves past the limit were confirmed, if any.
+    std::optional<quint64> m_tooLargeConfirmed;
+    // A save past the limit waiting for the pen to lift before it is asked about.
+    struct HeldTooLarge {
+        QString fileName;
+        Saving saving;
+        QInkDoc::SizeLimit::Size size;
+    };
+    std::optional<HeldTooLarge> m_heldTooLarge;
+    bool m_finishingSaves = false;
 };
 
 #endif // AUTOSAVE_H

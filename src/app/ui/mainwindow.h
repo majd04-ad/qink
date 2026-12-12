@@ -276,7 +276,7 @@ private:
     void discardIfAsked();
     // Removes the leftover this window restored, once it holds nothing the window lacks.
     void forgetRestored();
-    void saveFinished(const QString &fileName, bool ok, bool shown);
+    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled);
     void showSaveWarnings();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
