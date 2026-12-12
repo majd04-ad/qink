@@ -11,6 +11,7 @@
 #include "core/formats/loadprogress.h"
 #include "core/formats/pdfexport.h"
 #include "core/formats/pdfreader.h"
+#include "core/formats/sizelimit.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
@@ -272,6 +273,16 @@ private Q_SLOTS:
     void pasteReusesAnOpenPdfWithoutReadingIt();
     void unusedPdfIsNotSaved();
     void copiedPagePictureShowsThePdf();
+
+    // Very large documents (SizeLimit).
+    void cleanup();
+    void estimateIsSixTimesXmlPlusOther();
+    void verdictOpenAskStop();
+    void stopBeforeAsk();
+    void machineMemoryIsReal();
+    void gateAsksOnce();
+    void gateNoCallbackRefusesAsk();
+    void gateStopSetsStoppedForSize();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -2298,6 +2309,100 @@ void TestFileFormat::failedExportReturnsAnError()
     QVERIFY(!QInkDoc::PdfExport::write(doc, out, &error));
     QVERIFY(!error.isEmpty());
     QVERIFY(!QFile::exists(out));
+}
+
+namespace SizeLimit = QInkDoc::SizeLimit;
+
+void TestFileFormat::cleanup()
+{
+    SizeLimit::setMachineMemoryForTests(0);
+    SizeLimit::setAskAboveForTests(0);
+}
+
+// What a document needs in memory: its page XML six times over, the rest as it is.
+void TestFileFormat::estimateIsSixTimesXmlPlusOther()
+{
+    const SizeLimit::Size size{100, 50};
+    QCOMPARE(size.needed(), qint64(650));
+    QCOMPARE(size.unpacked(), qint64(150));
+}
+
+// Up to the question's size it opens; past it, it asks; past half the memory, it stops.
+void TestFileFormat::verdictOpenAskStop()
+{
+    SizeLimit::setMachineMemoryForTests(qint64(16) << 30);
+    SizeLimit::setAskAboveForTests(1000);
+    QCOMPARE(SizeLimit::stopAbove(), qint64(8) << 30);
+    QCOMPARE(SizeLimit::verdict({100, 0}), SizeLimit::Verdict::Open);
+    QCOMPARE(SizeLimit::verdict({1001, 0}), SizeLimit::Verdict::Ask);
+    QCOMPARE(SizeLimit::verdict({0, (qint64(8) << 30) + 1}), SizeLimit::Verdict::Stop);
+}
+
+// On a small machine the stop comes before the question: no question, only the stop.
+void TestFileFormat::stopBeforeAsk()
+{
+    SizeLimit::setMachineMemoryForTests(qint64(1) << 30);
+    QCOMPARE(SizeLimit::askAbove(), SizeLimit::DefaultAskAbove);
+    QCOMPARE(SizeLimit::verdict({qint64(100) << 20, 0}), SizeLimit::Verdict::Stop);
+}
+
+void TestFileFormat::machineMemoryIsReal()
+{
+    QVERIFY(SizeLimit::machineMemory() > 0);
+    SizeLimit::setMachineMemoryForTests(12345);
+    QCOMPARE(SizeLimit::machineMemory(), qint64(12345));
+}
+
+// Past the question's size the gate asks once a document, however often it is asked.
+void TestFileFormat::gateAsksOnce()
+{
+    SizeLimit::setMachineMemoryForTests(qint64(16) << 30);
+    SizeLimit::setAskAboveForTests(1000);
+    QInkDoc::LoadProgress progress;
+    int asked = 0;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        ++asked;
+        return true;
+    };
+    SizeLimit::Gate gate(&progress);
+    QVERIFY(gate.allow({500, 0}));
+    QCOMPARE(asked, 0);
+    QVERIFY(gate.allow({2000, 0}));
+    QVERIFY(gate.allow({3000, 0}));
+    QCOMPARE(asked, 1);
+    QVERIFY(!progress.cancelled());
+    QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(SizeLimit::Size{3000, 0}));
+}
+
+// Nobody to ask is a No: past the question's size the document is not opened, as on Cancel.
+void TestFileFormat::gateNoCallbackRefusesAsk()
+{
+    SizeLimit::setMachineMemoryForTests(qint64(16) << 30);
+    SizeLimit::setAskAboveForTests(1000);
+    QInkDoc::LoadProgress progress;
+    SizeLimit::Gate gate(&progress);
+    QVERIFY(!gate.allow({2000, 0}));
+    QVERIFY(progress.cancelled());
+    QVERIFY(!progress.stoppedForSize);
+    QVERIFY(!SizeLimit::Gate(nullptr).allow({2000, 0}));
+    QVERIFY(SizeLimit::Gate(nullptr).allow({500, 0}));
+}
+
+// Past the stop nothing is asked: the reading stops, and says why.
+void TestFileFormat::gateStopSetsStoppedForSize()
+{
+    SizeLimit::setMachineMemoryForTests(qint64(2) << 30);
+    QInkDoc::LoadProgress progress;
+    bool asked = false;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        asked = true;
+        return true;
+    };
+    const SizeLimit::Size size{qint64(200) << 20, 0};
+    QVERIFY(!SizeLimit::Gate(&progress).allow(size));
+    QVERIFY(!asked);
+    QVERIFY(progress.stoppedForSize);
+    QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(size));
 }
 
 QTEST_MAIN(TestFileFormat)

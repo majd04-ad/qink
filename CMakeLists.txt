@@ -110,6 +110,8 @@ add_library(QInkCore STATIC
     src/core/formats/gzip.h
     src/core/formats/loadprogress.cpp
     src/core/formats/loadprogress.h
+    src/core/formats/sizelimit.cpp
+    src/core/formats/sizelimit.h
     src/core/formats/clipboardformat.cpp
     src/core/formats/clipboardformat.h
     src/core/formats/container.cpp
