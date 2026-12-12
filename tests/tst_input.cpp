@@ -571,6 +571,10 @@ private slots:
     void newDocumentStopsGlide();
     void handToolFlickGlides();
     void handToolSlowDragDoesNotGlide();
+    void touchpadFlickGlides();
+    void touchpadMomentumReplacesGlide();
+    void momentumBeforeEndGetsNoGlide();
+    void touchpadScrollFollowsOneToOne();
     void ctrlWheelZoomsAroundThePointer();
     void ctrlWheelZoomsTheWayTheSystemScrolls();
     void wheelWithoutCtrlScrolls();
@@ -6619,6 +6623,109 @@ void TestInput::handToolSlowDragDoesNotGlide()
 
     QVERIFY(!w.canvas->isGliding());
     QCOMPARE(w.verticalScrollBar()->value(), 600);
+}
+
+// A touchpad's scroll event over the canvas, of a phase, moving the pages by pixels.
+static void touchpad(Window &w, Qt::ScrollPhase phase, QPoint pixels = QPoint())
+{
+    const QPointF pos(300, 200);
+    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), pixels, pixels, Qt::NoButton, Qt::NoModifier, phase, false);
+    QApplication::sendEvent(w.canvas, &event);
+    QVERIFY(event.isAccepted());
+}
+
+// Two fingers on the touchpad moving the pages up 100 pixels in 50 ms (2000 pixels a second),
+// still down.
+static void touchpadFlickUp(Window &w)
+{
+    touchpad(w, Qt::ScrollBegin);
+    for (int i = 0; i < 5; ++i) {
+        w.now += 10;
+        touchpad(w, Qt::ScrollUpdate, QPoint(0, -20));
+    }
+}
+
+void TestInput::touchpadFlickGlides()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+
+    touchpadFlickUp(w);
+    QCOMPARE(bar->value(), 600);
+    touchpad(w, Qt::ScrollEnd);
+    QVERIFY(w.canvas->isGliding());
+    w.glideOn();
+    QVERIFY(qAbs(bar->value() - (600 + 650)) <= 2);
+}
+
+void TestInput::touchpadMomentumReplacesGlide()
+{
+    // The system glides the view itself after the fingers lift: its glide, not QInk's.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    touchpadFlickUp(w);
+    touchpad(w, Qt::ScrollEnd);
+    QVERIFY(w.canvas->isGliding());
+
+    touchpad(w, Qt::ScrollMomentum, QPoint(0, -30));
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(bar->value(), 630);
+    touchpad(w, Qt::ScrollMomentum, QPoint(0, -10));
+    QCOMPARE(bar->value(), 640);
+    touchpad(w, Qt::ScrollEnd);
+    QVERIFY(!w.canvas->isGliding());
+    w.now += 500;
+    QTest::qWait(50);
+    QCOMPARE(bar->value(), 640);
+}
+
+void TestInput::momentumBeforeEndGetsNoGlide()
+{
+    // A system whose glide comes before the scroll's end gets no second one.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    touchpadFlickUp(w);
+
+    w.now += 10;
+    touchpad(w, Qt::ScrollMomentum, QPoint(0, -15));
+    w.now += 10;
+    touchpad(w, Qt::ScrollMomentum, QPoint(0, -15));
+    touchpad(w, Qt::ScrollEnd);
+
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(bar->value(), 630);
+}
+
+void TestInput::touchpadScrollFollowsOneToOne()
+{
+    // The view follows the fingers on the touchpad pixel for pixel, and a slow lift stops it there.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+
+    touchpad(w, Qt::ScrollBegin);
+    w.now += 200;
+    touchpad(w, Qt::ScrollUpdate, QPoint(0, -7));
+    w.now += 200;
+    touchpad(w, Qt::ScrollUpdate, QPoint(0, -11));
+    QCOMPARE(bar->value(), 518);
+    w.now += 200;
+    touchpad(w, Qt::ScrollUpdate, QPoint(0, 5));
+    QCOMPARE(bar->value(), 513);
+    w.now += 200;
+    touchpad(w, Qt::ScrollEnd);
+    QVERIFY(!w.canvas->isGliding());
 }
 
 #include "tst_input.moc"

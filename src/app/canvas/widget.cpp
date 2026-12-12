@@ -551,6 +551,61 @@ void Widget::stopGlide()
     m_frameClock->stop();
 }
 
+void Widget::touchpadScroll(const QWheelEvent &wheel)
+{
+    switch (wheel.phase()) {
+    case Qt::ScrollBegin:
+        stopGlide();
+        m_glide.begin(now());
+        m_touchpadMomentum = false;
+        break;
+    case Qt::ScrollUpdate: {
+        if (m_glide.isRunning()) { // no Begin came: this is a new scroll
+            stopGlide();
+            m_glide.begin(now());
+        }
+        const QPoint moved = scrollByWheel(wheel);
+        if (!moved.isNull()) {
+            m_glide.moved(now(), moved);
+        }
+        break;
+    }
+    case Qt::ScrollMomentum:
+        // The system's own glide, after the fingers lifted: it moves the view, not QInk's.
+        if (!m_touchpadMomentum) {
+            stopGlide();
+            m_touchpadMomentum = true;
+        }
+        scrollByWheel(wheel);
+        break;
+    case Qt::ScrollEnd:
+        if (!m_touchpadMomentum && m_glide.release(now())) {
+            m_glideApplied = QPoint();
+            m_frameClock->start();
+        }
+        break;
+    case Qt::NoScrollPhase:
+        break;
+    }
+}
+
+QPoint Widget::scrollByWheel(const QWheelEvent &wheel)
+{
+    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
+    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
+    QPoint delta = wheel.pixelDelta();
+    if (delta.isNull()) {
+        // A turn in eighths of a degree: a notch (120) moves the system's wheel lines.
+        const QPoint angle = wheel.angleDelta();
+        const int lines = QApplication::wheelScrollLines();
+        delta = QPoint(qRound(angle.x() / 120.0 * lines * horizontal->singleStep()), qRound(angle.y() / 120.0 * lines * vertical->singleStep()));
+    }
+    const QPoint from(horizontal->value(), vertical->value());
+    horizontal->setValue(from.x() - delta.x());
+    vertical->setValue(from.y() - delta.y());
+    return QPoint(horizontal->value(), vertical->value()) - from;
+}
+
 void Widget::frameTick()
 {
     const qint64 ms = now();
@@ -1326,10 +1381,16 @@ bool Widget::viewEvent(QEvent *event)
         event->accept();
         return true;
     case QEvent::Wheel: {
-        // With Ctrl the wheel zooms around the pointer; without, it is the scroll area's.
+        // With Ctrl the wheel zooms around the pointer. Without, a touchpad's scroll (it has
+        // phases) is the canvas's; the rest is the scroll area's.
         const auto *wheel = static_cast<QWheelEvent *>(event);
         if (!wheel->modifiers().testFlag(Qt::ControlModifier)) {
-            return false;
+            if (wheel->phase() == Qt::NoScrollPhase) {
+                return false;
+            }
+            touchpadScroll(*wheel);
+            event->accept();
+            return true;
         }
         // A notch (120) is one zoom step; a touchpad's or a fine wheel's smaller turns are part of one.
         const qreal steps = wheel->angleDelta().y() / 120.0;

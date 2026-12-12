@@ -366,6 +366,12 @@ private:
     bool touchEvent(const QTouchEvent &touch);
     // A finger tap, at a position on the screen, with the Text tool: as a pen's press and lift there.
     void tapText(QPointF globalPos);
+    // A touchpad's scroll, told by its phases: the view follows the fingers and glides on after
+    // a quick lift, unless the system glides it itself (ScrollMomentum).
+    void touchpadScroll(const QWheelEvent &wheel);
+    // Moves the view by a wheel event's pixels, or else its turn as the scroll area would; how far
+    // it moved.
+    QPoint scrollByWheel(const QWheelEvent &wheel);
     // Moves the view on by the time now, at each frame while it glides.
     void frameTick();
     qint64 now() const;
@@ -518,6 +524,7 @@ private:
     bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing
     bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
     bool m_scrollGesture = false; // the Hand tool drags the view
+    bool m_touchpadMomentum = false; // the system glides the touchpad's scroll under way itself
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;
