@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/widget.h"
+#include "app/canvas/frameclock.h"
 #include "app/canvas/rulerlayer.h"
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
@@ -166,6 +167,13 @@ Widget::Widget(QScrollArea *scrollArea)
     m_holdTimer.setInterval(600);
     connect(&m_holdTimer, &QTimer::timeout, this, &Widget::pressAndHold);
     connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
+    // Any other input stops a glide: the pen coming near, about to write, and the scroll bars taken.
+    m_frameClock = new FrameClock(this);
+    connect(m_frameClock, &FrameClock::tick, this, &Widget::frameTick);
+    m_elapsed.start();
+    connect(PenProximity::watch(), &PenProximity::entered, this, &Widget::stopGlide);
+    connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::sliderPressed, this, &Widget::stopGlide);
+    connect(m_scrollArea->verticalScrollBar(), &QScrollBar::sliderPressed, this, &Widget::stopGlide);
 
     m_scrollArea->setWidget(this);
     // The scroll area makes it fill its background, which would hide the desk between the pages.
@@ -499,6 +507,55 @@ void Widget::scrollBy(QPoint delta)
     m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value() + delta.y());
 }
 
+void Widget::setClockForTests(std::function<qint64()> clock)
+{
+    m_clock = std::move(clock);
+}
+
+qint64 Widget::now() const
+{
+    return m_clock ? m_clock() : m_elapsed.elapsed();
+}
+
+bool Widget::isGliding() const
+{
+    return m_glide.isRunning();
+}
+
+void Widget::stopGlide()
+{
+    m_glide.stop();
+    m_frameClock->stop();
+}
+
+void Widget::frameTick()
+{
+    const qint64 ms = now();
+    if (m_glide.isRunning()) {
+        // By whole pixels, as the scroll bars move; the rest goes with the next frame.
+        QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
+        QScrollBar *vertical = m_scrollArea->verticalScrollBar();
+        const QPoint move = m_glide.offsetAt(ms).toPoint() - m_glideApplied;
+        m_glideApplied += move;
+        const QPoint from(horizontal->value(), vertical->value());
+        horizontal->setValue(from.x() + move.x());
+        vertical->setValue(from.y() + move.y());
+        // An axis that could not move as far has reached the document's end.
+        if (horizontal->value() - from.x() != move.x()) {
+            m_glide.stopAxis(Qt::Horizontal, ms);
+        }
+        if (vertical->value() - from.y() != move.y()) {
+            m_glide.stopAxis(Qt::Vertical, ms);
+        }
+        if (m_glide.finishedAt(ms)) {
+            m_glide.stop();
+        }
+    }
+    if (!m_glide.isRunning()) {
+        m_frameClock->stop();
+    }
+}
+
 void Widget::editedTextChanged()
 {
     emit unsavedTextChanged();
@@ -765,6 +822,11 @@ void Widget::handlePointer(const PointerEvent &event)
     const char *source = event.fromTablet ? "Tablet" : event.fromTouch ? "Touch" : "Mouse";
     qCDebug(lcInput) << source << static_cast<int>(event.phase) << "at" << event.pos << "pressure" << event.pressure << "button" << event.button << "buttons"
                      << event.buttons << "pointer" << event.pointerType;
+
+    // The pen, the mouse or a tap landing stops a glide: it writes where the view is.
+    if (event.phase == Phase::Press) {
+        stopGlide();
+    }
 
     if (!inputEnabled()) {
         // The text editor is open: lifting the pen ends editing.
@@ -1154,6 +1216,10 @@ bool Widget::event(QEvent *p_event)
         repaintShadowRing();
         placeRulerLayer();
         break;
+    case QEvent::Hide:
+    case QEvent::WindowDeactivate: // the view stays where it was left
+        stopGlide();
+        break;
     case QEvent::PaletteChange: // in the new colours
         placeRulerLayer(); // not yet while the scroll area takes the canvas: there is none
         break;
@@ -1289,6 +1355,14 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         if (!m_input.touching()) {
             m_pinch.reset();
             m_scrollRemainder = QPointF();
+            // A finger landing during a glide catches it: the glide stops, and the touch drags on.
+            m_touchCaughtGlide = m_glide.isRunning();
+            m_touchWasMulti = false;
+            m_glide.begin(now());
+            m_frameClock->stop();
+        }
+        if (touch.points().size() > 1) {
+            m_touchWasMulti = true;
         }
         m_touchIgnored = (m_input.touching() && m_touchIgnored) || penBusy;
         // A touch whose first finger lands on the ruler moves and turns it, and does nothing else.
@@ -1304,6 +1378,9 @@ bool Widget::touchEvent(const QTouchEvent &touch)
     }
     if (penBusy) {
         m_touchIgnored = true;
+    }
+    if (touch.points().size() > 1) {
+        m_touchWasMulti = true;
     }
     if (m_rulerGrab) {
         if (!m_touchIgnored) {
@@ -1349,17 +1426,27 @@ bool Widget::touchEvent(const QTouchEvent &touch)
             const QPointF move = *delta + m_scrollRemainder;
             const QPoint whole = move.toPoint();
             m_scrollRemainder = move - QPointF(whole);
-            horizontal->setValue(horizontal->value() - whole.x());
-            vertical->setValue(vertical->value() - whole.y());
+            const QPoint from(horizontal->value(), vertical->value());
+            horizontal->setValue(from.x() - whole.x());
+            vertical->setValue(from.y() - whole.y());
+            const QPoint moved = QPoint(horizontal->value(), vertical->value()) - from;
+            if (!moved.isNull()) {
+                m_glide.moved(now(), moved);
+            }
         }
     }
     m_input.touchSeen(touch);
+    // One finger lifting after a quick flick: the view glides on.
+    if (touch.type() == QEvent::TouchEnd && !m_input.touching() && !m_touchIgnored && !m_touchWasMulti && m_glide.release(now())) {
+        m_glideApplied = QPoint();
+        m_frameClock->start();
+    }
     // The fingers lifted: the pages are drawn sharp at once.
     if (touch.type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
         settleZoom();
     }
     // A tap writes text with the Text tool; with the others a finger never draws.
-    if (tap && !m_touchIgnored && m_currentTool == Tool::TEXT) {
+    if (tap && !m_touchIgnored && !m_touchCaughtGlide && m_currentTool == Tool::TEXT) {
         tapText(*tap);
     }
     if (!m_input.touching()) {
@@ -1504,6 +1591,7 @@ QPointF Widget::middleOfView() const
 
 void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 {
+    stopGlide();
     newZoom = std::clamp(newZoom, MIN_ZOOM, m_maxZoom);
     if (newZoom == m_zoom) {
         if (!preview && m_zoomSettleTimer.isActive()) {
@@ -1821,6 +1909,7 @@ Widget::Tool Widget::chosenTool() const
 
 void Widget::setDocument(QInkDoc::Document newDocument)
 {
+    stopGlide();
     finishEditing();
     setRulerShown(false);
     m_editor.setDocument(std::move(newDocument));

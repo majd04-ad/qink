@@ -291,6 +291,45 @@ struct Window {
         QApplication::sendEvent(qApp, &event);
     }
 
+    // The canvas's glides keep to this clock, in milliseconds, which the test moves on.
+    qint64 now = 0;
+    void useTestClock()
+    {
+        canvas->setClockForTests([this] {
+            return now;
+        });
+    }
+
+    // One finger lands in the viewport at from, moves by step every interval milliseconds count
+    // times, and lifts where it is rest milliseconds after its last move.
+    void fingerDrag(QPointingDevice *screen, QPoint from, QPoint step, int count, int interval = 10, int rest = 0)
+    {
+        QWidget *viewport = scrollArea()->viewport();
+        QTest::touchEvent(viewport, screen).press(0, from, viewport);
+        QPoint at = from;
+        for (int i = 0; i < count; ++i) {
+            now += interval;
+            at += step;
+            QTest::touchEvent(viewport, screen).move(0, at, viewport);
+        }
+        now += rest;
+        QTest::touchEvent(viewport, screen).release(0, at, viewport);
+    }
+
+    // A quick flick of one finger upwards, 100 pixels in 50 ms (2000 pixels a second), which
+    // glides about 650 pixels further.
+    void flickUp(QPointingDevice *screen)
+    {
+        fingerDrag(screen, QPoint(300, 400), QPoint(0, -20), 5);
+    }
+
+    // Moves the test clock on by ms and waits for the glide to end there.
+    void glideOn(qint64 ms = 3000)
+    {
+        now += ms;
+        QTRY_VERIFY(!canvas->isGliding());
+    }
+
     QScrollBar *verticalScrollBar()
     {
         return canvas->scrollArea()->verticalScrollBar();
@@ -516,6 +555,19 @@ private slots:
     void frameClockLeavesPaintingAlone();
     void oneFingerScrolls();
     void twoFingersScroll();
+    void fingerFlickGlides();
+    void slowDragDoesNotGlide();
+    void restBeforeLiftDoesNotGlide();
+    void fingerCatchesGlideAndDrags();
+    void catchingTapWritesNoText();
+    void repeatedFlicksGoFurther();
+    void penStopsGlideAndDraws();
+    void penNearStopsGlide();
+    void palmStartsNoGlide();
+    void pinchStartsNoGlide();
+    void rulerMoveStartsNoGlide();
+    void glideStopsAtTheEnd();
+    void newDocumentStopsGlide();
     void ctrlWheelZoomsAroundThePointer();
     void ctrlWheelZoomsTheWayTheSystemScrolls();
     void wheelWithoutCtrlScrolls();
@@ -2121,7 +2173,9 @@ void TestInput::frameClockTicksWhileRunning()
     Window w;
     FrameClock clock(w.canvas);
     int ticks = 0;
-    connect(&clock, &FrameClock::tick, &clock, [&ticks] { ++ticks; });
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] {
+        ++ticks;
+    });
     QVERIFY(!clock.isRunning());
     clock.start();
     QVERIFY(clock.isRunning());
@@ -2141,7 +2195,9 @@ void TestInput::frameClockLeavesPaintingAlone()
     PaintRecorder recorder(w.canvas);
     FrameClock clock(w.canvas);
     int ticks = 0;
-    connect(&clock, &FrameClock::tick, &clock, [&ticks] { ++ticks; });
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] {
+        ++ticks;
+    });
     clock.start();
     QTRY_VERIFY(ticks >= 1);
     recorder.painted = QRegion();
@@ -6235,6 +6291,270 @@ void TestInput::realSizeIsReachedAboveTheZoomLimit()
     w.canvas->setMaxZoom(MAX_ZOOM);
     w.canvas->zoomTo(12.0);
     QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
+}
+
+void TestInput::fingerFlickGlides()
+{
+    // The view goes on after a quick lift, slowing down until it stops.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    w.flickUp(screen);
+    QCOMPARE(bar->value(), 600); // as far as the finger
+    QVERIFY(w.canvas->isGliding());
+    w.now += 100;
+    QTRY_VERIFY(bar->value() > 600);
+    const int midway = bar->value();
+    QVERIFY(midway < 600 + 650);
+    w.glideOn();
+    QVERIFY(qAbs(bar->value() - (600 + 650)) <= 2); // 2000 pixels a second for 325 ms
+    QVERIFY(w.elements().empty());
+}
+
+void TestInput::slowDragDoesNotGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    w.fingerDrag(screen, QPoint(300, 400), QPoint(0, -20), 5, 200); // 100 pixels a second
+
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(w.verticalScrollBar()->value(), 600);
+}
+
+void TestInput::restBeforeLiftDoesNotGlide()
+{
+    // A finger held still before it lifts meant to stop there.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    w.fingerDrag(screen, QPoint(300, 400), QPoint(0, -20), 5, 10, 60);
+
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(w.verticalScrollBar()->value(), 600);
+}
+
+void TestInput::fingerCatchesGlideAndDrags()
+{
+    // A finger landing during a glide stops it where it is, and drags the view from there.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+    w.flickUp(screen);
+    w.now += 100;
+    QTRY_VERIFY(bar->value() > 600);
+
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 400), viewport);
+    QVERIFY(!w.canvas->isGliding());
+    const int caught = bar->value();
+    w.now += 500;
+    QTest::qWait(50);
+    QCOMPARE(bar->value(), caught);
+    w.now += 10;
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 370), viewport);
+    QCOMPARE(bar->value(), caught + 30);
+    w.now += 200;
+    QTest::touchEvent(viewport, screen).release(0, QPoint(300, 370), viewport);
+    QVERIFY(!w.canvas->isGliding());
+}
+
+void TestInput::catchingTapWritesNoText()
+{
+    // A finger that catches a glide only stops it: its tap opens no text.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.canvas->setCurrentTool(Tool::TEXT);
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+
+    tap(w, screen, w.canvas->mapFrom(w.scrollArea()->viewport(), QPoint(300, 300)));
+
+    QVERIFY(!w.canvas->isGliding());
+    QVERIFY(!shownEditor(w));
+    // The next tap is a tap again.
+    tap(w, screen, w.canvas->mapFrom(w.scrollArea()->viewport(), QPoint(300, 300)));
+    QVERIFY(shownEditor(w));
+}
+
+void TestInput::repeatedFlicksGoFurther()
+{
+    // A flick the same way during a glide adds to what is left of its speed.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    w.now += 100;
+    QTRY_VERIFY(bar->value() > 600);
+
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+    const int lifted = bar->value();
+    w.glideOn();
+    QVERIFY(bar->value() - lifted > 650 + 100); // more than a flick alone glides
+}
+
+void TestInput::penStopsGlideAndDraws()
+{
+    // The pen landing during a glide stops it, and writes as ever.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+
+    const QPointF at = w.canvas->mapFrom(w.scrollArea()->viewport(), QPoint(300, 300));
+    w.mouse(QEvent::MouseButtonPress, at);
+    QVERIFY(!w.canvas->isGliding());
+    const int stopped = w.verticalScrollBar()->value();
+    w.mouse(QEvent::MouseMove, at + QPointF(40, 10));
+    w.mouse(QEvent::MouseButtonRelease, at + QPointF(40, 10));
+    w.now += 500;
+    QTest::qWait(50);
+
+    QCOMPARE(w.verticalScrollBar()->value(), stopped);
+    size_t strokes = 0;
+    for (const QInkDoc::Page &page : w.canvas->editor().document().pages) {
+        strokes += page.elements().size();
+    }
+    QCOMPARE(strokes, size_t(1));
+}
+
+void TestInput::penNearStopsGlide()
+{
+    // The pen coming near the screen stops a glide before it lands.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+
+    Window::proximity(true);
+    const auto away = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    QVERIFY(!w.canvas->isGliding());
+}
+
+void TestInput::palmStartsNoGlide()
+{
+    // The hand holding the pen near the screen neither moves the view nor flicks it.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    Window::proximity(true);
+    w.flickUp(screen);
+    Window::proximity(false);
+
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(w.verticalScrollBar()->value(), 500);
+}
+
+void TestInput::pinchStartsNoGlide()
+{
+    // Two fingers moving quickly, as in a pinch, glide nowhere when they lift.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    QWidget *viewport = w.scrollArea()->viewport();
+
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 400), viewport).press(1, QPoint(400, 400), viewport);
+    for (int i = 1; i <= 5; ++i) {
+        w.now += 10;
+        QTest::touchEvent(viewport, screen).move(0, QPoint(300 - 5 * i, 400 - 20 * i), viewport).move(1, QPoint(400 + 5 * i, 400 - 20 * i), viewport);
+    }
+    QTest::touchEvent(viewport, screen).release(0, QPoint(275, 300), viewport).stationary(1);
+    // The last finger flicks on alone: still the pinch's touch.
+    w.now += 10;
+    QTest::touchEvent(viewport, screen).move(1, QPoint(425, 280), viewport);
+    w.now += 10;
+    QTest::touchEvent(viewport, screen).release(1, QPoint(425, 260), viewport);
+
+    QVERIFY(!w.canvas->isGliding());
+}
+
+void TestInput::rulerMoveStartsNoGlide()
+{
+    // A quick drag of the ruler leaves the view where it is.
+    Window w;
+    w.showPages(3);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(300);
+    const QPoint centre = showRuler(w);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    w.fingerDrag(screen, centre, QPoint(0, -20), 5);
+
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(w.verticalScrollBar()->value(), 300);
+}
+
+void TestInput::glideStopsAtTheEnd()
+{
+    // A glide stops at the document's end on that axis, and goes on along the other.
+    Window w;
+    w.showPages(3);
+    w.canvas->zoomTo(3.0); // wider than the view
+    w.useTestClock();
+    QScrollBar *vertical = w.verticalScrollBar();
+    QScrollBar *horizontal = w.scrollArea()->horizontalScrollBar();
+    QVERIFY(horizontal->maximum() > 400);
+    vertical->setValue(vertical->maximum() - 150);
+    horizontal->setValue(0);
+    QPointingDevice *screen = QTest::createTouchDevice();
+
+    // 600 pixels a second sideways (about 195 pixels of glide), 2000 downwards (about 650).
+    w.fingerDrag(screen, QPoint(400, 400), QPoint(-6, -20), 5);
+    QCOMPARE(horizontal->value(), 30);
+    w.glideOn();
+
+    QCOMPARE(vertical->value(), vertical->maximum());
+    QVERIFY(qAbs(horizontal->value() - (30 + 195)) <= 2);
+}
+
+void TestInput::newDocumentStopsGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+
+    w.showPages(5);
+    QVERIFY(!w.canvas->isGliding());
+    const int shown = w.verticalScrollBar()->value();
+    w.now += 500;
+    QTest::qWait(50);
+    QCOMPARE(w.verticalScrollBar()->value(), shown);
 }
 
 #include "tst_input.moc"

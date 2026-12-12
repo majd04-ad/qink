@@ -8,6 +8,7 @@
 #define MAX_ZOOM 10.0
 
 #include <QCursor>
+#include <QElapsedTimer>
 #include <QPainter>
 #include <QPointer>
 #include <QScrollArea>
@@ -17,6 +18,7 @@
 #include <QWidget>
 
 #include <array>
+#include <functional>
 #include <optional>
 
 #include "app/canvas/pagerenderer.h"
@@ -30,6 +32,7 @@
 #include "app/canvas/tools/selecttool.h"
 #include "app/canvas/tools/shapetool.h"
 #include "app/canvas/tools/texttool.h"
+#include "app/input/glide.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
 #include "core/editing/editor.h"
@@ -150,6 +153,13 @@ public:
     bool busy() const;
 
     void setDocument(QInkDoc::Document newDocument);
+
+    // The clock the view's glides keep to, in milliseconds: a monotonic one, or the tests' own.
+    void setClockForTests(std::function<qint64()> clock);
+    // Whether the view glides on after a flick.
+    bool isGliding() const;
+    // Stops a glide where it is.
+    void stopGlide();
 
     void newFile();
 
@@ -356,6 +366,9 @@ private:
     bool touchEvent(const QTouchEvent &touch);
     // A finger tap, at a position on the screen, with the Text tool: as a pen's press and lift there.
     void tapText(QPointF globalPos);
+    // Moves the view on by the time now, at each frame while it glides.
+    void frameTick();
+    qint64 now() const;
     void settleZoom();
     QPointF middleOfView() const;
 
@@ -493,6 +506,15 @@ private:
     std::optional<PinchStart> m_pinch;
     // What one finger moved that the view could not follow yet, being less than a pixel.
     QPointF m_scrollRemainder;
+    // After a quick flick the view glides on, slowing down, a frame at a time: where it is comes
+    // from the time since the lift, so that it covers the same distance at any frame rate.
+    Glide m_glide;
+    class FrameClock *m_frameClock;
+    QElapsedTimer m_elapsed;
+    std::function<qint64()> m_clock;
+    QPoint m_glideApplied; // how far the glide has moved the view so far, in whole pixels
+    bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing
+    bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;
