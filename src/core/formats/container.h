@@ -6,6 +6,7 @@
 
 #include "core/formats/gzip.h"
 #include "core/formats/loadprogress.h"
+#include "core/formats/sizelimit.h"
 
 #include <QByteArray>
 #include <QByteArrayView>
@@ -44,29 +45,33 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress 
 // True if data starts with a ZIP local file header, "PK\x03\x04".
 bool isZip(QByteArrayView data);
 
-// Reads entries out of an archive in memory. What it unpacks counts against one limit, the same
-// as each entry's own, counted while unpacking: an archive's own sizes are not trusted.
+// Reads entries out of an archive in memory. The sizes the archive lists are what QInk decides by
+// before unpacking (SizeLimit), and are held to: an entry that unpacks to more than its listed size,
+// counted while unpacking, is not read. So an archive that lies about its sizes gets nothing past.
 class Reader
 {
 public:
-    // nullptr if data is not an archive libzip opens, or has more than MaxEntries entries.
-    static std::unique_ptr<Reader> open(QByteArray data, qsizetype limit = MaxDecompressedSize);
+    // nullptr if data is not an archive libzip opens, has more than MaxEntries entries, or does not
+    // list an entry's size.
+    static std::unique_ptr<Reader> open(QByteArray data);
     ~Reader();
     Reader(const Reader &) = delete;
     Reader &operator=(const Reader &) = delete;
 
     bool contains(const QString &name) const;
-    // The entry unpacked; std::nullopt if it is missing, damaged, or goes past the limit. An entry
-    // read before is returned again without being unpacked or counted again.
+    // What the entries unpack to, as the archive lists it: document.xml as the page XML, the
+    // others as the rest.
+    SizeLimit::Size listedSize() const;
+    // The entry unpacked; std::nullopt if it is missing, damaged, or unpacks past its listed size.
+    // An entry read before is returned again without being unpacked again.
     std::optional<QByteArray> read(const QString &name);
 
 private:
-    Reader(QByteArray data, qsizetype limit);
+    explicit Reader(QByteArray data);
 
     QByteArray m_data; // libzip reads from these bytes: kept as long as the archive is open
     zip *m_zip = nullptr;
-    qsizetype m_left; // what may still be unpacked, of all entries
-    qsizetype m_limit; // what one entry may unpack to
+    SizeLimit::Size m_listed;
     QHash<QString, QByteArray> m_read;
 };
 

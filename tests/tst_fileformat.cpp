@@ -239,8 +239,8 @@ private Q_SLOTS:
     void readerRefusesNonZip_data();
     void readerRefusesNonZip();
     void readerRefusesTooManyEntries();
-    void readerStopsAtTheEntryLimit();
-    void readerStopsAtTheTotalLimit();
+    void listedSizeSplitsXmlAndOther();
+    void entryPastItsListedSizeIsRefused();
     void pastedPictureKeepsItsName();
     void pastedPictureSavedTwiceKeepsItsEntry();
     void photoKeepsItsBytesAndName();
@@ -1460,31 +1460,49 @@ void TestFileFormat::readerRefusesTooManyEntries()
     QVERIFY(QInkDoc::Container::Reader::open(*QInkDoc::Container::build(entries)));
 }
 
-// An entry that unpacks past the limit is not read, whatever the archive says its size is.
-void TestFileFormat::readerStopsAtTheEntryLimit()
+// What an archive lists, before anything is unpacked: the page XML apart from the rest.
+void TestFileFormat::listedSizeSplitsXmlAndOther()
 {
-    const qsizetype limit = 1024 * 1024;
-    const std::optional<QByteArray> archive =
-        QInkDoc::Container::build({{QStringLiteral("big"), QByteArray(2 * limit, '\0'), true}, {QStringLiteral("small"), QByteArray(limit, '\0'), true}});
+    const std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("mimetype"), QByteArray(QInkDoc::Container::MimeType), false},
+                                                                          {QStringLiteral("document.xml"), QByteArray(1000, 'x'), true},
+                                                                          {QStringLiteral("images/a.png"), QByteArray(300, 'p'), false}});
     QVERIFY(archive);
-    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive, limit);
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive);
     QVERIFY(reader);
-    QCOMPARE(reader->read(QStringLiteral("big")), std::nullopt);
-    QCOMPARE(reader->read(QStringLiteral("small")), std::optional<QByteArray>(QByteArray(limit, '\0')));
+    QCOMPARE(reader->listedSize().xml, qint64(1000));
+    QCOMPARE(reader->listedSize().other, qint64(300 + qstrlen(QInkDoc::Container::MimeType)));
 }
 
-// What the entries read unpack to counts against one limit; an entry read again is not counted again.
-void TestFileFormat::readerStopsAtTheTotalLimit()
+namespace
 {
-    const qsizetype limit = 1024 * 1024;
-    const QByteArray zeros(600 * 1024, '\0');
-    const std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("one"), zeros, true}, {QStringLiteral("two"), zeros, true}});
+
+void putLittleEndian32(QByteArray &data, qsizetype at, quint32 value)
+{
+    for (int i = 0; i < 4; ++i) {
+        data[at + i] = char((value >> (8 * i)) & 0xff);
+    }
+}
+
+}
+
+// An archive that lists an entry smaller than it unpacks to, as a zip bomb would to pass the size
+// check: the entry is not read, however much memory there is.
+void TestFileFormat::entryPastItsListedSizeIsRefused()
+{
+    const qsizetype size = 1024 * 1024;
+    std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("big"), QByteArray(size, '\0'), true}});
     QVERIFY(archive);
-    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive, limit);
-    QVERIFY(reader);
-    QCOMPARE(reader->read(QStringLiteral("one")), std::optional<QByteArray>(zeros));
-    QCOMPARE(reader->read(QStringLiteral("one")), std::optional<QByteArray>(zeros));
-    QCOMPARE(reader->read(QStringLiteral("two")), std::nullopt);
+    // The local header is first (uncompressed size at 22), the central directory's record after
+    // the data (at 24).
+    const qsizetype central = archive->indexOf("PK\x01\x02");
+    QVERIFY(central > 0);
+    putLittleEndian32(*archive, 22, quint32(size / 2));
+    putLittleEndian32(*archive, central + 24, quint32(size / 2));
+    const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive);
+    if (reader) {
+        QCOMPARE(reader->listedSize().other, qint64(size / 2));
+        QCOMPARE(reader->read(QStringLiteral("big")), std::nullopt);
+    }
 }
 
 namespace

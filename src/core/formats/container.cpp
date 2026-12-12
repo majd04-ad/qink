@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <limits>
 
 namespace QInkDoc::Container
 {
@@ -114,10 +115,8 @@ bool isZip(QByteArrayView data)
     return data.startsWith("PK\x03\x04");
 }
 
-Reader::Reader(QByteArray data, qsizetype limit)
+Reader::Reader(QByteArray data)
     : m_data(std::move(data))
-    , m_left(limit)
-    , m_limit(limit)
 {
 }
 
@@ -128,9 +127,9 @@ Reader::~Reader()
     }
 }
 
-std::unique_ptr<Reader> Reader::open(QByteArray data, qsizetype limit)
+std::unique_ptr<Reader> Reader::open(QByteArray data)
 {
-    std::unique_ptr<Reader> reader(new Reader(std::move(data), limit));
+    std::unique_ptr<Reader> reader(new Reader(std::move(data)));
     zip_error_t error;
     zip_error_init(&error);
     zip_source_t *source = zip_source_buffer_create(reader->m_data.constData(), zip_uint64_t(reader->m_data.size()), 0, &error);
@@ -148,7 +147,30 @@ std::unique_ptr<Reader> Reader::open(QByteArray data, qsizetype limit)
         qCWarning(lcDocument) << "A ZIP archive with more than" << MaxEntries << "entries is not read";
         return nullptr;
     }
+    const zip_int64_t count = zip_get_num_entries(reader->m_zip, 0);
+    for (zip_int64_t i = 0; i < count; ++i) {
+        zip_stat_t stat;
+        if (zip_stat_index(reader->m_zip, zip_uint64_t(i), 0, &stat) < 0 || !(stat.valid & ZIP_STAT_SIZE) || !(stat.valid & ZIP_STAT_NAME)
+            || stat.size > zip_uint64_t(std::numeric_limits<qint64>::max() / SizeLimit::XmlFactor)) {
+            qCWarning(lcDocument) << "A ZIP archive that does not list an entry's size is not read";
+            return nullptr;
+        }
+        const qint64 size = qint64(stat.size);
+        if (qstrcmp(stat.name, "document.xml") == 0) {
+            reader->m_listed.xml += size;
+        } else {
+            reader->m_listed.other += size;
+        }
+        if (reader->m_listed.unpacked() > std::numeric_limits<qint64>::max() / SizeLimit::XmlFactor) {
+            return nullptr;
+        }
+    }
     return reader;
+}
+
+SizeLimit::Size Reader::listedSize() const
+{
+    return m_listed;
 }
 
 bool Reader::contains(const QString &name) const
@@ -161,11 +183,17 @@ std::optional<QByteArray> Reader::read(const QString &name)
     if (const auto it = m_read.constFind(name); it != m_read.constEnd()) {
         return *it;
     }
-    zip_file_t *file = zip_fopen(m_zip, name.toUtf8().constData(), 0);
+    const QByteArray utf8 = name.toUtf8();
+    zip_stat_t stat;
+    if (zip_stat(m_zip, utf8.constData(), 0, &stat) < 0 || !(stat.valid & ZIP_STAT_SIZE)) {
+        return std::nullopt;
+    }
+    zip_file_t *file = zip_fopen(m_zip, utf8.constData(), 0);
     if (!file) {
         return std::nullopt;
     }
-    const qsizetype most = std::min(m_limit, m_left);
+    // Its listed size, counted in what libzip unpacks, not taken from it.
+    const qint64 most = qint64(stat.size);
     QByteArray bytes;
     std::array<char, ChunkSize> chunk;
     zip_int64_t got = 0;
@@ -179,14 +207,13 @@ std::optional<QByteArray> Reader::read(const QString &name)
     }
     const bool closed = zip_fclose(file) == 0;
     if (tooLarge) {
-        qCWarning(lcDocument) << "The entry" << name << "unpacks to more than" << most << "bytes and is not read";
+        qCWarning(lcDocument) << "The entry" << name << "unpacks to more than its listed" << most << "bytes and is not read";
         return std::nullopt;
     }
     if (got < 0 || !closed) {
         qCDebug(lcDocument) << "The entry" << name << "is damaged";
         return std::nullopt;
     }
-    m_left -= bytes.size();
     m_read.insert(name, bytes);
     return bytes;
 }
