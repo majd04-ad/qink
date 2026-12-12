@@ -40,23 +40,16 @@ Document::Document()
 namespace
 {
 
-// The XML of a QInk or Xournal file, unpacked if it is gzipped; nothing if it cannot be read.
-// The XML in a file's content: unzipped if it is gzipped, as it is.
-std::optional<QByteArray> readXml(const QByteArray &content)
-{
-    if (content.startsWith("\x1f\x8b")) {
-        return gzipDecompress(content);
-    }
-    return content;
-}
-
-std::optional<QByteArray> readXml(const QString &fileName)
+// The XML of a QInk or Xournal file, unpacked if it is gzipped and counted against the size
+// limits (SizeLimit); nothing if it cannot be read or is not to be opened.
+std::optional<QByteArray> readXml(const QString &fileName, LoadProgress *progress)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
         return std::nullopt;
     }
-    return readXml(file.readAll());
+    SizeLimit::Gate gate(progress);
+    return readXmlCounted(file.readAll(), gate);
 }
 
 bool isStart(const QXmlStreamReader &reader, QStringView name)
@@ -135,7 +128,7 @@ qreal readThrough(const QXmlStreamReader &reader, const QByteArray &xml)
 
 bool Document::loadXOJ(QString fileName, LoadProgress *progress)
 {
-    const std::optional<QByteArray> xml = readXml(fileName);
+    const std::optional<QByteArray> xml = readXml(fileName, progress);
     if (!xml) {
         return false;
     }
@@ -263,7 +256,8 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
             return false;
         }
     } else {
-        const std::optional<QByteArray> xml = readXml(content);
+        SizeLimit::Gate gate(progress);
+        const std::optional<QByteArray> xml = readXmlCounted(content, gate);
         if (reportAndCheck(progress, 1.0)) {
             return false;
         }

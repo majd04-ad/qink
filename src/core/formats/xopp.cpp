@@ -36,18 +36,14 @@ namespace
 // The alpha Xournal++ writes for highlighter strokes, which it draws see-through.
 constexpr int highlighterAlpha = 0x7f;
 
-// The file's XML, unpacked if it is gzipped as Xournal++ writes it.
-std::optional<QByteArray> readXml(const QString &fileName)
+// The file's XML, unpacked if it is gzipped as Xournal++ writes it, counted against gate.
+std::optional<QByteArray> readXml(const QString &fileName, SizeLimit::Gate &gate)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly)) {
         return std::nullopt;
     }
-    const QByteArray content = file.readAll();
-    if (content.startsWith("\x1f\x8b")) {
-        return gzipDecompress(content);
-    }
-    return content;
+    return readXmlCounted(file.readAll(), gate);
 }
 
 // A number from the file; 0 if it cannot be read. inf and nan are not read: no coordinate, width
@@ -548,6 +544,51 @@ void writeImage(QXmlStreamWriter &writer, const Image &image)
     writer.writeEndElement();
 }
 
+// The size of the PDF the pages lie on, found as placePdf will find it, before the pages are read:
+// the first <background type="pdf"> is looked for in the bytes, not by reading the XML through.
+qint64 pdfBackgroundSize(const QByteArray &xml, const QString &xopp)
+{
+    static const QRegularExpression pdfType(QStringLiteral(R"(\stype\s*=\s*["']pdf["'])"));
+    qsizetype from = 0;
+    while (true) {
+        const qsizetype start = xml.indexOf("<background", from);
+        if (start < 0) {
+            return 0;
+        }
+        const qsizetype end = xml.indexOf('>', start);
+        if (end < 0) {
+            return 0;
+        }
+        from = end;
+        QByteArray element = xml.mid(start, end - start);
+        if (!pdfType.match(QString::fromUtf8(element)).hasMatch()) {
+            continue;
+        }
+        if (element.endsWith('/')) {
+            element.chop(1);
+        }
+        QXmlStreamReader reader(element + "/>");
+        if (!reader.readNextStartElement()) {
+            return 0;
+        }
+        const QXmlStreamAttributes attributes = reader.attributes();
+        PdfBackgrounds pdfs;
+        pdfs.named = true;
+        pdfs.domain = attributes.value(QLatin1String("domain")).toString();
+        pdfs.fileName = attributes.value(QLatin1String("filename")).toString();
+        if (pdfs.fileName.isEmpty()) {
+            return 0;
+        }
+        for (const QString &candidate : pdfCandidates(xopp, pdfs)) {
+            const QFileInfo info(candidate);
+            if (info.isFile()) {
+                return info.size();
+            }
+        }
+        return 0;
+    }
+}
+
 }
 
 bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt, LoadProgress *progress)
@@ -556,8 +597,13 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     if (progress) {
         progress->setPart(0.0, 0.10);
     }
-    const std::optional<QByteArray> xml = readXml(fileName);
+    SizeLimit::Gate gate(progress);
+    const std::optional<QByteArray> xml = readXml(fileName, gate);
     if (!xml) {
+        return false;
+    }
+    // Its PDF too, in the one estimate, before the long reading of its pages.
+    if (const qint64 pdfSize = pdfBackgroundSize(*xml, fileName); pdfSize > 0 && !gate.allow({xml->size(), pdfSize})) {
         return false;
     }
     if (progress) {

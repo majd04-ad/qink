@@ -10,6 +10,7 @@
 #include "core/formats/gzip.h"
 #include "core/formats/loadprogress.h"
 #include "core/formats/pdfreader.h"
+#include "core/formats/sizelimit.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
@@ -230,6 +231,13 @@ private Q_SLOTS:
     void exportSavesTurnedImagesAsTheyLook();
     void exportRoundTripKeepsSampleDocument();
     void exportFailsForUnwritableFile();
+
+    // Very large documents (SizeLimit).
+    void cleanup();
+    void largeXoppAsks();
+    void tooLargeXoppStopsWhileUnpacking();
+    void xoppPdfBackgroundCounts();
+    void largePlainXoppAsks();
 };
 
 void TestXopp::importReadsPages()
@@ -1293,6 +1301,109 @@ void TestXopp::secondPdfExportsAsPictures()
     const QPointF square = picture->m_transform.inverted().map(QPointF(40, 80));
     QCOMPARE(QColor(picture->m_image.pixel(square.toPoint())), QColor(Qt::red));
     QVERIFY(dynamic_cast<const Stroke *>(back.pages[1].elements().back().get()));
+}
+
+namespace SizeLimit = QInkDoc::SizeLimit;
+
+void TestXopp::cleanup()
+{
+    SizeLimit::setMachineMemoryForTests(0);
+    SizeLimit::setAskAboveForTests(0);
+}
+
+namespace
+{
+
+// A page of many strokes: XML of about a megabyte, many of gzip's chunks.
+QByteArray manyStrokes()
+{
+    QByteArray strokes;
+    for (int i = 0; i < 15000; ++i) {
+        strokes += R"(<stroke tool="pen" color="#000000ff" width="1.41">)" + QByteArray::number(i % 500) + " 10 20 30 40 50</stroke>\n";
+    }
+    return xournal(page(layer(strokes)));
+}
+
+}
+
+// Past the question's size an .xopp is asked about, and opens on a Yes: there is no fixed limit.
+void TestXopp::largeXoppAsks()
+{
+    QTemporaryDir dir;
+    const QString fileName = writeFile(dir, manyStrokes());
+    SizeLimit::setAskAboveForTests(1000);
+    QInkDoc::LoadProgress progress;
+    int asked = 0;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        ++asked;
+        return true;
+    };
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+    QCOMPARE(asked, 1);
+    QCOMPARE(doc.pages[0].elements().size(), size_t(15000));
+}
+
+// gzip lists no size to trust: the XML is counted while it is unpacked, and unpacking stops as
+// soon as the count passes the stop, long before the end.
+void TestXopp::tooLargeXoppStopsWhileUnpacking()
+{
+    QTemporaryDir dir;
+    const QByteArray xml = manyStrokes();
+    const QString fileName = writeFile(dir, xml);
+    // Stops past a quarter of the XML.
+    SizeLimit::setMachineMemoryForTests(2 * SizeLimit::XmlFactor * xml.size() / 4);
+    QInkDoc::LoadProgress progress;
+    bool asked = false;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        asked = true;
+        return true;
+    };
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+    QVERIFY(!asked);
+    QVERIFY(progress.stoppedForSize);
+    QVERIFY(progress.measured);
+    QVERIFY(progress.measured->xml < xml.size() / 2);
+}
+
+// The PDF an .xopp's pages lie on counts in its one estimate, before its pages are read.
+void TestXopp::xoppPdfBackgroundCounts()
+{
+    QTemporaryDir dir;
+    const QByteArray pdf = writePdf(dir.filePath(QStringLiteral("note.xopp.bg.pdf")));
+    const QByteArray xml = xournal(pdfPage(R"(<background type="pdf" domain="attach" filename="bg.pdf" pageno="2"/>)"));
+    const QString fileName = writeFile(dir, xml);
+    // The XML alone is within the stop; with its PDF it is past it.
+    SizeLimit::setMachineMemoryForTests(2 * (SizeLimit::XmlFactor * xml.size() + pdf.size() / 2));
+    QInkDoc::LoadProgress progress;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+    QVERIFY(progress.stoppedForSize);
+    QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), pdf.size()}));
+}
+
+// An .xopp written without gzip counts at its file's size.
+void TestXopp::largePlainXoppAsks()
+{
+    QTemporaryDir dir;
+    const QByteArray xml = manyStrokes();
+    const QString fileName = writeFile(dir, xml, false);
+    SizeLimit::setAskAboveForTests(1000);
+    QInkDoc::LoadProgress progress;
+    std::optional<SizeLimit::Size> asked;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &size) {
+        asked = size;
+        return false;
+    };
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+    QCOMPARE(asked, std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), 0}));
+    QVERIFY(progress.cancelled());
 }
 
 QTEST_MAIN(TestXopp)

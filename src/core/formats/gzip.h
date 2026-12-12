@@ -5,9 +5,12 @@
 #ifndef GZIP_H
 #define GZIP_H
 
+#include "core/formats/sizelimit.h"
+
 #include <QByteArray>
 #include <QString>
 
+#include <functional>
 #include <optional>
 
 namespace QInkDoc
@@ -24,6 +27,15 @@ constexpr qsizetype MaxDecompressedSize = qsizetype(1024) * 1024 * 1024;
 // Empty data stays empty. Returns std::nullopt if the stream is invalid or
 // incomplete, or if it unpacks to more than maxSize bytes.
 std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize = MaxDecompressedSize);
+// As above, calling keepGoing with what is unpacked so far after each chunk; false stops it
+// (std::nullopt).
+std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize, const std::function<bool(qint64 unpacked)> &keepGoing);
+
+// A file's XML: gzipped, as Xournal++ and older QInk write it, or plain. gzip lists no size to
+// trust, so what is unpacked is counted against gate as it is unpacked (other: what the document
+// holds besides its XML, if known); plain XML counts at its size. std::nullopt if it cannot be
+// unpacked or the gate stops it.
+std::optional<QByteArray> readXmlCounted(const QByteArray &content, SizeLimit::Gate &gate, qint64 other = 0);
 
 // Writes data to a file. The file is replaced only once all of it is written, so that a save that
 // fails, as on a full disk, leaves the file as it was; where no file can be made beside it, it is

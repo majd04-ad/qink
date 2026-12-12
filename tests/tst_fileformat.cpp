@@ -289,6 +289,8 @@ private Q_SLOTS:
     void largeQinkNoCallbackNotOpened();
     void tooLargeQinkStopsWithoutAsking();
     void besidePdfsCount();
+    void largeOldGzipQinkAsks();
+    void largePlainXmlQinkAsks();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -2574,6 +2576,60 @@ void TestFileFormat::besidePdfsCount()
     QVERIFY(!asked);
     QVERIFY(progress.stoppedForSize);
     QCOMPARE(progress.measured->other - QInkDoc::Container::Reader::open(*archive)->listedSize().other, qint64(data.size()));
+}
+
+namespace
+{
+
+// The page XML of a document of a few strokes, as files before the ZIP container held it.
+QByteArray strokesXml()
+{
+    Document doc;
+    for (int i = 0; i < 20; ++i) {
+        Stroke stroke;
+        stroke.points = {QPointF(i, 0), QPointF(i, 100)};
+        stroke.pressures = {1.0, 1.0};
+        doc.pages[0].appendElement(std::make_unique<Stroke>(stroke));
+    }
+    return doc.toQInkXml();
+}
+
+std::optional<SizeLimit::Size> askedWhenLoading(const QString &fileName)
+{
+    SizeLimit::setAskAboveForTests(100);
+    QInkDoc::LoadProgress progress;
+    std::optional<SizeLimit::Size> asked;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &size) {
+        asked = size;
+        return false;
+    };
+    Document doc;
+    if (doc.loadQInk(fileName, {}, &progress) || !progress.cancelled()) {
+        return std::nullopt;
+    }
+    return asked;
+}
+
+}
+
+// A gzipped .qink from before the container counts its XML while unpacking, and asks.
+void TestFileFormat::largeOldGzipQinkAsks()
+{
+    QTemporaryDir dir;
+    const QByteArray xml = strokesXml();
+    const QString fileName = dir.filePath(QStringLiteral("old.qink"));
+    QVERIFY(QInkDoc::writeGzipFile(fileName, xml));
+    QCOMPARE(askedWhenLoading(fileName), std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), 0}));
+}
+
+// A .qink of plain XML counts at its size.
+void TestFileFormat::largePlainXmlQinkAsks()
+{
+    QTemporaryDir dir;
+    const QByteArray xml = strokesXml();
+    const QString fileName = dir.filePath(QStringLiteral("plain.qink"));
+    writeFile(fileName, xml);
+    QCOMPARE(askedWhenLoading(fileName), std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), 0}));
 }
 
 QTEST_MAIN(TestFileFormat)

@@ -71,6 +71,11 @@ QByteArray gzipCompress(const QByteArray &data)
 
 std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize)
 {
+    return gzipDecompress(data, maxSize, {});
+}
+
+std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize, const std::function<bool(qint64 unpacked)> &keepGoing)
+{
     if (data.isEmpty()) {
         return QByteArray();
     }
@@ -97,7 +102,7 @@ std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSi
         stream.avail_out = uInt(chunk.size());
         result = inflate(&stream, Z_NO_FLUSH);
         decompressed.append(chunk.data(), qsizetype(chunk.size() - stream.avail_out));
-        if (decompressed.size() > maxSize) {
+        if (decompressed.size() > maxSize || (keepGoing && !keepGoing(decompressed.size()))) {
             tooLarge = true;
             break;
         }
@@ -124,6 +129,19 @@ bool writeFileSafely(const QString &fileName, const QByteArray &data)
     file.setDirectWriteFallback(true);
     // Flushed here: on a file written in place, commit() of Qt 6.8 and older ignores a failed flush.
     return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.flush() && file.commit();
+}
+
+std::optional<QByteArray> readXmlCounted(const QByteArray &content, SizeLimit::Gate &gate, qint64 other)
+{
+    if (!content.startsWith("\x1f\x8b")) {
+        if (!gate.allow({content.size(), other})) {
+            return std::nullopt;
+        }
+        return content;
+    }
+    return gzipDecompress(content, std::numeric_limits<qsizetype>::max(), [&gate, other](qint64 unpacked) {
+        return gate.allow({unpacked, other});
+    });
 }
 
 }
