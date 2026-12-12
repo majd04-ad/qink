@@ -1507,11 +1507,11 @@ void TestFileFormat::entryPastItsListedSizeIsRefused()
     QVERIFY(central > 0);
     putLittleEndian32(*archive, 22, quint32(size / 2));
     putLittleEndian32(*archive, central + 24, quint32(size / 2));
+    // libzip opens it: the refusal is QInk's own counting.
     const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive);
-    if (reader) {
-        QCOMPARE(reader->listedSize().other, qint64(size / 2));
-        QCOMPARE(reader->read(QStringLiteral("big")), std::nullopt);
-    }
+    QVERIFY(reader);
+    QCOMPARE(reader->listedSize().other, qint64(size / 2));
+    QCOMPARE(reader->read(QStringLiteral("big")), std::nullopt);
 }
 
 namespace

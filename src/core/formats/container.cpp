@@ -150,9 +150,12 @@ std::unique_ptr<Reader> Reader::open(QByteArray data)
     const zip_int64_t count = zip_get_num_entries(reader->m_zip, 0);
     for (zip_int64_t i = 0; i < count; ++i) {
         zip_stat_t stat;
-        if (zip_stat_index(reader->m_zip, zip_uint64_t(i), 0, &stat) < 0 || !(stat.valid & ZIP_STAT_SIZE) || !(stat.valid & ZIP_STAT_NAME)
-            || stat.size > zip_uint64_t(std::numeric_limits<qint64>::max() / SizeLimit::XmlFactor)) {
+        if (zip_stat_index(reader->m_zip, zip_uint64_t(i), 0, &stat) < 0 || !(stat.valid & ZIP_STAT_SIZE) || !(stat.valid & ZIP_STAT_NAME)) {
             qCWarning(lcDocument) << "A ZIP archive that does not list an entry's size is not read";
+            return nullptr;
+        }
+        if (stat.size > zip_uint64_t(std::numeric_limits<qint64>::max() / SizeLimit::XmlFactor)) {
+            qCWarning(lcDocument) << "A ZIP archive listing an entry of" << stat.size << "bytes is not read";
             return nullptr;
         }
         const qint64 size = qint64(stat.size);
@@ -162,6 +165,7 @@ std::unique_ptr<Reader> Reader::open(QByteArray data)
             reader->m_listed.other += size;
         }
         if (reader->m_listed.unpacked() > std::numeric_limits<qint64>::max() / SizeLimit::XmlFactor) {
+            qCWarning(lcDocument) << "A ZIP archive listing more bytes than can be counted is not read";
             return nullptr;
         }
     }

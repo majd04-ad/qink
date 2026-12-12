@@ -92,7 +92,9 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
                 const QLocale locale;
                 QMessageBox box(QMessageBox::Question,
                                 QCoreApplication::translate("BackgroundOpen", "Very Large Document"),
-                                QCoreApplication::translate("BackgroundOpen", "%1 is very large: it unpacks to %2 and may need about %3 of memory. Open it anyway?")
+                                // A PDF alone is not unpacked: its size is said as it is.
+                                (size.xml > 0 ? QCoreApplication::translate("BackgroundOpen", "%1 is very large: it unpacks to %2 and may need about %3 of memory. Open it anyway?")
+                                              : QCoreApplication::translate("BackgroundOpen", "%1 is very large: it is %2 and may need about %3 of memory. Open it anyway?"))
                                     .arg(m_name, locale.formattedDataSize(size.unpacked()), locale.formattedDataSize(size.needed())),
                                 QMessageBox::Yes | QMessageBox::No,
                                 m_window);

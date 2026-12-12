@@ -6646,10 +6646,19 @@ void TestCommands::insertPdfAsks()
     SizeLimit::setAskAboveForTests(100);
     Window w;
     QStringList titles;
-    const auto answering = answerAndRecord(QMessageBox::No, titles);
+    QString text;
+    const auto answering = answerModals({[&titles, &text](QWidget *modal) {
+        if (auto box = qobject_cast<QMessageBox *>(modal)) {
+            titles.append(box->windowTitle());
+            text = box->text();
+            box->button(QMessageBox::No)->click();
+        }
+    }});
     QVERIFY(!w.window.insertPdf(pdf));
     QTest::qWait(100);
     QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    // A PDF is not unpacked: its size is said as it is.
+    QVERIFY2(!text.contains(QStringLiteral("unpacks")), qPrintable(text));
     QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
 }
 
