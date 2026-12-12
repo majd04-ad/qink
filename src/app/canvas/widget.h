@@ -35,6 +35,7 @@
 #include "app/input/glide.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
+#include "app/input/wheelacceleration.h"
 #include "core/editing/editor.h"
 #include "core/formats/qinkdoc.h"
 #include "core/model/document.h"
@@ -158,7 +159,7 @@ public:
     void setClockForTests(std::function<qint64()> clock);
     // Whether the view glides on after a flick.
     bool isGliding() const;
-    // Stops a glide where it is.
+    // Stops a glide, or the move of a wheel notch, where it is.
     void stopGlide();
 
     void newFile();
@@ -372,7 +373,9 @@ private:
     // Moves the view by a wheel event's pixels, or else its turn as the scroll area would; how far
     // it moved.
     QPoint scrollByWheel(const QWheelEvent &wheel);
-    // Moves the view on by the time now, at each frame while it glides.
+    // A whole notch of the mouse wheel: the view eases a step further, more for quick notches.
+    void wheelNotch(const QWheelEvent &wheel);
+    // Moves the view on by the time now, at each frame while it glides or eases to a notch.
     void frameTick();
     qint64 now() const;
     void settleZoom();
@@ -525,6 +528,14 @@ private:
     bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
     bool m_scrollGesture = false; // the Hand tool drags the view
     bool m_touchpadMomentum = false; // the system glides the touchpad's scroll under way itself
+    // The view easing to where wheel notches take it: from where it was at the last notch, at ms.
+    struct WheelMove {
+        QPointF from;
+        QPointF to;
+        qint64 ms;
+    };
+    std::optional<WheelMove> m_wheelMove;
+    WheelAcceleration m_wheelAcceleration;
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;

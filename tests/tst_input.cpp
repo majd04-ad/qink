@@ -577,7 +577,10 @@ private slots:
     void touchpadScrollFollowsOneToOne();
     void ctrlWheelZoomsAroundThePointer();
     void ctrlWheelZoomsTheWayTheSystemScrolls();
-    void wheelWithoutCtrlScrolls();
+    void wheelNotchScrollsOneStepSmoothly();
+    void quickNotchesScrollFurther();
+    void fineWheelLeftToTheScrollArea();
+    void wheelStopsGlide();
     void touchpadPinchZoomsAroundIt();
     void pinchApartZoomsIn();
     void pinchTogetherZoomsOut();
@@ -2296,19 +2299,6 @@ void TestInput::ctrlWheelZoomsTheWayTheSystemScrolls()
     turn(120, true); // the wheel turned towards the user, with natural scrolling
     QCOMPARE(w.canvas->zoom(), 1.2);
     turn(-120, true);
-    QCOMPARE(w.canvas->zoom(), 1.0);
-}
-
-void TestInput::wheelWithoutCtrlScrolls()
-{
-    // The canvas leaves the wheel to the scroll area around it, which scrolls. Qt passes a wheel
-    // event on only when it comes from the system, so a test can only see the canvas let it go.
-    Window w;
-    w.showPages(3);
-    QWheelEvent
-        event(QPointF(300, 200), w.canvas->mapToGlobal(QPointF(300, 200)), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-    QApplication::sendEvent(w.canvas, &event);
-    QVERIFY(!event.isAccepted());
     QCOMPARE(w.canvas->zoom(), 1.0);
 }
 
@@ -6726,6 +6716,109 @@ void TestInput::touchpadScrollFollowsOneToOne()
     w.now += 200;
     touchpad(w, Qt::ScrollEnd);
     QVERIFY(!w.canvas->isGliding());
+}
+
+// One notch of the mouse wheel over the canvas, down (the pages move up) or up.
+static void notch(Window &w, bool down = true)
+{
+    const QPointF pos(300, 200);
+    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, down ? -120 : 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &event);
+    QVERIFY(event.isAccepted());
+}
+
+// How far one notch of the wheel moves the view, as the scroll area would move it.
+static int notchStep(Window &w)
+{
+    return w.verticalScrollBar()->singleStep() * QApplication::wheelScrollLines();
+}
+
+void TestInput::wheelNotchScrollsOneStepSmoothly()
+{
+    // A notch moves the view the system's step, easing there instead of jumping.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    const int step = notchStep(w);
+    QVERIFY(step > 8);
+
+    notch(w);
+    QCOMPARE(w.canvas->zoom(), 1.0);
+    w.now += 50;
+    QTRY_VERIFY(bar->value() > 500);
+    QVERIFY(bar->value() < 500 + step);
+    w.now += 100;
+    QTRY_COMPARE(bar->value(), 500 + step);
+
+    notch(w, false);
+    w.now += 200;
+    QTRY_COMPARE(bar->value(), 500);
+}
+
+void TestInput::quickNotchesScrollFurther()
+{
+    // Notches in quick turns move further each: 1, 1.5, 2, 2.5 and 3 steps.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    const int step = notchStep(w);
+    for (int i = 0; i < 5; ++i) {
+        notch(w);
+        w.now += 50;
+    }
+    w.now += 500;
+    QTRY_COMPARE(bar->value(), 500 + 10 * step);
+
+    // Slow ones a step each.
+    bar->setValue(500);
+    for (int i = 0; i < 5; ++i) {
+        w.now += 400;
+        notch(w);
+    }
+    w.now += 500;
+    QTRY_COMPARE(bar->value(), 500 + 5 * step);
+}
+
+void TestInput::fineWheelLeftToTheScrollArea()
+{
+    // A wheel turning in parts of a notch, and pixels without a touchpad's phases, are the scroll
+    // area's, which scrolls by them as ever. Qt passes a wheel event on only when it comes from the
+    // system, so a test can only see the canvas let it go.
+    Window w;
+    w.showPages(3);
+    const QPointF pos(300, 200);
+    QWheelEvent fine(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &fine);
+    QVERIFY(!fine.isAccepted());
+    QWheelEvent pixels(pos, w.canvas->mapToGlobal(pos), QPoint(0, -10), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &pixels);
+    QVERIFY(!pixels.isAccepted());
+    // A notch with Shift: the scroll area's, which moves a page.
+    QWheelEvent shifted(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &shifted);
+    QVERIFY(!shifted.isAccepted());
+    QCOMPARE(w.canvas->zoom(), 1.0);
+}
+
+void TestInput::wheelStopsGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+
+    notch(w);
+    QVERIFY(!w.canvas->isGliding());
+    w.now += 1000;
+    QTRY_COMPARE(bar->value(), 600 + notchStep(w)); // the notch's step from where the glide stopped
 }
 
 #include "tst_input.moc"

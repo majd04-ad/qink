@@ -519,6 +519,7 @@ void Widget::scrollGestureStarted()
 {
     m_scrollGesture = true;
     m_glide.begin(now());
+    m_wheelMove.reset();
     m_frameClock->stop();
 }
 
@@ -548,7 +549,25 @@ bool Widget::isGliding() const
 void Widget::stopGlide()
 {
     m_glide.stop();
+    m_wheelMove.reset();
     m_frameClock->stop();
+}
+
+void Widget::wheelNotch(const QWheelEvent &wheel)
+{
+    const qint64 ms = now();
+    m_glide.stop();
+    // Each notch a step of the system's wheel lines, as the scroll area moves, times how quick it is.
+    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
+    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
+    const qreal lines = m_wheelAcceleration.notch(ms) * QApplication::wheelScrollLines();
+    const QPointF notches = QPointF(wheel.angleDelta()) / 120.0;
+    const QPointF at(horizontal->value(), vertical->value());
+    // Notches during a move add to where it goes.
+    QPointF to = (m_wheelMove ? m_wheelMove->to : at) - QPointF(notches.x() * lines * horizontal->singleStep(), notches.y() * lines * vertical->singleStep());
+    to = QPointF(std::clamp<qreal>(to.x(), horizontal->minimum(), horizontal->maximum()), std::clamp<qreal>(to.y(), vertical->minimum(), vertical->maximum()));
+    m_wheelMove = WheelMove{at, to, ms};
+    m_frameClock->start();
 }
 
 void Widget::touchpadScroll(const QWheelEvent &wheel)
@@ -629,7 +648,17 @@ void Widget::frameTick()
             m_glide.stop();
         }
     }
-    if (!m_glide.isRunning()) {
+    if (m_wheelMove) {
+        // Easing out: quick at first, slowing down as it arrives.
+        const qreal done = std::clamp((ms - m_wheelMove->ms) / m_wheelAcceleration.tuning().animationMs, 0.0, 1.0);
+        const QPointF at = m_wheelMove->from + (m_wheelMove->to - m_wheelMove->from) * (1 - std::pow(1 - done, 3));
+        m_scrollArea->horizontalScrollBar()->setValue(qRound(at.x()));
+        m_scrollArea->verticalScrollBar()->setValue(qRound(at.y()));
+        if (done >= 1) {
+            m_wheelMove.reset();
+        }
+    }
+    if (!m_glide.isRunning() && !m_wheelMove) {
         m_frameClock->stop();
     }
 }
@@ -1382,13 +1411,19 @@ bool Widget::viewEvent(QEvent *event)
         return true;
     case QEvent::Wheel: {
         // With Ctrl the wheel zooms around the pointer. Without, a touchpad's scroll (it has
-        // phases) is the canvas's; the rest is the scroll area's.
+        // phases) and whole notches of a mouse wheel are the canvas's. The rest is the scroll
+        // area's: a wheel turning in parts of a notch, pixels without phases, and other modifiers.
         const auto *wheel = static_cast<QWheelEvent *>(event);
         if (!wheel->modifiers().testFlag(Qt::ControlModifier)) {
-            if (wheel->phase() == Qt::NoScrollPhase) {
+            const QPoint angle = wheel->angleDelta();
+            if (wheel->phase() != Qt::NoScrollPhase) {
+                touchpadScroll(*wheel);
+            } else if (wheel->modifiers() == Qt::NoModifier && wheel->pixelDelta().isNull() && !angle.isNull() && angle.x() % 120 == 0
+                       && angle.y() % 120 == 0) {
+                wheelNotch(*wheel);
+            } else {
                 return false;
             }
-            touchpadScroll(*wheel);
             event->accept();
             return true;
         }
@@ -1446,6 +1481,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
             m_touchCaughtGlide = m_glide.isRunning();
             m_touchWasMulti = false;
             m_glide.begin(now());
+            m_wheelMove.reset();
             m_frameClock->stop();
         }
         if (touch.points().size() > 1) {
