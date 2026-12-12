@@ -39,11 +39,8 @@ constexpr int highlighterAlpha = 0x7f;
 // The file's XML, unpacked if it is gzipped as Xournal++ writes it, counted against gate.
 std::optional<QByteArray> readXml(const QString &fileName, SizeLimit::Gate &gate)
 {
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return std::nullopt;
-    }
-    return readXmlCounted(file.readAll(), gate);
+    const std::optional<QByteArray> content = readFileCounted(fileName, gate);
+    return content ? readXmlCounted(*content, gate) : std::nullopt;
 }
 
 // A number from the file; 0 if it cannot be read. inf and nan are not read: no coordinate, width

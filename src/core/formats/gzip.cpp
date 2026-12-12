@@ -4,6 +4,7 @@
 
 #include "core/formats/gzip.h"
 
+#include <QFile>
 #include <QSaveFile>
 
 #include <algorithm>
@@ -142,6 +143,25 @@ std::optional<QByteArray> readXmlCounted(const QByteArray &content, SizeLimit::G
     return gzipDecompress(content, std::numeric_limits<qsizetype>::max(), [&gate, other](qint64 unpacked) {
         return gate.allow({unpacked, other});
     });
+}
+
+std::optional<QByteArray> readFileCounted(const QString &fileName, SizeLimit::Gate &gate)
+{
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    const qint64 size = file.size();
+    const QByteArray start = file.peek(4);
+    const bool packed = start.startsWith("\x1f\x8b") || start.startsWith("PK\x03\x04");
+    if (!packed) {
+        if (!gate.allow({size, 0})) {
+            return std::nullopt;
+        }
+    } else if (size > SizeLimit::stopAbove() && !gate.allow({0, size})) {
+        return std::nullopt; // what it unpacks to is more still
+    }
+    return file.readAll();
 }
 
 }

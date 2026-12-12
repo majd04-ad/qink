@@ -44,12 +44,9 @@ namespace
 // limits (SizeLimit); nothing if it cannot be read or is not to be opened.
 std::optional<QByteArray> readXml(const QString &fileName, LoadProgress *progress)
 {
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return std::nullopt;
-    }
     SizeLimit::Gate gate(progress);
-    return readXmlCounted(file.readAll(), gate);
+    const std::optional<QByteArray> content = readFileCounted(fileName, gate);
+    return content ? readXmlCounted(*content, gate) : std::nullopt;
 }
 
 bool isStart(const QXmlStreamReader &reader, QStringView name)
@@ -203,16 +200,17 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
 
 bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, LoadProgress *progress)
 {
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return false;
-    }
     // Parts of the work, for progress: reading the file, unpacking its XML, and reading that.
     if (progress) {
         progress->setPart(0.0, 0.05);
     }
-    QByteArray content = file.readAll();
-    file.close();
+    // One gate for the whole file: it asks once at most.
+    SizeLimit::Gate gate(progress);
+    std::optional<QByteArray> read = readFileCounted(fileName, gate);
+    if (!read) {
+        return false;
+    }
+    QByteArray content = std::move(*read);
     if (reportAndCheck(progress, 1.0)) {
         return false;
     }
@@ -228,7 +226,7 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
         // unpacking) and the PDFs beside it, as recovery copies keep them: one question at most.
         SizeLimit::Size size = reader->listedSize();
         size.other += besidePdfsSize(fileName);
-        if (!SizeLimit::Gate(progress).allow(size)) {
+        if (!gate.allow(size)) {
             return false;
         }
         // Not needed, as another tool may leave it out; but if present, it names QInk's documents.
@@ -256,7 +254,6 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
             return false;
         }
     } else {
-        SizeLimit::Gate gate(progress);
         const std::optional<QByteArray> xml = readXmlCounted(content, gate);
         if (reportAndCheck(progress, 1.0)) {
             return false;

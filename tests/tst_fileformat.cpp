@@ -291,6 +291,7 @@ private Q_SLOTS:
     void besidePdfsCount();
     void largeOldGzipQinkAsks();
     void largePlainXmlQinkAsks();
+    void fileTooLargeStopsBeforeReading();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -2630,6 +2631,20 @@ void TestFileFormat::largePlainXmlQinkAsks()
     const QString fileName = dir.filePath(QStringLiteral("plain.qink"));
     writeFile(fileName, xml);
     QCOMPARE(askedWhenLoading(fileName), std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), 0}));
+}
+
+// A file whose size alone is past the stop is stopped before it is read into memory.
+void TestFileFormat::fileTooLargeStopsBeforeReading()
+{
+    QTemporaryDir dir;
+    const QString fileName = writtenQink(dir);
+    const qint64 fileSize = QFileInfo(fileName).size();
+    SizeLimit::setMachineMemoryForTests(fileSize); // the stop: half the file
+    QInkDoc::LoadProgress progress;
+    Document doc;
+    QVERIFY(!doc.loadQInk(fileName, {}, &progress));
+    QVERIFY(progress.stoppedForSize);
+    QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(SizeLimit::Size{0, fileSize}));
 }
 
 QTEST_MAIN(TestFileFormat)
