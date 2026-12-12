@@ -17,6 +17,7 @@ struct GlideTuning {
     qreal stopSpeed = 15; // pixels a second; the glide ends below it
     qreal maximumSpeed = 8000; // pixels a second
     qreal timeConstantMs = 325; // the speed falls to 1/e of itself in this time
+    qreal catchMs = 300; // a flick this soon after catching a glide adds what was left of its speed
 };
 
 // The glide after a flick: fed with how far the view moved while dragged and when, it tells
@@ -62,6 +63,7 @@ private:
     std::deque<Sample> m_samples;
     QPointF m_dragged;
     QPointF m_caught; // the speed of the glide this drag caught
+    qint64 m_beginMs = 0;
     bool m_running = false;
     qint64 m_releaseMs = 0;
     QPointF m_velocity;

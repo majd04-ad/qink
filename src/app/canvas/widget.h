@@ -9,6 +9,7 @@
 
 #include <QCursor>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QPainter>
 #include <QPointer>
 #include <QScrollArea>
@@ -536,6 +537,10 @@ private:
     };
     std::optional<WheelMove> m_wheelMove;
     WheelAcceleration m_wheelAcceleration;
+    QPointF m_wheelRemainder; // what a touchpad moved that the view could not follow yet
+    // When each wheel last turned by part of a notch: such a wheel's whole notches are only quick
+    // turns, the scroll area's as its parts are.
+    QHash<const QPointingDevice *, qint64> m_fineWheels;
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;

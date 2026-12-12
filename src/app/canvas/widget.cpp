@@ -173,8 +173,11 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(m_frameClock, &FrameClock::tick, this, &Widget::frameTick);
     m_elapsed.start();
     connect(PenProximity::watch(), &PenProximity::entered, this, &Widget::stopGlide);
-    connect(m_scrollArea->horizontalScrollBar(), &QScrollBar::sliderPressed, this, &Widget::stopGlide);
-    connect(m_scrollArea->verticalScrollBar(), &QScrollBar::sliderPressed, this, &Widget::stopGlide);
+    // The scroll area scrolling meanwhile, by the keys, the wheel or the scroll bars, also stops one.
+    for (QScrollBar *bar : {m_scrollArea->horizontalScrollBar(), m_scrollArea->verticalScrollBar()}) {
+        connect(bar, &QScrollBar::sliderPressed, this, &Widget::stopGlide);
+        connect(bar, &QScrollBar::actionTriggered, this, &Widget::stopGlide);
+    }
 
     m_scrollArea->setWidget(this);
     // The scroll area makes it fill its background, which would hide the desk between the pages.
@@ -573,11 +576,17 @@ void Widget::wheelNotch(const QWheelEvent &wheel)
 void Widget::touchpadScroll(const QWheelEvent &wheel)
 {
     switch (wheel.phase()) {
-    case Qt::ScrollBegin:
+    case Qt::ScrollBegin: {
         stopGlide();
         m_glide.begin(now());
         m_touchpadMomentum = false;
+        m_wheelRemainder = QPointF();
+        const QPoint moved = scrollByWheel(wheel); // the system's glide can start with a move
+        if (!moved.isNull()) {
+            m_glide.moved(now(), moved);
+        }
         break;
+    }
     case Qt::ScrollUpdate: {
         if (m_glide.isRunning()) { // no Begin came: this is a new scroll
             stopGlide();
@@ -612,16 +621,21 @@ QPoint Widget::scrollByWheel(const QWheelEvent &wheel)
 {
     QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
     QScrollBar *vertical = m_scrollArea->verticalScrollBar();
-    QPoint delta = wheel.pixelDelta();
-    if (delta.isNull()) {
-        // A turn in eighths of a degree: a notch (120) moves the system's wheel lines.
-        const QPoint angle = wheel.angleDelta();
+    // As far as the scroll area moved the view: a turn in eighths of a degree, a notch's worth (120)
+    // the system's wheel lines; the pixels only where a system sends no turn.
+    QPointF delta = wheel.pixelDelta();
+    const QPoint angle = wheel.angleDelta();
+    if (!angle.isNull()) {
         const int lines = QApplication::wheelScrollLines();
-        delta = QPoint(qRound(angle.x() / 120.0 * lines * horizontal->singleStep()), qRound(angle.y() / 120.0 * lines * vertical->singleStep()));
+        delta = QPointF(angle.x() / 120.0 * lines * horizontal->singleStep(), angle.y() / 120.0 * lines * vertical->singleStep());
     }
+    // By whole pixels, the rest kept for the next event.
+    delta += m_wheelRemainder;
+    const QPoint whole = delta.toPoint();
+    m_wheelRemainder = delta - QPointF(whole);
     const QPoint from(horizontal->value(), vertical->value());
-    horizontal->setValue(from.x() - delta.x());
-    vertical->setValue(from.y() - delta.y());
+    horizontal->setValue(from.x() - whole.x());
+    vertical->setValue(from.y() - whole.y());
     return QPoint(horizontal->value(), vertical->value()) - from;
 }
 
@@ -1416,10 +1430,16 @@ bool Widget::viewEvent(QEvent *event)
         const auto *wheel = static_cast<QWheelEvent *>(event);
         if (!wheel->modifiers().testFlag(Qt::ControlModifier)) {
             const QPoint angle = wheel->angleDelta();
+            const bool whole = !angle.isNull() && angle.x() % 120 == 0 && angle.y() % 120 == 0;
+            const qint64 ms = now();
+            if (wheel->phase() == Qt::NoScrollPhase && !whole) {
+                m_fineWheels.insert(wheel->pointingDevice(), ms);
+            }
+            const auto fine = m_fineWheels.constFind(wheel->pointingDevice());
+            const bool fineWheel = fine != m_fineWheels.cend() && ms - *fine < 2000;
             if (wheel->phase() != Qt::NoScrollPhase) {
                 touchpadScroll(*wheel);
-            } else if (wheel->modifiers() == Qt::NoModifier && wheel->pixelDelta().isNull() && !angle.isNull() && angle.x() % 120 == 0
-                       && angle.y() % 120 == 0) {
+            } else if (whole && !fineWheel && wheel->modifiers() == Qt::NoModifier && wheel->pixelDelta().isNull()) {
                 wheelNotch(*wheel);
             } else {
                 return false;

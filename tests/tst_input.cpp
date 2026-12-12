@@ -552,7 +552,10 @@ private slots:
     void wheelQuickNotchesGrow();
     void wheelSlowNotchesStayOne();
     void wheelPauseResets();
+    void glideLongCatchAddsNothing();
     void frameClockTicksWhileRunning();
+    void frameClockRepaintsNothing();
+    void frameClockKeepsToTheScreensRate();
     void frameClockLeavesPaintingAlone();
     void oneFingerScrolls();
     void twoFingersScroll();
@@ -581,6 +584,11 @@ private slots:
     void quickNotchesScrollFurther();
     void fineWheelLeftToTheScrollArea();
     void wheelStopsGlide();
+    void hideStopsGlide();
+    void touchpadMovesAsTheScrollAreaDid();
+    void touchpadBeginMoves();
+    void fineWheelStaysFine();
+    void scrollBarStopsWheelMove();
     void touchpadPinchZoomsAroundIt();
     void pinchApartZoomsIn();
     void pinchTogetherZoomsOut();
@@ -2189,6 +2197,19 @@ void TestInput::glideStoppedDragDoesNotGlide()
     QVERIFY(!glide.release(100));
 }
 
+void TestInput::glideLongCatchAddsNothing()
+{
+    // A glide held still for a while is gone: a flick after that starts afresh.
+    Glide glide;
+    QVERIFY(flick(glide, QPointF(0, 10)));
+    glide.begin(300);
+    for (int i = 1; i <= 10; ++i) {
+        glide.moved(800 + 10 * i, QPointF(0, 10));
+    }
+    QVERIFY(glide.release(900));
+    QCOMPARE(glide.velocity(), QPointF(0, 1000));
+}
+
 void TestInput::frameClockTicksWhileRunning()
 {
     // Ticks come with the window's frames while the clock runs, and none once it stops.
@@ -2227,6 +2248,45 @@ void TestInput::frameClockLeavesPaintingAlone()
     QTRY_VERIFY(!recorder.painted.isEmpty());
     const int painted = ticks;
     QTRY_VERIFY(ticks >= painted + 3);
+}
+
+void TestInput::frameClockRepaintsNothing()
+{
+    // The frames the clock asks for are its own: Qt would repaint the whole window for each.
+    Window w;
+    FrameClock clock(w.canvas);
+    int ticks = 0;
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] {
+        ++ticks;
+    });
+    clock.start();
+    QTRY_VERIFY(ticks >= 2);
+    QTest::qWait(50);
+    PaintRecorder canvas(w.canvas);
+    PaintRecorder window(&w.window);
+    const int before = ticks;
+    QTRY_VERIFY(ticks >= before + 5);
+    QVERIFY(canvas.painted.isEmpty());
+    QVERIFY(window.painted.isEmpty());
+}
+
+void TestInput::frameClockKeepsToTheScreensRate()
+{
+    // No faster than the screen shows frames, whatever the system's own timer.
+    Window w;
+    FrameClock clock(w.canvas);
+    int ticks = 0;
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] {
+        ++ticks;
+    });
+    const qreal rate = std::clamp<qreal>(w.canvas->screen()->refreshRate(), 30, 480);
+    QElapsedTimer timer;
+    timer.start();
+    clock.start();
+    QTest::qWait(300);
+    clock.stop();
+    QVERIFY(ticks > 0);
+    QVERIFY2(ticks <= timer.elapsed() * rate / 1000 * 1.2 + 2, qPrintable(QString::number(ticks)));
 }
 
 void TestInput::oneFingerScrolls()
@@ -6615,11 +6675,16 @@ void TestInput::handToolSlowDragDoesNotGlide()
     QCOMPARE(w.verticalScrollBar()->value(), 600);
 }
 
-// A touchpad's scroll event over the canvas, of a phase, moving the pages by pixels.
+// A touchpad's scroll event over the canvas, of a phase, moving the pages by pixels: its turn, in
+// eighths of a degree, is what moves them that far (a notch's worth, 120, is the system's step).
 static void touchpad(Window &w, Qt::ScrollPhase phase, QPoint pixels = QPoint())
 {
     const QPointF pos(300, 200);
-    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), pixels, pixels, Qt::NoButton, Qt::NoModifier, phase, false);
+    const int step = w.verticalScrollBar()->singleStep() * QApplication::wheelScrollLines();
+    QVERIFY(120 % step == 0 || step % 120 == 0);
+    const QPoint angle = pixels * 120 / step;
+    QVERIFY(angle * step / 120 == pixels);
+    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
     QApplication::sendEvent(w.canvas, &event);
     QVERIFY(event.isAccepted());
 }
@@ -6819,6 +6884,96 @@ void TestInput::wheelStopsGlide()
     QVERIFY(!w.canvas->isGliding());
     w.now += 1000;
     QTRY_COMPARE(bar->value(), 600 + notchStep(w)); // the notch's step from where the glide stopped
+}
+
+void TestInput::hideStopsGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+
+    w.window.hide();
+    QVERIFY(!w.canvas->isGliding());
+    w.now += 500;
+    QTest::qWait(50);
+    QCOMPARE(w.verticalScrollBar()->value(), 600);
+}
+
+void TestInput::touchpadMovesAsTheScrollAreaDid()
+{
+    // A touchpad turning as a wheel does, in eighths of a degree, moves the view as far as the
+    // scroll area moved it: a notch's worth (120) is the system's wheel lines. Its pixels, if any, are
+    // left aside.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    const QPointF pos(300, 200);
+    const auto send = [&](Qt::ScrollPhase phase, QPoint pixels, QPoint angle) {
+        QWheelEvent event(pos, w.canvas->mapToGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
+        QApplication::sendEvent(w.canvas, &event);
+    };
+    send(Qt::ScrollBegin, QPoint(), QPoint());
+    w.now += 200;
+    send(Qt::ScrollUpdate, QPoint(0, -2), QPoint(0, -24)); // as Qt on Wayland sends it
+    QCOMPARE(bar->value(), 500 + qRound(24 / 120.0 * notchStep(w)));
+    w.now += 200;
+    send(Qt::ScrollEnd, QPoint(), QPoint());
+}
+
+void TestInput::touchpadBeginMoves()
+{
+    // A scroll whose first event already moves, as the system's glide can start on macOS.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    touchpad(w, Qt::ScrollBegin, QPoint(0, -10));
+    QCOMPARE(bar->value(), 510);
+}
+
+void TestInput::fineWheelStaysFine()
+{
+    // A wheel that has turned in parts of a notch is left to the scroll area, also when a quick
+    // turn makes a whole notch of it at once.
+    Window w;
+    w.showPages(3);
+    w.useTestClock();
+    const QPointF pos(300, 200);
+    QWheelEvent fine(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &fine);
+    QVERIFY(!fine.isAccepted());
+    w.now += 500;
+    QWheelEvent whole(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &whole);
+    QVERIFY(!whole.isAccepted());
+    // Long after, it may be another wheel: its notches are the canvas's again.
+    w.now += 5000;
+    notch(w);
+}
+
+void TestInput::scrollBarStopsWheelMove()
+{
+    // The scroll area scrolling meanwhile, as by the keys or a click on a scroll bar, ends a notch's
+    // move where the scroll area put the view.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    notch(w);
+    bar->triggerAction(QAbstractSlider::SliderPageStepAdd);
+    const int moved = bar->value();
+    QVERIFY(moved > 500);
+    w.now += 500;
+    QTest::qWait(50);
+    QCOMPARE(bar->value(), moved);
 }
 
 #include "tst_input.moc"

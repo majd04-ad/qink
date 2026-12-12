@@ -13,6 +13,7 @@ Glide::Glide(GlideTuning tuning)
 void Glide::begin(qint64 ms)
 {
     m_caught = m_running ? velocityAt(ms) : QPointF();
+    m_beginMs = ms;
     m_running = false;
     m_dragged = QPointF();
     m_samples.clear();
@@ -51,7 +52,7 @@ bool Glide::release(qint64 ms)
     if (std::hypot(velocity.x(), velocity.y()) < m_tuning.minimumSpeed) {
         return false;
     }
-    if (QPointF::dotProduct(velocity, caught) > 0) {
+    if (ms - m_beginMs <= m_tuning.catchMs && QPointF::dotProduct(velocity, caught) > 0) {
         velocity += caught;
     }
     const qreal speed = std::hypot(velocity.x(), velocity.y());
