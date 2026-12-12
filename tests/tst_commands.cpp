@@ -689,6 +689,8 @@ private Q_SLOTS:
     void tooLargeSaveDuringCloseIsAsked();
     void largeButOpenableSaveNotAsked();
     void tooLargeSaveWaitsForThePenToLift();
+    void exportTooLargeAsksThenWrites();
+    void exportTooLargeCancelWritesNothing();
     // Last: it asks the application to quit, which ends every event loop until its own has run.
     void backgroundOpenEndsWhenTheAppQuits();
 };
@@ -6788,6 +6790,36 @@ void TestCommands::tooLargeSaveWaitsForThePenToLift()
     QTRY_COMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
     w.window.autosave().finishSaves();
     QCOMPARE(strokesSaved(fileName), size_t(2));
+}
+
+// An .xopp this machine would not import is exported after a warning, as Save does.
+void TestCommands::exportTooLargeAsksThenWrites()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.xopp"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Save, titles);
+    QVERIFY(w.window.exportXournalppTo(fileName));
+    QCOMPARE(titles, QStringList{QStringLiteral("Export Very Large Document")});
+    QVERIFY(QFile::exists(fileName));
+}
+
+void TestCommands::exportTooLargeCancelWritesNothing()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.xopp"));
+    Window w;
+    w.draw(100);
+    SizeLimit::setMachineMemoryForTests(2);
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Cancel, titles);
+    QVERIFY(!w.window.exportXournalppTo(fileName));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Export Very Large Document")});
+    QVERIFY(!QFile::exists(fileName));
 }
 
 #include "tst_commands.moc"

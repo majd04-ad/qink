@@ -44,7 +44,10 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
 // as pictures of how they look; see-through strokes are saved as highlighter strokes. The first
 // PDF the pages show is written beside the file as Xournal++ attaches one (<fileName>.bg.pdf);
 // pages of any other are saved as pictures of the PDF page under their notes.
-bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses);
+// If progress is given its measured is set, as importing the file would measure it (SizeLimit);
+// with its stopIfTooLargeToOpen, a file this machine would not import is not written (false,
+// stoppedForSize).
+bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, LoadProgress *progress = nullptr);
 
 }
 

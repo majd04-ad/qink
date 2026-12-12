@@ -1476,9 +1476,34 @@ bool MainWindow::exportXournalpp()
         fileName.append(QStringLiteral(".xopp"));
     }
 
+    return exportXournalppTo(fileName);
+}
+
+bool MainWindow::exportXournalppTo(const QString &fileName)
+{
     m_mainWidget->finishEditing();
     QInkDoc::XoppLosses losses;
-    if (!QInkDoc::saveXopp(m_mainWidget->editor().document(), fileName, losses)) {
+    QInkDoc::LoadProgress progress;
+    progress.stopIfTooLargeToOpen = true;
+    bool written = QInkDoc::saveXopp(m_mainWidget->editor().document(), fileName, losses, &progress);
+    if (!written && progress.stoppedForSize && progress.measured) {
+        const QLocale locale;
+        QMessageBox box(QMessageBox::Warning,
+                        tr("Export Very Large Document"),
+                        tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
+                            .arg(QFileInfo(fileName).fileName(),
+                                 locale.formattedDataSize(progress.measured->needed()),
+                                 locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+                        QMessageBox::Save | QMessageBox::Cancel,
+                        this);
+        box.setDefaultButton(QMessageBox::Save);
+        if (box.exec() != QMessageBox::Save) {
+            return false;
+        }
+        losses.clear();
+        written = QInkDoc::saveXopp(m_mainWidget->editor().document(), fileName, losses);
+    }
+    if (!written) {
         QMessageBox::warning(this, tr("Export Xournal++ File"), tr("Couldn't write %1.").arg(QDir::toNativeSeparators(fileName)));
         return false;
     }

@@ -149,6 +149,8 @@ public slots:
     QString exportFileName() const;
     // Exports to fileName; a failure is told in a message box. False if it failed.
     bool exportPdfTo(const QString &fileName);
+    // Exports as an .xopp to fileName, warning first if this machine could not import it.
+    bool exportXournalppTo(const QString &fileName);
 
 private slots:
     void newWindow();

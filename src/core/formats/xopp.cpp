@@ -659,7 +659,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     return true;
 }
 
-bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses)
+bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, LoadProgress *progress)
 {
     QByteArray xml;
     QXmlStreamWriter writer(&xml);
@@ -736,6 +736,14 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses)
 
     if (writer.hasError()) {
         return false;
+    }
+    // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF.
+    if (progress) {
+        progress->measured = SizeLimit::Size{xml.size(), attached ? attached->data.size() : 0};
+        if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop) {
+            progress->stoppedForSize = true;
+            return false;
+        }
     }
     // The PDF where Xournal++ looks for one attached to a .xopp: <file>.bg.pdf. If the .xopp then
     // cannot be written, the PDF there before is put back (or the new one taken away).

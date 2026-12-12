@@ -238,6 +238,7 @@ private Q_SLOTS:
     void tooLargeXoppStopsWhileUnpacking();
     void xoppPdfBackgroundCounts();
     void largePlainXoppAsks();
+    void exportStopsPastLimitWhenAsked();
 };
 
 void TestXopp::importReadsPages()
@@ -1404,6 +1405,26 @@ void TestXopp::largePlainXoppAsks()
     QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
     QCOMPARE(asked, std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), 0}));
     QVERIFY(progress.cancelled());
+}
+
+// Asked to, export stops before writing an .xopp this machine would not import, measured as its
+// import measures it; without being asked, it writes.
+void TestXopp::exportStopsPastLimitWhenAsked()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.xopp"));
+    Document document;
+    document.pages[0].appendElement(makeStroke(QPolygonF({QPointF(1, 2), QPointF(3, 4)}), {1.0, 1.0}, Qt::black, 1.41, {}).clone());
+    SizeLimit::setMachineMemoryForTests(2);
+    QInkDoc::LoadProgress progress;
+    progress.stopIfTooLargeToOpen = true;
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::saveXopp(document, fileName, losses, &progress));
+    QVERIFY(progress.stoppedForSize);
+    QVERIFY(progress.measured);
+    QVERIFY(!QFile::exists(fileName));
+    QVERIFY(QInkDoc::saveXopp(document, fileName, losses));
+    QCOMPARE(progress.measured->xml, decompressedFile(fileName).size());
 }
 
 QTEST_MAIN(TestXopp)
