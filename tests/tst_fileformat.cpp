@@ -283,6 +283,12 @@ private Q_SLOTS:
     void gateAsksOnce();
     void gateNoCallbackRefusesAsk();
     void gateStopSetsStoppedForSize();
+    void smallQinkOpensWithoutAsking();
+    void largeQinkAsksAndOpensOnYes();
+    void largeQinkNotOpenedOnNo();
+    void largeQinkNoCallbackNotOpened();
+    void tooLargeQinkStopsWithoutAsking();
+    void besidePdfsCount();
 };
 
 void TestFileFormat::loadSampleDocuments_data()
@@ -2421,6 +2427,153 @@ void TestFileFormat::gateStopSetsStoppedForSize()
     QVERIFY(!asked);
     QVERIFY(progress.stoppedForSize);
     QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(size));
+}
+
+namespace
+{
+
+// A .qink with a few strokes on its page, in dir; its page XML's listed size in xmlSize.
+QString writtenQink(const QTemporaryDir &dir, qint64 *xmlSize = nullptr)
+{
+    Document doc;
+    for (int i = 0; i < 20; ++i) {
+        Stroke stroke;
+        stroke.points = {QPointF(i, 0), QPointF(i, 100)};
+        stroke.pressures = {1.0, 1.0};
+        doc.pages[0].appendElement(std::make_unique<Stroke>(stroke));
+    }
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    const std::optional<QByteArray> archive = doc.qinkFileData();
+    if (archive) {
+        QFile file(fileName);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(*archive);
+        }
+        if (xmlSize) {
+            *xmlSize = QInkDoc::Container::Reader::open(*archive)->listedSize().xml;
+        }
+    }
+    return fileName;
+}
+
+}
+
+void TestFileFormat::smallQinkOpensWithoutAsking()
+{
+    QTemporaryDir dir;
+    const QString fileName = writtenQink(dir);
+    QInkDoc::LoadProgress progress;
+    bool asked = false;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        asked = true;
+        return false;
+    };
+    Document doc;
+    QVERIFY(doc.loadQInk(fileName, {}, &progress));
+    QVERIFY(!asked);
+    QVERIFY(progress.measured);
+}
+
+// Past the question's size, opening asks before anything is unpacked, with the archive's sizes.
+void TestFileFormat::largeQinkAsksAndOpensOnYes()
+{
+    QTemporaryDir dir;
+    qint64 xmlSize = 0;
+    const QString fileName = writtenQink(dir, &xmlSize);
+    SizeLimit::setAskAboveForTests(100);
+    QInkDoc::LoadProgress progress;
+    std::optional<SizeLimit::Size> asked;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &size) {
+        asked = size;
+        return true;
+    };
+    Document doc;
+    QVERIFY(doc.loadQInk(fileName, {}, &progress));
+    QVERIFY(asked);
+    QCOMPARE(asked->xml, xmlSize);
+    QCOMPARE(doc.pages[0].elements().size(), size_t(20));
+}
+
+// A No leaves the document as it was, as Cancel does.
+void TestFileFormat::largeQinkNotOpenedOnNo()
+{
+    QTemporaryDir dir;
+    const QString fileName = writtenQink(dir);
+    SizeLimit::setAskAboveForTests(100);
+    QInkDoc::LoadProgress progress;
+    progress.askToOpenLarge = [](const SizeLimit::Size &) {
+        return false;
+    };
+    Document doc;
+    QVERIFY(!doc.loadQInk(fileName, {}, &progress));
+    QVERIFY(progress.cancelled());
+    QVERIFY(!progress.stoppedForSize);
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QVERIFY(doc.pages[0].elements().empty());
+}
+
+// Nobody to ask, as for the side panel's saved drawings: past the question's size, not opened.
+void TestFileFormat::largeQinkNoCallbackNotOpened()
+{
+    QTemporaryDir dir;
+    const QString fileName = writtenQink(dir);
+    SizeLimit::setAskAboveForTests(100);
+    QInkDoc::LoadProgress progress;
+    Document doc;
+    QVERIFY(!doc.loadQInk(fileName, {}, &progress));
+    Document without;
+    QVERIFY(!without.loadQInk(fileName));
+}
+
+// Past the stop nothing is asked: the document is not opened, and the progress says why.
+void TestFileFormat::tooLargeQinkStopsWithoutAsking()
+{
+    QTemporaryDir dir;
+    const QString fileName = writtenQink(dir);
+    SizeLimit::setMachineMemoryForTests(2);
+    QInkDoc::LoadProgress progress;
+    bool asked = false;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        asked = true;
+        return true;
+    };
+    Document doc;
+    QVERIFY(!doc.loadQInk(fileName, {}, &progress));
+    QVERIFY(!asked);
+    QVERIFY(progress.stoppedForSize);
+    QVERIFY(doc.pages[0].elements().empty());
+}
+
+// The PDFs kept beside a file, as recovery copies keep them, count in its one estimate.
+void TestFileFormat::besidePdfsCount()
+{
+    QTemporaryDir dir;
+    const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300))});
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(data);
+    Document doc;
+    doc.pages[0] = pageOn(opened, 0);
+    QInkDoc::PdfEntries beside;
+    const std::optional<QByteArray> archive = doc.qinkFileData(QInkDoc::PdfStorage::Beside, &beside);
+    QVERIFY(archive);
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    writeFile(fileName, *archive);
+    QVERIFY(QDir().mkpath(dir.filePath(QStringLiteral("notes.pdfs"))));
+    writeFile(dir.filePath(QStringLiteral("notes.pdfs/")) + QFileInfo(opened.source->entryName).fileName(), data);
+
+    const qint64 listed = QInkDoc::Container::Reader::open(*archive)->listedSize().needed();
+    // The archive alone is within the stop; with its PDF it is past it.
+    SizeLimit::setMachineMemoryForTests(2 * (listed + data.size() / 2));
+    QInkDoc::LoadProgress progress;
+    bool asked = false;
+    progress.askToOpenLarge = [&asked](const SizeLimit::Size &) {
+        asked = true;
+        return true;
+    };
+    Document loaded;
+    QVERIFY(!loaded.loadQInk(fileName, {}, &progress));
+    QVERIFY(!asked);
+    QVERIFY(progress.stoppedForSize);
+    QCOMPARE(progress.measured->other - QInkDoc::Container::Reader::open(*archive)->listedSize().other, qint64(data.size()));
 }
 
 QTEST_MAIN(TestFileFormat)

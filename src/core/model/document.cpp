@@ -10,9 +10,12 @@
 
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
+#include "core/formats/sizelimit.h"
 #include "version.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -90,6 +93,17 @@ static std::optional<QByteArray> pdfBeside(const QString &fileName, const QStrin
         return std::nullopt;
     }
     return data;
+}
+
+// What the PDFs in a file's <name>.pdfs/ folder take, from the folder's listing.
+static qint64 besidePdfsSize(const QString &fileName)
+{
+    qint64 total = 0;
+    QDirIterator pdfs(Document::pdfFolderOf(fileName), {QStringLiteral("*.pdf")}, QDir::Files);
+    while (pdfs.hasNext()) {
+        total += pdfs.nextFileInfo().size();
+    }
+    return total;
 }
 
 QString Document::pdfFolderOf(const QString &fileName)
@@ -215,6 +229,13 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
     if (Container::isZip(content)) {
         const std::unique_ptr<Container::Reader> reader = Container::Reader::open(std::move(content));
         if (!reader) {
+            return false;
+        }
+        // Decided before anything is unpacked, from the sizes the archive lists (held to while
+        // unpacking) and the PDFs beside it, as recovery copies keep them: one question at most.
+        SizeLimit::Size size = reader->listedSize();
+        size.other += besidePdfsSize(fileName);
+        if (!SizeLimit::Gate(progress).allow(size)) {
             return false;
         }
         // Not needed, as another tool may leave it out; but if present, it names QInk's documents.
