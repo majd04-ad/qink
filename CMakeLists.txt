@@ -210,6 +210,8 @@ add_library(QInkApp STATIC
     src/app/input/pointerinput.h
     src/app/input/tabletapplication.cpp
     src/app/input/tabletapplication.h
+    src/app/input/wheelacceleration.cpp
+    src/app/input/wheelacceleration.h
     src/app/penpresets.cpp
     src/app/penpresets.h
     src/app/ui/autosave.cpp

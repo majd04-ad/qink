@@ -12,6 +12,7 @@
 #include "app/input/glide.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
+#include "app/input/wheelacceleration.h"
 #include "app/panels/dragpicture.h"
 #include "app/panels/listgesture.h"
 #include "app/panels/pagelist.h"
@@ -507,6 +508,10 @@ private slots:
     void glideSlowsAndStops();
     void glideRepeatedFlickAddsUp();
     void glideStopAxis();
+    void wheelOneNotchIsOneStep();
+    void wheelQuickNotchesGrow();
+    void wheelSlowNotchesStayOne();
+    void wheelPauseResets();
     void frameClockTicksWhileRunning();
     void frameClockLeavesPaintingAlone();
     void oneFingerScrolls();
@@ -2073,6 +2078,41 @@ void TestInput::glideStopAxis()
     // Done when the other axis slows down, though the stopped one would have been faster.
     glide.stopAxis(Qt::Horizontal, 400);
     QVERIFY(glide.finishedAt(400));
+}
+
+void TestInput::wheelOneNotchIsOneStep()
+{
+    WheelAcceleration wheel;
+    QCOMPARE(wheel.notch(1000), 1.0);
+}
+
+void TestInput::wheelQuickNotchesGrow()
+{
+    // Each notch within 100 ms of the one before moves half a step further, up to six steps.
+    WheelAcceleration wheel;
+    const QList<qreal> expected{1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6, 6};
+    for (qsizetype i = 0; i < expected.size(); ++i) {
+        QCOMPARE(wheel.notch(1000 + 50 * i), expected.at(i));
+    }
+}
+
+void TestInput::wheelSlowNotchesStayOne()
+{
+    // Careful scrolling, notch by notch, stays exact.
+    WheelAcceleration wheel;
+    for (int i = 0; i < 5; ++i) {
+        QCOMPARE(wheel.notch(1000 + 200 * i), 1.0);
+    }
+}
+
+void TestInput::wheelPauseResets()
+{
+    WheelAcceleration wheel;
+    wheel.notch(1000);
+    wheel.notch(1050);
+    QCOMPARE(wheel.notch(1100), 2.0);
+    QCOMPARE(wheel.notch(1300), 2.0); // not quick: keeps its speed, without growing
+    QCOMPARE(wheel.notch(1650), 1.0); // a pause: from the start
 }
 
 void TestInput::frameClockTicksWhileRunning()
