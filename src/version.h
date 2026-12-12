@@ -10,7 +10,7 @@
 #define PRODUCT_URL "https://github.com/majd04-ad/qink"
 
 #define MAJOR_VERSION 0
-#define MINOR_VERSION 3
+#define MINOR_VERSION 4
 #define PATCH_VERSION 0
 // A pre-release's label, such as "-beta.1", or "" for a release. Shown after the version;
 // documents record the version without it.
