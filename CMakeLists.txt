@@ -186,6 +186,8 @@ add_library(QInkApp STATIC
     src/app/canvas/tools/tooloverlay.h
     src/app/canvas/widget.cpp
     src/app/canvas/widget.h
+    src/app/input/glide.cpp
+    src/app/input/glide.h
     src/app/input/penbuttons.cpp
     src/app/input/penbuttons.h
     src/app/input/penproximity.cpp

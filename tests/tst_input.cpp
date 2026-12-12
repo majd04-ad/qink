@@ -9,6 +9,7 @@
 #include "app/canvas/frameclock.h"
 #include "app/canvas/realsize.h"
 #include "app/canvas/widget.h"
+#include "app/input/glide.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
 #include "app/panels/dragpicture.h"
@@ -499,6 +500,13 @@ private slots:
     void pointerInputLeavesOutTheMouseWhileThePenIsNear();
     void pointerInputLeavesOutTheMouseAFingerMade();
     void pointerInputPinchesOnlyWithTwoFingers();
+    void glideMeasuresTheFlick();
+    void glideNoneAfterARest();
+    void glideNoneWhenSlow();
+    void glideCappedAtTheMaximum();
+    void glideSlowsAndStops();
+    void glideRepeatedFlickAddsUp();
+    void glideStopAxis();
     void frameClockTicksWhileRunning();
     void frameClockLeavesPaintingAlone();
     void oneFingerScrolls();
@@ -1961,6 +1969,110 @@ void TestInput::mouseDrawsAfterThePenIsLifted()
     w.tablet(QEvent::TabletMove, {300, 300}, 0.0, QPointingDevice::PointerType::Pen, Qt::NoButton);
     w.mouseStroke({{100, 300}, {200, 300}});
     QCOMPARE(w.elements().size(), size_t(3));
+}
+
+// A drag from ms 0 moving the view by step every 10 ms, count times, then released at the last move.
+static bool flick(Glide &glide, QPointF step, int count = 10, qint64 from = 0)
+{
+    glide.begin(from);
+    for (int i = 1; i <= count; ++i) {
+        glide.moved(from + 10 * i, step);
+    }
+    return glide.release(from + 10 * count);
+}
+
+void TestInput::glideMeasuresTheFlick()
+{
+    Glide glide;
+    QVERIFY(flick(glide, QPointF(0, 10)));
+    QVERIFY(glide.isRunning());
+    QCOMPARE(glide.velocity(), QPointF(0, 1000)); // 10 pixels every 10 ms
+    QCOMPARE(glide.offsetAt(100), QPointF(0, 0)); // nothing yet at the lift
+}
+
+void TestInput::glideNoneAfterARest()
+{
+    // The finger rested before it lifted: it meant to stop there.
+    Glide glide;
+    glide.begin(0);
+    for (int i = 1; i <= 10; ++i) {
+        glide.moved(10 * i, QPointF(0, 10));
+    }
+    QVERIFY(!glide.release(100 + 60));
+    QVERIFY(!glide.isRunning());
+}
+
+void TestInput::glideNoneWhenSlow()
+{
+    Glide glide;
+    QVERIFY(!flick(glide, QPointF(0, 1))); // 100 pixels a second
+    QVERIFY(!glide.isRunning());
+}
+
+void TestInput::glideCappedAtTheMaximum()
+{
+    Glide glide;
+    QVERIFY(flick(glide, QPointF(0, -300))); // 30000 pixels a second, upwards
+    QCOMPARE(glide.velocity(), QPointF(0, -8000));
+    Glide diagonal;
+    QVERIFY(flick(diagonal, QPointF(300, 300)));
+    QVERIFY(qAbs(std::hypot(diagonal.velocity().x(), diagonal.velocity().y()) - 8000) < 0.01);
+    QVERIFY(qFuzzyCompare(diagonal.velocity().x(), diagonal.velocity().y())); // the same direction
+}
+
+void TestInput::glideSlowsAndStops()
+{
+    Glide glide;
+    QVERIFY(flick(glide, QPointF(0, 10)));
+    // Exponential: after one time constant, v0 * tau * (1 - 1/e).
+    QVERIFY(qAbs(glide.offsetAt(100 + 325).y() - 1000 * 0.325 * (1 - std::exp(-1.0))) < 0.01);
+    qreal last = 0;
+    for (qint64 ms = 110; ms <= 3000; ms += 10) {
+        const qreal now = glide.offsetAt(ms).y();
+        QVERIFY(now > last);
+        last = now;
+    }
+    QVERIFY(last < 1000 * 0.325); // never past where it would stop
+    // Below 15 pixels a second after tau * ln(1000 / 15), about 1365 ms.
+    QVERIFY(!glide.finishedAt(100 + 1300));
+    QVERIFY(glide.finishedAt(100 + 1400));
+}
+
+void TestInput::glideRepeatedFlickAddsUp()
+{
+    // A flick the same way during a glide adds the speed the glide still had.
+    Glide glide;
+    QVERIFY(flick(glide, QPointF(0, 10)));
+    const qreal left = 1000 * std::exp(-200.0 / 325); // 200 ms after the lift
+    QVERIFY(flick(glide, QPointF(0, 10), 10, 300));
+    QVERIFY(qAbs(glide.velocity().y() - (1000 + left)) < 0.01);
+
+    // The other way starts afresh.
+    Glide back;
+    QVERIFY(flick(back, QPointF(0, 10)));
+    QVERIFY(flick(back, QPointF(0, -10), 10, 300));
+    QCOMPARE(back.velocity(), QPointF(0, -1000));
+
+    // A catch that does not flick again stops the glide.
+    Glide caught;
+    QVERIFY(flick(caught, QPointF(0, 10)));
+    caught.begin(300);
+    QVERIFY(!caught.release(300));
+    QVERIFY(!caught.isRunning());
+}
+
+void TestInput::glideStopAxis()
+{
+    // One axis reached the document's end: it stays where it stopped, the other goes on.
+    Glide glide;
+    QVERIFY(flick(glide, QPointF(10, 10)));
+    const QPointF atStop = glide.offsetAt(200);
+    glide.stopAxis(Qt::Vertical, 200);
+    QCOMPARE(glide.offsetAt(400).y(), atStop.y());
+    QVERIFY(glide.offsetAt(400).x() > atStop.x());
+    // Done when the other axis slows down, though the stopped one would have been faster.
+    glide.stopAxis(Qt::Horizontal, 400);
+    QVERIFY(glide.finishedAt(400));
 }
 
 void TestInput::frameClockTicksWhileRunning()
