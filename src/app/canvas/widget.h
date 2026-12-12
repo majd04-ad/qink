@@ -384,6 +384,8 @@ private:
     void updateCanvas(const QRect &rect) override;
     void renderDirtyPages() override;
     void scrollBy(QPoint delta) override;
+    void scrollGestureStarted() override;
+    void scrollGestureEnded() override;
     void setStatusText(const QString &text) override;
     void editedTextChanged() override;
     void gestureEnded() override;
@@ -515,6 +517,7 @@ private:
     QPoint m_glideApplied; // how far the glide has moved the view so far, in whole pixels
     bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing
     bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
+    bool m_scrollGesture = false; // the Hand tool drags the view
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;

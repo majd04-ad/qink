@@ -547,6 +547,7 @@ private slots:
     void glideSlowsAndStops();
     void glideRepeatedFlickAddsUp();
     void glideStopAxis();
+    void glideStoppedDragDoesNotGlide();
     void wheelOneNotchIsOneStep();
     void wheelQuickNotchesGrow();
     void wheelSlowNotchesStayOne();
@@ -568,6 +569,8 @@ private slots:
     void rulerMoveStartsNoGlide();
     void glideStopsAtTheEnd();
     void newDocumentStopsGlide();
+    void handToolFlickGlides();
+    void handToolSlowDragDoesNotGlide();
     void ctrlWheelZoomsAroundThePointer();
     void ctrlWheelZoomsTheWayTheSystemScrolls();
     void wheelWithoutCtrlScrolls();
@@ -2165,6 +2168,18 @@ void TestInput::wheelPauseResets()
     QCOMPARE(wheel.notch(1100), 2.0);
     QCOMPARE(wheel.notch(1300), 2.0); // not quick: keeps its speed, without growing
     QCOMPARE(wheel.notch(1650), 1.0); // a pause: from the start
+}
+
+void TestInput::glideStoppedDragDoesNotGlide()
+{
+    // A drag whose glide was stopped meanwhile, as by a zoom, lifts without one.
+    Glide glide;
+    glide.begin(0);
+    for (int i = 1; i <= 10; ++i) {
+        glide.moved(10 * i, QPointF(0, 10));
+    }
+    glide.stop();
+    QVERIFY(!glide.release(100));
 }
 
 void TestInput::frameClockTicksWhileRunning()
@@ -6555,6 +6570,55 @@ void TestInput::newDocumentStopsGlide()
     w.now += 500;
     QTest::qWait(50);
     QCOMPARE(w.verticalScrollBar()->value(), shown);
+}
+
+// The pen drags the view with the Hand tool from a point in the viewport, by step every interval
+// milliseconds count times, and lifts where it is.
+static void handDrag(Window &w, QPoint from, QPoint step, int count, int interval = 10)
+{
+    QWidget *viewport = w.scrollArea()->viewport();
+    // Where the pen is on the canvas, which moves under it.
+    const auto at = [&](QPoint inView) {
+        return w.canvas->mapFrom(viewport, QPointF(inView));
+    };
+    QPoint pen = from;
+    w.tablet(QEvent::TabletPress, at(pen));
+    for (int i = 0; i < count; ++i) {
+        w.now += interval;
+        pen += step;
+        w.tablet(QEvent::TabletMove, at(pen));
+    }
+    w.tablet(QEvent::TabletRelease, at(pen), 0.0);
+}
+
+void TestInput::handToolFlickGlides()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.canvas->setCurrentTool(Tool::HAND);
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+
+    handDrag(w, QPoint(300, 400), QPoint(0, -20), 5);
+    QCOMPARE(bar->value(), 600);
+    QVERIFY(w.canvas->isGliding());
+    w.glideOn();
+    QVERIFY(qAbs(bar->value() - (600 + 650)) <= 2);
+}
+
+void TestInput::handToolSlowDragDoesNotGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.canvas->setCurrentTool(Tool::HAND);
+    w.verticalScrollBar()->setValue(500);
+
+    handDrag(w, QPoint(300, 400), QPoint(0, -20), 5, 200);
+
+    QVERIFY(!w.canvas->isGliding());
+    QCOMPARE(w.verticalScrollBar()->value(), 600);
 }
 
 #include "tst_input.moc"

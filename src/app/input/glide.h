@@ -34,7 +34,7 @@ public:
     void moved(qint64 ms, QPointF scrolled);
     // The drag ends at ms: whether a glide starts from there.
     bool release(qint64 ms);
-    // No glide, nothing caught.
+    // No glide, nothing caught, and the drag under way lifts without one.
     void stop();
     // That axis reached the document's end at ms: it moves no further.
     void stopAxis(Qt::Orientation axis, qint64 ms);
@@ -53,6 +53,7 @@ private:
         QPointF position; // how far the drag has moved the view since it began
     };
 
+    void reset(); // no glide, nothing caught; the drag's moves kept
     qreal decayAt(qint64 ms) const; // e^(-t/tau) since the lift
     qreal offsetFactorAt(qint64 ms) const; // tau * (1 - e^(-t/tau)), in seconds
     QPointF velocityAt(qint64 ms) const;

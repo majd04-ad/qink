@@ -24,6 +24,7 @@
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPixmap>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -503,8 +504,30 @@ void Widget::renderDirtyPages()
 
 void Widget::scrollBy(QPoint delta)
 {
-    m_scrollArea->horizontalScrollBar()->setValue(m_scrollArea->horizontalScrollBar()->value() + delta.x());
-    m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value() + delta.y());
+    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
+    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
+    const QPoint from(horizontal->value(), vertical->value());
+    horizontal->setValue(from.x() + delta.x());
+    vertical->setValue(from.y() + delta.y());
+    const QPoint moved = QPoint(horizontal->value(), vertical->value()) - from;
+    if (m_scrollGesture && !moved.isNull()) {
+        m_glide.moved(now(), moved);
+    }
+}
+
+void Widget::scrollGestureStarted()
+{
+    m_scrollGesture = true;
+    m_glide.begin(now());
+    m_frameClock->stop();
+}
+
+void Widget::scrollGestureEnded()
+{
+    if (std::exchange(m_scrollGesture, false) && m_glide.release(now())) {
+        m_glideApplied = QPoint();
+        m_frameClock->start();
+    }
 }
 
 void Widget::setClockForTests(std::function<qint64()> clock)
@@ -823,10 +846,13 @@ void Widget::handlePointer(const PointerEvent &event)
     qCDebug(lcInput) << source << static_cast<int>(event.phase) << "at" << event.pos << "pressure" << event.pressure << "button" << event.button << "buttons"
                      << event.buttons << "pointer" << event.pointerType;
 
-    // The pen, the mouse or a tap landing stops a glide: it writes where the view is.
-    if (event.phase == Phase::Press) {
-        stopGlide();
-    }
+    // The pen, the mouse or a tap landing stops a glide: it writes where the view is. With the
+    // Hand tool it catches the glide, as a finger does (scrollGestureStarted).
+    const auto stopGlideOnPress = qScopeGuard([this, press = event.phase == Phase::Press] {
+        if (press && !m_scrollGesture) {
+            stopGlide();
+        }
+    });
 
     if (!inputEnabled()) {
         // The text editor is open: lifting the pen ends editing.

@@ -13,6 +13,7 @@ HandTool::HandTool(ToolHost &host)
 void HandTool::press(const ToolEvent &event)
 {
     m_previousPos = event.pos;
+    m_host.scrollGestureStarted();
 }
 
 void HandTool::move(const ToolEvent &event)
@@ -27,4 +28,5 @@ void HandTool::move(const ToolEvent &event)
 void HandTool::release(const ToolEvent &event)
 {
     Q_UNUSED(event)
+    m_host.scrollGestureEnded();
 }

@@ -98,6 +98,10 @@ public:
     virtual void renderDirtyPages() = 0;
     // Moves the view over the canvas by delta, as its scroll bars would.
     virtual void scrollBy(QPoint delta) = 0;
+    // A drag of the view with scrollBy() starts, catching a glide under way, and ends: a quick
+    // lift lets the view glide on.
+    virtual void scrollGestureStarted() = 0;
+    virtual void scrollGestureEnded() = 0;
     // Shows a line about the tool's work in the status bar, such as a selection's angle.
     virtual void setStatusText(const QString &text) = 0;
     // The text being written changed from what the editor opened with, or the editor closed.

@@ -32,7 +32,7 @@ void Glide::moved(qint64 ms, QPointF scrolled)
 bool Glide::release(qint64 ms)
 {
     const QPointF caught = m_caught;
-    stop();
+    reset();
     if (m_samples.size() < 2 || ms - m_samples.back().ms >= m_tuning.restMs) {
         return false;
     }
@@ -65,6 +65,12 @@ bool Glide::release(qint64 ms)
 }
 
 void Glide::stop()
+{
+    reset();
+    m_samples.clear();
+}
+
+void Glide::reset()
 {
     m_running = false;
     m_caught = QPointF();
