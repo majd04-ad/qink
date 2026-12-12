@@ -273,6 +273,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
                         QMessageBox::Save | QMessageBox::Cancel,
                         this);
         box.setDefaultButton(QMessageBox::Save);
+        box.setObjectName(QStringLiteral("saveVeryLargeDocument"));
         return box.exec() == QMessageBox::Save;
     });
     connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showSaveWarnings);
@@ -1430,12 +1431,17 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
     if (opening.progress().stoppedForSize && opening.progress().measured) {
         // Not opened, and said why here: no other message follows.
         const QLocale locale;
-        QMessageBox::warning(this,
-                             tr("Document Too Large"),
-                             tr("%1 needs about %2 of memory; this computer has %3. It was not opened, and the file is unchanged.")
-                                 .arg(name,
-                                      locale.formattedDataSize(opening.progress().measured->needed()),
-                                      locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())));
+        QMessageBox box(QMessageBox::Warning,
+                        tr("Document Too Large"),
+                        tr("%1 needs about %2 of memory; this computer has %3. It was not opened, and the file is unchanged.")
+                            .arg(name,
+                                 locale.formattedDataSize(opening.progress().measured->needed()),
+                                 locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+                        QMessageBox::Ok,
+                        this);
+        // Named, as macOS shows no title.
+        box.setObjectName(QStringLiteral("documentTooLarge"));
+        box.exec();
         m_cancelled = true;
         return false;
     }
@@ -1497,6 +1503,7 @@ bool MainWindow::exportXournalppTo(const QString &fileName)
                         QMessageBox::Save | QMessageBox::Cancel,
                         this);
         box.setDefaultButton(QMessageBox::Save);
+        box.setObjectName(QStringLiteral("exportVeryLargeDocument"));
         if (box.exec() != QMessageBox::Save) {
             return false;
         }

@@ -99,6 +99,7 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
                                 QMessageBox::Yes | QMessageBox::No,
                                 m_window);
                 box.setDefaultButton(QMessageBox::No);
+                box.setObjectName(QStringLiteral("veryLargeDocument")); // macOS shows no title
                 open = box.exec() == QMessageBox::Yes;
             },
             Qt::BlockingQueuedConnection);

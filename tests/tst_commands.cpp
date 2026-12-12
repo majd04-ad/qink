@@ -6539,14 +6539,14 @@ namespace
 {
 
 // Answers the modal dialogs that show, the first with button and any after it with Escape,
-// keeping the titles of the message boxes among them in titles.
+// keeping the object names of the message boxes among them in titles.
 [[nodiscard]] std::unique_ptr<QTimer> answerAndRecord(QMessageBox::StandardButton button, QStringList &titles)
 {
     const auto record = [&titles](QMessageBox::StandardButton answer) {
         return [&titles, answer](QWidget *modal) {
             // Not the progress of the opening, which may show behind a question.
             if (auto box = qobject_cast<QMessageBox *>(modal)) {
-                titles.append(box->windowTitle());
+                titles.append(box->objectName()); // macOS shows no title
                 if (QAbstractButton *chosen = box->button(answer)) {
                     chosen->click();
                 } else {
@@ -6581,7 +6581,7 @@ void TestCommands::openLargeAsksYesOpens()
     QStringList titles;
     const auto answering = answerAndRecord(QMessageBox::Yes, titles);
     QVERIFY(w.window.loadFile(fileName));
-    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("veryLargeDocument")});
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(3));
 }
 
@@ -6597,7 +6597,7 @@ void TestCommands::openLargeNoKeepsWindow()
     const auto answering = answerAndRecord(QMessageBox::No, titles);
     QVERIFY(!w.window.loadFile(fileName));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("veryLargeDocument")});
     QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
     QCOMPARE(w.window.windowTitle(), title);
 }
@@ -6617,7 +6617,7 @@ void TestCommands::openTooLargeTellsAndKeepsWindow()
     const auto answering = answerAndRecord(QMessageBox::Ok, titles);
     QVERIFY(!w.window.loadFile(fileName));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Document Too Large")});
+    QCOMPARE(titles, QStringList{QStringLiteral("documentTooLarge")});
     QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
     QFile file(fileName);
     QVERIFY(file.open(QIODevice::ReadOnly));
@@ -6634,7 +6634,7 @@ void TestCommands::restoreLargeCopyAsks()
     QStringList titles;
     const auto answering = answerAndRecord(QMessageBox::Yes, titles);
     QVERIFY(w.window.restore(left));
-    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("veryLargeDocument")});
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(3));
 }
 
@@ -6649,14 +6649,14 @@ void TestCommands::insertPdfAsks()
     QString text;
     const auto answering = answerModals({[&titles, &text](QWidget *modal) {
         if (auto box = qobject_cast<QMessageBox *>(modal)) {
-            titles.append(box->windowTitle());
+            titles.append(box->objectName()); // macOS shows no title
             text = box->text();
             box->button(QMessageBox::No)->click();
         }
     }});
     QVERIFY(!w.window.insertPdf(pdf));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("veryLargeDocument")});
     // A PDF is not unpacked: its size is said as it is.
     QVERIFY2(!text.contains(QStringLiteral("unpacks")), qPrintable(text));
     QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
@@ -6676,7 +6676,7 @@ void TestCommands::importXoppTooLargeTells()
     const auto answering = answerAndRecord(QMessageBox::Ok, titles);
     QVERIFY(!w.window.loadFile(fileName));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Document Too Large")});
+    QCOMPARE(titles, QStringList{QStringLiteral("documentTooLarge")});
 }
 
 namespace
@@ -6703,7 +6703,7 @@ void TestCommands::tooLargeSaveAskedThenWritten()
     QStringList titles;
     const auto answering = answerAndRecord(QMessageBox::Save, titles);
     QVERIFY(w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
-    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     QVERIFY(!w.widget->editor().isModified());
     QCOMPARE(strokesSaved(fileName), size_t(1));
 }
@@ -6720,7 +6720,7 @@ void TestCommands::tooLargeSaveCancelLeavesUnsaved()
     const auto answering = answerAndRecord(QMessageBox::Cancel, titles);
     QVERIFY(!w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     QVERIFY(!QFile::exists(fileName));
     QVERIFY(w.widget->editor().isModified());
     QVERIFY(w.widget->editor().document().docName().isEmpty());
@@ -6740,7 +6740,7 @@ void TestCommands::tooLargeSaveAskedOnce()
     w.draw(200);
     QVERIFY(w.window.saveAs(fileName, MainWindow::SaveWait::Yes));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     QCOMPARE(strokesSaved(fileName), size_t(2));
 }
 
@@ -6756,7 +6756,7 @@ void TestCommands::tooLargeSaveDuringCloseIsAsked()
     const auto answering = answerAndRecord(QMessageBox::Save, titles);
     QVERIFY(w.window.saveAs(fileName));
     QVERIFY(w.window.close());
-    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     QCOMPARE(strokesSaved(fileName), size_t(1));
 }
 
@@ -6798,7 +6798,7 @@ void TestCommands::tooLargeSaveWaitsForThePenToLift()
     QVERIFY(w.window.autosave().isSaving());
     w.pen(QEvent::MouseMove, QPointF(200, 320));
     w.pen(QEvent::MouseButtonRelease, QPointF(200, 320));
-    QTRY_COMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QTRY_COMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     w.window.autosave().finishSaves();
     QCOMPARE(strokesSaved(fileName), size_t(2));
 }
@@ -6814,7 +6814,7 @@ void TestCommands::exportTooLargeAsksThenWrites()
     QStringList titles;
     const auto answering = answerAndRecord(QMessageBox::Save, titles);
     QVERIFY(w.window.exportXournalppTo(fileName));
-    QCOMPARE(titles, QStringList{QStringLiteral("Export Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("exportVeryLargeDocument")});
     QVERIFY(QFile::exists(fileName));
 }
 
@@ -6829,7 +6829,7 @@ void TestCommands::exportTooLargeCancelWritesNothing()
     const auto answering = answerAndRecord(QMessageBox::Cancel, titles);
     QVERIFY(!w.window.exportXournalppTo(fileName));
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Export Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("exportVeryLargeDocument")});
     QVERIFY(!QFile::exists(fileName));
 }
 
@@ -6861,7 +6861,7 @@ void TestCommands::twoTooLargeSavesInFlightAskOnce()
     QStringList titles;
     const auto answering = answerAndRecord(QMessageBox::Save, titles);
     twoSavesInFlight(w, fileName);
-    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     QVERIFY(!w.window.autosave().isSaving());
     QVERIFY(!w.widget->editor().isModified());
     QCOMPARE(strokesSaved(fileName), size_t(1));
@@ -6877,7 +6877,7 @@ void TestCommands::cancelWinsOverASaveFinishedMeanwhile()
     const auto answering = answerAndRecord(QMessageBox::Cancel, titles);
     twoSavesInFlight(w, fileName);
     QTest::qWait(100);
-    QCOMPARE(titles, QStringList{QStringLiteral("Save Very Large Document")});
+    QCOMPARE(titles, QStringList{QStringLiteral("saveVeryLargeDocument")});
     QVERIFY(!QFile::exists(fileName));
     QVERIFY(w.widget->editor().isModified());
     QVERIFY(!w.window.autosave().isSaving());
