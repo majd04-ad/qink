@@ -158,7 +158,7 @@ The copies are in QInk's data folder, in `recovery`: `~/.local/share/QInk/recove
 
 A document that unpacks to more than 1 GB asks before it opens: it may need several GB of memory. **Yes** opens it, **No** leaves everything as it was. A document that needs more than half of your computer's memory is not opened at all, and QInk says how much it needs and how much the computer has. The file is never changed: it still opens on a computer with more memory. QInk decides this before it reads the pages, so you never wait minutes to be told. The same goes for restoring unsaved work, importing a Xournal++ document and opening or inserting a PDF.
 
-QInk never refuses to save. When you save or export a document that this computer could no longer open, QInk tells you first; **Save** writes it all the same, **Cancel** leaves it unsaved. It asks once a document: later saves of it are written without asking.
+QInk never refuses to save. When you save or export a document that this computer could no longer open, QInk tells you first; **Save** writes it all the same, **Cancel** leaves it unsaved. Saving asks once a document: its later saves are written without asking, until it is small enough again. Exporting to Xournal++ asks each time.
 
 ## Keyboard shortcuts
 
