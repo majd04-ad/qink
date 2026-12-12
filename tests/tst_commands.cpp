@@ -25,6 +25,7 @@
 #include "core/formats/clipboardformat.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/recovery.h"
+#include "core/formats/sizelimit.h"
 #include "core/formats/xopp.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
@@ -674,6 +675,14 @@ private Q_SLOTS:
     void exportWritesTheFile();
     void failedExportIsTold();
     void xoppOnAProtectedPdfAsksThePassword();
+    // Very large documents (SizeLimit).
+    void cleanup();
+    void openLargeAsksYesOpens();
+    void openLargeNoKeepsWindow();
+    void openTooLargeTellsAndKeepsWindow();
+    void restoreLargeCopyAsks();
+    void insertPdfAsks();
+    void importXoppTooLargeTells();
     // Last: it asks the application to quit, which ends every event loop until its own has run.
     void backgroundOpenEndsWhenTheAppQuits();
 };
@@ -6506,6 +6515,149 @@ void TestCommands::backgroundOpenEndsWhenTheAppQuits()
         QCoreApplication::exit(0);
     });
     QCoreApplication::exec();
+}
+
+namespace SizeLimit = QInkDoc::SizeLimit;
+
+void TestCommands::cleanup()
+{
+    SizeLimit::setMachineMemoryForTests(0);
+    SizeLimit::setAskAboveForTests(0);
+}
+
+namespace
+{
+
+// Answers the modal dialogs that show, the first with button and any after it with Escape,
+// keeping the titles of the message boxes among them in titles.
+[[nodiscard]] std::unique_ptr<QTimer> answerAndRecord(QMessageBox::StandardButton button, QStringList &titles)
+{
+    const auto record = [&titles](QMessageBox::StandardButton answer) {
+        return [&titles, answer](QWidget *modal) {
+            // Not the progress of the opening, which may show behind a question.
+            if (auto box = qobject_cast<QMessageBox *>(modal)) {
+                titles.append(box->windowTitle());
+                if (QAbstractButton *chosen = box->button(answer)) {
+                    chosen->click();
+                } else {
+                    box->reject();
+                }
+            }
+        };
+    };
+    return answerModals({record(button), record(QMessageBox::Escape), record(QMessageBox::Escape)});
+}
+
+// A .qink of strokes in dir.
+QString savedQink(const QTemporaryDir &dir, int strokes = 3)
+{
+    const QString fileName = dir.filePath(QStringLiteral("large.qink"));
+    QInkDoc::Document document = documentWith(strokes);
+    if (!document.saveQInk(fileName)) {
+        qFatal("cannot save");
+    }
+    return fileName;
+}
+
+}
+
+// Past the question's size, opening asks first, and a Yes opens the document.
+void TestCommands::openLargeAsksYesOpens()
+{
+    QTemporaryDir dir;
+    const QString fileName = savedQink(dir);
+    SizeLimit::setAskAboveForTests(100);
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Yes, titles);
+    QVERIFY(w.window.loadFile(fileName));
+    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(3));
+}
+
+// A No leaves the window as it was, and nothing else is said.
+void TestCommands::openLargeNoKeepsWindow()
+{
+    QTemporaryDir dir;
+    const QString fileName = savedQink(dir);
+    SizeLimit::setAskAboveForTests(100);
+    Window w;
+    const QString title = w.window.windowTitle();
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::No, titles);
+    QVERIFY(!w.window.loadFile(fileName));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
+    QCOMPARE(w.window.windowTitle(), title);
+}
+
+// Past the stop nothing is asked: the window says why, and the file is left as it is.
+void TestCommands::openTooLargeTellsAndKeepsWindow()
+{
+    QTemporaryDir dir;
+    const QString fileName = savedQink(dir);
+    const QByteArray before = [&fileName] {
+        QFile file(fileName);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    }();
+    SizeLimit::setMachineMemoryForTests(2);
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Ok, titles);
+    QVERIFY(!w.window.loadFile(fileName));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Document Too Large")});
+    QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), before);
+}
+
+// Restoring a copy of unsaved work asks as opening a file does.
+void TestCommands::restoreLargeCopyAsks()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Recovery::Leftover left = leftover(dir.path(), QStringLiteral("notes"), QString(), 3);
+    SizeLimit::setAskAboveForTests(100);
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Yes, titles);
+    QVERIFY(w.window.restore(left));
+    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(3));
+}
+
+// Insert PDF… counts the PDF at its size.
+void TestCommands::insertPdfAsks()
+{
+    QTemporaryDir dir;
+    const QString pdf = redSquarePdf(dir);
+    SizeLimit::setAskAboveForTests(100);
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::No, titles);
+    QVERIFY(!w.window.insertPdf(pdf));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Very Large Document")});
+    QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
+}
+
+// An .xopp past the stop is not imported, and the window says why.
+void TestCommands::importXoppTooLargeTells()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("large.xopp"));
+    QInkDoc::Document document = documentWith(3);
+    QInkDoc::XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(document, fileName, losses));
+    SizeLimit::setMachineMemoryForTests(2);
+    Window w;
+    QStringList titles;
+    const auto answering = answerAndRecord(QMessageBox::Ok, titles);
+    QVERIFY(!w.window.loadFile(fileName));
+    QTest::qWait(100);
+    QCOMPARE(titles, QStringList{QStringLiteral("Document Too Large")});
 }
 
 #include "tst_commands.moc"

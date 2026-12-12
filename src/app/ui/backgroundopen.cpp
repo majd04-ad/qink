@@ -7,6 +7,8 @@
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QLocale>
+#include <QMessageBox>
 #include <QProgressDialog>
 #include <QThread>
 #include <QTimer>
@@ -77,6 +79,30 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
         return answer;
     };
 
+    // Whether to open a very large document: asked as a password is, the reading thread waiting.
+    m_progress.askToOpenLarge = [this, &show, mainThread](const QInkDoc::SizeLimit::Size &size) {
+        bool open = false;
+        QMetaObject::invokeMethod(
+            mainThread,
+            [&] {
+                if (cancelled()) {
+                    return;
+                }
+                show();
+                const QLocale locale;
+                QMessageBox box(QMessageBox::Question,
+                                QCoreApplication::translate("BackgroundOpen", "Very Large Document"),
+                                QCoreApplication::translate("BackgroundOpen", "%1 is very large: it unpacks to %2 and may need about %3 of memory. Open it anyway?")
+                                    .arg(m_name, locale.formattedDataSize(size.unpacked()), locale.formattedDataSize(size.needed())),
+                                QMessageBox::Yes | QMessageBox::No,
+                                m_window);
+                box.setDefaultButton(QMessageBox::No);
+                open = box.exec() == QMessageBox::Yes;
+            },
+            Qt::BlockingQueuedConnection);
+        return open;
+    };
+
     bool result = false;
     const std::unique_ptr<QThread> thread(QThread::create([&] {
         result = read(m_progress, askOnMainThread);
@@ -110,8 +136,14 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
         }
     }
     m_progress.onPercent = nullptr;
+    m_progress.askToOpenLarge = nullptr;
     dialog.hide();
     return result;
+}
+
+const QInkDoc::LoadProgress &BackgroundOpen::progress() const
+{
+    return m_progress;
 }
 
 void BackgroundOpen::cancel()

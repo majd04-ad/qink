@@ -58,6 +58,7 @@
 #include "core/formats/pdfexport.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/recovery.h"
+#include "core/formats/sizelimit.h"
 #include "core/logging.h"
 #include "version.h"
 
@@ -1290,6 +1291,9 @@ bool MainWindow::insertPdf(const QString &fileName)
     m_mainWidget->finishEditing();
     QInkDoc::Pdf::OpenedFile opened;
     if (!readInBackground(QFileInfo(fileName).fileName(), [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
+            if (!QInkDoc::SizeLimit::Gate(&progress).allow({0, QFileInfo(fileName).size()})) {
+                return false;
+            }
             opened = QInkDoc::Pdf::openFile(fileName, prompt, &progress);
             return opened.source != nullptr;
         })) {
@@ -1410,6 +1414,18 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
     if (m_closeWhenRead) {
         m_closeWhenRead = false;
         QTimer::singleShot(0, this, &QWidget::close);
+    }
+    if (opening.progress().stoppedForSize && opening.progress().measured) {
+        // Not opened, and said why here: no other message follows.
+        const QLocale locale;
+        QMessageBox::warning(this,
+                             tr("Document Too Large"),
+                             tr("%1 needs about %2 of memory; this computer has %3. It was not opened, and the file is unchanged.")
+                                 .arg(name,
+                                      locale.formattedDataSize(opening.progress().measured->needed()),
+                                      locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())));
+        m_cancelled = true;
+        return false;
     }
     if (opening.cancelled()) {
         m_cancelled = true;
@@ -2108,6 +2124,9 @@ bool MainWindow::loadFile(const QString &fileName)
             return QInkDoc::loadXopp(document, fileName, losses, prompt, &progress);
         }
         if (pdf) {
+            if (!QInkDoc::SizeLimit::Gate(&progress).allow({0, QFileInfo(fileName).size()})) {
+                return false;
+            }
             opened = QInkDoc::Pdf::openFile(fileName, prompt, &progress);
             return opened.source != nullptr;
         }
