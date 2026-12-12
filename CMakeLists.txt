@@ -159,6 +159,8 @@ qink_target_defaults(QInkCore)
 add_library(QInkApp STATIC
     src/app/appsettings.cpp
     src/app/appsettings.h
+    src/app/canvas/frameclock.cpp
+    src/app/canvas/frameclock.h
     src/app/canvas/pagerenderer.cpp
     src/app/canvas/pdfrenderqueue.cpp
     src/app/canvas/pdfrenderqueue.h

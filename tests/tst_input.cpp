@@ -6,6 +6,7 @@
 // in the application.
 
 #include "app/appsettings.h"
+#include "app/canvas/frameclock.h"
 #include "app/canvas/realsize.h"
 #include "app/canvas/widget.h"
 #include "app/input/penbuttons.h"
@@ -498,6 +499,8 @@ private slots:
     void pointerInputLeavesOutTheMouseWhileThePenIsNear();
     void pointerInputLeavesOutTheMouseAFingerMade();
     void pointerInputPinchesOnlyWithTwoFingers();
+    void frameClockTicksWhileRunning();
+    void frameClockLeavesPaintingAlone();
     void oneFingerScrolls();
     void twoFingersScroll();
     void ctrlWheelZoomsAroundThePointer();
@@ -1958,6 +1961,42 @@ void TestInput::mouseDrawsAfterThePenIsLifted()
     w.tablet(QEvent::TabletMove, {300, 300}, 0.0, QPointingDevice::PointerType::Pen, Qt::NoButton);
     w.mouseStroke({{100, 300}, {200, 300}});
     QCOMPARE(w.elements().size(), size_t(3));
+}
+
+void TestInput::frameClockTicksWhileRunning()
+{
+    // Ticks come with the window's frames while the clock runs, and none once it stops.
+    Window w;
+    FrameClock clock(w.canvas);
+    int ticks = 0;
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] { ++ticks; });
+    QVERIFY(!clock.isRunning());
+    clock.start();
+    QVERIFY(clock.isRunning());
+    QTRY_VERIFY(ticks >= 3);
+    clock.stop();
+    QVERIFY(!clock.isRunning());
+    const int stopped = ticks;
+    QTest::qWait(100);
+    QCOMPARE(ticks, stopped);
+}
+
+void TestInput::frameClockLeavesPaintingAlone()
+{
+    // The clock listens for the window's frames without taking them from the widgets: the canvas
+    // still repaints while it runs, and the ticks go on.
+    Window w;
+    PaintRecorder recorder(w.canvas);
+    FrameClock clock(w.canvas);
+    int ticks = 0;
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] { ++ticks; });
+    clock.start();
+    QTRY_VERIFY(ticks >= 1);
+    recorder.painted = QRegion();
+    w.canvas->update();
+    QTRY_VERIFY(!recorder.painted.isEmpty());
+    const int painted = ticks;
+    QTRY_VERIFY(ticks >= painted + 3);
 }
 
 void TestInput::oneFingerScrolls()
