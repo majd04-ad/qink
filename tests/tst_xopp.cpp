@@ -229,6 +229,7 @@ private Q_SLOTS:
     void exportSavesTurnedTextUpright();
     void exportKeepsImages();
     void exportSavesTurnedImagesAsTheyLook();
+    void exportPictureShownAgainLooksAsEachShows();
     void exportRoundTripKeepsSampleDocument();
     void exportFailsForUnwritableFile();
 
@@ -955,6 +956,44 @@ void TestXopp::exportSavesTurnedImagesAsTheyLook()
     const QImage saved = element->m_image.convertToFormat(QImage::Format_ARGB32);
     QCOMPARE(saved.pixelColor(saved.width() / 2, saved.height() / 2), QColor(255, 0, 0));
     QCOMPARE(saved.pixelColor(0, 0).alpha(), 0);
+}
+
+void TestXopp::exportPictureShownAgainLooksAsEachShows()
+{
+    // One picture shown in several places is encoded once for each way it looks: moved, it looks
+    // the same; turned otherwise, it has a picture of its own.
+    QImage picture(40, 20, QImage::Format_ARGB32);
+    picture.fill(QColor(255, 0, 0));
+    picture.setPixelColor(39, 19, QColor(0, 0, 255));
+    const auto shown = [&](QTransform transform) {
+        QInkDoc::Image image(QPointF(0, 0));
+        image.m_image = picture;
+        image.m_transform = transform;
+        return image.clone();
+    };
+    Document doc;
+    doc.pages.at(0).appendElement(shown(QTransform::fromTranslate(10, 10)));
+    doc.pages.at(0).appendElement(shown(QTransform::fromTranslate(300, 10)));
+    doc.pages.at(0).appendElement(shown(QTransform().rotate(45) * QTransform::fromTranslate(100, 300)));
+    doc.pages.at(0).appendElement(shown(QTransform().rotate(45) * QTransform::fromTranslate(300, 300)));
+    doc.pages.at(0).appendElement(shown(QTransform().rotate(90) * QTransform::fromTranslate(100, 500)));
+
+    XoppLosses exportLosses;
+    XoppLosses importLosses;
+    Document reloaded = roundTrip(doc, exportLosses, importLosses);
+    QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(5));
+    std::vector<const QInkDoc::Image *> images;
+    for (size_t i = 0; i < 5; ++i) {
+        images.push_back(elementAt<QInkDoc::Image>(reloaded, 0, i));
+        QVERIFY(images.back());
+        // Each where it was shown.
+        const QRectF box = images.back()->m_transform.mapRect(QRectF(images.back()->m_image.rect()));
+        QVERIFY(qAbs(box.left() - doc.pages.at(0).elements().at(i)->boundingRect().left()) < 1e-6);
+    }
+    QCOMPARE(images[1]->m_image, images[0]->m_image);
+    QCOMPARE(images[3]->m_image, images[2]->m_image);
+    QVERIFY(images[4]->m_image.size() != images[2]->m_image.size()); // turned a quarter: taller than wide
+    QVERIFY(images[4]->m_image.height() > images[4]->m_image.width());
 }
 
 void TestXopp::exportRoundTripKeepsSampleDocument()

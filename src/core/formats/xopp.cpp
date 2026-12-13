@@ -510,7 +510,11 @@ QByteArray pngBase64(const QImage &image)
     return png.toBase64();
 }
 
-void writeImage(QXmlStreamWriter &writer, const Image &image)
+// The PNG, in base64, written for each picture as it looks, so that a picture shown many times is
+// encoded once an export. Not for the pictures of PDF pages, each shown once.
+using PngCache = QHash<QString, QString>;
+
+void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = nullptr)
 {
     if (image.m_image.isNull()) {
         return;
@@ -519,17 +523,34 @@ void writeImage(QXmlStreamWriter &writer, const Image &image)
     // saved as a picture of how it looks, with at least as many pixels per point as it has.
     const QTransform &transform = image.m_transform;
     const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
-    QImage picture = image.m_image;
-    if (!(transform.m12() == 0 && transform.m21() == 0 && transform.m11() > 0 && transform.m22() > 0)) {
-        const qreal pixelsPerPoint = 1.0 / std::sqrt(std::abs(transform.determinant()));
-        picture = QImage(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint), QImage::Format_ARGB32_Premultiplied);
-        picture.fill(Qt::transparent);
-        QPainter painter(&picture);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setTransform(transform * QTransform::fromTranslate(-box.left(), -box.top())
-                             * QTransform::fromScale(picture.width() / box.width(), picture.height() / box.height()));
-        painter.drawImage(QPointF(0, 0), image.m_image);
+    const bool upright = transform.m12() == 0 && transform.m21() == 0 && transform.m11() > 0 && transform.m22() > 0;
+    // Where it is shown does not change how it looks: its turn and stretch do.
+    const QString key = !cache ? QString()
+        : upright              ? QString::number(image.m_image.cacheKey())
+                               : QStringLiteral("%1 %2 %3 %4 %5")
+                                     .arg(image.m_image.cacheKey())
+                                     .arg(transform.m11(), 0, 'g', 17)
+                                     .arg(transform.m12(), 0, 'g', 17)
+                                     .arg(transform.m21(), 0, 'g', 17)
+                                     .arg(transform.m22(), 0, 'g', 17);
+    QString png = cache ? cache->value(key) : QString();
+    if (png.isEmpty()) {
+        QImage picture = image.m_image;
+        if (!upright) {
+            const qreal pixelsPerPoint = 1.0 / std::sqrt(std::abs(transform.determinant()));
+            picture = QImage(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint), QImage::Format_ARGB32_Premultiplied);
+            picture.fill(Qt::transparent);
+            QPainter painter(&picture);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setTransform(transform * QTransform::fromTranslate(-box.left(), -box.top())
+                                 * QTransform::fromScale(picture.width() / box.width(), picture.height() / box.height()));
+            painter.drawImage(QPointF(0, 0), image.m_image);
+        }
+        png = QString::fromLatin1(pngBase64(picture));
+        if (cache) {
+            cache->insert(key, png);
+        }
     }
 
     writer.writeStartElement(QStringLiteral("image"));
@@ -537,7 +558,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image)
     writer.writeAttribute(QStringLiteral("top"), decimal(box.top()));
     writer.writeAttribute(QStringLiteral("right"), decimal(box.right()));
     writer.writeAttribute(QStringLiteral("bottom"), decimal(box.bottom()));
-    writer.writeCharacters(QString::fromLatin1(pngBase64(picture)));
+    writer.writeCharacters(png);
     writer.writeEndElement();
 }
 
@@ -678,6 +699,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     }
     bool attachedNamed = false;
     std::map<QString, std::unique_ptr<Pdf::Reader>> readers; // of the other PDFs, drawn as pictures
+    PngCache pngs; // the pictures written so far
     for (Page &page : document.pages) {
         writer.writeStartElement(QStringLiteral("page"));
         writer.writeAttribute(QStringLiteral("width"), decimal(page.width()));
@@ -722,7 +744,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             } else if (auto text = dynamic_cast<const Text *>(element.get())) {
                 writeText(writer, *text, found);
             } else if (auto image = dynamic_cast<const Image *>(element.get())) {
-                writeImage(writer, *image);
+                writeImage(writer, *image, &pngs);
             }
         }
         writer.writeEndElement(); // layer
