@@ -21,7 +21,9 @@
 #include <QHash>
 #include <QXmlStreamReader>
 
+#include <memory>
 #include <optional>
+#include <utility>
 
 // static members
 
@@ -175,7 +177,7 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
                 while (newStroke.points.size() > newStroke.pressures.size()) {
                     newStroke.pressures.append(1.0);
                 }
-                loaded.back().appendElement(newStroke.clone());
+                loaded.back().appendElement(std::make_unique<Stroke>(std::move(newStroke)));
                 strokeCount++;
             }
         }
@@ -383,7 +385,7 @@ bool Document::fromQInkXml(const QByteArray &xml,
             if (newStroke.pressures.size() != newStroke.points.size()) {
                 return false;
             }
-            loaded.back().appendElement(newStroke.clone());
+            loaded.back().appendElement(std::make_unique<Stroke>(std::move(newStroke)));
             strokeCount++;
         }
         if (image) {

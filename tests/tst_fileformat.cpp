@@ -189,6 +189,8 @@ class TestFileFormat : public QObject
 
 private Q_SLOTS:
     void qinkXmlRoundTrip();
+    void strokeNumbersSeparatedByMoreSpacesRead();
+    void pointWithoutPressuresStillOpens();
     void clipboardPageRoundTrip();
     void clipboardPagePictureIsCapped();
     void clipboardElementsRoundTrip();
@@ -1276,6 +1278,35 @@ void TestFileFormat::qinkXmlRoundTrip()
     QCOMPARE(read.pages.size(), size_t(2));
 }
 
+// A stroke's numbers are told apart by spaces, however many, and spaces at either end are no number.
+void TestFileFormat::strokeNumbersSeparatedByMoreSpacesRead()
+{
+    Document read;
+    QVERIFY(
+        read.fromQInkXml("<QInk docversion=\"7\"><page width=\"595\" height=\"842\"><layer>"
+                         "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"2\" pressures=\" 0.5  1 \">"
+                         "  1.5 2   3 4.25 </stroke></layer></page></QInk>"));
+    QCOMPARE(read.pages.at(0).elements().size(), size_t(1));
+    const auto *stroke = dynamic_cast<const Stroke *>(read.pages.at(0).elements().at(0).get());
+    QVERIFY(stroke);
+    QCOMPARE(stroke->points, QPolygonF({QPointF(1.5, 2), QPointF(3, 4.25)}));
+    QCOMPARE(stroke->pressures, QVector<qreal>({0.5, 1}));
+    QCOMPARE(stroke->penWidth, 2.0);
+}
+
+// A dot without pressures has opened as a dot of pressure 0, and still does.
+void TestFileFormat::pointWithoutPressuresStillOpens()
+{
+    Document read;
+    QVERIFY(
+        read.fromQInkXml("<QInk docversion=\"7\"><page width=\"595\" height=\"842\"><layer>"
+                         "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"2\">5 6</stroke></layer></page></QInk>"));
+    const auto *stroke = dynamic_cast<const Stroke *>(read.pages.at(0).elements().at(0).get());
+    QVERIFY(stroke);
+    QCOMPARE(stroke->points, QPolygonF({QPointF(5, 6)}));
+    QCOMPARE(stroke->pressures, QVector<qreal>({0}));
+}
+
 // Other applications get a picture of a huge page no larger than ClipboardPictureMax a side.
 void TestFileFormat::clipboardPagePictureIsCapped()
 {
@@ -1473,8 +1504,8 @@ void TestFileFormat::readerRefusesTooManyEntries()
 void TestFileFormat::listedSizeSplitsXmlAndOther()
 {
     const std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("mimetype"), QByteArray(QInkDoc::Container::MimeType), false},
-                                                                          {QStringLiteral("document.xml"), QByteArray(1000, 'x'), true},
-                                                                          {QStringLiteral("images/a.png"), QByteArray(300, 'p'), false}});
+                                                                         {QStringLiteral("document.xml"), QByteArray(1000, 'x'), true},
+                                                                         {QStringLiteral("images/a.png"), QByteArray(300, 'p'), false}});
     QVERIFY(archive);
     const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive);
     QVERIFY(reader);

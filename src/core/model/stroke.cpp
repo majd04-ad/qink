@@ -288,45 +288,60 @@ void Stroke::toXml(QXmlStreamWriter &writer)
     writer.writeEndElement(); // closing "stroke"
 }
 
+namespace
+{
+// Numbers told apart by spaces, read where they stand: no string is made for each, which made
+// opening a large document mostly making and freeing strings.
+template<typename Out>
+void readNumbers(QStringView text, Out &&out)
+{
+    for (const QStringView token : text.tokenize(u' ', Qt::SkipEmptyParts)) {
+        out(token.toDouble());
+    }
+}
+}
+
 void Stroke::fromXml(QXmlStreamReader &reader)
 {
-    this->pattern.clear();
-    this->points.clear();
-    this->pressures.clear();
-
-    QXmlStreamAttributes attributes = reader.attributes();
-    QStringView color = attributes.value("", "color");
-    this->color = stringToColor(color.toString());
-    QStringView style = attributes.value("", "style");
-    if (style.toString().compare("solid") == 0) {
-        this->pattern = QInkDoc::solidLinePattern;
-    } else if (style.toString().compare("dash") == 0) {
-        this->pattern = QInkDoc::dashLinePattern;
-    } else if (style.toString().compare("dashdot") == 0) {
-        this->pattern = QInkDoc::dashDotLinePattern;
-    } else if (style.toString().compare("dot") == 0) {
-        this->pattern = QInkDoc::dotLinePattern;
-    } else {
-        this->pattern = QInkDoc::solidLinePattern;
-    }
+    // The attributes first: readElementText moves the reader past them.
+    const QXmlStreamAttributes attributes = reader.attributes();
+    this->color = stringToColor(attributes.value(QLatin1String("color")).toString());
+    const QStringView style = attributes.value(QLatin1String("style"));
+    this->pattern = style == u"dash" ? QInkDoc::dashLinePattern
+        : style == u"dashdot"        ? QInkDoc::dashDotLinePattern
+        : style == u"dot"            ? QInkDoc::dotLinePattern
+                                     : QInkDoc::solidLinePattern;
     const QStringView cap = attributes.value(QLatin1String("capStyle"));
     capStyle = cap == u"butt" ? Qt::FlatCap : cap == u"square" ? Qt::SquareCap : Qt::RoundCap;
     bool fillRead = false;
     const int fillValue = attributes.value(QLatin1String("fill")).toInt(&fillRead);
     fill = fillRead && fillValue >= 0 ? std::min(fillValue, 255) : -1;
-    QStringView strokeWidth = attributes.value("", "width");
-    this->penWidth = strokeWidth.toDouble();
-    QString elementText = reader.readElementText();
-    QStringList elementTextList = elementText.trimmed().split(" ");
-    for (int i = 0; i + 1 < elementTextList.size(); i = i + 2) {
-        this->points.append(QPointF(elementTextList.at(i).toDouble(), elementTextList.at(i + 1).toDouble()));
+    this->penWidth = attributes.value(QLatin1String("width")).toDouble();
+
+    const QStringView pressureText = attributes.value(QLatin1String("pressures"));
+    this->pressures.clear();
+    this->pressures.reserve(pressureText.count(u' ') + 1);
+    readNumbers(pressureText, [this](double pressure) {
+        this->pressures.append(pressure);
+    });
+    if (this->pressures.isEmpty()) {
+        this->pressures.append(0.0); // as a stroke without pressures has always been read
     }
-    QStringView pressures = attributes.value("pressures");
-    QStringList pressuresList = pressures.toString().trimmed().split(" ");
+
     // A pressure that does not match a point makes the loader refuse the file.
-    for (const QString &pressure : pressuresList) {
-        this->pressures.append(pressure.toDouble());
-    }
+    const QString text = reader.readElementText();
+    this->points.clear();
+    this->points.reserve(this->pressures.size());
+    bool haveX = false;
+    double x = 0.0;
+    readNumbers(text, [&](double value) {
+        if (haveX) {
+            this->points.append(QPointF(x, value));
+        } else {
+            x = value;
+        }
+        haveX = !haveX;
+    });
 }
 
 std::unique_ptr<Element> Stroke::clone() const
