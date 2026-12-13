@@ -191,6 +191,7 @@ private Q_SLOTS:
     void qinkXmlRoundTrip();
     void strokeNumbersSeparatedByMoreSpacesRead();
     void pointWithoutPressuresStillOpens();
+    void strokeNumbersOnLinesOfTheirOwnRead();
     void clipboardPageRoundTrip();
     void clipboardPagePictureIsCapped();
     void clipboardElementsRoundTrip();
@@ -1295,6 +1296,20 @@ void TestFileFormat::strokeNumbersSeparatedByMoreSpacesRead()
 }
 
 // A dot without pressures has opened as a dot of pressure 0, and still does.
+void TestFileFormat::strokeNumbersOnLinesOfTheirOwnRead()
+{
+    // Written by hand or by another program, the numbers may start and end on lines of their own.
+    Document read;
+    QVERIFY(
+        read.fromQInkXml("<QInk docversion=\"7\"><page width=\"595\" height=\"842\"><layer>"
+                         "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"2\" pressures=\"\n\t0.5 1\n\">"
+                         "\n 1.5 2 3 4.25\n</stroke></layer></page></QInk>"));
+    const auto *stroke = dynamic_cast<const Stroke *>(read.pages.at(0).elements().at(0).get());
+    QVERIFY(stroke);
+    QCOMPARE(stroke->points, QPolygonF({QPointF(1.5, 2), QPointF(3, 4.25)}));
+    QCOMPARE(stroke->pressures, QVector<qreal>({0.5, 1}));
+}
+
 void TestFileFormat::pointWithoutPressuresStillOpens()
 {
     Document read;

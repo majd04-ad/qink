@@ -321,7 +321,7 @@ void Stroke::fromXml(QXmlStreamReader &reader)
     const QStringView pressureText = attributes.value(QLatin1String("pressures"));
     this->pressures.clear();
     this->pressures.reserve(pressureText.count(u' ') + 1);
-    readNumbers(pressureText, [this](double pressure) {
+    readNumbers(pressureText.trimmed(), [this](double pressure) {
         this->pressures.append(pressure);
     });
     if (this->pressures.isEmpty()) {
@@ -334,7 +334,7 @@ void Stroke::fromXml(QXmlStreamReader &reader)
     this->points.reserve(this->pressures.size());
     bool haveX = false;
     double x = 0.0;
-    readNumbers(text, [&](double value) {
+    readNumbers(QStringView(text).trimmed(), [&](double value) {
         if (haveX) {
             this->points.append(QPointF(x, value));
         } else {
