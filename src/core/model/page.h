@@ -70,6 +70,9 @@ public:
     bool changeStrokePattern(size_t strokeNum, QVector<qreal> pattern);
 
     const std::vector<std::unique_ptr<Element>> &elements() const;
+    // Where element i lies, as its boundingRect(): kept with the elements, so that drawing and
+    // erasing need not work it out from every point each time.
+    const QRectF &elementBounds(size_t i) const;
 
     std::vector<QPair<std::unique_ptr<Element>, size_t>> getElements(QPolygonF selectionPolygon);
     void removeElementAt(size_t i);
@@ -95,6 +98,8 @@ public:
 
 protected:
     std::vector<std::unique_ptr<Element>> m_elements;
+    // After changing elements in place (as a selection turns them): their bounds again.
+    void elementsChanged();
 
 private:
     QColor m_backgroundColor;
@@ -107,6 +112,10 @@ private:
 
     QRectF m_dirtyRect;
     quint64 m_revision = 0;
+    std::vector<QRectF> m_bounds; // elementBounds, one for each element
+
+    // Element i's bounds after it changed in place; the area it covered before and covers now is dirty.
+    void elementChanged(size_t i);
 
     // Takes a new revision.
     void changed();

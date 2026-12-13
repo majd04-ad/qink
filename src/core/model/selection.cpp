@@ -285,6 +285,7 @@ void Selection::transform(QTransform transform, size_t pageNum)
     for (size_t i = 0; i < m_elements.size(); ++i) {
         m_elements[i]->transform(transform);
     }
+    elementsChanged();
     if (inBox.determinant() != 1) {
         m_x_padding *= sx;
         m_y_padding *= sy;

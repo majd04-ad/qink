@@ -115,6 +115,7 @@ private Q_SLOTS:
     void pageElementOrder();
     void pageTracksDirtyRect();
     void pageCopyIsDeep();
+    void pageKnowsWhereItsElementsLie();
     void lassoSelection_data();
     void lassoSelection();
     void removeAndReinsertKeepsOrder();
@@ -257,6 +258,70 @@ void TestModel::pageCopyIsDeep()
         QCOMPARE(firstX(*other, 0), 10.0);
         QCOMPARE(dynamic_cast<const Stroke *>(other->elements().at(0).get())->penWidth, 1.0);
     }
+}
+
+// The page keeps where each element lies, so that drawing and erasing need not work it out from
+// every point each time: it must follow every change.
+void TestModel::pageKnowsWhereItsElementsLie()
+{
+    const auto inStep = [](const Page &page) {
+        for (size_t i = 0; i < page.elements().size(); ++i) {
+            if (page.elementBounds(i) != page.elements().at(i)->boundingRect()) {
+                return false;
+            }
+        }
+        return true;
+    };
+    Page page;
+    page.appendElement(strokeAt(20, 0));
+    page.prependElement(strokeAt(10, 0));
+    page.insertElement(1, strokeAt(15, 5));
+    QVERIFY(inStep(page));
+    page.removeElementAt(1);
+    QVERIFY(inStep(page));
+    page.removeFirstElement();
+    page.removeLastElement();
+    QVERIFY(page.elements().empty());
+
+    std::vector<std::unique_ptr<QInkDoc::Element>> more;
+    more.push_back(strokeAt(1, 1));
+    more.push_back(strokeAt(2, 2));
+    page.appendElements(more);
+    page.prependElements(more);
+    QVERIFY(inStep(page));
+    const auto taken = page.getElements(lasso(QRectF(0, 0, 5, 5), false));
+    for (const auto &elementAndPosition : taken) {
+        page.removeElementAt(elementAndPosition.second);
+    }
+    page.insertElements(taken);
+    QVERIFY(inStep(page));
+
+    // Changes that move an element's edges.
+    const QRectF before = page.elementBounds(0);
+    QVERIFY(page.changePenWidth(0, 8.0));
+    QVERIFY(page.elementBounds(0) != before);
+    QVERIFY(inStep(page));
+    // Thinner again: where it reached before is drawn again too, or it would be left there.
+    const QRectF wide = page.elementBounds(0);
+    page.clearDirtyRect();
+    QVERIFY(page.changePenWidth(0, 1.0));
+    QVERIFY(page.dirtyRect().contains(wide));
+    QVERIFY(inStep(page));
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("text");
+    page.appendElement(text.clone());
+    QVERIFY(page.changeFont(page.elements().size() - 1, QFont(QStringLiteral("Sans Serif"), 40)));
+    QVERIFY(page.changeStrokeColor(0, QInkDoc::red));
+    QVERIFY(page.changeStrokePattern(0, QInkDoc::dotLinePattern));
+    QVERIFY(inStep(page));
+
+    Page copy(page);
+    Page assigned;
+    assigned = page;
+    QVERIFY(inStep(copy));
+    QVERIFY(inStep(assigned));
+    Page moved(std::move(copy));
+    QVERIFY(inStep(moved));
 }
 
 void TestModel::lassoSelection_data()

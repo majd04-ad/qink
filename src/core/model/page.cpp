@@ -34,6 +34,7 @@ Page::Page(const Page &page)
     for (size_t i = 0; i < numElements; i++) {
         m_elements.push_back(page.m_elements[i]->clone());
     }
+    m_bounds = page.m_bounds;
     m_width = page.width();
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
@@ -50,6 +51,7 @@ Page &Page::operator=(Page const &page)
     for (size_t i = 0; i < numElements; i++) {
         m_elements.push_back(page.m_elements[i]->clone());
     }
+    m_bounds = page.m_bounds;
     m_width = page.width();
     m_height = page.height();
     setBackgroundColor(page.backgroundColor());
@@ -120,9 +122,9 @@ void Page::setWidth(qreal width)
 
 void Page::paint(QPainter &painter, qreal zoom, QRectF region)
 {
-    for (const auto &element : m_elements) {
-        if (region.isNull() || element->boundingRect().intersects(region)) {
-            element->paint(painter, zoom);
+    for (size_t i = 0; i < m_elements.size(); ++i) {
+        if (region.isNull() || m_bounds[i].intersects(region)) {
+            m_elements[i]->paint(painter, zoom);
         }
     }
 }
@@ -185,8 +187,7 @@ bool Page::changePenWidth(size_t elementNum, qreal penWidth)
         auto stroke = dynamic_cast<Stroke *>(m_elements[elementNum].get());
         if (nullptr != stroke) {
             stroke->penWidth = penWidth;
-            m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
-            changed();
+            elementChanged(elementNum);
             return true;
         }
     }
@@ -201,8 +202,7 @@ bool Page::changeFont(size_t elementNum, QFont font)
         auto text = dynamic_cast<Text *>(m_elements[elementNum].get());
         if (nullptr != text) {
             text->m_font = font;
-            m_dirtyRect = m_dirtyRect.united(text->boundingRect());
-            changed();
+            elementChanged(elementNum);
             return true;
         }
     }
@@ -220,15 +220,13 @@ bool Page::changeStrokeColor(size_t elementNum, QColor color)
             const int alpha = stroke->color.alpha();
             stroke->color = color;
             stroke->color.setAlpha(alpha);
-            m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
-            changed();
+            elementChanged(elementNum);
             return true;
         }
         auto text = dynamic_cast<Text *>(m_elements[elementNum].get());
         if (nullptr != text) {
             text->m_color = color;
-            m_dirtyRect = m_dirtyRect.united(text->boundingRect());
-            changed();
+            elementChanged(elementNum);
             return true;
         }
     }
@@ -243,8 +241,7 @@ bool Page::changeStrokePattern(size_t elementNum, QVector<qreal> pattern)
         auto stroke = dynamic_cast<Stroke *>(m_elements[elementNum].get());
         if (nullptr != stroke) {
             stroke->pattern = pattern;
-            m_dirtyRect = m_dirtyRect.united(stroke->boundingRect());
-            changed();
+            elementChanged(elementNum);
             return true;
         }
     }
@@ -254,6 +251,29 @@ bool Page::changeStrokePattern(size_t elementNum, QVector<qreal> pattern)
 const std::vector<std::unique_ptr<Element>> &Page::elements() const
 {
     return m_elements;
+}
+
+const QRectF &Page::elementBounds(size_t i) const
+{
+    return m_bounds.at(i);
+}
+
+void Page::elementChanged(size_t i)
+{
+    const QRectF bounds = m_elements[i]->boundingRect();
+    m_dirtyRect = m_dirtyRect.united(m_bounds[i]).united(bounds);
+    m_bounds[i] = bounds;
+    changed();
+}
+
+void Page::elementsChanged()
+{
+    m_bounds.clear();
+    m_bounds.reserve(m_elements.size());
+    for (const auto &element : m_elements) {
+        m_bounds.push_back(element->boundingRect());
+    }
+    changed();
 }
 
 std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF selectionPolygon)
@@ -276,9 +296,10 @@ std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF
 
 void Page::removeElementAt(size_t i)
 {
-    m_dirtyRect = m_dirtyRect.united(m_elements[i]->boundingRect());
+    m_dirtyRect = m_dirtyRect.united(m_bounds[i]);
     changed();
     m_elements.erase(m_elements.begin() + static_cast<long>(i));
+    m_bounds.erase(m_bounds.begin() + static_cast<long>(i));
 }
 
 void Page::removeFirstElement()
@@ -300,23 +321,29 @@ void Page::insertElements(const std::vector<QPair<std::unique_ptr<Element>, size
 
 void Page::insertElement(size_t position, std::unique_ptr<Element> element)
 {
-    m_dirtyRect = m_dirtyRect.united(element->boundingRect());
+    const QRectF bounds = element->boundingRect();
+    m_dirtyRect = m_dirtyRect.united(bounds);
     changed();
     m_elements.insert(m_elements.begin() + static_cast<long>(position), std::move(element));
+    m_bounds.insert(m_bounds.begin() + static_cast<long>(position), bounds);
 }
 
 void Page::appendElement(std::unique_ptr<Element> element)
 {
-    m_dirtyRect = m_dirtyRect.united(element->boundingRect());
+    const QRectF bounds = element->boundingRect();
+    m_dirtyRect = m_dirtyRect.united(bounds);
     changed();
     m_elements.push_back(std::move(element));
+    m_bounds.push_back(bounds);
 }
 
 void Page::prependElement(std::unique_ptr<Element> element)
 {
-    m_dirtyRect = m_dirtyRect.united(element->boundingRect());
+    const QRectF bounds = element->boundingRect();
+    m_dirtyRect = m_dirtyRect.united(bounds);
     changed();
     m_elements.insert(m_elements.begin(), std::move(element));
+    m_bounds.insert(m_bounds.begin(), bounds);
 }
 
 void Page::appendElements(const std::vector<std::unique_ptr<Element>> &elements)

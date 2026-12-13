@@ -66,7 +66,8 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
     size_t pageNum = m_host.pageLayout().pageAt(mousePos.y());
     QPointF pagePos = m_host.pageLayout().toPage(mousePos, pageNum);
 
-    const std::vector<std::unique_ptr<QInkDoc::Element>> &elements = m_host.editor().document().pages[pageNum].elements();
+    const QInkDoc::Page &page = m_host.editor().document().pages[pageNum];
+    const std::vector<std::unique_ptr<QInkDoc::Element>> &elements = page.elements();
 
     // 10 points at zoom 1 and 100%, growing with the zoom and the display scale.
     qreal eraserWidth = 10 * m_host.zoom() * m_host.renderSettings().devicePixelRatio;
@@ -92,8 +93,8 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
         {
             auto stroke = dynamic_cast<QInkDoc::Stroke *>(elements.at(i).get());
             if (nullptr != stroke) {
-                if (rectE.intersects(stroke->points.boundingRect()) || !stroke->points.boundingRect().isValid()) // this is done for speed
-                {
+                // The box the page keeps: never empty, and wider than the points by the pen.
+                if (rectE.intersects(page.elementBounds(i))) {
                     for (int j = 0; j < stroke->points.length() - 1; ++j) {
                         QLineF line = QLineF(stroke->points.at(j), stroke->points.at(j + 1));
                         if (line.intersects(lineA, &iPointA) == QLineF::BoundedIntersection && iPointA != stroke->points.first()
@@ -161,8 +162,8 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
     for (size_t i = 0; i < elements.size(); ++i) {
         auto stroke = dynamic_cast<QInkDoc::Stroke *>(elements.at(i).get());
         if (nullptr != stroke) {
-            if (rectE.intersects(stroke->points.boundingRect()) || !stroke->points.boundingRect().isValid()) // this is done for speed
-            {
+            // The box the page keeps: never empty, and wider than the points by the pen.
+            if (rectE.intersects(page.elementBounds(i))) {
                 bool foundStrokeToDelete = false;
                 for (int j = 0; j < stroke->points.length(); ++j) {
                     if (rectE.contains(stroke->points.at(j))) {
