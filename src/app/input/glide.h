@@ -14,9 +14,11 @@ struct GlideTuning {
     qreal sampleMs = 100; // the moves this long before the lift give the speed
     qreal restMs = 50; // no glide when the last move was this long before the lift
     qreal minimumSpeed = 150; // pixels a second; slower lifts do not glide
-    qreal stopSpeed = 15; // pixels a second; the glide ends below it
-    qreal maximumSpeed = 8000; // pixels a second
-    qreal timeConstantMs = 325; // the speed falls to 1/e of itself in this time
+    // Pixels a second, however many flicks add up. A flick this quick glides 9000 pixels.
+    qreal maximumSpeed = 6000;
+    // Pixels a second each second, evenly till it stops: a glide goes speed^2 / (2 * this), so
+    // twice as quick goes four times as far, as Okular's does.
+    qreal deceleration = 2000;
     qreal catchMs = 300; // a flick this soon after catching a glide adds what was left of its speed
 };
 
@@ -43,7 +45,7 @@ public:
     bool isRunning() const;
     // How far the glide has moved the view by ms, since the lift.
     QPointF offsetAt(qint64 ms) const;
-    // Whether the glide is slower than the stop speed at ms, on the axes still moving.
+    // Whether the glide has stopped by ms, or no axis still moves.
     bool finishedAt(qint64 ms) const;
     // Its speed at the lift, in pixels a second.
     QPointF velocity() const;
@@ -55,8 +57,8 @@ private:
     };
 
     void reset(); // no glide, nothing caught; the drag's moves kept
-    qreal decayAt(qint64 ms) const; // e^(-t/tau) since the lift
-    qreal offsetFactorAt(qint64 ms) const; // tau * (1 - e^(-t/tau)), in seconds
+    qreal durationS() const; // from the lift till it stops, in seconds
+    qreal elapsedAt(qint64 ms) const; // seconds since the lift, at most the duration
     QPointF velocityAt(qint64 ms) const;
 
     GlideTuning m_tuning;

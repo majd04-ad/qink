@@ -97,14 +97,14 @@ bool Glide::isRunning() const
     return m_running;
 }
 
-qreal Glide::decayAt(qint64 ms) const
+qreal Glide::durationS() const
 {
-    return std::exp(-qMax<qint64>(0, ms - m_releaseMs) / m_tuning.timeConstantMs);
+    return std::hypot(m_velocity.x(), m_velocity.y()) / m_tuning.deceleration;
 }
 
-qreal Glide::offsetFactorAt(qint64 ms) const
+qreal Glide::elapsedAt(qint64 ms) const
 {
-    return m_tuning.timeConstantMs / 1000.0 * (1 - decayAt(ms));
+    return qMin(qMax<qint64>(0, ms - m_releaseMs) / 1000.0, durationS());
 }
 
 QPointF Glide::velocityAt(qint64 ms) const
@@ -112,8 +112,9 @@ QPointF Glide::velocityAt(qint64 ms) const
     if (!m_running) {
         return {};
     }
-    const qreal decay = decayAt(ms);
-    return {m_stoppedX ? 0 : m_velocity.x() * decay, m_stoppedY ? 0 : m_velocity.y() * decay};
+    // The speed falls evenly to nothing at the end.
+    const qreal left = 1 - elapsedAt(ms) / durationS();
+    return {m_stoppedX ? 0 : m_velocity.x() * left, m_stoppedY ? 0 : m_velocity.y() * left};
 }
 
 QPointF Glide::offsetAt(qint64 ms) const
@@ -121,14 +122,16 @@ QPointF Glide::offsetAt(qint64 ms) const
     if (!m_running) {
         return {};
     }
-    const qreal factor = offsetFactorAt(ms);
+    // v t - a t^2 / 2 along the flick: v (t - t^2 / (2 T)), T the duration.
+    const qreal t = elapsedAt(ms);
+    const qreal factor = t - t * t / (2 * durationS());
     return {m_stoppedX ? m_frozen.x() : m_velocity.x() * factor, m_stoppedY ? m_frozen.y() : m_velocity.y() * factor};
 }
 
 bool Glide::finishedAt(qint64 ms) const
 {
     const QPointF velocity = velocityAt(ms);
-    return std::hypot(velocity.x(), velocity.y()) < m_tuning.stopSpeed;
+    return velocity.isNull();
 }
 
 QPointF Glide::velocity() const

@@ -317,7 +317,7 @@ struct Window {
     }
 
     // A quick flick of one finger upwards, 100 pixels in 50 ms (2000 pixels a second), which
-    // glides about 650 pixels further.
+    // glides 1000 pixels further.
     void flickUp(QPointingDevice *screen)
     {
         fingerDrag(screen, QPoint(300, 400), QPoint(0, -20), 5);
@@ -546,6 +546,7 @@ private slots:
     void glideCappedAtTheMaximum();
     void glideSlowsAndStops();
     void glideRepeatedFlickAddsUp();
+    void glideFasterGoesFurther();
     void glideStopAxis();
     void glideStoppedDragDoesNotGlide();
     void wheelOneNotchIsOneStep();
@@ -2089,29 +2090,43 @@ void TestInput::glideCappedAtTheMaximum()
 {
     Glide glide;
     QVERIFY(flick(glide, QPointF(0, -300))); // 30000 pixels a second, upwards
-    QCOMPARE(glide.velocity(), QPointF(0, -8000));
+    QCOMPARE(glide.velocity(), QPointF(0, -6000));
     Glide diagonal;
     QVERIFY(flick(diagonal, QPointF(300, 300)));
-    QVERIFY(qAbs(std::hypot(diagonal.velocity().x(), diagonal.velocity().y()) - 8000) < 0.01);
+    QVERIFY(qAbs(std::hypot(diagonal.velocity().x(), diagonal.velocity().y()) - 6000) < 0.01);
     QVERIFY(qFuzzyCompare(diagonal.velocity().x(), diagonal.velocity().y())); // the same direction
 }
 
 void TestInput::glideSlowsAndStops()
 {
     Glide glide;
-    QVERIFY(flick(glide, QPointF(0, 10)));
-    // Exponential: after one time constant, v0 * tau * (1 - 1/e).
-    QVERIFY(qAbs(glide.offsetAt(100 + 325).y() - 1000 * 0.325 * (1 - std::exp(-1.0))) < 0.01);
+    QVERIFY(flick(glide, QPointF(0, 10))); // 1000 pixels a second, lifted at 100
+    // The speed falls evenly, 2000 pixels a second each second: v t - 2000 t^2 / 2.
+    QVERIFY(qAbs(glide.offsetAt(100 + 250).y() - (250 - 62.5)) < 0.01);
     qreal last = 0;
-    for (qint64 ms = 110; ms <= 3000; ms += 10) {
+    for (qint64 ms = 110; ms <= 600; ms += 10) {
         const qreal now = glide.offsetAt(ms).y();
         QVERIFY(now > last);
         last = now;
     }
-    QVERIFY(last < 1000 * 0.325); // never past where it would stop
-    // Below 15 pixels a second after tau * ln(1000 / 15), about 1365 ms.
-    QVERIFY(!glide.finishedAt(100 + 1300));
-    QVERIFY(glide.finishedAt(100 + 1400));
+    // Still after half a second, v^2 / (2 * 2000) further, and no further after.
+    QVERIFY(qAbs(last - 250) < 0.01);
+    QVERIFY(qAbs(glide.offsetAt(3000).y() - 250) < 0.01);
+    QVERIFY(!glide.finishedAt(100 + 490));
+    QVERIFY(glide.finishedAt(100 + 500));
+}
+
+void TestInput::glideFasterGoesFurther()
+{
+    // Twice as quick glides four times as far, for twice as long: slow drags hardly glide, quick
+    // flicks go far.
+    Glide slow;
+    QVERIFY(flick(slow, QPointF(0, 10)));
+    Glide quick;
+    QVERIFY(flick(quick, QPointF(0, 20)));
+    QVERIFY(qAbs(quick.offsetAt(5000).y() - 4 * slow.offsetAt(5000).y()) < 0.01);
+    QVERIFY(!quick.finishedAt(100 + 990));
+    QVERIFY(quick.finishedAt(100 + 1000));
 }
 
 void TestInput::glideRepeatedFlickAddsUp()
@@ -2119,9 +2134,17 @@ void TestInput::glideRepeatedFlickAddsUp()
     // A flick the same way during a glide adds the speed the glide still had.
     Glide glide;
     QVERIFY(flick(glide, QPointF(0, 10)));
-    const qreal left = 1000 * std::exp(-200.0 / 325); // 200 ms after the lift
+    const qreal left = 1000 - 2000 * 0.2; // 200 ms after the lift
     QVERIFY(flick(glide, QPointF(0, 10), 10, 300));
     QVERIFY(qAbs(glide.velocity().y() - (1000 + left)) < 0.01);
+
+    // However many, no quicker than the maximum.
+    Glide repeated;
+    QVERIFY(flick(repeated, QPointF(0, 40)));
+    for (qint64 from = 300; from <= 1100; from += 200) {
+        QVERIFY(flick(repeated, QPointF(0, 40), 10, from));
+    }
+    QCOMPARE(repeated.velocity(), QPointF(0, 6000));
 
     // The other way starts afresh.
     Glide back;
@@ -6379,9 +6402,9 @@ void TestInput::fingerFlickGlides()
     w.now += 100;
     QTRY_VERIFY(bar->value() > 600);
     const int midway = bar->value();
-    QVERIFY(midway < 600 + 650);
+    QVERIFY(midway < 600 + 1000);
     w.glideOn();
-    QVERIFY(qAbs(bar->value() - (600 + 650)) <= 2); // 2000 pixels a second for 325 ms
+    QVERIFY(qAbs(bar->value() - (600 + 1000)) <= 2); // 2000 pixels a second, slowing 2000 a second
     QVERIFY(w.elements().empty());
 }
 
@@ -6480,7 +6503,7 @@ void TestInput::repeatedFlicksGoFurther()
     QVERIFY(w.canvas->isGliding());
     const int lifted = bar->value();
     w.glideOn();
-    QVERIFY(bar->value() - lifted > 650 + 100); // more than a flick alone glides
+    QVERIFY(bar->value() - lifted > 1000 + 100); // more than a flick alone glides
 }
 
 void TestInput::penStopsGlideAndDraws()
@@ -6600,13 +6623,14 @@ void TestInput::glideStopsAtTheEnd()
     horizontal->setValue(0);
     QPointingDevice *screen = QTest::createTouchDevice();
 
-    // 600 pixels a second sideways (about 195 pixels of glide), 2000 downwards (about 650).
+    // 600 pixels a second sideways, 2000 downwards: 2088 along the flick, which slows evenly, so
+    // 600 * 2088 / 4000 (313) pixels of glide sideways, 2000 * 2088 / 4000 (1044) downwards.
     w.fingerDrag(screen, QPoint(400, 400), QPoint(-6, -20), 5);
     QCOMPARE(horizontal->value(), 30);
     w.glideOn();
 
     QCOMPARE(vertical->value(), vertical->maximum());
-    QVERIFY(qAbs(horizontal->value() - (30 + 195)) <= 2);
+    QVERIFY(qAbs(horizontal->value() - (30 + 313)) <= 2);
 }
 
 void TestInput::newDocumentStopsGlide()
@@ -6659,7 +6683,7 @@ void TestInput::handToolFlickGlides()
     QCOMPARE(bar->value(), 600);
     QVERIFY(w.canvas->isGliding());
     w.glideOn();
-    QVERIFY(qAbs(bar->value() - (600 + 650)) <= 2);
+    QVERIFY(qAbs(bar->value() - (600 + 1000)) <= 2);
 }
 
 void TestInput::handToolSlowDragDoesNotGlide()
@@ -6714,7 +6738,7 @@ void TestInput::touchpadFlickGlides()
     touchpad(w, Qt::ScrollEnd);
     QVERIFY(w.canvas->isGliding());
     w.glideOn();
-    QVERIFY(qAbs(bar->value() - (600 + 650)) <= 2);
+    QVERIFY(qAbs(bar->value() - (600 + 1000)) <= 2);
 }
 
 void TestInput::touchpadMomentumReplacesGlide()
