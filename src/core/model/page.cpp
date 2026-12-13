@@ -279,10 +279,13 @@ void Page::elementsChanged()
 std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF selectionPolygon)
 {
     std::vector<QPair<std::unique_ptr<Element>, size_t>> elementsAndPositions;
+    // An element whose box misses the lasso's neither touches it nor lies inside it: only the
+    // others are tested point by point. A unit wider, so that boxes only touching count too.
+    const QRectF lassoBox = selectionPolygon.boundingRect().adjusted(-1, -1, 1, 1);
 
     for (size_t i = m_elements.size(); i != 0; --i) {
         auto element = m_elements.at(i - 1).get();
-        if (element->containedInPolygon(selectionPolygon)) {
+        if (m_bounds[i - 1].intersects(lassoBox) && element->containedInPolygon(selectionPolygon)) {
             // add selected element and positions to return vector
             QPair<std::unique_ptr<Element>, size_t> eAndP;
             eAndP.first = element->clone();
