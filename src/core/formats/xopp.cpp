@@ -511,8 +511,12 @@ QByteArray pngBase64(const QImage &image)
 }
 
 // The PNG, in base64, written for each picture as it looks, so that a picture shown many times is
-// encoded once an export. Not for the pictures of PDF pages, each shown once.
-using PngCache = QHash<QString, QString>;
+// encoded once an export. Only pictures shown more than once are kept: one shown once would hold
+// its PNG to the end for nothing. Not for the pictures of PDF pages, each shown once.
+struct PngCache {
+    QHash<qint64, int> shown; // how many times each picture is shown
+    QHash<QString, QByteArray> pngs;
+};
 
 void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = nullptr)
 {
@@ -525,6 +529,9 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
     const bool upright = transform.m12() == 0 && transform.m21() == 0 && transform.m11() > 0 && transform.m22() > 0;
     // Where it is shown does not change how it looks: its turn and stretch do.
+    if (cache && cache->shown.value(image.m_image.cacheKey()) < 2) {
+        cache = nullptr;
+    }
     const QString key = !cache ? QString()
         : upright              ? QString::number(image.m_image.cacheKey())
                                : QStringLiteral("%1 %2 %3 %4 %5")
@@ -533,7 +540,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
                                      .arg(transform.m12(), 0, 'g', 17)
                                      .arg(transform.m21(), 0, 'g', 17)
                                      .arg(transform.m22(), 0, 'g', 17);
-    QString png = cache ? cache->value(key) : QString();
+    QByteArray png = cache ? cache->pngs.value(key) : QByteArray();
     if (png.isEmpty()) {
         QImage picture = image.m_image;
         if (!upright) {
@@ -547,9 +554,9 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
                                  * QTransform::fromScale(picture.width() / box.width(), picture.height() / box.height()));
             painter.drawImage(QPointF(0, 0), image.m_image);
         }
-        png = QString::fromLatin1(pngBase64(picture));
+        png = pngBase64(picture);
         if (cache) {
-            cache->insert(key, png);
+            cache->pngs.insert(key, png);
         }
     }
 
@@ -558,7 +565,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     writer.writeAttribute(QStringLiteral("top"), decimal(box.top()));
     writer.writeAttribute(QStringLiteral("right"), decimal(box.right()));
     writer.writeAttribute(QStringLiteral("bottom"), decimal(box.bottom()));
-    writer.writeCharacters(png);
+    writer.writeCharacters(QLatin1StringView(png));
     writer.writeEndElement();
 }
 
@@ -699,7 +706,14 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     }
     bool attachedNamed = false;
     std::map<QString, std::unique_ptr<Pdf::Reader>> readers; // of the other PDFs, drawn as pictures
-    PngCache pngs; // the pictures written so far
+    PngCache pngs;
+    for (const Page &page : document.pages) {
+        for (const std::unique_ptr<Element> &element : page.elements()) {
+            if (auto image = dynamic_cast<const Image *>(element.get())) {
+                ++pngs.shown[image->m_image.cacheKey()];
+            }
+        }
+    }
     for (Page &page : document.pages) {
         writer.writeStartElement(QStringLiteral("page"));
         writer.writeAttribute(QStringLiteral("width"), decimal(page.width()));

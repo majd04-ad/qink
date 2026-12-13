@@ -977,13 +977,15 @@ void TestXopp::exportPictureShownAgainLooksAsEachShows()
     doc.pages.at(0).appendElement(shown(QTransform().rotate(45) * QTransform::fromTranslate(100, 300)));
     doc.pages.at(0).appendElement(shown(QTransform().rotate(45) * QTransform::fromTranslate(300, 300)));
     doc.pages.at(0).appendElement(shown(QTransform().rotate(90) * QTransform::fromTranslate(100, 500)));
+    doc.pages.at(0).appendElement(shown(QTransform::fromScale(-1, 1) * QTransform::fromTranslate(300, 500)));
+    doc.pages.at(0).appendElement(shown(QTransform::fromScale(1, -1) * QTransform::fromTranslate(400, 600)));
 
     XoppLosses exportLosses;
     XoppLosses importLosses;
     Document reloaded = roundTrip(doc, exportLosses, importLosses);
-    QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(5));
+    QCOMPARE(reloaded.pages.at(0).elements().size(), size_t(7));
     std::vector<const QInkDoc::Image *> images;
-    for (size_t i = 0; i < 5; ++i) {
+    for (size_t i = 0; i < 7; ++i) {
         images.push_back(elementAt<QInkDoc::Image>(reloaded, 0, i));
         QVERIFY(images.back());
         // Each where it was shown.
@@ -994,6 +996,14 @@ void TestXopp::exportPictureShownAgainLooksAsEachShows()
     QCOMPARE(images[3]->m_image, images[2]->m_image);
     QVERIFY(images[4]->m_image.size() != images[2]->m_image.size()); // turned a quarter: taller than wide
     QVERIFY(images[4]->m_image.height() > images[4]->m_image.width());
+    // Mirrored, then upside down: the same size as upright, the blue corner elsewhere.
+    QCOMPARE(images[0]->m_image.pixelColor(39, 19), QColor(0, 0, 255));
+    QCOMPARE(images[5]->m_image.size(), images[0]->m_image.size());
+    QVERIFY(images[5]->m_image.pixelColor(39, 19) != QColor(0, 0, 255));
+    QVERIFY(images[5]->m_image.pixelColor(0, 19).blue() > 200);
+    QCOMPARE(images[6]->m_image.size(), images[0]->m_image.size());
+    QVERIFY(images[6]->m_image.pixelColor(39, 0).blue() > 200);
+    QVERIFY(images[6]->m_image.pixelColor(0, 19).blue() < 50);
 }
 
 void TestXopp::exportRoundTripKeepsSampleDocument()
