@@ -780,10 +780,19 @@ void Widget::paintEvent(QPaintEvent *event)
 
     const qreal dpr = devicePixelRatio();
     const QInkDoc::PageLayout layout = pageLayout();
+    const bool selectionShown = m_currentState == State::SELECTING || m_currentState == State::SELECTED || m_currentState == State::MOVING_SELECTION
+        || m_currentState == State::RESIZING_SELECTION || m_currentState == State::ROTATING_SELECTION;
     qreal pageTop = 0.0;
     for (size_t i = 0; i < buffers.size(); ++i) {
         const QPixmap &buffer = buffers.at(i);
         const QInkDoc::Page &page = m_editor.document().pages.at(i);
+        const qreal pageHeight = page.pixelHeight(m_zoom, 1);
+        // Only pages in the area repainted: a long document has thousands. The selection's page
+        // always, as a selection may reach past it.
+        if ((pageTop + pageHeight < event->rect().top() || pageTop > event->rect().bottom() + 1) && !(selectionShown && i == m_editor.selection().pageNum())) {
+            pageTop += pageHeight + QInkDoc::PageLayout::PageGap;
+            continue;
+        }
         // Each page painted with the painter's origin at its top left.
         painter.save();
         painter.translate(layout.pageLeft(i), pageTop);
@@ -810,14 +819,12 @@ void Widget::paintEvent(QPaintEvent *event)
             chosen->paintOverPage(painter, i, rectTarget, rectSource);
         }
 
-        if ((m_currentState == State::SELECTING || m_currentState == State::SELECTED || m_currentState == State::MOVING_SELECTION
-             || m_currentState == State::RESIZING_SELECTION || m_currentState == State::ROTATING_SELECTION)
-            && i == m_editor.selection().pageNum()) {
+        if (selectionShown && i == m_editor.selection().pageNum()) {
             m_editor.selection().paint(painter, m_zoom);
         }
 
         painter.restore();
-        pageTop += page.pixelHeight(m_zoom, 1) + QInkDoc::PageLayout::PageGap;
+        pageTop += pageHeight + QInkDoc::PageLayout::PageGap;
     }
 }
 

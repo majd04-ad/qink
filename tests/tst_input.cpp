@@ -503,6 +503,7 @@ private slots:
     void zoomKeepsTheMiddleOfTheViewInPlace();
     void zoomShowsPagesComingIntoViewAsPaper();
     void zoomWhileDrawingKeepsTheInk();
+    void smallRepaintShowsLaterPagesInPlace();
     void penRightAfterAZoomStepDrawsWhereItTouches();
     void mouseDrawsAtFullPressure();
     void eraserEndErasesAndGivesThePenBack();
@@ -1415,6 +1416,30 @@ void TestInput::zoomWhileDrawingKeepsTheInk()
     QCOMPARE(w.stroke(1)->points.first(), QPointF(300, 300));
     QCOMPARE(w.stroke(1)->points.last(), QPointF(350, 300));
     QVERIFY(showsInk(w.canvas, layout.toCanvas(QPointF(325, 300), 0)));
+}
+
+void TestInput::smallRepaintShowsLaterPagesInPlace()
+{
+    // Repainting a small area paints only the pages there, at their places, however many lie above.
+    Window w;
+    QInkDoc::Document document;
+    document.pages.assign(5, QInkDoc::Page());
+    QInkDoc::Stroke line;
+    line.points = QPolygonF({QPointF(100, 400), QPointF(400, 400)});
+    line.pressures = {1.0, 1.0};
+    line.penWidth = 6.0;
+    line.color = QInkDoc::black;
+    line.pattern = QInkDoc::solidLinePattern;
+    document.pages[3].appendElement(line.clone());
+    w.canvas->setDocument(document);
+    w.canvas->zoomTo(1.0);
+    QCoreApplication::processEvents();
+
+    const QInkDoc::PageLayout layout = w.canvas->pageLayout();
+    const QPointF onLine = layout.toCanvas(QPointF(250, 400), 3);
+    w.verticalScrollBar()->setValue(qRound(onLine.y()) - 100);
+    QTRY_VERIFY(showsInk(w.canvas, onLine));
+    QVERIFY(!showsInk(w.canvas, layout.toCanvas(QPointF(250, 430), 3)));
 }
 
 void TestInput::penRightAfterAZoomStepDrawsWhereItTouches()
