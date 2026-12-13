@@ -473,6 +473,7 @@ private Q_SLOTS:
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
     void eraserStrokeIsOneUndoStep();
+    void eraserErasesStrokeWithoutWidth();
     void pageBufferShowsTheBackground();
     void erasedStrokeShowsTheBackgroundAgain();
     void pageChangedOutOfViewIsDrawnWhenItComesIntoView();
@@ -1122,6 +1123,20 @@ void TestCommands::pageChangedOutOfViewIsDrawnWhenItComesIntoView()
     const QImage image = canvas.widget->pageBuffers().at(4).toImage();
     QVERIFY(!image.isNull());
     QVERIFY(greyish(image.pixelColor((QPointF(4 * 14.17, 100) * image.devicePixelRatio()).toPoint())));
+}
+
+void TestCommands::eraserErasesStrokeWithoutWidth()
+{
+    // A straight stroke with no width has a box with no height, and is still erased.
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.draw({{100, 100}, {200, 100}});
+    QVERIFY(canvas.page(0).changePenWidth(0, 0.0));
+    QCOMPARE(canvas.page(0).elementBounds(0).height(), 0.0);
+
+    canvas.widget->setCurrentTool(Widget::Tool::STROKE_ERASER);
+    canvas.draw({{150, 90}, {150, 100}, {150, 110}});
+    QVERIFY(canvas.page(0).elements().empty());
 }
 
 void TestCommands::eraserStrokeIsOneUndoStep()

@@ -116,6 +116,8 @@ private Q_SLOTS:
     void pageTracksDirtyRect();
     void pageCopyIsDeep();
     void pageKnowsWhereItsElementsLie();
+    void strokeWithoutWidthIsLassoed();
+    void selectionKnowsWhereItsTurnedElementsLie();
     void lassoSelection_data();
     void lassoSelection();
     void removeAndReinsertKeepsOrder();
@@ -322,6 +324,27 @@ void TestModel::pageKnowsWhereItsElementsLie()
     QVERIFY(inStep(assigned));
     Page moved(std::move(copy));
     QVERIFY(inStep(moved));
+}
+
+void TestModel::strokeWithoutWidthIsLassoed()
+{
+    // A straight stroke with no width has a box with no height: still on the page, and lassoed.
+    Page page;
+    page.appendElement(makeStroke(QPolygonF({QPointF(0, 10), QPointF(10, 10)}), 0.0).clone());
+    QCOMPARE(page.elementBounds(0).height(), 0.0);
+    QCOMPARE(page.getElements(lasso(QRectF(2, 5, 6, 10), true)).size(), size_t(1));
+    QCOMPARE(page.getElements(lasso(QRectF(-1, 5, 12, 10), false)).size(), size_t(1));
+    QCOMPARE(page.getElements(lasso(QRectF(2, 20, 6, 10), true)).size(), size_t(0));
+}
+
+void TestModel::selectionKnowsWhereItsTurnedElementsLie()
+{
+    QInkDoc::Selection selection;
+    selection.appendElement(strokeAt(10, 10));
+    selection.setSelectionPolygon(QPolygonF(QRectF(0, 0, 30, 30)));
+    selection.transform(QTransform().rotate(90), 0);
+    QCOMPARE(selection.elementBounds(0), selection.elements().at(0)->boundingRect());
+    QVERIFY(selection.elementBounds(0).height() > selection.elementBounds(0).width());
 }
 
 void TestModel::lassoSelection_data()

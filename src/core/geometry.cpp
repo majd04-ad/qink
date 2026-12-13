@@ -58,6 +58,13 @@ bool QInk::polygonIsClockwise(const QPolygonF &polygon)
     }
 }
 
+bool QInk::boxesMeet(const QRectF &a, const QRectF &b)
+{
+    const QRectF x = a.normalized();
+    const QRectF y = b.normalized();
+    return x.left() <= y.right() && y.left() <= x.right() && x.top() <= y.bottom() && y.top() <= x.bottom();
+}
+
 bool QInk::polygonLinesIntersect(const QPolygonF &line, const QPolygonF &polygon)
 {
     QPolygonF closedPolygon = polygon;

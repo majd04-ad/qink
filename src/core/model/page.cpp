@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/model/page.h"
+#include "core/geometry.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 
@@ -123,7 +124,7 @@ void Page::setWidth(qreal width)
 void Page::paint(QPainter &painter, qreal zoom, QRectF region)
 {
     for (size_t i = 0; i < m_elements.size(); ++i) {
-        if (region.isNull() || m_bounds[i].intersects(region)) {
+        if (region.isNull() || QInk::boxesMeet(m_bounds[i], region)) {
             m_elements[i]->paint(painter, zoom);
         }
     }
@@ -255,7 +256,7 @@ const std::vector<std::unique_ptr<Element>> &Page::elements() const
 
 const QRectF &Page::elementBounds(size_t i) const
 {
-    return m_bounds.at(i);
+    return m_bounds[i];
 }
 
 void Page::elementChanged(size_t i)
@@ -280,12 +281,12 @@ std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF
 {
     std::vector<QPair<std::unique_ptr<Element>, size_t>> elementsAndPositions;
     // An element whose box misses the lasso's neither touches it nor lies inside it: only the
-    // others are tested point by point. A unit wider, so that boxes only touching count too.
-    const QRectF lassoBox = selectionPolygon.boundingRect().adjusted(-1, -1, 1, 1);
+    // others are tested point by point. Boxes only touching, or with no width or height, meet.
+    const QRectF lassoBox = selectionPolygon.boundingRect();
 
     for (size_t i = m_elements.size(); i != 0; --i) {
         auto element = m_elements.at(i - 1).get();
-        if (m_bounds[i - 1].intersects(lassoBox) && element->containedInPolygon(selectionPolygon)) {
+        if (QInk::boxesMeet(m_bounds[i - 1], lassoBox) && element->containedInPolygon(selectionPolygon)) {
             // add selected element and positions to return vector
             QPair<std::unique_ptr<Element>, size_t> eAndP;
             eAndP.first = element->clone();

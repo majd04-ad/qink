@@ -26,6 +26,10 @@ bool polygonLinesIntersect(const QPolygonF &line, const QPolygonF &polygon);
 // or nothing if the line misses the rectangle.
 std::optional<std::pair<qreal, qreal>> clipLine(QPointF from, QPointF to, const QRectF &rect);
 
+// True if the boxes share a point, edges included: unlike QRectF::intersects, a box with no width
+// or no height (a straight stroke without width) still meets what it touches.
+bool boxesMeet(const QRectF &a, const QRectF &b);
+
 QTransform reallyScaleTransform(QTransform transform, qreal factor);
 
 QString transformToString(const QTransform &transform);

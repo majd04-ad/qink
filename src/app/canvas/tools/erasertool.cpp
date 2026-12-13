@@ -4,6 +4,7 @@
 
 #include "app/canvas/tools/erasertool.h"
 #include "core/editing/commands.h"
+#include "core/geometry.h"
 #include "core/model/stroke.h"
 
 #include <QLineF>
@@ -93,8 +94,9 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
         {
             auto stroke = dynamic_cast<QInkDoc::Stroke *>(elements.at(i).get());
             if (nullptr != stroke) {
-                // The box the page keeps: never empty, and wider than the points by the pen.
-                if (rectE.intersects(page.elementBounds(i))) {
+                // The box the page keeps, the pen's width around the points: a straight stroke
+                // without width gives it no height, and boxesMeet still counts it.
+                if (QInk::boxesMeet(rectE, page.elementBounds(i))) {
                     for (int j = 0; j < stroke->points.length() - 1; ++j) {
                         QLineF line = QLineF(stroke->points.at(j), stroke->points.at(j + 1));
                         if (line.intersects(lineA, &iPointA) == QLineF::BoundedIntersection && iPointA != stroke->points.first()
@@ -162,8 +164,9 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
     for (size_t i = 0; i < elements.size(); ++i) {
         auto stroke = dynamic_cast<QInkDoc::Stroke *>(elements.at(i).get());
         if (nullptr != stroke) {
-            // The box the page keeps: never empty, and wider than the points by the pen.
-            if (rectE.intersects(page.elementBounds(i))) {
+            // The box the page keeps, the pen's width around the points: a straight stroke
+            // without width gives it no height, and boxesMeet still counts it.
+            if (QInk::boxesMeet(rectE, page.elementBounds(i))) {
                 bool foundStrokeToDelete = false;
                 for (int j = 0; j < stroke->points.length(); ++j) {
                     if (rectE.contains(stroke->points.at(j))) {
