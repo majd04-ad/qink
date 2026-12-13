@@ -583,6 +583,7 @@ private slots:
     void wheelNotchScrollsOneStepSmoothly();
     void quickNotchesScrollFurther();
     void fineWheelLeftToTheScrollArea();
+    void wheelNotchWithPixelsIsANotch();
     void wheelStopsGlide();
     void hideStopsGlide();
     void touchpadMovesAsTheScrollAreaDid();
@@ -6850,23 +6851,41 @@ void TestInput::quickNotchesScrollFurther()
 
 void TestInput::fineWheelLeftToTheScrollArea()
 {
-    // A wheel turning in parts of a notch, and pixels without a touchpad's phases, are the scroll
-    // area's, which scrolls by them as ever. Qt passes a wheel event on only when it comes from the
-    // system, so a test can only see the canvas let it go.
+    // A wheel turning in parts of a notch is the scroll area's, which scrolls by them as ever. Qt
+    // passes a wheel event on only when it comes from the system, so a test can only see the
+    // canvas let it go.
     Window w;
     w.showPages(3);
     const QPointF pos(300, 200);
     QWheelEvent fine(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &fine);
     QVERIFY(!fine.isAccepted());
-    QWheelEvent pixels(pos, w.canvas->mapToGlobal(pos), QPoint(0, -10), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-    QApplication::sendEvent(w.canvas, &pixels);
-    QVERIFY(!pixels.isAccepted());
     // A notch with Shift: the scroll area's, which moves a page.
     QWheelEvent shifted(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &shifted);
     QVERIFY(!shifted.isAccepted());
     QCOMPARE(w.canvas->zoom(), 1.0);
+}
+
+void TestInput::wheelNotchWithPixelsIsANotch()
+{
+    // On Wayland Qt gives a notch pixels too (KDE's: 15 a notch), without a touchpad's phases: it
+    // is a notch, easing the system's step as any other.
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QScrollBar *bar = w.verticalScrollBar();
+    bar->setValue(500);
+    const int step = notchStep(w);
+    const QPointF pos(300, 200);
+    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(w.canvas, &event);
+    QVERIFY(event.isAccepted());
+    w.now += 50;
+    QTRY_VERIFY(bar->value() > 500);
+    QVERIFY(bar->value() < 500 + step);
+    w.now += 100;
+    QTRY_COMPARE(bar->value(), 500 + step);
 }
 
 void TestInput::wheelStopsGlide()

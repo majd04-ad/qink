@@ -1425,8 +1425,9 @@ bool Widget::viewEvent(QEvent *event)
         return true;
     case QEvent::Wheel: {
         // With Ctrl the wheel zooms around the pointer. Without, a touchpad's scroll (it has
-        // phases) and whole notches of a mouse wheel are the canvas's. The rest is the scroll
-        // area's: a wheel turning in parts of a notch, pixels without phases, and other modifiers.
+        // phases) and whole notches of a mouse wheel are the canvas's, whether or not they come
+        // with pixels (on Wayland they do). The rest is the scroll area's: a wheel turning in parts
+        // of a notch, and other modifiers.
         const auto *wheel = static_cast<QWheelEvent *>(event);
         if (!wheel->modifiers().testFlag(Qt::ControlModifier)) {
             const QPoint angle = wheel->angleDelta();
@@ -1439,7 +1440,7 @@ bool Widget::viewEvent(QEvent *event)
             const bool fineWheel = fine != m_fineWheels.cend() && ms - *fine < 2000;
             if (wheel->phase() != Qt::NoScrollPhase) {
                 touchpadScroll(*wheel);
-            } else if (whole && !fineWheel && wheel->modifiers() == Qt::NoModifier && wheel->pixelDelta().isNull()) {
+            } else if (whole && !fineWheel && wheel->modifiers() == Qt::NoModifier) {
                 wheelNotch(*wheel);
             } else {
                 return false;
