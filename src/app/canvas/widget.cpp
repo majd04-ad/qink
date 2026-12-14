@@ -787,9 +787,12 @@ void Widget::paintEvent(QPaintEvent *event)
         const QPixmap &buffer = buffers.at(i);
         const QInkDoc::Page &page = m_editor.document().pages.at(i);
         const qreal pageHeight = page.pixelHeight(m_zoom, 1);
-        // Only pages in the area repainted: a long document has thousands. The selection's page
-        // always, as a selection may reach past it.
-        if ((pageTop + pageHeight < event->rect().top() || pageTop > event->rect().bottom() + 1) && !(selectionShown && i == m_editor.selection().pageNum())) {
+        // Only pages in the area repainted, or in the gaps beside them, where what a tool draws
+        // at a page's edge may reach: a long document has thousands. The selection's page always,
+        // as a selection may reach past it.
+        constexpr qreal Gap = QInkDoc::PageLayout::PageGap;
+        if ((pageTop + pageHeight + Gap < event->rect().top() || pageTop - Gap > event->rect().bottom() + 1)
+            && !(selectionShown && i == m_editor.selection().pageNum())) {
             pageTop += pageHeight + QInkDoc::PageLayout::PageGap;
             continue;
         }
