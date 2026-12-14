@@ -510,12 +510,29 @@ QByteArray pngBase64(const QImage &image)
     return png.toBase64();
 }
 
-// The PNG, in base64, written for each picture as it looks, so that a picture shown many times is
-// encoded once an export. Only pictures shown more than once are kept: one shown once would hold
-// its PNG to the end for nothing. Not for the pictures of PDF pages, each shown once.
+// A picture as it looks where it is shown: the picture, and its turn and stretch (none: upright).
+// Where it is shown does not change how it looks.
+using Look = QPair<qint64, QString>;
+
+bool isUpright(const QTransform &transform)
+{
+    return transform.m12() == 0 && transform.m21() == 0 && transform.m11() > 0 && transform.m22() > 0;
+}
+
+Look lookOf(const Image &image)
+{
+    const QTransform &t = image.m_transform;
+    return {image.m_image.cacheKey(),
+            isUpright(t) ? QString()
+                         : QStringLiteral("%1 %2 %3 %4").arg(t.m11(), 0, 'g', 17).arg(t.m12(), 0, 'g', 17).arg(t.m21(), 0, 'g', 17).arg(t.m22(), 0, 'g', 17)};
+}
+
+// The PNG, in base64, written for each look shown more than once, so that it is encoded once an
+// export; kept only until its last showing. A look shown once is never kept. Not for the pictures
+// of PDF pages, each shown once.
 struct PngCache {
-    QHash<qint64, int> shown; // how many times each picture is shown
-    QHash<QString, QByteArray> pngs;
+    QHash<Look, int> left; // how many showings of each look are still to be written
+    QHash<Look, QByteArray> pngs;
 };
 
 void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = nullptr)
@@ -527,20 +544,13 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     // saved as a picture of how it looks, with at least as many pixels per point as it has.
     const QTransform &transform = image.m_transform;
     const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
-    const bool upright = transform.m12() == 0 && transform.m21() == 0 && transform.m11() > 0 && transform.m22() > 0;
-    // Where it is shown does not change how it looks: its turn and stretch do.
-    if (cache && cache->shown.value(image.m_image.cacheKey()) < 2) {
-        cache = nullptr;
+    const bool upright = isUpright(transform);
+    const Look look = cache ? lookOf(image) : Look();
+    int *left = cache ? &cache->left[look] : nullptr;
+    if (left && *left < 2 && !cache->pngs.contains(look)) {
+        cache = nullptr; // shown once: nothing to keep
     }
-    const QString key = !cache ? QString()
-        : upright              ? QString::number(image.m_image.cacheKey())
-                               : QStringLiteral("%1 %2 %3 %4 %5")
-                                     .arg(image.m_image.cacheKey())
-                                     .arg(transform.m11(), 0, 'g', 17)
-                                     .arg(transform.m12(), 0, 'g', 17)
-                                     .arg(transform.m21(), 0, 'g', 17)
-                                     .arg(transform.m22(), 0, 'g', 17);
-    QByteArray png = cache ? cache->pngs.value(key) : QByteArray();
+    QByteArray png = cache ? cache->pngs.value(look) : QByteArray();
     if (png.isEmpty()) {
         QImage picture = image.m_image;
         if (!upright) {
@@ -556,8 +566,11 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
         }
         png = pngBase64(picture);
         if (cache) {
-            cache->pngs.insert(key, png);
+            cache->pngs.insert(look, png);
         }
+    }
+    if (cache && --*left == 0) {
+        cache->pngs.remove(look); // its last showing
     }
 
     writer.writeStartElement(QStringLiteral("image"));
@@ -710,7 +723,9 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     for (const Page &page : document.pages) {
         for (const std::unique_ptr<Element> &element : page.elements()) {
             if (auto image = dynamic_cast<const Image *>(element.get())) {
-                ++pngs.shown[image->m_image.cacheKey()];
+                if (!image->m_image.isNull()) {
+                    ++pngs.left[lookOf(*image)];
+                }
             }
         }
     }
