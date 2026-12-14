@@ -1295,7 +1295,6 @@ void TestFileFormat::strokeNumbersSeparatedByMoreSpacesRead()
     QCOMPARE(stroke->penWidth, 2.0);
 }
 
-// A dot without pressures has opened as a dot of pressure 0, and still does.
 void TestFileFormat::strokeNumbersOnLinesOfTheirOwnRead()
 {
     // Written by hand or by another program, the numbers may start and end on lines of their own.
@@ -1310,6 +1309,7 @@ void TestFileFormat::strokeNumbersOnLinesOfTheirOwnRead()
     QCOMPARE(stroke->pressures, QVector<qreal>({0.5, 1}));
 }
 
+// A dot without pressures has opened as a dot of pressure 0, and still does.
 void TestFileFormat::pointWithoutPressuresStillOpens()
 {
     Document read;
