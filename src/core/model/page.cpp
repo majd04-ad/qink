@@ -318,9 +318,34 @@ void Page::removeLastElement()
 
 void Page::insertElements(const std::vector<QPair<std::unique_ptr<Element>, size_t>> &elementsAndPositions)
 {
-    for (auto i = elementsAndPositions.size(); i != 0; --i) {
-        insertElement(elementsAndPositions[i - 1].second, elementsAndPositions[i - 1].first->clone());
+    // One pass: the positions are where each element ends up, given last first (as getElements
+    // gives them), so the inserted elements are walked from the back, beside the old ones.
+    if (elementsAndPositions.empty()) {
+        return;
     }
+    const size_t size = m_elements.size() + elementsAndPositions.size();
+    std::vector<std::unique_ptr<Element>> elements;
+    std::vector<QRectF> bounds;
+    elements.reserve(size);
+    bounds.reserve(size);
+    auto inserted = elementsAndPositions.rbegin();
+    size_t old = 0;
+    for (size_t position = 0; position < size; ++position) {
+        if (inserted != elementsAndPositions.rend() && inserted->second == position) {
+            std::unique_ptr<Element> element = inserted->first->clone();
+            bounds.push_back(element->boundingRect());
+            m_dirtyRect = m_dirtyRect.united(bounds.back());
+            elements.push_back(std::move(element));
+            ++inserted;
+        } else {
+            elements.push_back(std::move(m_elements[old]));
+            bounds.push_back(m_bounds[old]);
+            ++old;
+        }
+    }
+    m_elements = std::move(elements);
+    m_bounds = std::move(bounds);
+    changed();
 }
 
 void Page::insertElement(size_t position, std::unique_ptr<Element> element)

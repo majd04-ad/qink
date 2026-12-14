@@ -118,6 +118,7 @@ private Q_SLOTS:
     void pageKnowsWhereItsElementsLie();
     void strokeWithoutWidthIsLassoed();
     void selectionKnowsWhereItsTurnedElementsLie();
+    void insertElementsPutsThemBackWhereTheyWere();
     void lassoSelection_data();
     void lassoSelection();
     void removeAndReinsertKeepsOrder();
@@ -1596,6 +1597,33 @@ void TestModel::revisionChangesWithEveryChange()
     assigned = page;
     QCOMPARE(assigned.revision(), page.revision());
     QVERIFY(QInkDoc::Page().revision() != QInkDoc::Page().revision());
+}
+
+// Elements taken from a page (as a selection takes them, last position first) and put back (as its
+// undo does) are where they were, and each element's box is still beside it.
+void TestModel::insertElementsPutsThemBackWhereTheyWere()
+{
+    Page page;
+    QList<qreal> original;
+    for (int i = 0; i < 20; ++i) {
+        page.appendElement(strokeAt(10 * i, 0));
+        original.append(10 * i);
+    }
+    std::vector<QPair<std::unique_ptr<QInkDoc::Element>, size_t>> taken;
+    for (const size_t position : {19, 11, 4, 3, 0}) {
+        taken.emplace_back(page.elements().at(position)->clone(), position);
+    }
+    for (const auto &elementAndPosition : taken) {
+        page.removeElementAt(elementAndPosition.second);
+    }
+    QCOMPARE(page.elements().size(), size_t(15));
+
+    page.insertElements(taken);
+
+    QCOMPARE(firstXs(page), original);
+    for (size_t i = 0; i < page.elements().size(); ++i) {
+        QCOMPARE(page.elementBounds(i), page.elements().at(i)->boundingRect());
+    }
 }
 
 QTEST_MAIN(TestModel)
