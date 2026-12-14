@@ -510,21 +510,44 @@ QByteArray pngBase64(const QImage &image)
     return png.toBase64();
 }
 
-// A picture as it looks where it is shown: the picture, and its turn and stretch (none: upright).
-// Where it is shown does not change how it looks.
-using Look = QPair<qint64, QString>;
-
 bool isUpright(const QTransform &transform)
 {
     return transform.m12() == 0 && transform.m21() == 0 && transform.m11() > 0 && transform.m22() > 0;
 }
 
+// How a turned, flipped or stretched picture is drawn for Xournal++ 1.3, which fills an upright
+// box with an image: a picture of how it looks, with at least as many pixels per point as it has.
+struct Drawing {
+    QSize size;
+    QTransform transform; // from the picture's pixels to the drawing's
+};
+
+Drawing drawingOf(const Image &image)
+{
+    const QTransform &transform = image.m_transform;
+    const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
+    const qreal pixelsPerPoint = 1.0 / std::sqrt(std::abs(transform.determinant()));
+    const QSize size(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint));
+    return {size,
+            transform * QTransform::fromTranslate(-box.left(), -box.top()) * QTransform::fromScale(size.width() / box.width(), size.height() / box.height())};
+}
+
+// What a picture's PNG depends on: the picture, and for one not upright, its drawing exactly. Where
+// it is shown changes the drawing only by rounding, so places that round alike share it.
+using Look = QPair<qint64, QString>;
+
 Look lookOf(const Image &image)
 {
-    const QTransform &t = image.m_transform;
-    return {image.m_image.cacheKey(),
-            isUpright(t) ? QString()
-                         : QStringLiteral("%1 %2 %3 %4").arg(t.m11(), 0, 'g', 17).arg(t.m12(), 0, 'g', 17).arg(t.m21(), 0, 'g', 17).arg(t.m22(), 0, 'g', 17)};
+    if (isUpright(image.m_transform)) {
+        return {image.m_image.cacheKey(), QString()};
+    }
+    const Drawing drawing = drawingOf(image);
+    const QTransform &t = drawing.transform;
+    QString look = QStringLiteral("%1 %2").arg(drawing.size.width()).arg(drawing.size.height());
+    for (const qreal value : {t.m11(), t.m12(), t.m13(), t.m21(), t.m22(), t.m23(), t.m31(), t.m32(), t.m33()}) {
+        look += u' ' + QString::number(value, 'g', 17);
+    }
+    return {image.m_image.cacheKey(), look};
 }
 
 // The PNG, in base64, written for each look shown more than once, so that it is encoded once an
@@ -540,11 +563,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     if (image.m_image.isNull()) {
         return;
     }
-    // Xournal++ 1.3 fills an upright box with an image. A turned, flipped or stretched image is
-    // saved as a picture of how it looks, with at least as many pixels per point as it has.
-    const QTransform &transform = image.m_transform;
-    const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
-    const bool upright = isUpright(transform);
+    const QRectF box = image.m_transform.mapRect(QRectF(image.m_image.rect()));
     const Look look = cache ? lookOf(image) : Look();
     int *left = cache ? &cache->left[look] : nullptr;
     if (left && *left < 2 && !cache->pngs.contains(look)) {
@@ -553,15 +572,14 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     QByteArray png = cache ? cache->pngs.value(look) : QByteArray();
     if (png.isEmpty()) {
         QImage picture = image.m_image;
-        if (!upright) {
-            const qreal pixelsPerPoint = 1.0 / std::sqrt(std::abs(transform.determinant()));
-            picture = QImage(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint), QImage::Format_ARGB32_Premultiplied);
+        if (!isUpright(image.m_transform)) {
+            const Drawing drawing = drawingOf(image);
+            picture = QImage(drawing.size, QImage::Format_ARGB32_Premultiplied);
             picture.fill(Qt::transparent);
             QPainter painter(&picture);
             painter.setRenderHint(QPainter::SmoothPixmapTransform);
             painter.setRenderHint(QPainter::Antialiasing);
-            painter.setTransform(transform * QTransform::fromTranslate(-box.left(), -box.top())
-                                 * QTransform::fromScale(picture.width() / box.width(), picture.height() / box.height()));
+            painter.setTransform(drawing.transform);
             painter.drawImage(QPointF(0, 0), image.m_image);
         }
         png = pngBase64(picture);

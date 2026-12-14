@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -230,6 +231,7 @@ private Q_SLOTS:
     void exportKeepsImages();
     void exportSavesTurnedImagesAsTheyLook();
     void exportPictureShownAgainLooksAsEachShows();
+    void exportTurnedPictureShownAgainIsWrittenAsIfShownOnce();
     void exportRoundTripKeepsSampleDocument();
     void exportFailsForUnwritableFile();
 
@@ -1004,6 +1006,54 @@ void TestXopp::exportPictureShownAgainLooksAsEachShows()
     QCOMPARE(images[6]->m_image.size(), images[0]->m_image.size());
     QVERIFY(images[6]->m_image.pixelColor(39, 0).blue() > 200);
     QVERIFY(images[6]->m_image.pixelColor(0, 19).blue() < 50);
+}
+
+void TestXopp::exportTurnedPictureShownAgainIsWrittenAsIfShownOnce()
+{
+    // Where a turned picture is shown changes its drawing by rounding: a picture written once for
+    // many places must be the one each place would have alone, byte for byte.
+    QImage picture(173, 97, QImage::Format_ARGB32);
+    QRandomGenerator random(7);
+    for (int y = 0; y < picture.height(); ++y) {
+        for (int x = 0; x < picture.width(); ++x) {
+            picture.setPixel(x, y, random.generate() | 0xff000000);
+        }
+    }
+    const auto shown = [&](qreal x) {
+        QInkDoc::Image image(QPointF(0, 0));
+        image.m_image = picture;
+        image.m_transform = QTransform().rotate(90).scale(0.41, 0.41) * QTransform::fromTranslate(x, 200);
+        return image.clone();
+    };
+    const auto pictures = [](Document &document) {
+        QTemporaryDir dir;
+        const QString fileName = dir.filePath(QStringLiteral("out.xopp"));
+        XoppLosses losses;
+        if (!QInkDoc::saveXopp(document, fileName, losses)) {
+            return QList<QByteArray>();
+        }
+        const QByteArray xml = decompressedFile(fileName);
+        QList<QByteArray> found;
+        for (qsizetype at = xml.indexOf("<image"); at != -1; at = xml.indexOf("<image", at + 1)) {
+            const qsizetype start = xml.indexOf('>', at) + 1;
+            found << xml.mid(start, xml.indexOf("</image>", start) - start);
+        }
+        return found;
+    };
+    Document all;
+    QList<QByteArray> alone;
+    for (int i = 0; i < 30; ++i) {
+        const qreal x = 100 + i * 7.31;
+        all.pages.at(0).appendElement(shown(x));
+        Document one;
+        one.pages.at(0).appendElement(shown(x));
+        alone << pictures(one).value(0);
+    }
+    const QList<QByteArray> together = pictures(all);
+    QCOMPARE(together.size(), 30);
+    for (int i = 0; i < 30; ++i) {
+        QVERIFY2(together.at(i) == alone.at(i), qPrintable(QStringLiteral("showing %1").arg(i)));
+    }
 }
 
 void TestXopp::exportRoundTripKeepsSampleDocument()
