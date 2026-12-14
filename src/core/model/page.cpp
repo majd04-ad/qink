@@ -8,6 +8,7 @@
 
 #include <QPainter>
 
+#include <algorithm>
 #include <atomic>
 
 #include <cmath>
@@ -324,6 +325,13 @@ void Page::insertElements(const std::vector<QPair<std::unique_ptr<Element>, size
         return;
     }
     const size_t size = m_elements.size() + elementsAndPositions.size();
+    Q_ASSERT(elementsAndPositions.front().second < size);
+    Q_ASSERT(std::adjacent_find(elementsAndPositions.begin(),
+                                elementsAndPositions.end(),
+                                [](const auto &a, const auto &b) {
+                                    return a.second <= b.second;
+                                })
+             == elementsAndPositions.end());
     std::vector<std::unique_ptr<Element>> elements;
     std::vector<QRectF> bounds;
     elements.reserve(size);

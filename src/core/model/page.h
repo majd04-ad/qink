@@ -79,6 +79,8 @@ public:
     void removeFirstElement();
     void removeLastElement();
 
+    // Puts elements back where they were, as getElements gives them: each at the position it ends
+    // up at, positions unique and last first.
     void insertElements(const std::vector<QPair<std::unique_ptr<Element>, size_t>> &elementsAndPositions);
     void insertElement(size_t position, std::unique_ptr<Element> element);
 
