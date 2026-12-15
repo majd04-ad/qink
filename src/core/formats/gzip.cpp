@@ -39,6 +39,11 @@ bool fitsInZlib(const QByteArray &data)
 
 QByteArray gzipCompress(const QByteArray &data)
 {
+    return gzipCompress(data, {});
+}
+
+QByteArray gzipCompress(const QByteArray &data, const std::function<bool(qreal done)> &keepGoing)
+{
     if (data.isEmpty() || !fitsInZlib(data)) {
         return {};
     }
@@ -55,8 +60,19 @@ QByteArray gzipCompress(const QByteArray &data)
     stream.next_in = zlibInput(data);
     qsizetype remaining = data.size();
     int result = Z_OK;
+    // keepGoing is told every this many bytes taken in.
+    constexpr qsizetype TellEvery = 1 << 20;
+    qsizetype told = 0;
     while (result == Z_OK) {
         if (stream.avail_in == 0 && remaining > 0) {
+            const qsizetype taken = data.size() - remaining;
+            if (keepGoing && taken - told >= TellEvery) {
+                told = taken;
+                if (!keepGoing(qreal(taken) / qreal(data.size()))) {
+                    deflateEnd(&stream);
+                    return {};
+                }
+            }
             stream.avail_in = uInt(std::min<qsizetype>(remaining, ChunkSize));
             remaining -= stream.avail_in;
         }

@@ -262,6 +262,7 @@ private Q_SLOTS:
     void gzipKeepsEmptyDataEmpty();
     void gzipRejectsInvalidData();
     void gzipStopsAtTheSizeLimit();
+    void gzipCompressReportsAndStops();
     void containerRoundTrip();
     void containerLayout();
     void containerDeflatesAtNormalLevel();
@@ -1153,6 +1154,33 @@ void TestFileFormat::gzipKeepsEmptyDataEmpty()
 {
     QVERIFY(QInkDoc::gzipCompress(QByteArray()).isEmpty());
     QCOMPARE(QInkDoc::gzipDecompress(QByteArray()), std::optional<QByteArray>(QByteArray()));
+}
+
+// Compressing reports how far it has come, rising, and stops when told to; it writes the same
+// bytes as compressing at once.
+void TestFileFormat::gzipCompressReportsAndStops()
+{
+    QByteArray data;
+    std::mt19937 random(7);
+    for (int i = 0; i < 3'000'000; ++i) {
+        data.append(char('a' + random() % 20));
+    }
+    QList<qreal> done;
+    const QByteArray compressed = QInkDoc::gzipCompress(data, [&done](qreal fraction) {
+        done.append(fraction);
+        return true;
+    });
+    QCOMPARE(compressed, QInkDoc::gzipCompress(data));
+    QVERIFY(done.size() >= 2);
+    for (qsizetype i = 1; i < done.size(); ++i) {
+        QVERIFY(done.at(i) > done.at(i - 1));
+    }
+    QVERIFY(done.last() <= 1.0);
+    int calls = 0;
+    QVERIFY(QInkDoc::gzipCompress(data, [&calls](qreal) {
+                return ++calls < 2;
+            }).isEmpty());
+    QCOMPARE(calls, 2);
 }
 
 void TestFileFormat::gzipStopsAtTheSizeLimit()

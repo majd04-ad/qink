@@ -995,21 +995,35 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             return false;
         }
     }
+    // Compressed before any file is touched: the longest part after the XML, and cancelled, it
+    // leaves the files as they were.
     if (progress) {
-        progress->setPart(0.8, 1.0);
-        progress->report(0.0);
-        if (progress->cancelled()) {
-            return false;
+        progress->setPart(0.8, 0.97);
+    }
+    const QByteArray compressed = gzipCompress(xml, [progress](qreal done) {
+        if (!progress) {
+            return true;
         }
+        progress->report(done);
+        return !progress->cancelled();
+    });
+    if (compressed.isEmpty() || (progress && progress->cancelled())) {
+        return false;
+    }
+    if (progress) {
+        progress->setPart(0.97, 1.0);
     }
     // The PDF where Xournal++ looks for one attached to a .xopp: <file>.bg.pdf. If the .xopp then
     // cannot be written, the PDF there before is put back (or the new one taken away).
     const QString beside = fileName + QStringLiteral(".bg.pdf");
     std::optional<QByteArray> before;
     if (attached) {
-        QFile previous(beside);
-        if (previous.open(QIODevice::ReadOnly)) {
-            before = previous.readAll();
+        {
+            // Closed before it is replaced: Windows replaces no file held open.
+            QFile previous(beside);
+            if (previous.open(QIODevice::ReadOnly)) {
+                before = previous.readAll();
+            }
         }
         if (!writeFileSafely(beside, attached->data)) {
             qCWarning(lcDocument) << "Could not write" << beside;
@@ -1028,7 +1042,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             return false;
         }
     }
-    if (!writeGzipFile(fileName, xml)) {
+    if (!writeFileSafely(fileName, compressed)) {
         putBack();
         return false;
     }

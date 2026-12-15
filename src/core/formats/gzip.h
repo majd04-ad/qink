@@ -19,6 +19,9 @@ namespace QInkDoc
 // Compresses data into a gzip stream. Empty data stays empty; an empty result
 // for non-empty data means zlib failed.
 QByteArray gzipCompress(const QByteArray &data);
+// As gzipCompress(data), telling keepGoing every megabyte or so how much of data is compressed
+// (0 to 1); empty if keepGoing returns false.
+QByteArray gzipCompress(const QByteArray &data, const std::function<bool(qreal done)> &keepGoing);
 
 // The most gzipDecompress unpacks by default: 1 GiB, far more than any real document.
 constexpr qsizetype MaxDecompressedSize = qsizetype(1024) * 1024 * 1024;
