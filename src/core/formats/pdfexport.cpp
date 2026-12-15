@@ -3,6 +3,7 @@
 
 #include "core/formats/pdfexport.h"
 #include "core/formats/gzip.h"
+#include "core/formats/pdfexport_p.h"
 #include "core/logging.h"
 #include "core/model/document.h"
 
@@ -21,6 +22,7 @@
 #include <qpdf/QPDFWriter.hh>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -45,9 +47,90 @@ QPageSize pdfPageSize(const Page &page)
     return QPageSize(QSizeF(page.width(), page.height()), QPageSize::Point, QString(), QPageSize::ExactMatch);
 }
 
-// The notes: one PDF page per document page, at 72 dpi and without margins, so that painter
-// coordinates are points and pages are painted at zoom 1. A page showing a PDF page gets its
-// elements only: its paper is the PDF page under them.
+// A PDF the document shows, opened by qpdf once however many pages show it.
+struct Source {
+    QPDF pdf;
+    std::vector<QPDFPageObjectHelper> pages;
+    std::unique_ptr<QPDFAcroFormDocumentHelper> forms;
+};
+
+Source &sourceOf(std::map<QString, std::unique_ptr<Source>> &sources, const PdfRef &pdf)
+{
+    std::unique_ptr<Source> &source = sources[pdf->entryName];
+    if (!source) {
+        source = std::make_unique<Source>();
+        source->pdf.setSuppressWarnings(true);
+        // Read where it lies, in the document: its bytes outlive the export.
+        source->pdf.processMemoryFile(qPrintable(pdf->entryName),
+                                      pdf->data.constData(),
+                                      size_t(pdf->data.size()),
+                                      pdf->password.isEmpty() ? nullptr : pdf->password.constData());
+        source->pages = QPDFPageDocumentHelper(source->pdf).getAllPages();
+        source->forms = std::make_unique<QPDFAcroFormDocumentHelper>(source->pdf);
+    }
+    return *source;
+}
+
+std::atomic_bool rawNotes = true;
+
+// The notes of notesPage as a form XObject in out. Its stream is the page's content stream as Qt
+// compressed it, copied as it is: decoded and compressed again by qpdf, it would cost a third of
+// the export. A page of several content streams (Qt writes one) is made a form by qpdf.
+QPDFObjectHandle notesForm(QPDF &out, QPDFPageObjectHelper notesPage)
+{
+    QPDFObjectHandle page = notesPage.getObjectHandle();
+    QPDFObjectHandle contents = page.getKey("/Contents");
+    if (contents.isArray() && contents.getArrayNItems() == 1) {
+        contents = contents.getArrayItem(0);
+    }
+    if (!rawNotes || !contents.isStream()) {
+        return out.copyForeignObject(notesPage.getFormXObjectForPage());
+    }
+    QPDFObjectHandle form = QPDFObjectHandle::newStream(page.getOwningQPDF());
+    const QPDFObjectHandle streamDict = contents.getDict();
+    form.replaceStreamData(contents.getRawStreamData(), streamDict.getKey("/Filter"), streamDict.getKey("/DecodeParms"));
+    QPDFObjectHandle dict = form.getDict();
+    dict.replaceKey("/Type", QPDFObjectHandle::newName("/XObject"));
+    dict.replaceKey("/Subtype", QPDFObjectHandle::newName("/Form"));
+    dict.replaceKey("/BBox", notesPage.getMediaBox().shallowCopy());
+    const QPDFObjectHandle resources = notesPage.getAttribute("/Resources", false);
+    dict.replaceKey("/Resources", resources.isDictionary() ? resources : QPDFObjectHandle::newDictionary());
+    if (const QPDFObjectHandle group = page.getKey("/Group"); group.isDictionary()) {
+        dict.replaceKey("/Group", group);
+    }
+    return out.copyForeignObject(form);
+}
+
+// Lays the form XObject notes over page, on what the page shows (its crop box), upright however
+// the page is turned. The page gets resources of its own, so that a PDF page shown twice gets
+// each page's notes.
+void overlay(QPDF &out, QPDFPageObjectHelper page, QPDFObjectHandle notes, int &suffix)
+{
+    QPDFObjectHandle resources = page.getAttribute("/Resources", true);
+    resources = resources.isDictionary() ? resources.shallowCopy() : QPDFObjectHandle::newDictionary();
+    page.getObjectHandle().replaceKey("/Resources", resources);
+    QPDFObjectHandle xobjects = resources.getKey("/XObject");
+    xobjects = xobjects.isDictionary() ? xobjects.shallowCopy() : QPDFObjectHandle::newDictionary();
+    resources.replaceKey("/XObject", xobjects);
+    const std::string name = resources.getUniqueResourceName("/QInkNotes", suffix);
+    xobjects.replaceKey(name, notes);
+    // What the page shows: its crop box within its media box, as PDF readers clip it.
+    const QPDFObjectHandle::Rectangle crop = page.getCropBox().getArrayAsRectangle();
+    const QPDFObjectHandle::Rectangle media = page.getMediaBox().getArrayAsRectangle();
+    const QPDFObjectHandle::Rectangle shown(std::max(crop.llx, media.llx),
+                                            std::max(crop.lly, media.lly),
+                                            std::min(crop.urx, media.urx),
+                                            std::min(crop.ury, media.ury));
+    // Notes as big as the page: they fill it, in whatever direction a fraction of a point is off.
+    const std::string place = page.placeFormXObject(notes, name, shown, true, true, true);
+    // The page's own drawing in a state of its own, so that what it leaves set does not touch the
+    // notes.
+    page.addPageContents(out.newStream(std::string("q\n")), true);
+    page.addPageContents(out.newStream("\nQ\n" + place), false);
+}
+
+}
+
 std::optional<QByteArray> notesOf(const Document &document)
 {
     QBuffer buffer;
@@ -88,58 +171,9 @@ std::optional<QByteArray> notesOf(const Document &document)
     return buffer.data();
 }
 
-// A PDF the document shows, opened by qpdf once however many pages show it.
-struct Source {
-    QPDF pdf;
-    std::vector<QPDFPageObjectHelper> pages;
-    std::unique_ptr<QPDFAcroFormDocumentHelper> forms;
-};
-
-Source &sourceOf(std::map<QString, std::unique_ptr<Source>> &sources, const PdfRef &pdf)
+void setRawNotesForTests(bool raw)
 {
-    std::unique_ptr<Source> &source = sources[pdf->entryName];
-    if (!source) {
-        source = std::make_unique<Source>();
-        source->pdf.setSuppressWarnings(true);
-        // Read where it lies, in the document: its bytes outlive the export.
-        source->pdf.processMemoryFile(qPrintable(pdf->entryName),
-                                      pdf->data.constData(),
-                                      size_t(pdf->data.size()),
-                                      pdf->password.isEmpty() ? nullptr : pdf->password.constData());
-        source->pages = QPDFPageDocumentHelper(source->pdf).getAllPages();
-        source->forms = std::make_unique<QPDFAcroFormDocumentHelper>(source->pdf);
-    }
-    return *source;
-}
-
-// Lays the form XObject notes over page, on what the page shows (its crop box), upright however
-// the page is turned. The page gets resources of its own, so that a PDF page shown twice gets
-// each page's notes.
-void overlay(QPDF &out, QPDFPageObjectHelper page, QPDFObjectHandle notes, int &suffix)
-{
-    QPDFObjectHandle resources = page.getAttribute("/Resources", true);
-    resources = resources.isDictionary() ? resources.shallowCopy() : QPDFObjectHandle::newDictionary();
-    page.getObjectHandle().replaceKey("/Resources", resources);
-    QPDFObjectHandle xobjects = resources.getKey("/XObject");
-    xobjects = xobjects.isDictionary() ? xobjects.shallowCopy() : QPDFObjectHandle::newDictionary();
-    resources.replaceKey("/XObject", xobjects);
-    const std::string name = resources.getUniqueResourceName("/QInkNotes", suffix);
-    xobjects.replaceKey(name, notes);
-    // What the page shows: its crop box within its media box, as PDF readers clip it.
-    const QPDFObjectHandle::Rectangle crop = page.getCropBox().getArrayAsRectangle();
-    const QPDFObjectHandle::Rectangle media = page.getMediaBox().getArrayAsRectangle();
-    const QPDFObjectHandle::Rectangle shown(std::max(crop.llx, media.llx),
-                                            std::max(crop.lly, media.lly),
-                                            std::min(crop.urx, media.urx),
-                                            std::min(crop.ury, media.ury));
-    // Notes as big as the page: they fill it, in whatever direction a fraction of a point is off.
-    const std::string place = page.placeFormXObject(notes, name, shown, true, true, true);
-    // The page's own drawing in a state of its own, so that what it leaves set does not touch the
-    // notes.
-    page.addPageContents(out.newStream(std::string("q\n")), true);
-    page.addPageContents(out.newStream("\nQ\n" + place), false);
-}
-
+    rawNotes = raw;
 }
 
 bool write(const Document &document, const QString &fileName, QString *error)
@@ -192,7 +226,7 @@ bool write(const Document &document, const QString &fileName, QString *error)
             QPDFPageObjectHelper added(out.getAllPages().back());
             // Annotations and form fields of its own, as copying the page leaves them shared.
             outForms.fixCopiedAnnotations(added.getObjectHandle(), from.getObjectHandle(), *source.forms);
-            overlay(out, added, out.copyForeignObject(QPDFPageObjectHelper(notesPages[i]).getFormXObjectForPage()), suffix);
+            overlay(out, added, notesForm(out, notesPages[i]), suffix);
         }
 
         QPDFWriter writer(out);

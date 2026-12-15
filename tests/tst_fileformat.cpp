@@ -11,6 +11,7 @@
 #include "core/formats/loadprogress.h"
 #include "core/formats/numbertext.h"
 #include "core/formats/pdfexport.h"
+#include "core/formats/pdfexport_p.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
@@ -38,6 +39,11 @@
 #include <QTest>
 
 #include <poppler-qt6.h>
+#include <qpdf/Buffer.hh>
+#include <qpdf/Pl_Flate.hh>
+#include <qpdf/QPDF.hh>
+#include <qpdf/QPDFPageDocumentHelper.hh>
+#include <qpdf/QPDFPageObjectHelper.hh>
 #include <zip.h>
 
 #include <atomic>
@@ -239,6 +245,8 @@ private Q_SLOTS:
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
     void exportPdfWritesEveryPage();
+    void exportedNotesAreCompressedOnce();
+    void exportedPdfPagesLookTheSame();
     void exportPdfDrawsBackgrounds();
     void gzipRoundTrip();
     void gzipKeepsEmptyDataEmpty();
@@ -2395,6 +2403,54 @@ std::unique_ptr<QInkDoc::Element> blackLine()
     return makeStroke(QPolygonF({QPointF(40, 60), QPointF(100, 60)}), {1.0, 1.0}, Qt::black, 6.0, QInkDoc::solidLinePattern).clone();
 }
 
+// The raw (still compressed) bytes of a stream, and its filter's name ("" when none or several).
+std::pair<QByteArray, QByteArray> rawStream(QPDFObjectHandle stream)
+{
+    const std::shared_ptr<Buffer> raw = stream.getRawStreamData();
+    QPDFObjectHandle filter = stream.getDict().getKey("/Filter");
+    if (filter.isArray() && filter.getArrayNItems() == 1) {
+        filter = filter.getArrayItem(0);
+    }
+    return {QByteArray(reinterpret_cast<const char *>(raw->getBuffer()), qsizetype(raw->getSize())),
+            filter.isName() ? QByteArray::fromStdString(filter.getName()) : QByteArray()};
+}
+
+// Pages of every kind an export lays notes on or draws: PDF pages upright, turned and cropped,
+// and paper pages, with pen, highlighter, text and a picture.
+Document pagesOfEveryKindToExport(const QInkDoc::Pdf::OpenedFile &opened)
+{
+    Document doc;
+    doc.pages.clear();
+    for (int i = 0; i < 3; ++i) {
+        doc.pages.push_back(pageOn(opened, i));
+    }
+    QInkDoc::Page lined;
+    lined.setWidth(300);
+    lined.setHeight(400);
+    lined.setBackground(QInkDoc::PageBackground::fromXournal(u"lined", {}));
+    doc.pages.push_back(lined);
+    for (size_t i = 0; i < doc.pages.size(); ++i) {
+        QInkDoc::Page &page = doc.pages.edit(i);
+        page.appendElement(blackLine());
+        page.appendElement(makeStroke(QPolygonF({QPointF(20, 120), QPointF(150, 140), QPointF(60, 180)}),
+                                      {0.5, 0.9, 0.7},
+                                      QColor(255, 255, 0, 0x7f),
+                                      12.0,
+                                      QInkDoc::solidLinePattern)
+                               .clone());
+        QInkDoc::Text text;
+        text.m_text = QStringLiteral("Notes %1").arg(i);
+        text.m_font.setPointSizeF(14);
+        text.m_transform = QTransform::fromTranslate(30, 220);
+        page.appendElement(text.clone());
+        QInkDoc::Image image(QPointF(120, 230));
+        image.m_image = QImage(8, 6, QImage::Format_ARGB32);
+        image.m_image.fill(QColor(10, 120, 200));
+        page.appendElement(image.clone());
+    }
+    return doc;
+}
+
 }
 
 void TestFileFormat::pdfPagesRoundTrip()
@@ -2627,6 +2683,73 @@ void TestFileFormat::copiedPagePictureShowsThePdf()
     QVERIFY(qRed(paper) > 240 && qGreen(paper) > 240 && qBlue(paper) > 240);
 }
 
+// The notes are laid over a PDF page as Qt compressed them: the same bytes, compressed once.
+void TestFileFormat::exportedNotesAreCompressedOnce()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}));
+    Document doc;
+    doc.pages.edit(0) = pageOn(opened, 0);
+    doc.pages.edit(0).appendElement(blackLine());
+    const std::optional<QByteArray> notes = QInkDoc::PdfExport::notesOf(doc);
+    QVERIFY(notes);
+    QPDF notesPdf;
+    notesPdf.processMemoryFile("notes", notes->constData(), size_t(notes->size()));
+    QPDFObjectHandle contents = QPDFPageDocumentHelper(notesPdf).getAllPages().at(0).getObjectHandle().getKey("/Contents");
+    if (contents.isArray()) {
+        QCOMPARE(contents.getArrayNItems(), 1);
+        contents = contents.getArrayItem(0);
+    }
+    const auto [qtBytes, qtFilter] = rawStream(contents);
+    QCOMPARE(qtFilter, QByteArray("/FlateDecode"));
+
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QString error;
+    // qpdf at another level than Qt's, so that notes compressed again would show.
+    Pl_Flate::setCompressionLevel(1);
+    const bool written = QInkDoc::PdfExport::write(doc, out, &error);
+    Pl_Flate::setCompressionLevel(-1);
+    QVERIFY2(written, qPrintable(error));
+    QPDF exported;
+    exported.processFile(qPrintable(out));
+    QPDFObjectHandle xobjects = QPDFPageDocumentHelper(exported).getAllPages().at(0).getObjectHandle().getKey("/Resources").getKey("/XObject");
+    QVERIFY(xobjects.isDictionary());
+    std::optional<QPDFObjectHandle> form;
+    for (const std::string &key : xobjects.getKeys()) {
+        if (QByteArray::fromStdString(key).startsWith("/QInkNotes")) {
+            form = xobjects.getKey(key);
+        }
+    }
+    QVERIFY(form && form->isStream());
+    const auto [formBytes, formFilter] = rawStream(*form);
+    QCOMPARE(formFilter, QByteArray("/FlateDecode"));
+    QVERIFY(formBytes == qtBytes);
+}
+
+// Laid over as Qt compressed them, the notes look as when qpdf compressed them again.
+void TestFileFormat::exportedPdfPagesLookTheSame()
+{
+    QTemporaryDir dir;
+    PdfFixtures::Spec turned = pdfPage(QSizeF(200, 300), QRectF(20, 200, 40, 40));
+    turned.rotate = 90;
+    PdfFixtures::Spec cropped = pdfPage(QSizeF(300, 400));
+    cropped.cropBox = QRectF(40, 60, 200, 250);
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300), QRectF(20, 200, 40, 40)), turned, cropped}));
+    const Document doc = pagesOfEveryKindToExport(opened);
+    const QString again = dir.filePath(QStringLiteral("again.pdf"));
+    const QString raw = dir.filePath(QStringLiteral("raw.pdf"));
+    QString error;
+    QInkDoc::PdfExport::setRawNotesForTests(false);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, again, &error), qPrintable(error));
+    QInkDoc::PdfExport::setRawNotesForTests(true);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, raw, &error), qPrintable(error));
+    for (int i = 0; i < int(doc.pages.size()); ++i) {
+        const QImage expected = exportedPage(again, i);
+        QVERIFY(!expected.isNull());
+        QVERIFY2(exportedPage(raw, i) == expected, qPrintable(QString::number(i)));
+    }
+}
+
 // The PDF's own text stays text in the export.
 void TestFileFormat::exportKeepsThePdfsText()
 {
@@ -2805,6 +2928,7 @@ void TestFileFormat::cleanup()
     SizeLimit::setAskAboveForTests(0);
     QInkDoc::ReadThreads::setPieceBytes(0);
     QInkDoc::ReadThreads::setEnabled(true);
+    QInkDoc::PdfExport::setRawNotesForTests(true);
 }
 
 // What a document needs in memory: its page XML seven times over, the rest as it is.
