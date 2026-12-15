@@ -155,7 +155,9 @@ public:
         return end();
     }
 
-    // Changing a page: copies it first if a copy of the list still shares it.
+    // Changing a page: copies it first if a copy of the list still shares it. Page i may then be a
+    // new object: a Page & or element read from it before is the copy's, not this list's, and
+    // must be read again after the change.
     Page &edit(size_t i);
     Page &editBack();
 

@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <optional>
 
 using QInkDoc::Page;
@@ -126,6 +127,7 @@ private Q_SLOTS:
     void editingCopiesThatPageOnly();
     void editingAnUnsharedPageDoesNotCopy();
     void copyTakenWhileEditingKeepsItsPages();
+    void copyFreedOnAnotherThreadWhileEditing();
     void lassoSelection_data();
     void lassoSelection();
     void removeAndReinsertKeepsOrder();
@@ -1708,6 +1710,31 @@ void TestModel::copyTakenWhileEditingKeepsItsPages()
     QVERIFY(!differs);
     QCOMPARE(copy.pages.at(0).elements().size(), size_t(1));
     QCOMPARE(original.pages.at(0).elements().size(), size_t(301));
+}
+
+// Copies freed on another thread while the list they came from is edited: each edit sees the page
+// as it last changed it, whether or not a copy still shared it.
+void TestModel::copyFreedOnAnotherThreadWhileEditing()
+{
+    QInkDoc::PageList list = fivePages();
+    for (int round = 0; round < 200; ++round) {
+        auto copy = std::make_unique<QInkDoc::PageList>(list);
+        QThread *freeing = QThread::create([held = std::move(copy)]() mutable {
+            size_t elements = 0;
+            for (const Page &page : *held) {
+                elements += page.elements().size();
+            }
+            Q_UNUSED(elements);
+            held.reset();
+        });
+        freeing->start();
+        list.edit(0).appendElement(strokeAt(round, 200));
+        list.edit(0).appendElement(strokeAt(round, 300));
+        QVERIFY(freeing->wait(10000));
+        delete freeing;
+    }
+    QCOMPARE(list.at(0).elements().size(), size_t(401));
+    QCOMPARE(list.at(1).elements().size(), size_t(1));
 }
 
 QTEST_MAIN(TestModel)

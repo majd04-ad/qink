@@ -176,7 +176,7 @@ const QRectF &Page::dirtyRect() const
     return m_dirtyRect;
 }
 
-void Page::clearDirtyRect()
+void Page::clearDirtyRect() const
 {
     m_dirtyRect = QRectF(0.0, 0.0, 0.0, 0.0);
 }

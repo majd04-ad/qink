@@ -80,7 +80,8 @@ void Writer::write(Document snapshot, quint64 stamp)
         generation = m_generation;
         wasWaiting = m_waiting.has_value();
         // The snapshot it replaces is freed here, on the main thread where it was made; the one
-        // written is sent back here to be freed.
+        // written is sent back here to be freed. Its pages are shared with the window's until
+        // changed (PageList), and their counts must change only on the main thread.
         m_waiting = Waiting{std::move(snapshot), stamp, generation};
     }
     if (!wasWaiting) {

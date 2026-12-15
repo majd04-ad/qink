@@ -183,7 +183,7 @@ void TextTool::startEditing(QPointF mousePos, size_t index)
 
     const size_t pageNum = m_host.pageLayout().pageAt(mousePos.y());
     m_pageNum = pageNum;
-    auto text = dynamic_cast<QInkDoc::Text *>(m_host.editor().document().pages.at(pageNum).elements().at(index).get());
+    auto text = dynamic_cast<const QInkDoc::Text *>(m_host.editor().document().pages.at(pageNum).elements().at(index).get());
     if (!text) {
         qCDebug(lcUi) << "Element" << index << "on page" << pageNum << "is not text: not editing it";
         return;

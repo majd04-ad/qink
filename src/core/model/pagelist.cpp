@@ -4,6 +4,7 @@
 #include "core/model/pagelist.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace QInkDoc
 {
@@ -27,9 +28,14 @@ PageList::PageList(std::initializer_list<Page> pages)
 Page &PageList::edit(size_t i)
 {
     std::shared_ptr<Page> &page = m_pages.at(i);
-    // Only this list's own thread copies the list, so a page held here alone stays so.
+    // Pages are shared, and their counts change, only on the thread that owns the list (the GUI
+    // thread): copies read on other threads are handed back to it to be freed (RecoveryWriter).
+    // So a page held here alone stays so while it is changed. The fence orders the change after
+    // any reads a copy freed elsewhere made, should one ever be.
     if (page.use_count() > 1) {
         page = std::make_shared<Page>(*page);
+    } else {
+        std::atomic_thread_fence(std::memory_order_acquire);
     }
     return *page;
 }

@@ -141,7 +141,7 @@ void PageRenderer::renderDirty(const Settings &settings)
         const QRectF &dirtyRect = m_document.pages.at(pageNum).dirtyRect();
         if (!dirtyRect.isNull()) {
             renderRegion(pageNum, QRectF(dirtyRect.topLeft() * settings.zoom, dirtyRect.bottomRight() * settings.zoom), settings);
-            m_document.pages.edit(pageNum).clearDirtyRect();
+            m_document.pages[pageNum].clearDirtyRect();
         }
     }
 }

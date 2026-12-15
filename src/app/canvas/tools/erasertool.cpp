@@ -67,8 +67,11 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
     size_t pageNum = m_host.pageLayout().pageAt(mousePos.y());
     QPointF pagePos = m_host.pageLayout().toPage(mousePos, pageNum);
 
-    const QInkDoc::Page &page = m_host.editor().document().pages[pageNum];
-    const std::vector<std::unique_ptr<QInkDoc::Element>> &elements = page.elements();
+    // The page as it is now, read again after each change: a change copies the page while a save
+    // or recovery copy shares it (PageList::edit), and the elements read before are the copy's.
+    const auto page = [this, pageNum]() -> const QInkDoc::Page & {
+        return m_host.editor().document().pages[pageNum];
+    };
 
     // 10 points at zoom 1 and 100%, growing with the zoom and the display scale.
     qreal eraserWidth = 10 * m_host.zoom() * m_host.renderSettings().devicePixelRatio;
@@ -90,13 +93,13 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
 
     if (!wholeStrokes) {
         bool intersected;
-        for (size_t i = elements.size(); i-- > 0;) // reverse loop for size_t
+        for (size_t i = page().elements().size(); i-- > 0;) // reverse loop for size_t
         {
-            auto stroke = dynamic_cast<QInkDoc::Stroke *>(elements.at(i).get());
+            auto stroke = dynamic_cast<const QInkDoc::Stroke *>(page().elements().at(i).get());
             if (nullptr != stroke) {
                 // The box the page keeps, the pen's width around the points: a straight stroke
                 // without width gives it no height, and boxesMeet still counts it.
-                if (QInk::boxesMeet(rectE, page.elementBounds(i))) {
+                if (QInk::boxesMeet(rectE, page().elementBounds(i))) {
                     for (int j = 0; j < stroke->points.length() - 1; ++j) {
                         QLineF line = QLineF(stroke->points.at(j), stroke->points.at(j + 1));
                         if (line.intersects(lineA, &iPointA) == QLineF::BoundedIntersection && iPointA != stroke->points.first()
@@ -161,12 +164,12 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
 
     rectE = QRectF(pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0);
 
-    for (size_t i = 0; i < elements.size(); ++i) {
-        auto stroke = dynamic_cast<QInkDoc::Stroke *>(elements.at(i).get());
+    for (size_t i = 0; i < page().elements().size(); ++i) {
+        auto stroke = dynamic_cast<const QInkDoc::Stroke *>(page().elements().at(i).get());
         if (nullptr != stroke) {
             // The box the page keeps, the pen's width around the points: a straight stroke
             // without width gives it no height, and boxesMeet still counts it.
-            if (QInk::boxesMeet(rectE, page.elementBounds(i))) {
+            if (QInk::boxesMeet(rectE, page().elementBounds(i))) {
                 bool foundStrokeToDelete = false;
                 for (int j = 0; j < stroke->points.length(); ++j) {
                     if (rectE.contains(stroke->points.at(j))) {

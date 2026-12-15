@@ -473,6 +473,7 @@ private Q_SLOTS:
     void undoingPageChangesResizesCanvas();
     void pageChangesKeepCanvasInPlace();
     void eraserStrokeIsOneUndoStep();
+    void eraserSplitsWhileASaveHoldsThePage();
     void eraserErasesStrokeWithoutWidth();
     void pageBufferShowsTheBackground();
     void erasedStrokeShowsTheBackgroundAgain();
@@ -1138,6 +1139,26 @@ void TestCommands::eraserErasesStrokeWithoutWidth()
     canvas.widget->setCurrentTool(Widget::Tool::STROKE_ERASER);
     canvas.draw({{150, 90}, {150, 100}, {150, 110}});
     QVERIFY(canvas.page(0).elements().empty());
+}
+
+// The eraser splits a stroke on a page a save or recovery copy still holds (shares) as on any
+// other: the page is copied once, and the copy keeps the page as it was.
+void TestCommands::eraserSplitsWhileASaveHoldsThePage()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.draw({{100, 100}, {300, 100}});
+    canvas.draw({{100, 300}, {300, 300}});
+    QCOMPARE(canvas.document().pages.at(0).elements().size(), size_t(2));
+    const QInkDoc::Document held = canvas.widget->snapshot();
+    canvas.widget->setCurrentTool(Widget::Tool::ERASER);
+    QList<QPointF> path;
+    for (int y = 60; y <= 140; y += 2) {
+        path.append(QPointF(200, y));
+    }
+    canvas.draw(path);
+    QCOMPARE(canvas.document().pages.at(0).elements().size(), size_t(3));
+    QCOMPARE(held.pages.at(0).elements().size(), size_t(2));
 }
 
 void TestCommands::eraserStrokeIsOneUndoStep()

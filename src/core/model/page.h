@@ -55,8 +55,11 @@ public:
     // units), or all of the page for a null region.
     void paintBackground(QPainter &painter, qreal zoom, QRectF region = QRectF()) const;
 
+    // What changed since the page was last drawn: the renderer's to-do, not part of the page's
+    // content. Cleared through a const page, so that a page a save or recovery copy shares is not
+    // copied for it (no other thread reads it).
     const QRectF &dirtyRect() const;
-    void clearDirtyRect();
+    void clearDirtyRect() const;
 
     // Which state of the page this is: a number taken anew, from one counter for all pages, by every
     // change to the page's elements, size, colour or paper. A copy has its page's revision, as it
@@ -112,7 +115,7 @@ private:
     qreal m_width; // post script units
     qreal m_height; // post script units
 
-    QRectF m_dirtyRect;
+    mutable QRectF m_dirtyRect;
     quint64 m_revision = 0;
     std::vector<QRectF> m_bounds; // elementBounds, one for each element
 
