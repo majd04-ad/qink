@@ -1524,7 +1524,13 @@ void TestFileFormat::numberTextIsQtsText()
                                   1e10,
                                   9.9999995e-5,
                                   0.0001,
-                                  0.000099999};
+                                  0.000099999,
+                                  // exact halves, rounded to even
+                                  1234565,
+                                  1234575,
+                                  12345678905,
+                                  0.125,
+                                  -2.5};
     std::mt19937_64 random(20261214);
     std::uniform_real_distribution<double> page(-2000, 2000);
     std::uniform_real_distribution<double> mantissa(-1, 1);
@@ -1532,6 +1538,7 @@ void TestFileFormat::numberTextIsQtsText()
     for (int i = 0; i < 500000; ++i) {
         values.push_back(page(random));
         values.push_back(std::ldexp(mantissa(random), exponent(random)));
+        values.push_back(std::round(page(random) * 100) / 100); // as typed or rounded
     }
     for (const int precision : {6, 10}) {
         for (const double value : values) {
