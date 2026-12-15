@@ -252,6 +252,11 @@ private Q_SLOTS:
     void pdfExportCancelsWithoutAFile();
     void pdfExportReportsProgress();
     void pdfExportFailureLeavesNoFile();
+    void exportedPicturesAreStoredOnce();
+    void pdfExportWithoutThreadsIsOnePiece();
+    void pdfExportIsCompleteAtItsEnd();
+    void cancelledExportLeavesTheFileAsItWas();
+    void textSharedByManyPagesExportsOnThreads();
     void exportPdfDrawsBackgrounds();
     void gzipRoundTrip();
     void gzipKeepsEmptyDataEmpty();
@@ -2470,6 +2475,28 @@ Document manyPagesToExport(const QInkDoc::Pdf::OpenedFile &opened)
     return doc;
 }
 
+// How many objects of an exported PDF are pictures, and how many describe a font.
+std::pair<int, int> picturesAndFonts(const QString &fileName)
+{
+    QPDF pdf;
+    pdf.processFile(fileName.toLocal8Bit().constData());
+    int pictures = 0;
+    int fonts = 0;
+    for (QPDFObjectHandle object : pdf.getAllObjects()) {
+        const QPDFObjectHandle dict = object.isStream() ? object.getDict() : object;
+        if (!dict.isDictionary()) {
+            continue;
+        }
+        if (object.isStream() && dict.getKey("/Subtype").isNameAndEquals("/Image")) {
+            ++pictures;
+        }
+        if (dict.getKey("/Type").isNameAndEquals("/FontDescriptor")) {
+            ++fonts;
+        }
+    }
+    return {pictures, fonts};
+}
+
 }
 
 void TestFileFormat::pdfPagesRoundTrip()
@@ -3024,6 +3051,123 @@ void TestFileFormat::pdfExportFailureLeavesNoFile()
     QVERIFY(!error.isEmpty());
     QCOMPARE(QDir(locked).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
 #endif
+}
+
+// Drawn in pieces, the same picture on many pages is still stored once, as one piece stores it.
+void TestFileFormat::exportedPicturesAreStoredOnce()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    const QString one = dir.filePath(QStringLiteral("one.pdf"));
+    const QString pieces = dir.filePath(QStringLiteral("pieces.pdf"));
+    QString error;
+    QInkDoc::PdfExport::setPagesPerPieceForTests(100000);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, one, &error), qPrintable(error));
+    QInkDoc::PdfExport::setPagesPerPieceForTests(17);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, pieces, &error), qPrintable(error));
+    const int inOne = picturesAndFonts(one).first;
+    const int inPieces = picturesAndFonts(pieces).first;
+    QVERIFY(inOne > 0);
+    QVERIFY2(inPieces <= inOne, qPrintable(QStringLiteral("%1 pictures, %2 in one piece").arg(inPieces).arg(inOne)));
+}
+
+// Without threads (ReadThreads::setEnabled(false)) the notes are drawn as one piece.
+void TestFileFormat::pdfExportWithoutThreadsIsOnePiece()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    const QString one = dir.filePath(QStringLiteral("one.pdf"));
+    const QString unthreaded = dir.filePath(QStringLiteral("unthreaded.pdf"));
+    QString error;
+    QInkDoc::PdfExport::setPagesPerPieceForTests(100000);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, one, &error), qPrintable(error));
+    QInkDoc::PdfExport::setPagesPerPieceForTests(17);
+    QInkDoc::ReadThreads::setEnabled(false);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, unthreaded, &error), qPrintable(error));
+    QCOMPARE(picturesAndFonts(unthreaded), picturesAndFonts(one));
+}
+
+// 100 is reported once the file is there, complete.
+void TestFileFormat::pdfExportIsCompleteAtItsEnd()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QInkDoc::LoadProgress progress;
+    std::optional<bool> thereAt100;
+    progress.onPercent = [&thereAt100, &out](int percent) {
+        if (percent == 100 && !thereAt100) {
+            thereAt100 = QFileInfo::exists(out);
+        }
+    };
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error, &progress), qPrintable(error));
+    QCOMPARE(thereAt100, std::optional<bool>(true));
+}
+
+// Cancelled before qpdf writes, an export leaves the file of that name as it was, also where it
+// would be written in place (a folder read-only but for the file).
+void TestFileFormat::cancelledExportLeavesTheFileAsItWas()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    QTemporaryDir dir;
+    const QString locked = dir.filePath(QStringLiteral("locked"));
+    QVERIFY(QDir().mkpath(locked));
+    const QString out = locked + QStringLiteral("/out.pdf");
+    QVERIFY(PdfFixtures::write(out, QByteArray("the PDF exported before")));
+    QVERIFY(QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    auto unlock = qScopeGuard([&locked] {
+        QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    });
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    QInkDoc::PdfExport::setPagesPerPieceForTests(17);
+    QInkDoc::LoadProgress progress;
+    progress.onPercent = [&progress](int percent) {
+        if (percent > 60) { // laying the notes over the PDF's pages
+            progress.cancel();
+        }
+    };
+    QString error;
+    QVERIFY(!QInkDoc::PdfExport::write(doc, out, &error, &progress));
+    QFile kept(out);
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), QByteArray("the PDF exported before"));
+#endif
+}
+
+// Text copied onto many pages, its font shared, is drawn by many threads at once: it exports as
+// on one thread.
+void TestFileFormat::textSharedByManyPagesExportsOnThreads()
+{
+    QTemporaryDir dir;
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("The same title on every page");
+    text.m_font.setPointSizeF(18);
+    text.m_transform = QTransform::fromTranslate(20, 40);
+    Document doc;
+    doc.pages.clear();
+    QInkDoc::Page page;
+    page.appendElement(text.clone());
+    for (int i = 0; i < 2000; ++i) {
+        doc.pages.push_back(page);
+    }
+    const QString one = dir.filePath(QStringLiteral("one.pdf"));
+    QString error;
+    QInkDoc::PdfExport::setPagesPerPieceForTests(100000);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, one, &error), qPrintable(error));
+    const QImage expected = exportedPage(one, 0);
+    QInkDoc::PdfExport::setPagesPerPieceForTests(1);
+    for (int run = 0; run < 3; ++run) {
+        const QString pieces = dir.filePath(QStringLiteral("pieces.pdf"));
+        QVERIFY2(QInkDoc::PdfExport::write(doc, pieces, &error), qPrintable(error));
+        QVERIFY(exportedPage(pieces, 1999) == expected);
+    }
 }
 
 void TestFileFormat::failedExportReturnsAnError()

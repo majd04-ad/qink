@@ -249,6 +249,7 @@ private Q_SLOTS:
     void importAsksThePdfsPassword();
     void exportWritesThePdfBeside();
     void failedExportLeavesThePdfBesideAsItWas();
+    void exportCancelledAfterThePdfBesideLeavesNoFile();
     void secondPdfExportsAsPictures();
     void importReadsEveryPaper_data();
     void importReadsEveryPaper();
@@ -1575,6 +1576,44 @@ void TestXopp::failedExportLeavesThePdfBesideAsItWas()
     QFile kept(beside);
     QVERIFY(kept.open(QIODevice::ReadOnly));
     QCOMPARE(kept.readAll(), QByteArray("the PDF exported before"));
+}
+
+// Cancelled once the PDF beside is written, before the .xopp is: neither is left, as Cancel promises.
+void TestXopp::exportCancelledAfterThePdfBesideLeavesNoFile()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    const QInkDoc::PdfRef pdf = openPdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    Document doc = documentOn({{pdf, 0}});
+    const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
+    const QString beside = xopp + QStringLiteral(".bg.pdf");
+    QInkDoc::LoadProgress progress;
+    progress.onPercent = [&progress, &beside](int) {
+        if (QFileInfo::exists(beside)) {
+            progress.cancel();
+        }
+    };
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::saveXopp(doc, xopp, losses, &progress));
+    QVERIFY(!QFileInfo::exists(xopp));
+    QVERIFY(!QFileInfo::exists(beside));
+
+    QVERIFY(PdfFixtures::write(beside, QByteArray("the PDF exported before")));
+    QInkDoc::LoadProgress again;
+    bool written = false;
+    again.onPercent = [&again, &beside, &written](int) {
+        QFile file(beside);
+        if (file.open(QIODevice::ReadOnly) && file.readAll() != QByteArray("the PDF exported before")) {
+            written = true;
+            again.cancel();
+        }
+    };
+    QVERIFY(!QInkDoc::saveXopp(doc, xopp, losses, &again));
+    QVERIFY(written);
+    QFile kept(beside);
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), QByteArray("the PDF exported before"));
+    QVERIFY(!QFileInfo::exists(xopp));
 }
 
 // Xournal++ shows one PDF a document: pages of any other go out as pictures under their notes.

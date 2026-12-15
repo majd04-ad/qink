@@ -601,6 +601,7 @@ private Q_SLOTS:
     void backgroundOpenReadsOffTheMainThread();
     void backgroundOpenAsksOnTheMainThread();
     void backgroundOpenCancels();
+    void backgroundExportFinishedCountsOverCancel();
     void backgroundOpenShowsProgressOnlyWhenSlow();
     void backgroundOpenShowsProgressBeforeAskingAPassword();
     void backgroundOpenShowsProgressLongEnoughToRead();
@@ -2670,6 +2671,38 @@ void TestCommands::backgroundOpenCancels()
         }
         return false;
     }));
+    QVERIFY(opening.cancelled());
+}
+
+// Cancel pressed as an export ends, too late to stop it: the files are written, and the export
+// says so, not that it was cancelled.
+void TestCommands::backgroundExportFinishedCountsOverCancel()
+{
+    QWidget window;
+    window.show();
+    BackgroundOpen exporting(&window, QStringLiteral("out.pdf"), BackgroundOpen::Purpose::Export);
+    QTimer::singleShot(50, &window, [&exporting] {
+        exporting.cancel();
+    });
+    QVERIFY(exporting.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        while (!progress.cancelled()) {
+            QThread::msleep(5);
+        }
+        return true; // past the last point it could stop at
+    }));
+    QVERIFY(!exporting.cancelled());
+
+    // Opening a file is different: cancelled, nothing is opened, whatever was read.
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QTimer::singleShot(50, &window, [&opening] {
+        opening.cancel();
+    });
+    opening.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        while (!progress.cancelled()) {
+            QThread::msleep(5);
+        }
+        return true;
+    });
     QVERIFY(opening.cancelled());
 }
 

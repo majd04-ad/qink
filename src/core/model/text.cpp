@@ -28,6 +28,16 @@ const QPaintDevice *pointDevice()
     return &device;
 }
 
+// font as a font of its own. Copies of a text share their font's insides, which Qt changes as it
+// draws with the font (its font engine), unguarded: a page is drawn on several threads at once
+// (an export's pieces, the window), so each draws with its own. As setFont() makes it.
+QFont unshared(const QFont &font)
+{
+    QFont own;
+    own.fromString(font.toString());
+    return own;
+}
+
 }
 
 Text::Text()
@@ -44,7 +54,7 @@ void Text::paint(QPainter &painter, qreal zoom, bool last) const
     QTransform newTransform = QInk::reallyScaleTransform(m_transform, zoom);
     painter.setTransform(newTransform, true);
 
-    painter.setFont(fontForDpi(m_font, painter.device()->logicalDpiY()));
+    painter.setFont(fontForDpi(unshared(m_font), painter.device()->logicalDpiY()));
     qCDebug(lcElements) << "Painting text of" << m_font.pointSizeF() << "points at device point size" << painter.font().pointSizeF();
     painter.drawText(textRect(), m_text);
     painter.setTransform(oldTransform);
@@ -143,7 +153,7 @@ QFont Text::fontForDpi(const QFont &font, qreal dpi)
 
 QRectF Text::textRect() const
 {
-    QFontMetricsF fontMetrics(m_font, pointDevice());
+    QFontMetricsF fontMetrics(unshared(m_font), pointDevice());
     return fontMetrics.boundingRect(QRectF(0, 0, 5, 5), Qt::AlignLeft, m_text);
 }
 

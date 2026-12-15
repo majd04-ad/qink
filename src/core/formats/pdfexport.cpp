@@ -11,12 +11,14 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QSaveFile>
 
+#include <qpdf/Buffer.hh>
 #include <qpdf/Pipeline.hh>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFAcroFormDocumentHelper.hh>
@@ -29,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -202,6 +205,63 @@ QPDFObjectHandle notesForm(QPDF &out, QPDFPageObjectHelper notesPage)
     return out.copyForeignObject(form);
 }
 
+// Pictures stored once. Each piece of the notes stores the pictures its pages show, so a picture
+// shown in several pieces comes as several copies of the same bytes: the first stands for all.
+class SamePictures
+{
+public:
+    // Points the pictures in resources (of notes copied into the export) at their stand-ins.
+    void merge(QPDFObjectHandle resources)
+    {
+        QPDFObjectHandle xobjects = resources.isDictionary() ? resources.getKey("/XObject") : QPDFObjectHandle::newNull();
+        if (!xobjects.isDictionary()) {
+            return;
+        }
+        for (const std::string &name : xobjects.getKeys()) {
+            const QPDFObjectHandle picture = xobjects.getKey(name);
+            if (!picture.isIndirect() || !picture.isStream() || !picture.getDict().getKey("/Subtype").isNameAndEquals("/Image")) {
+                continue;
+            }
+            const QPDFObjectHandle standIn = standInFor(picture);
+            if (standIn.getObjGen() != picture.getObjGen()) {
+                xobjects.replaceKey(name, standIn);
+            }
+        }
+    }
+
+private:
+    QPDFObjectHandle standInFor(QPDFObjectHandle picture)
+    {
+        const auto known = m_standIns.find(picture.getObjGen());
+        if (known != m_standIns.end()) {
+            return known->second;
+        }
+        const auto [same, added] = m_byContent.try_emplace(contentOf(picture), picture);
+        m_standIns.emplace(picture.getObjGen(), same->second);
+        return same->second;
+    }
+
+    // What a stream holds: its bytes as stored and its dictionary, a stream in it (a picture's
+    // transparency) by what it holds. Equal only for streams that draw the same.
+    static QByteArray contentOf(QPDFObjectHandle stream)
+    {
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        const std::shared_ptr<Buffer> bytes = stream.getRawStreamData();
+        hash.addData(QByteArrayView(bytes->getBuffer(), qsizetype(bytes->getSize())));
+        const QPDFObjectHandle dict = stream.getDict();
+        for (const std::string &key : dict.getKeys()) {
+            const QPDFObjectHandle value = dict.getKey(key);
+            hash.addData(QByteArrayView(key.data(), qsizetype(key.size())));
+            const std::string text = value.isStream() ? contentOf(value).toStdString() : value.unparse();
+            hash.addData(QByteArrayView(text.data(), qsizetype(text.size())));
+        }
+        return hash.result();
+    }
+
+    std::map<QPDFObjGen, QPDFObjectHandle> m_standIns;
+    std::map<QByteArray, QPDFObjectHandle> m_byContent;
+};
+
 // Lays the form XObject notes over page, on what the page shows (its crop box), upright however
 // the page is turned. The page gets resources of its own, so that a PDF page shown twice gets
 // each page's notes.
@@ -269,7 +329,8 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
     // The notes, drawn in pieces of pages on threads: most of the work. Then qpdf lays them over
     // the PDF pages and writes the export.
     const size_t pageCount = document.pages.size();
-    const size_t perPiece = chosenPagesPerPiece > 0 ? chosenPagesPerPiece.load() : DefaultPagesPerPiece;
+    // Without threads (tests and the benchmark compare), one piece.
+    const size_t perPiece = !ReadThreads::enabled() ? pageCount : chosenPagesPerPiece > 0 ? chosenPagesPerPiece.load() : DefaultPagesPerPiece;
     const size_t pieceCount = (pageCount + perPiece - 1) / perPiece;
     std::vector<std::optional<QByteArray>> notes(pieceCount);
     std::atomic<size_t> drawn = 0;
@@ -295,12 +356,10 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
 
     // Written as qpdf makes it, to a file beside fileName that takes its place once complete; on
     // a failure or cancel it is removed. Where no file can be made beside it, as in a folder
-    // that is read-only for all but this file, the file is written in place.
+    // that is read-only for all but this file, the file is written in place: opened only once
+    // qpdf writes, so that until then the file there is as it was.
     QSaveFile file(fileName);
     file.setDirectWriteFallback(true);
-    if (!file.open(QIODevice::WriteOnly)) {
-        return fail(tr("%1 could not be written.").arg(QDir::toNativeSeparators(fileName)));
-    }
     try {
         std::vector<std::unique_ptr<QPDF>> notesPdfs;
         std::vector<QPDFPageObjectHelper> notesPages;
@@ -324,6 +383,7 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
         std::map<QString, std::unique_ptr<Source>> sources;
         QPDF *protectedSource = nullptr; // the first protected PDF, whose protection the export takes
         int suffix = 1;
+        SamePictures pictures;
         if (progress) {
             progress->setPart(0.6, 0.7);
         }
@@ -337,6 +397,8 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
             const Page &page = document.pages[i];
             if (!page.hasPdf()) {
                 outPages.addPage(notesPages[i], false);
+                // The page as added: its resources are the export's own.
+                pictures.merge(out.getAllPages().back().getKey("/Resources"));
                 continue;
             }
             Source &source = sourceOf(sources, page.pdf());
@@ -348,9 +410,14 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
             QPDFPageObjectHelper added(out.getAllPages().back());
             // Annotations and form fields of its own, as copying the page leaves them shared.
             outForms.fixCopiedAnnotations(added.getObjectHandle(), from.getObjectHandle(), *source.forms);
-            overlay(out, added, notesForm(out, notesPages[i]), suffix);
+            const QPDFObjectHandle notes = notesForm(out, notesPages[i]);
+            pictures.merge(notes.getDict().getKey("/Resources"));
+            overlay(out, added, notes, suffix);
         }
 
+        if (!file.open(QIODevice::WriteOnly)) {
+            return fail(tr("%1 could not be written: %2").arg(QDir::toNativeSeparators(fileName), file.errorString()));
+        }
         QPDFWriter writer(out);
         FilePipeline pipeline(file);
         writer.setOutputPipeline(&pipeline);
@@ -364,7 +431,7 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
             writer.copyEncryptionParameters(*protectedSource);
         }
         if (progress) {
-            progress->setPart(0.7, 1.0);
+            progress->setPart(0.7, 0.97); // the last of it once the file is complete
             writer.registerProgressReporter(std::make_shared<WritingProgress>(*progress));
         }
         writer.write();
@@ -379,9 +446,10 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
     }
     // Flushed here: on a file written in place, commit() of Qt 6.8 and older ignores a failed flush.
     if (!file.flush() || !file.commit()) {
-        return fail(tr("%1 could not be written.").arg(QDir::toNativeSeparators(fileName)));
+        return fail(tr("%1 could not be written: %2").arg(QDir::toNativeSeparators(fileName), file.errorString()));
     }
     if (progress) {
+        progress->setPart(0.97, 1.0);
         progress->report(1.0);
     }
     return true;

@@ -33,6 +33,8 @@ public:
     // the application quits meanwhile, the reading is cancelled.
     bool run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read &read);
     void cancel();
+    // Whether Cancel stopped it. An export that ended written all the same, Cancel coming too late
+    // to stop it, was not: its files are there. An open cancelled opens nothing, whatever was read.
     bool cancelled() const;
     // The reading's progress: whether it stopped for the document's size, and the size measured.
     const QInkDoc::LoadProgress &progress() const;
@@ -44,6 +46,7 @@ private:
     QWidget *m_window;
     QString m_name;
     Purpose m_purpose;
+    bool m_written = false;
     QInkDoc::LoadProgress m_progress;
 };
 

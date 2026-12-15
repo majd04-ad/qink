@@ -1016,10 +1016,20 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             return false;
         }
     }
-    if (!writeGzipFile(fileName, xml)) {
+    const auto putBack = [&] {
         if (attached && (before ? !writeFileSafely(beside, *before) : !QFile::remove(beside))) {
             qCWarning(lcDocument) << "Could not put back" << beside;
         }
+    };
+    if (progress) {
+        progress->report(0.5);
+        if (progress->cancelled()) {
+            putBack();
+            return false;
+        }
+    }
+    if (!writeGzipFile(fileName, xml)) {
+        putBack();
         return false;
     }
     qCDebug(lcDocument) << "Exported" << document.pages.size() << "pages to" << fileName;

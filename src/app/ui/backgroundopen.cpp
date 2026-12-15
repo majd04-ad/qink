@@ -26,6 +26,7 @@ BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name, Purpose pur
 
 bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read &read)
 {
+    m_written = false;
     QProgressDialog dialog((m_purpose == Purpose::Export ? QCoreApplication::translate("BackgroundOpen", "Exporting %1…")
                                                          : QCoreApplication::translate("BackgroundOpen", "Opening %1…"))
                                .arg(m_name),
@@ -146,6 +147,7 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
     m_progress.onPercent = nullptr;
     m_progress.askToOpenLarge = nullptr;
     dialog.hide();
+    m_written = m_purpose == Purpose::Export && result;
     return result;
 }
 
@@ -161,5 +163,5 @@ void BackgroundOpen::cancel()
 
 bool BackgroundOpen::cancelled() const
 {
-    return m_progress.cancelled();
+    return m_progress.cancelled() && !m_written;
 }

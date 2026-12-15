@@ -8,6 +8,7 @@
 
 #include <QByteArray>
 
+#include <cstddef>
 #include <optional>
 
 namespace QInkDoc
