@@ -202,6 +202,7 @@ private Q_SLOTS:
     void importReadsPages();
     void importReadsStrokes();
     void importReadsPressures();
+    void strokeNumbersReadAsXournalppWritesThem();
     void importIgnoresPressuresThatDoNotFit();
     void importReadsLineStyles_data();
     void importReadsLineStyles();
@@ -315,6 +316,24 @@ void TestXopp::importReadsPressures()
     QVERIFY(stroke);
     QCOMPARE(stroke->penWidth, 2.0);
     QCOMPARE(stroke->pressures, QVector<qreal>({0.5, 0.75, 1.25, 1.25}));
+}
+
+// Numbers in a stroke are read as before: any white space XML allows between them, words and numbers
+// that are not finite skipped, a non-breaking space part of its token.
+void TestXopp::strokeNumbersReadAsXournalppWritesThem()
+{
+    QTemporaryDir dir;
+    const QString fileName = writeFile(dir,
+                                       xournal(page(layer("<stroke tool=\"pen\" color=\"#000000ff\" width=\"  2 \t 1.5\n1 \">"
+                                                          "\n\t10 20  abc 30\t40 inf\r\n50 60 \r70\n80 1\xc2\xa0"
+                                                          "2 90 100 </stroke>"))));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
+    const Stroke *stroke = elementAt<Stroke>(doc, 0, 0);
+    QVERIFY(stroke);
+    QCOMPARE(stroke->points, QPolygonF({QPointF(10, 20), QPointF(30, 40), QPointF(50, 60), QPointF(70, 80), QPointF(90, 100)}));
+    QCOMPARE(stroke->penWidth, 2.0);
 }
 
 void TestXopp::importIgnoresPressuresThatDoNotFit()

@@ -52,15 +52,30 @@ qreal number(QStringView text)
     return std::isfinite(value) ? value : 0.0;
 }
 
+// The finite numbers in text, between ASCII white space (as the regular expression \s that read them
+// before); tokens that are not numbers are skipped. Scanned in place: a large file has millions.
 QList<qreal> numbers(QStringView text)
 {
-    static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+    const auto isSpace = [](QChar c) {
+        return c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\v' || c == u'\f';
+    };
     QList<qreal> values;
-    for (QStringView token : text.split(whitespace, Qt::SkipEmptyParts)) {
-        bool ok = false;
-        const qreal value = token.toDouble(&ok);
-        if (ok && std::isfinite(value)) {
-            values.append(value);
+    values.reserve(text.size() / 8);
+    qsizetype at = 0;
+    while (at < text.size()) {
+        while (at < text.size() && isSpace(text[at])) {
+            ++at;
+        }
+        const qsizetype start = at;
+        while (at < text.size() && !isSpace(text[at])) {
+            ++at;
+        }
+        if (at > start) {
+            bool ok = false;
+            const qreal value = text.sliced(start, at - start).toDouble(&ok);
+            if (ok && std::isfinite(value)) {
+                values.append(value);
+            }
         }
     }
     return values;
@@ -157,6 +172,7 @@ void readStroke(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
     }
 
     Stroke stroke;
+    stroke.points.reserve(coordinates.size() / 2);
     for (qsizetype i = 0; i + 1 < coordinates.size(); i += 2) {
         stroke.points.append(QPointF(coordinates.at(i), coordinates.at(i + 1)));
     }
