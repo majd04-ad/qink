@@ -1525,12 +1525,17 @@ void TestFileFormat::numberTextIsQtsText()
                                   9.9999995e-5,
                                   0.0001,
                                   0.000099999,
-                                  // exact halves, rounded to even
+                                  // exact halves, which Qt rounds away from zero
                                   1234565,
                                   1234575,
                                   12345678905,
                                   0.125,
-                                  -2.5};
+                                  -2.5,
+                                  // just outside the window left to Qt around a half
+                                  123456.49998,
+                                  123456.50002,
+                                  1234567890.49998,
+                                  -1234567890.50002};
     std::mt19937_64 random(20261214);
     std::uniform_real_distribution<double> page(-2000, 2000);
     std::uniform_real_distribution<double> mantissa(-1, 1);

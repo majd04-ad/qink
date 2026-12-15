@@ -121,6 +121,7 @@ int quickText(char *text, double value, int precision)
 char *write(char *to, double value, int precision)
 {
     Q_ASSERT(precision <= 17);
+    precision = std::min(precision, 17); // a double holds no more digits; and the text must fit
     if (value == 0) {
         *to = '0'; // Qt writes -0 as 0
         return to + 1;

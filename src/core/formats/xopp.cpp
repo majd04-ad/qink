@@ -387,6 +387,8 @@ public:
         m_text.resize(count * (NumberText::MaxLength + 1));
         m_end = m_text.data();
     }
+    Numbers(const Numbers &) = delete; // m_end points into m_text
+    Numbers &operator=(const Numbers &) = delete;
     void add(qreal value)
     {
         if (m_end != m_text.constData()) {
