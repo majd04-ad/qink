@@ -232,6 +232,7 @@ private Q_SLOTS:
     void exportSavesTurnedImagesAsTheyLook();
     void exportPictureShownAgainLooksAsEachShows();
     void exportTurnedPictureShownAgainIsWrittenAsIfShownOnce();
+    void xoppStrokeIsWrittenAsBefore();
     void exportRoundTripKeepsSampleDocument();
     void exportFailsForUnwritableFile();
 
@@ -1054,6 +1055,35 @@ void TestXopp::exportTurnedPictureShownAgainIsWrittenAsIfShownOnce()
     for (int i = 0; i < 30; ++i) {
         QVERIFY2(together.at(i) == alone.at(i), qPrintable(QStringLiteral("showing %1").arg(i)));
     }
+}
+
+// Strokes are written as they always were: long fractions, negatives and exponents included.
+void TestXopp::xoppStrokeIsWrittenAsBefore()
+{
+    Document doc;
+    Stroke stroke;
+    stroke.points = QPolygonF({QPointF(595.2756, -0.000012345), QPointF(1e7, 3.14159265), QPointF(-12.5, 0.1 + 0.2)});
+    stroke.pressures = QVector<qreal>({0.333333333, 1, 0.0000123});
+    stroke.penWidth = 2.26;
+    stroke.color = QColor(10, 20, 30);
+    stroke.pattern = QInkDoc::solidLinePattern;
+    doc.pages.at(0).appendElement(stroke.clone());
+    Stroke dot = stroke;
+    dot.points = QPolygonF({QPointF(1.0 / 3, 2e-9)});
+    dot.pressures = QVector<qreal>({0.5});
+    doc.pages.at(0).appendElement(dot.clone());
+
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("out.xopp"));
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, fileName, losses));
+    const QByteArray xml = decompressedFile(fileName);
+    const qsizetype start = xml.indexOf("<stroke");
+    QCOMPARE(xml.mid(start, xml.lastIndexOf("</stroke>") + 9 - start),
+             QByteArray("<stroke tool=\"pen\" color=\"#0a141eff\" width=\"2.26 0.7533333326 2.26\" capStyle=\"round\">"
+                        "595.2756 -1.2345e-05 10000000 3.14159265 -12.5 0.3</stroke>"
+                        "<stroke tool=\"pen\" color=\"#0a141eff\" width=\"1.13\" capStyle=\"round\">"
+                        "0.3333333333 2e-09 0.3333333333 2e-09</stroke>"));
 }
 
 void TestXopp::exportRoundTripKeepsSampleDocument()
