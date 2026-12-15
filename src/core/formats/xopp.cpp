@@ -5,6 +5,8 @@
 
 #include "core/formats/gzip.h"
 #include "core/formats/numbertext.h"
+#include "core/formats/readthreads.h"
+#include "core/formats/xmlpieces.h"
 #include "core/logging.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
@@ -23,6 +25,7 @@
 #include <QXmlStreamWriter>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -285,8 +288,9 @@ void readBackground(QXmlStreamReader &reader, Page &page, size_t pageIndex, Xopp
     reader.skipCurrentElement();
 }
 
-// Reads a page; false if it has no usable size.
-bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses, PdfBackgrounds &pdfs)
+// Reads a page onto pages, whose first is the file's page firstPage (counted from 0); false if it
+// has no usable size.
+bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPage, XoppLosses &losses, PdfBackgrounds &pdfs)
 {
     Page page;
     page.setWidth(number(reader.attributes().value(QLatin1String("width"))));
@@ -298,7 +302,7 @@ bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses, 
     int layersWithElements = 0;
     while (reader.readNextStartElement()) {
         if (reader.name() == u"background") {
-            readBackground(reader, page, document.pages.size(), losses, pdfs);
+            readBackground(reader, page, firstPage + pages.size(), losses, pdfs);
         } else if (reader.name() == u"layer") {
             // Layers are stacked bottom first; merged, their elements keep that order.
             const size_t before = page.elements().size();
@@ -326,7 +330,110 @@ bool readPage(QXmlStreamReader &reader, Document &document, XoppLosses &losses, 
         losses.insert(XoppLoss::MergedLayers);
     }
     page.clearDirtyRect();
-    document.pages.push_back(std::move(page));
+    pages.push_back(std::move(page));
+    return true;
+}
+
+// What one piece of pages holds.
+struct XoppPiece {
+    std::vector<Page> pages;
+    XoppLosses losses;
+    PdfBackgrounds pdfs;
+};
+
+// Reads one piece of pages; false if it cannot be read or reading is to stop.
+bool readXoppPiece(const XmlPieces::Piece &piece, XoppPiece &read, const std::atomic_bool &stop, std::atomic<qint64> &done)
+{
+    // Its pages in an element of their own, so that it is a whole XML document.
+    QByteArray xml;
+    xml.reserve(piece.bytes.size() + 16);
+    xml += "<piece>";
+    xml += piece.bytes;
+    xml += "</piece>";
+    QXmlStreamReader reader(xml);
+    reader.readNextStartElement();
+    qint64 counted = 0;
+    while (reader.readNextStartElement()) {
+        if (reader.name() != u"page") {
+            reader.skipCurrentElement();
+            continue;
+        }
+        if (stop) {
+            return false;
+        }
+        const qint64 offset = std::min<qint64>(reader.characterOffset(), piece.bytes.size());
+        done += offset - counted;
+        counted = offset;
+        if (!readPage(reader, read.pages, static_cast<size_t>(piece.firstPage), read.losses, read.pdfs)) {
+            return false;
+        }
+    }
+    done += piece.bytes.size() - counted;
+    if (reader.hasError()) {
+        qCDebug(lcDocument) << "Could not import a page from" << piece.firstPage + 1 << "on:" << reader.errorString();
+        return false;
+    }
+    return true;
+}
+
+// The pages of xml read on threads, a piece of pages each, onto pages, losses and pdfs: true or
+// false as read, std::nullopt where the XML is to be read on one thread (small, or unusual).
+std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pages, XoppLosses &losses, PdfBackgrounds &pdfs, LoadProgress *progress)
+{
+    if (!ReadThreads::enabled()) {
+        return std::nullopt;
+    }
+    const XmlPieces::Cut cut = XmlPieces::cut(xml, "page", ReadThreads::pieceBytes());
+    if (cut.pieces.size() < 2) {
+        return std::nullopt;
+    }
+    // Before the pages the XML declaration, in UTF-8, the root's start tag and what the reader
+    // passes over (its title and preview); after them only the root's end tag. Anything else is
+    // left to the reader on one thread.
+    QXmlStreamReader head(cut.head.toByteArray());
+    bool root = false;
+    while (!head.atEnd()) {
+        head.readNext();
+        if (head.isStartDocument() && !head.documentEncoding().isEmpty() && head.documentEncoding().compare(u"UTF-8", Qt::CaseInsensitive) != 0) {
+            return std::nullopt;
+        }
+        if (head.isStartElement() && !root) {
+            if (head.name() != u"xournal") {
+                return std::nullopt;
+            }
+            root = true;
+        }
+    }
+    if (!root || head.error() != QXmlStreamReader::PrematureEndOfDocumentError || cut.tail.trimmed() != QByteArrayView("</xournal>")) {
+        return std::nullopt;
+    }
+
+    std::vector<XoppPiece> read(cut.pieces.size());
+    std::atomic<qint64> done = 0;
+    const qreal total = static_cast<qreal>(xml.size());
+    const bool all = ReadThreads::run(
+        read.size(),
+        [&](size_t i, const std::atomic_bool &stop) {
+            return readXoppPiece(cut.pieces[i], read[i], stop, done);
+        },
+        [&] {
+            return static_cast<qreal>(done.load()) / total;
+        },
+        progress);
+    if (!all) {
+        return false;
+    }
+    // Joined in order: the PDF is the one the first PDF page names, as on one thread.
+    for (XoppPiece &piece : read) {
+        std::move(piece.pages.begin(), piece.pages.end(), std::back_inserter(pages));
+        losses.insert(piece.losses.begin(), piece.losses.end());
+        if (!pdfs.named && piece.pdfs.named) {
+            pdfs.named = true;
+            pdfs.domain = piece.pdfs.domain;
+            pdfs.fileName = piece.pdfs.fileName;
+        }
+        pdfs.pages.insert(pdfs.pages.end(), piece.pdfs.pages.begin(), piece.pdfs.pages.end());
+    }
     return true;
 }
 
@@ -711,37 +818,44 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         progress->report(1.0);
         progress->setPart(0.10, 0.95);
     }
-    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all.
-    QBuffer device;
-    device.setData(*xml);
-    device.open(QIODevice::ReadOnly);
-    QXmlStreamReader reader(&device);
-    if (!reader.readNextStartElement() || reader.name() != u"xournal") {
-        return false;
-    }
-
     Document imported;
     imported.pages.clear();
     XoppLosses found;
     PdfBackgrounds pdfs;
-    while (reader.readNextStartElement()) {
-        if (reader.name() == u"page") {
-            if (progress) {
-                progress->report(static_cast<qreal>(reader.characterOffset()) / static_cast<qreal>(xml->size()));
-                if (progress->cancelled()) {
+    if (const std::optional<bool> threaded = importOnThreads(*xml, imported.pages, found, pdfs, progress)) {
+        if (!*threaded) {
+            qCDebug(lcDocument) << "Could not import" << fileName;
+            return false;
+        }
+    } else {
+        // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of
+        // them all.
+        QBuffer device;
+        device.setData(*xml);
+        device.open(QIODevice::ReadOnly);
+        QXmlStreamReader reader(&device);
+        if (!reader.readNextStartElement() || reader.name() != u"xournal") {
+            return false;
+        }
+        while (reader.readNextStartElement()) {
+            if (reader.name() == u"page") {
+                if (progress) {
+                    progress->report(static_cast<qreal>(reader.characterOffset()) / static_cast<qreal>(xml->size()));
+                    if (progress->cancelled()) {
+                        return false;
+                    }
+                }
+                if (!readPage(reader, imported.pages, 0, found, pdfs)) {
                     return false;
                 }
+            } else {
+                reader.skipCurrentElement();
             }
-            if (!readPage(reader, imported, found, pdfs)) {
-                return false;
-            }
-        } else {
-            reader.skipCurrentElement();
         }
-    }
-    if (reader.hasError() || imported.pages.empty()) {
-        qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
-        return false;
+        if (reader.hasError() || imported.pages.empty()) {
+            qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
+            return false;
+        }
     }
     if (progress) {
         progress->setPart(0.95, 1.0);

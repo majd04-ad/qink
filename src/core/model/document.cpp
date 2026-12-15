@@ -23,7 +23,6 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QMutex>
-#include <QSemaphore>
 #include <QSet>
 #include <QXmlStreamReader>
 
@@ -533,28 +532,18 @@ readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &lo
     const size_t count = cut.pieces.size();
     std::vector<std::vector<Page>> pages(count);
     std::vector<int> strokes(count, 0);
-    std::atomic_bool stop = false;
-    std::atomic_bool failed = false;
     std::atomic<qint64> done = 0;
-    QSemaphore finished;
-    for (size_t i = 0; i < count; ++i) {
-        ReadThreads::pool().start([&, i] {
-            if (!stop && !readPiece(cut.pieces[i], reading, pages[i], strokes[i], stop, done)) {
-                failed = true;
-                stop = true;
-            }
-            finished.release();
-        });
-    }
-    // Only this thread reports, and turns a cancel into a stop; every piece is waited for, as each
-    // reads from what lives here.
     const qreal total = static_cast<qreal>(xml.size());
-    do {
-        if (reportAndCheck(progress, static_cast<qreal>(done.load()) / total)) {
-            stop = true;
-        }
-    } while (!finished.tryAcquire(static_cast<int>(count), 50));
-    if (stop || failed) {
+    const bool read = ReadThreads::run(
+        count,
+        [&](size_t i, const std::atomic_bool &stop) {
+            return readPiece(cut.pieces[i], reading, pages[i], strokes[i], stop, done);
+        },
+        [&] {
+            return static_cast<qreal>(done.load()) / total;
+        },
+        progress);
+    if (!read) {
         return false;
     }
     for (size_t i = 0; i < count; ++i) {

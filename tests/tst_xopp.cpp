@@ -10,12 +10,14 @@
 #include "core/formats/gzip.h"
 #include "core/formats/loadprogress.h"
 #include "core/formats/pdfreader.h"
+#include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "version.h"
 
+#include "pagesummary.h"
 #include "pdffixtures.h"
 
 #include <QBuffer>
@@ -160,6 +162,56 @@ QInkDoc::Text makeText(const QString &content, const QFont &font, const QColor &
 }
 
 // Exports document and imports it again.
+// Pages of every kind a .xopp holds, in dir as note.xopp beside the PDF lecture.pdf of three pages:
+// pens, highlighters, text, pictures, two layers, an image background, PDF pages (the first not
+// the file's first page, and one past the PDF's end) and audio, each kind on pages far apart.
+QString manyKindsOfXoppPages(const QTemporaryDir &dir, int count)
+{
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")), 3);
+    const QByteArray picture = pngBase64(twoColorImage());
+    QByteArray pages;
+    for (int i = 0; i < count; ++i) {
+        const QByteArray n = QByteArray::number(i);
+        const QByteArray pen = R"(<stroke tool="pen" color="#000000ff" width="1.41 0.8 0.9">)" + n + " 10 50 60.5 " + n + ".25 80</stroke>";
+        switch (i % 7) {
+        case 0:
+            pages += page(layer(pen + R"(<stroke tool="highlighter" color="#ffff007f" width="8.5">0 )" + n + " 100 " + n + "</stroke>"));
+            break;
+        case 1:
+            pages += page(layer(R"(<text font="Sans Bold" size="12" x=")" + n + R"(" y="20" color="#ff0000ff">Page )" + n + " &amp; more</text>"));
+            break;
+        case 2:
+            pages += page(layer(R"(<image left="10" top="20" right="110" bottom=")" + QByteArray::number(70 + i) + R"(">)" + picture + "</image>"));
+            break;
+        case 3:
+            pages +=
+                pdfPage(R"(<background type="pdf" domain="absolute" filename="lecture.pdf" pageno=")" + QByteArray::number(i % 4 + 1) + R"("/>)", layer(pen));
+            break;
+        case 4:
+            pages += page(layer(pen) + layer(pen), R"(<background type="pixmap" domain="absolute" filename="/home/me/paper.png"/>)");
+            break;
+        case 5:
+            pages += page(layer(R"(<stroke tool="pen" ts="1200" fn="rec.ogg" color="#0000ffff" width="2">0 0 )" + n + " 3</stroke>"),
+                          R"(<background type="solid" color="#ffffffff" style="lined"/>)");
+            break;
+        default:
+            pages += page("<layer/>", R"(<background type="solid" color="#f0f0f0ff" style="graph"/>)");
+            break;
+        }
+    }
+    return writeFile(dir, xournal(pages));
+}
+
+// The pages as text, with the PDF page each shows.
+QStringList summaries(const Document &doc)
+{
+    QStringList pages;
+    for (const QInkDoc::Page &page : doc.pages) {
+        pages.append(pageSummary(page) + QStringLiteral(" pdf ") + QString::number(page.hasPdf() ? page.pdfPage() : -1));
+    }
+    return pages;
+}
+
 Document roundTrip(Document &document, XoppLosses &exportLosses, XoppLosses &importLosses)
 {
     QTemporaryDir dir;
@@ -185,6 +237,9 @@ class TestXopp : public QObject
 
 private Q_SLOTS:
     void xoppReadReportsProgressAndStops();
+    void threadedImportIsOneThreadsImport();
+    void threadedImportCancels();
+    void threadedImportRefusesABadPage();
     void importFindsThePdfWhereNamed();
     void importFindsThePdfBeside();
     void importFindsAnAttachedPdf();
@@ -1244,6 +1299,76 @@ void TestXopp::xoppReadReportsProgressAndStops()
     QCOMPARE(stopped.pages.size(), size_t(1));
 }
 
+// Read on threads, a page each, a file comes in as read on one thread, with the same losses.
+void TestXopp::threadedImportIsOneThreadsImport()
+{
+    QTemporaryDir dir;
+    const QString fileName = manyKindsOfXoppPages(dir, 40);
+
+    QInkDoc::ReadThreads::setEnabled(false);
+    Document one;
+    XoppLosses oneLosses;
+    QVERIFY(QInkDoc::loadXopp(one, fileName, oneLosses));
+
+    QInkDoc::ReadThreads::setEnabled(true);
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    Document many;
+    XoppLosses manyLosses;
+    QVERIFY(QInkDoc::loadXopp(many, fileName, manyLosses));
+
+    QCOMPARE(many.pages.size(), size_t(40));
+    QCOMPARE(summaries(many), summaries(one));
+    QCOMPARE(manyLosses, oneLosses);
+    QCOMPARE(manyLosses, XoppLosses({XoppLoss::PdfUnreadable, XoppLoss::ImageBackground, XoppLoss::MergedLayers, XoppLoss::Audio}));
+    QVERIFY(!many.pages.at(3).hasPdf()); // its page is past the PDF's end
+    QCOMPARE(many.pages.at(10).pdfPage(), 2);
+    QVERIFY(many.documentChanged());
+}
+
+// Cancelled while its pages are read on threads, nothing is imported.
+void TestXopp::threadedImportCancels()
+{
+    QTemporaryDir dir;
+    const QString fileName = manyKindsOfXoppPages(dir, 3000);
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    QInkDoc::LoadProgress progress;
+    int highest = 0;
+    progress.onPercent = [&](int percent) {
+        highest = std::max(highest, percent);
+        if (percent > 20) {
+            progress.cancel();
+        }
+    };
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+    QVERIFY(highest > 20);
+    QVERIFY(highest < 95);
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QVERIFY(losses.empty());
+}
+
+// A broken page (a stroke left open), read on a thread of its own, refuses the file as on one thread.
+void TestXopp::threadedImportRefusesABadPage()
+{
+    QTemporaryDir dir;
+    QByteArray pages;
+    for (int i = 0; i < 20; ++i) {
+        pages += i == 13 ? page(layer(R"(<stroke tool="pen" color="#000000ff" width="1">0 0 1 1)"))
+                         : page(layer(R"(<stroke tool="pen" color="#000000ff" width="1">0 0 10 10</stroke>)"));
+    }
+    const QString fileName = writeFile(dir, xournal(pages));
+    for (const bool threads : {false, true}) {
+        QInkDoc::ReadThreads::setEnabled(threads);
+        QInkDoc::ReadThreads::setPieceBytes(1);
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses));
+        QCOMPARE(doc.pages.size(), size_t(1));
+        QVERIFY(doc.pages.at(0).elements().empty());
+    }
+}
+
 void TestXopp::importFindsThePdfWhereNamed()
 {
     QTemporaryDir dir;
@@ -1458,6 +1583,8 @@ void TestXopp::cleanup()
 {
     SizeLimit::setMachineMemoryForTests(0);
     SizeLimit::setAskAboveForTests(0);
+    QInkDoc::ReadThreads::setPieceBytes(0);
+    QInkDoc::ReadThreads::setEnabled(true);
 }
 
 namespace

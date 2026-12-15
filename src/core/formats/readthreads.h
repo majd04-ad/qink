@@ -6,7 +6,15 @@
 
 #include <QThreadPool>
 
+#include <atomic>
+#include <functional>
+
 // The threads documents are read on: pieces of pages (XmlPieces), each read on a thread of its own.
+namespace QInkDoc
+{
+class LoadProgress;
+}
+
 namespace QInkDoc::ReadThreads
 {
 
@@ -19,6 +27,11 @@ qsizetype pieceBytes();
 // Whether threads are used at all (they are by default), for tests and the benchmark.
 void setEnabled(bool enabled);
 bool enabled();
+
+// Runs read(i, stop) on the pool for each i below count, and waits for all of them. Meanwhile this
+// thread alone reports fraction() to progress, and turns its cancel into stop, which each read
+// is to heed between pages. False if a read returned false or reading was cancelled.
+bool run(size_t count, const std::function<bool(size_t i, const std::atomic_bool &stop)> &read, const std::function<qreal()> &fraction, LoadProgress *progress);
 
 } // namespace QInkDoc::ReadThreads
 
