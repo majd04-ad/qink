@@ -15,8 +15,9 @@
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QSaveFile>
 
-#include <qpdf/Buffer.hh>
+#include <qpdf/Pipeline.hh>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFAcroFormDocumentHelper.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
@@ -100,6 +101,29 @@ public:
 
 private:
     LoadProgress &m_progress;
+};
+
+// What qpdf writes, into the file as it comes.
+class FilePipeline : public Pipeline
+{
+public:
+    explicit FilePipeline(QSaveFile &file)
+        : Pipeline("QInk export", nullptr)
+        , m_file(file)
+    {
+    }
+    void write(unsigned char const *data, size_t length) override
+    {
+        if (m_file.write(reinterpret_cast<const char *>(data), qint64(length)) != qint64(length)) {
+            throw std::runtime_error(m_file.errorString().toStdString());
+        }
+    }
+    void finish() override
+    {
+    }
+
+private:
+    QSaveFile &m_file;
 };
 
 // The notes of pages first to last (not included); std::nullopt if they cannot be drawn or stop
@@ -269,7 +293,14 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
         return fail(tr("The notes could not be drawn."));
     }
 
-    QByteArray exported;
+    // Written as qpdf makes it, to a file beside fileName that takes its place once complete; on
+    // a failure or cancel it is removed. Where no file can be made beside it, as in a folder
+    // that is read-only for all but this file, the file is written in place.
+    QSaveFile file(fileName);
+    file.setDirectWriteFallback(true);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return fail(tr("%1 could not be written.").arg(QDir::toNativeSeparators(fileName)));
+    }
     try {
         std::vector<std::unique_ptr<QPDF>> notesPdfs;
         std::vector<QPDFPageObjectHelper> notesPages;
@@ -321,7 +352,8 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
         }
 
         QPDFWriter writer(out);
-        writer.setOutputMemory();
+        FilePipeline pipeline(file);
+        writer.setOutputPipeline(&pipeline);
         for (const std::unique_ptr<QPDF> &notesPdf : notesPdfs) {
             writer.setMinimumPDFVersion(notesPdf->getPDFVersion(), notesPdf->getExtensionLevel());
         }
@@ -332,26 +364,21 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
             writer.copyEncryptionParameters(*protectedSource);
         }
         if (progress) {
-            progress->setPart(0.7, 0.97);
+            progress->setPart(0.7, 1.0);
             writer.registerProgressReporter(std::make_shared<WritingProgress>(*progress));
         }
         writer.write();
-        const std::shared_ptr<Buffer> buffer = writer.getBufferSharedPointer();
-        exported = QByteArray(reinterpret_cast<const char *>(buffer->getBuffer()), qsizetype(buffer->getSize()));
     } catch (const Cancelled &) {
         return cancelled();
     } catch (const std::exception &e) {
         return fail(tr("The PDF could not be made: %1").arg(QString::fromLocal8Bit(e.what())));
     }
 
-    if (progress) {
-        progress->setPart(0.97, 1.0);
-        progress->report(0.0);
-        if (progress->cancelled()) {
-            return cancelled();
-        }
+    if (progress && progress->cancelled()) {
+        return cancelled();
     }
-    if (!writeFileSafely(fileName, exported)) {
+    // Flushed here: on a file written in place, commit() of Qt 6.8 and older ignores a failed flush.
+    if (!file.flush() || !file.commit()) {
         return fail(tr("%1 could not be written.").arg(QDir::toNativeSeparators(fileName)));
     }
     if (progress) {

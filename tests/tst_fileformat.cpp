@@ -35,6 +35,7 @@
 #include <QLocale>
 #include <QMimeData>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -250,6 +251,7 @@ private Q_SLOTS:
     void pdfExportOnThreadsMatchesOneThread();
     void pdfExportCancelsWithoutAFile();
     void pdfExportReportsProgress();
+    void pdfExportFailureLeavesNoFile();
     void exportPdfDrawsBackgrounds();
     void gzipRoundTrip();
     void gzipKeepsEmptyDataEmpty();
@@ -2997,6 +2999,31 @@ void TestFileFormat::exportOverTheOriginalPdf()
     QVERIFY(isBlack(page.pixel(70, 60)));
     QCOMPARE(QColor(page.pixel(40, 80)), QColor(Qt::red));
     QCOMPARE(doc.pages[0].pdf()->data, original);
+}
+
+// An export that cannot be written, into a folder made read-only, leaves no file and no
+// temporary file behind.
+void TestFileFormat::pdfExportFailureLeavesNoFile()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    QTemporaryDir dir;
+    const QString locked = dir.filePath(QStringLiteral("locked"));
+    QVERIFY(QDir().mkpath(locked));
+    QVERIFY(QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    auto unlock = qScopeGuard([&locked] {
+        QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    });
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}));
+    Document doc;
+    doc.pages.edit(0) = pageOn(opened, 0);
+    doc.pages.edit(0).appendElement(blackLine());
+    QString error;
+    QVERIFY(!QInkDoc::PdfExport::write(doc, locked + QStringLiteral("/out.pdf"), &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(QDir(locked).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
+#endif
 }
 
 void TestFileFormat::failedExportReturnsAnError()
