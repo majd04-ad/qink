@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version (Qt 6.8 LTS supports macOS 12 and later)")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS deployment version (Qt 6.8 LTS supports macOS 12 and later; std::to_chars of doubles needs 13.3)")
 
 file(READ src/version.h ver)
 
@@ -110,6 +110,8 @@ add_library(QInkCore STATIC
     src/core/formats/gzip.h
     src/core/formats/loadprogress.cpp
     src/core/formats/loadprogress.h
+    src/core/formats/numbertext.cpp
+    src/core/formats/numbertext.h
     src/core/formats/sizelimit.cpp
     src/core/formats/sizelimit.h
     src/core/formats/clipboardformat.cpp

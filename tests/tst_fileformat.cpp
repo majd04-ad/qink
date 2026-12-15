@@ -9,6 +9,7 @@
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
 #include "core/formats/loadprogress.h"
+#include "core/formats/numbertext.h"
 #include "core/formats/pdfexport.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/sizelimit.h"
@@ -28,6 +29,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QLocale>
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QTemporaryDir>
@@ -36,10 +38,13 @@
 #include <poppler-qt6.h>
 #include <zip.h>
 
+#include <clocale>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <vector>
 
 using QInkDoc::Document;
@@ -239,6 +244,8 @@ private Q_SLOTS:
     void containerRoundTrip();
     void containerLayout();
     void containerDeflatesAtNormalLevel();
+    void numberTextIsQtsText();
+    void numberTextIgnoresTheSystemLanguage();
     void containerIsZip();
     void readerRefusesNonZip_data();
     void readerRefusesNonZip();
@@ -1467,6 +1474,69 @@ void TestFileFormat::containerDeflatesAtNormalLevel()
     const auto flags = quint16(quint8(archive->at(6)) | quint8(archive->at(7)) << 8);
     QCOMPARE(quint16(archive->at(8)), quint16(8)); // deflate
     QCOMPARE((flags >> 1) & 3, 0);
+}
+
+// Numbers are written as Qt writes them, character for character, only faster.
+void TestFileFormat::numberTextIsQtsText()
+{
+    std::vector<double> values = {0,
+                                  -0.0,
+                                  1,
+                                  -1,
+                                  0.5,
+                                  1e-5,
+                                  1e-4,
+                                  123456,
+                                  1234567,
+                                  1e21,
+                                  -3.25e-7,
+                                  595.276,
+                                  841.89,
+                                  0.1 + 0.2,
+                                  std::numeric_limits<double>::max(),
+                                  std::numeric_limits<double>::denorm_min(),
+                                  std::numeric_limits<double>::infinity(),
+                                  -std::numeric_limits<double>::infinity(),
+                                  std::nan("")};
+    std::mt19937_64 random(20261214);
+    std::uniform_real_distribution<double> page(-2000, 2000);
+    std::uniform_real_distribution<double> mantissa(-1, 1);
+    std::uniform_int_distribution<int> exponent(-30, 30);
+    for (int i = 0; i < 500000; ++i) {
+        values.push_back(page(random));
+        values.push_back(std::ldexp(mantissa(random), exponent(random)));
+    }
+    for (const int precision : {6, 10}) {
+        for (const double value : values) {
+            const QByteArray expected = QString::number(value, 'g', precision).toLatin1();
+            if (QInkDoc::NumberText::of(value, precision) != expected) {
+                QFAIL(qPrintable(QStringLiteral("%1 at precision %2: %3, Qt %4")
+                                     .arg(QString::number(value, 'g', 17))
+                                     .arg(precision)
+                                     .arg(QString::fromLatin1(QInkDoc::NumberText::of(value, precision)), QString::fromLatin1(expected))));
+            }
+        }
+    }
+    QByteArray appended = "x";
+    QInkDoc::NumberText::append(appended, 2.5, 6);
+    QCOMPARE(appended, QByteArray("x2.5"));
+}
+
+// A system set to a language with a decimal comma still writes numbers with a point.
+void TestFileFormat::numberTextIgnoresTheSystemLanguage()
+{
+    const QLocale before;
+    QLocale::setDefault(QLocale(QLocale::German));
+    QCOMPARE(QInkDoc::NumberText::of(1.5, 6), QByteArray("1.5"));
+    QLocale::setDefault(before);
+
+    const std::string numeric = std::setlocale(LC_NUMERIC, nullptr);
+    if (!std::setlocale(LC_NUMERIC, "de_DE.UTF-8")) {
+        QSKIP("No German locale on this system");
+    }
+    const QByteArray written = QInkDoc::NumberText::of(1.5, 6);
+    std::setlocale(LC_NUMERIC, numeric.c_str());
+    QCOMPARE(written, QByteArray("1.5"));
 }
 
 // The mimetype comes first, stored and without an extra field, so that its name and content sit at
