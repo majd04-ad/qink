@@ -74,7 +74,7 @@ public:
     // erasing need not work it out from every point each time.
     const QRectF &elementBounds(size_t i) const;
 
-    std::vector<QPair<std::unique_ptr<Element>, size_t>> getElements(QPolygonF selectionPolygon);
+    std::vector<QPair<std::unique_ptr<Element>, size_t>> getElements(QPolygonF selectionPolygon) const;
     void removeElementAt(size_t i);
     void removeFirstElement();
     void removeLastElement();
@@ -122,9 +122,6 @@ private:
     // Takes a new revision.
     void changed();
 };
-
-// The entry names of the PDFs these pages show.
-std::set<QString> pdfEntryNames(const std::vector<Page> &pages);
 }
 
 #endif // PAGE_H

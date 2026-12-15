@@ -266,12 +266,13 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     connect(m_autosave, &Autosave::saveFinished, this, &MainWindow::saveFinished);
     m_autosave->setTooLargeQuestion([this](const QString &fileName, const QInkDoc::SizeLimit::Size &size) {
         const QLocale locale;
-        QMessageBox box(QMessageBox::Warning,
-                        tr("Save Very Large Document"),
-                        tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
-                            .arg(QFileInfo(fileName).fileName(), locale.formattedDataSize(size.needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
-                        QMessageBox::Save | QMessageBox::Cancel,
-                        this);
+        QMessageBox box(
+            QMessageBox::Warning,
+            tr("Save Very Large Document"),
+            tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
+                .arg(QFileInfo(fileName).fileName(), locale.formattedDataSize(size.needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+            QMessageBox::Save | QMessageBox::Cancel,
+            this);
         box.setDefaultButton(QMessageBox::Save);
         box.setObjectName(QStringLiteral("saveVeryLargeDocument"));
         return box.exec() == QMessageBox::Save;
@@ -1431,14 +1432,13 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
     if (opening.progress().stoppedForSize && opening.progress().measured) {
         // Not opened, and said why here: no other message follows.
         const QLocale locale;
-        QMessageBox box(QMessageBox::Warning,
-                        tr("Document Too Large"),
-                        tr("%1 needs about %2 of memory; this computer has %3. It was not opened, and the file is unchanged.")
-                            .arg(name,
-                                 locale.formattedDataSize(opening.progress().measured->needed()),
-                                 locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
-                        QMessageBox::Ok,
-                        this);
+        QMessageBox box(
+            QMessageBox::Warning,
+            tr("Document Too Large"),
+            tr("%1 needs about %2 of memory; this computer has %3. It was not opened, and the file is unchanged.")
+                .arg(name, locale.formattedDataSize(opening.progress().measured->needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+            QMessageBox::Ok,
+            this);
         // Named, as macOS shows no title.
         box.setObjectName(QStringLiteral("documentTooLarge"));
         box.exec();
@@ -2181,7 +2181,7 @@ bool MainWindow::loadFile(const QString &fileName)
     }
     if (pdf) {
         // A new document to write on, never saved: Save asks where.
-        document.pages = pagesOf(opened);
+        document.pages = QInkDoc::PageList(pagesOf(opened));
         document.setDocumentChanged(true);
         showDocument(std::move(document), losses);
         return true;

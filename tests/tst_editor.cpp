@@ -154,9 +154,9 @@ void TestEditor::addPageCopiesThePageBefore()
     // A new page has the size and background of the page before it (of the first page, when it
     // becomes the first page), and the editor says where it was inserted and removed.
     Editor editor;
-    editor.document().pages.at(0).setWidth(842);
-    editor.document().pages.at(0).setHeight(595);
-    editor.document().pages.at(0).setBackgroundColor(QInkDoc::yellow);
+    editor.document().pages.edit(0).setWidth(842);
+    editor.document().pages.edit(0).setHeight(595);
+    editor.document().pages.edit(0).setBackgroundColor(QInkDoc::yellow);
     QSignalSpy inserted(&editor, &Editor::pageInserted);
     QSignalSpy removed(&editor, &Editor::pageRemoved);
 
@@ -241,8 +241,8 @@ void TestEditor::addedPageTakesItsNeighboursBackground()
     QFETCH(QString, style);
     Editor editor;
     editor.undoStack().push(new AddPageCommand(&editor, 1));
-    editor.document().pages.at(0).setBackground(PageBackground::fromXournal(u"graph", u"r1=20"));
-    editor.document().pages.at(1).setBackground(PageBackground::fromXournal(u"dotted", u""));
+    editor.document().pages.edit(0).setBackground(PageBackground::fromXournal(u"graph", u"r1=20"));
+    editor.document().pages.edit(1).setBackground(PageBackground::fromXournal(u"dotted", u""));
     editor.undoStack().push(new AddPageCommand(&editor, at));
     QCOMPARE(editor.document().pages.at(at).background().styleName(), style);
 }

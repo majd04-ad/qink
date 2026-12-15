@@ -249,7 +249,7 @@ void Widget::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
 
 void Widget::requestPdfPages()
 {
-    const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
+    const QInkDoc::PageList &pages = m_editor.document().pages;
     std::vector<PdfRenderQueue::Request> wanted;
     if (!pages.empty()) {
         const qreal dpr = devicePixelRatio();
@@ -271,7 +271,7 @@ void Widget::pdfPictureReady(const QString &entryName, int pageIndex, QSize size
     if (m_zoomSettleTimer.isActive()) {
         return;
     }
-    const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
+    const QInkDoc::PageList &pages = m_editor.document().pages;
     const std::vector<QPixmap> &buffers = m_renderer.buffers();
     bool drawn = false;
     for (size_t i = 0; i < pages.size() && i < buffers.size(); ++i) {
@@ -712,11 +712,11 @@ QInkDoc::Document Widget::snapshot() const
     if (m_editor.isSelectionShown()) {
         const QInkDoc::Selection &selection = m_editor.selection();
         for (const auto &element : selection.elements()) {
-            document.pages.at(selection.pageNum()).appendElement(element->clone());
+            document.pages.edit(selection.pageNum()).appendElement(element->clone());
         }
     }
     if (const auto text = m_textTool.openText(); text && text->first < document.pages.size()) {
-        document.pages.at(text->first).appendElement(text->second.clone());
+        document.pages.edit(text->first).appendElement(text->second.clone());
     }
     return document;
 }
@@ -1397,7 +1397,7 @@ void Widget::paintDesk(const QPaintEvent &event)
     const QColor window = viewport->palette().color(QPalette::Window);
     painter.fillRect(event.rect(), window.lightness() >= 128 ? window.darker(112) : window.lighter(130));
 
-    const std::vector<QInkDoc::Page> &pages = m_editor.document().pages;
+    const QInkDoc::PageList &pages = m_editor.document().pages;
     if (pages.empty()) {
         return;
     }

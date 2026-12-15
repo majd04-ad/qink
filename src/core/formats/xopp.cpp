@@ -496,7 +496,7 @@ bool placePdf(Document &imported,
             continue;
         }
         if (opened.source && pdfPage >= 0 && pdfPage < int(opened.pageSizes.size())) {
-            imported.pages[pageIndex].setPdf(opened.source, pdfPage);
+            imported.pages.edit(pageIndex).setPdf(opened.source, pdfPage);
         } else {
             losses.insert(found ? XoppLoss::PdfUnreadable : XoppLoss::PdfBackground);
         }
@@ -827,11 +827,10 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         progress->report(1.0);
         progress->setPart(0.10, 0.95);
     }
-    Document imported;
-    imported.pages.clear();
+    std::vector<Page> pages;
     XoppLosses found;
     PdfBackgrounds pdfs;
-    if (const std::optional<bool> threaded = importOnThreads(*xml, imported.pages, found, pdfs, progress)) {
+    if (const std::optional<bool> threaded = importOnThreads(*xml, pages, found, pdfs, progress)) {
         if (!*threaded) {
             qCDebug(lcDocument) << "Could not import" << fileName;
             return false;
@@ -854,18 +853,20 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
                         return false;
                     }
                 }
-                if (!readPage(reader, imported.pages, 0, found, pdfs)) {
+                if (!readPage(reader, pages, 0, found, pdfs)) {
                     return false;
                 }
             } else {
                 reader.skipCurrentElement();
             }
         }
-        if (reader.hasError() || imported.pages.empty()) {
+        if (reader.hasError() || pages.empty()) {
             qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
             return false;
         }
     }
+    Document imported;
+    imported.pages = PageList(std::move(pages));
     if (progress) {
         progress->setPart(0.95, 1.0);
     }
@@ -919,7 +920,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             }
         }
     }
-    for (Page &page : document.pages) {
+    for (const Page &page : document.pages) {
         writer.writeStartElement(QStringLiteral("page"));
         writer.writeAttribute(QStringLiteral("width"), decimal(page.width()));
         writer.writeAttribute(QStringLiteral("height"), decimal(page.height()));

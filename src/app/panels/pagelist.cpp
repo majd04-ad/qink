@@ -325,7 +325,7 @@ void PageList::refresh()
         return;
     }
     dropFarThumbnails();
-    auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor.document().pages;
     const QRect sight = visibleRect();
     std::optional<size_t> stale;
     bool more = false;
@@ -344,7 +344,7 @@ void PageList::refresh()
     requestPdfPages();
     // One thumbnail at a time, so that the pen going down waits for one at most.
     const size_t i = *stale;
-    QInkDoc::Page &page = pages.at(i);
+    const QInkDoc::Page &page = pages.at(i);
     QPixmap pixmap(pixelSize(i));
     pixmap.setDevicePixelRatio(devicePixelRatioF());
     pixmap.fill(page.backgroundColor()); // the pixels past the page's edge too

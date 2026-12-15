@@ -7,6 +7,7 @@
 #include "core/formats/loadprogress.h"
 #include "core/formats/pdfreader.h"
 #include "core/model/page.h"
+#include "core/model/pagelist.h"
 
 #include <functional>
 #include <map>
@@ -98,7 +99,7 @@ public:
     bool documentChanged() const;
     void setDocumentChanged(bool changed);
 
-    std::vector<QInkDoc::Page> pages;
+    PageList pages;
 
 private:
     bool m_documentChanged = false;

@@ -142,6 +142,8 @@ add_library(QInkCore STATIC
     src/core/model/image.h
     src/core/model/page.cpp
     src/core/model/page.h
+    src/core/model/pagelist.cpp
+    src/core/model/pagelist.h
     src/core/model/pagebackground.cpp
     src/core/model/pagebackground.h
     src/core/model/selection.cpp

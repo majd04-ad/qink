@@ -41,7 +41,7 @@ Document documentWithStrokes(int strokes)
         stroke.pressures = {1.0, 1.0};
         stroke.color = Qt::black;
         stroke.penWidth = 2.0;
-        doc.pages[0].appendElement(stroke.clone());
+        doc.pages.edit(0).appendElement(stroke.clone());
     }
     return doc;
 }
@@ -110,9 +110,9 @@ Document documentWithPdf(int strokes = 1, const QByteArray &password = {})
     Document doc = documentWithStrokes(strokes);
     doc.pages.push_back(Page());
     for (int i = 0; i < 2; ++i) {
-        doc.pages[size_t(i)].setWidth(200);
-        doc.pages[size_t(i)].setHeight(300);
-        doc.pages[size_t(i)].setPdf(opened.source, i);
+        doc.pages.edit(size_t(i)).setWidth(200);
+        doc.pages.edit(size_t(i)).setHeight(300);
+        doc.pages.edit(size_t(i)).setPdf(opened.source, i);
     }
     return doc;
 }
@@ -587,7 +587,7 @@ void TestRecovery::writesPicturesWhileTheyAreShared()
     Document doc;
     Image pasted(QPointF(10, 10));
     pasted.m_image = pixels;
-    doc.pages[0].appendElement(pasted.clone());
+    doc.pages.edit(0).appendElement(pasted.clone());
     const auto *original = dynamic_cast<const Image *>(doc.pages[0].elements()[0].get());
     QVERIFY(original);
 
@@ -689,7 +689,7 @@ void TestRecovery::writtenSnapshotIsFreedOnTheMainThread()
         Document doc;
         Image pasted(QPointF(10, 10));
         pasted.m_image = QImage(pixels, 4, 4, QImage::Format_ARGB32, recordFreeing, nullptr);
-        doc.pages[0].appendElement(pasted.clone());
+        doc.pages.edit(0).appendElement(pasted.clone());
         writer.write(std::move(doc), 1);
     }
     QVERIFY(!freedOn); // the writer holds the last of it
@@ -812,7 +812,7 @@ void TestRecovery::savedSnapshotIsFreedOnTheMainThread()
         Document doc;
         Image pasted(QPointF(10, 10));
         pasted.m_image = QImage(pixels, 4, 4, QImage::Format_ARGB32, recordFreeing, nullptr);
-        doc.pages[0].appendElement(pasted.clone());
+        doc.pages.edit(0).appendElement(pasted.clone());
         writer.save(std::move(doc), dir.filePath(QStringLiteral("picture.qink")), 1);
     }
     QVERIFY(!freedOn); // the writer holds the last of it
@@ -849,7 +849,7 @@ void TestRecovery::pdfWrittenOnceAcrossCopies()
     QVERIFY(setAge(pdf, 1));
     const QDateTime before = QFileInfo(pdf).lastModified();
 
-    doc.pages[0].appendElement(documentWithStrokes(1).pages[0].elements().front()->clone());
+    doc.pages.edit(0).appendElement(documentWithStrokes(1).pages[0].elements().front()->clone());
     QVERIFY(copy.write(doc, infoFor(QStringLiteral("pdf"))));
     QCOMPARE(copy.pdfsWritten(), 1);
     QCOMPARE(QFileInfo(pdf).lastModified(), before);

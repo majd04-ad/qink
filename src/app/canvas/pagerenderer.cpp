@@ -76,7 +76,7 @@ void PageRenderer::renderVisible(const Settings &settings, size_t first, size_t 
 
 void PageRenderer::render(size_t pageNum, const Settings &settings)
 {
-    QInkDoc::Page &page = m_document.pages.at(pageNum);
+    const QInkDoc::Page &page = m_document.pages.at(pageNum);
     QPixmap pixmap(page.pixelWidth(settings.zoom, settings.devicePixelRatio), page.pixelHeight(settings.zoom, settings.devicePixelRatio));
     pixmap.setDevicePixelRatio(settings.devicePixelRatio);
     pixmap.fill(page.backgroundColor());
@@ -126,7 +126,7 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
     painter.setClipRect(region);
     painter.setClipping(true);
 
-    QInkDoc::Page &page = m_document.pages.at(pageNum);
+    const QInkDoc::Page &page = m_document.pages.at(pageNum);
     painter.fillRect(region, page.backgroundColor()); // past the page's edge too, in its last pixels
     const QRectF pageRegion(region.topLeft() / settings.zoom, region.bottomRight() / settings.zoom);
     page.paintBackground(painter, settings.zoom, pageRegion);
@@ -141,7 +141,7 @@ void PageRenderer::renderDirty(const Settings &settings)
         const QRectF &dirtyRect = m_document.pages.at(pageNum).dirtyRect();
         if (!dirtyRect.isNull()) {
             renderRegion(pageNum, QRectF(dirtyRect.topLeft() * settings.zoom, dirtyRect.bottomRight() * settings.zoom), settings);
-            m_document.pages[pageNum].clearDirtyRect();
+            m_document.pages.edit(pageNum).clearDirtyRect();
         }
     }
 }

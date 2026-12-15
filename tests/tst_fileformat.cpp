@@ -561,7 +561,7 @@ void TestFileFormat::qinkSaveWritesAppVersion()
 void TestFileFormat::qinkRoundTripPreservesAllElementTypes()
 {
     Document doc;
-    QInkDoc::Page &page = doc.pages.at(0);
+    QInkDoc::Page &page = doc.pages.edit(0);
     page.setWidth(600.0);
     page.setHeight(400.0);
     page.setBackgroundColor(QColor(255, 255, 0));
@@ -623,7 +623,7 @@ void TestFileFormat::qinkKeepsFillAndLineEnds()
     // Strokes from Xournal++ can be filled and end flat or square. A stroke of round ends and no
     // fill, as every stroke drawn in QInk, is written as before: without either attribute.
     Document doc;
-    QInkDoc::Page &page = doc.pages.at(0);
+    QInkDoc::Page &page = doc.pages.edit(0);
     Stroke filled = makeStroke(QPolygonF({QPointF(10, 10), QPointF(60, 10), QPointF(60, 60), QPointF(10, 10)}),
                                {1.0, 1.0, 1.0, 1.0},
                                QColor(0, 0, 255),
@@ -944,7 +944,7 @@ QImage savedAndLoaded(const QImage &picture, const QString &fileName, int times)
     Document doc;
     QInkDoc::Image image(QPointF(10, 10));
     image.m_image = picture;
-    doc.pages[0].appendElement(image.clone());
+    doc.pages.edit(0).appendElement(image.clone());
     for (int i = 0; i < times; ++i) {
         if (!doc.saveQInk(fileName) || !doc.loadQInk(fileName)) {
             return {};
@@ -1193,8 +1193,8 @@ void TestFileFormat::qinkKeepsBackgrounds()
 {
     QFETCH(QInkDoc::PageBackground, background);
     Document doc;
-    doc.pages.at(0).setBackground(background);
-    doc.pages.at(0).setBackgroundColor(QColor(0x20, 0x20, 0x20));
+    doc.pages.edit(0).setBackground(background);
+    doc.pages.edit(0).setBackgroundColor(QColor(0x20, 0x20, 0x20));
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString saved = dir.filePath(QStringLiteral("saved.qink"));
@@ -1211,7 +1211,7 @@ void TestFileFormat::qinkWritesBackgroundsAsXournal()
     // Xournal++'s own attributes: style, and config only when there are settings.
     Document doc;
     doc.pages.push_back(QInkDoc::Page());
-    doc.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u"m1=40,rm=1"));
+    doc.pages.edit(0).setBackground(QInkDoc::PageBackground::fromXournal(u"graph", u"m1=40,rm=1"));
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString saved = dir.filePath(QStringLiteral("saved.qink"));
@@ -1506,7 +1506,7 @@ void TestFileFormat::strokeXmlIsWrittenAsBefore()
     stroke.penWidth = 2.26;
     stroke.color = QColor(10, 20, 30);
     stroke.pattern = QInkDoc::solidLinePattern;
-    doc.pages.at(0).appendElement(stroke.clone());
+    doc.pages.edit(0).appendElement(stroke.clone());
     const QByteArray xml = doc.toQInkXml();
     const qsizetype start = xml.indexOf("<stroke");
     QCOMPARE(xml.mid(start, xml.indexOf("</stroke>") + 9 - start),
@@ -2013,10 +2013,10 @@ void TestFileFormat::pastedPictureSavedTwiceKeepsItsEntry()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     Document doc;
-    doc.pages[0].appendElement(image.clone());
+    doc.pages.edit(0).appendElement(image.clone());
     QVERIFY(doc.saveQInk(dir.filePath(QStringLiteral("first.qink"))));
     Document later;
-    later.pages[0].appendElement(undoCopy->clone());
+    later.pages.edit(0).appendElement(undoCopy->clone());
     QVERIFY(later.saveQInk(dir.filePath(QStringLiteral("second.qink"))));
     std::map<QString, QByteArray> first = savedEntries(dir.filePath(QStringLiteral("first.qink")));
     std::map<QString, QByteArray> second = savedEntries(dir.filePath(QStringLiteral("second.qink")));
@@ -2081,12 +2081,12 @@ void TestFileFormat::picturesAreEntries()
     for (int i = 0; i < 2; ++i) {
         QInkDoc::Image pasted(QPointF(10 + 100 * i, 10));
         pasted.m_image = sharpPicture(true);
-        doc.pages[0].appendElement(pasted.clone());
+        doc.pages.edit(0).appendElement(pasted.clone());
     }
     QInkDoc::Image photo(QPointF(0, 300));
     QVERIFY(photo.loadFromData(jpeg));
     photo.transform(QTransform().rotate(30));
-    doc.pages[0].appendElement(photo.clone());
+    doc.pages.edit(0).appendElement(photo.clone());
 
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -2268,10 +2268,10 @@ void TestFileFormat::clipboardKeepsPicturesInline()
 void TestFileFormat::fileDataMatchesSavedFile()
 {
     Document doc;
-    doc.pages[0].appendElement(makeStroke(QPolygonF({QPointF(10, 10), QPointF(50, 60)}), {1.0, 1.0}, Qt::black, 2.0, {}).clone());
+    doc.pages.edit(0).appendElement(makeStroke(QPolygonF({QPointF(10, 10), QPointF(50, 60)}), {1.0, 1.0}, Qt::black, 2.0, {}).clone());
     QInkDoc::Image pasted(QPointF(100, 100));
     pasted.m_image = sharpPicture(true);
-    doc.pages[0].appendElement(pasted.clone());
+    doc.pages.edit(0).appendElement(pasted.clone());
     doc.setDocumentChanged(true);
 
     const std::optional<QByteArray> data = doc.qinkFileData();
@@ -2484,7 +2484,7 @@ void TestFileFormat::besidePdfMustMatchItsName()
     const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300))});
     const QInkDoc::Pdf::OpenedFile opened = openedPdf(data);
     Document doc;
-    doc.pages[0] = pageOn(opened, 0);
+    doc.pages.edit(0) = pageOn(opened, 0);
     QInkDoc::PdfEntries beside;
     const std::optional<QByteArray> archive = doc.qinkFileData(QInkDoc::PdfStorage::Beside, &beside);
     QVERIFY(archive);
@@ -2608,7 +2608,7 @@ void TestFileFormat::unusedPdfIsNotSaved()
     const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}));
     Document doc;
     doc.pages = {pageOn(opened, 0), QInkDoc::Page()};
-    doc.pages.erase(doc.pages.begin());
+    doc.pages.erase(0);
     QTemporaryDir dir;
     const QString fileName = dir.filePath(QStringLiteral("unused.qink"));
     QVERIFY(doc.saveQInk(fileName));
@@ -2635,8 +2635,8 @@ void TestFileFormat::exportKeepsThePdfsText()
     spec.text = QStringLiteral("Hello");
     const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({spec}));
     Document doc;
-    doc.pages[0] = pageOn(opened, 0);
-    doc.pages[0].appendElement(blackLine());
+    doc.pages.edit(0) = pageOn(opened, 0);
+    doc.pages.edit(0).appendElement(blackLine());
     const QString out = dir.filePath(QStringLiteral("out.pdf"));
     QString error;
     QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
@@ -2667,7 +2667,7 @@ void TestFileFormat::exportPutsNotesWhereWritten()
     doc.pages.clear();
     for (int i = 0; i < 5; ++i) {
         doc.pages.push_back(pageOn(opened, i));
-        doc.pages.back().appendElement(blackLine());
+        doc.pages.editBack().appendElement(blackLine());
     }
     const QString out = dir.filePath(QStringLiteral("out.pdf"));
     QString error;
@@ -2722,9 +2722,9 @@ void TestFileFormat::exportKeepsAnnotations()
     spec.annotation = QRectF(120, 20, 40, 40);
     const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({spec}));
     Document doc;
-    doc.pages[0] = pageOn(opened, 0);
+    doc.pages.edit(0) = pageOn(opened, 0);
     doc.pages.push_back(pageOn(opened, 0));
-    doc.pages[1].appendElement(blackLine());
+    doc.pages.edit(1).appendElement(blackLine());
     const QString out = dir.filePath(QStringLiteral("out.pdf"));
     QString error;
     QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
@@ -2748,8 +2748,8 @@ void TestFileFormat::exportOfAProtectedPdfIsProtected()
     });
     QVERIFY(opened.source);
     Document doc;
-    doc.pages[0] = pageOn(opened, 0);
-    doc.pages[0].appendElement(blackLine());
+    doc.pages.edit(0) = pageOn(opened, 0);
+    doc.pages.edit(0).appendElement(blackLine());
     const QString out = dir.filePath(QStringLiteral("out.pdf"));
     QString error;
     QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
@@ -2773,8 +2773,8 @@ void TestFileFormat::exportOverTheOriginalPdf()
     const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(pdf, {});
     QVERIFY(opened.source);
     Document doc;
-    doc.pages[0] = pageOn(opened, 0);
-    doc.pages[0].appendElement(blackLine());
+    doc.pages.edit(0) = pageOn(opened, 0);
+    doc.pages.edit(0).appendElement(blackLine());
     QString error;
     QVERIFY2(QInkDoc::PdfExport::write(doc, pdf, &error), qPrintable(error));
     QFile file(pdf);
@@ -2904,7 +2904,7 @@ QString writtenQink(const QTemporaryDir &dir, qint64 *xmlSize = nullptr)
         Stroke stroke;
         stroke.points = {QPointF(i, 0), QPointF(i, 100)};
         stroke.pressures = {1.0, 1.0};
-        doc.pages[0].appendElement(std::make_unique<Stroke>(stroke));
+        doc.pages.edit(0).appendElement(std::make_unique<Stroke>(stroke));
     }
     const QString fileName = dir.filePath(QStringLiteral("large.qink"));
     const std::optional<QByteArray> archive = doc.qinkFileData();
@@ -3015,7 +3015,7 @@ void TestFileFormat::besidePdfsCount()
     const QByteArray data = PdfFixtures::pages({pdfPage(QSizeF(200, 300))});
     const QInkDoc::Pdf::OpenedFile opened = openedPdf(data);
     Document doc;
-    doc.pages[0] = pageOn(opened, 0);
+    doc.pages.edit(0) = pageOn(opened, 0);
     QInkDoc::PdfEntries beside;
     const std::optional<QByteArray> archive = doc.qinkFileData(QInkDoc::PdfStorage::Beside, &beside);
     QVERIFY(archive);
@@ -3051,7 +3051,7 @@ QByteArray strokesXml()
         Stroke stroke;
         stroke.points = {QPointF(i, 0), QPointF(i, 100)};
         stroke.pressures = {1.0, 1.0};
-        doc.pages[0].appendElement(std::make_unique<Stroke>(stroke));
+        doc.pages.edit(0).appendElement(std::make_unique<Stroke>(stroke));
     }
     return doc.toQInkXml();
 }

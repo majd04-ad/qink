@@ -55,18 +55,18 @@ AddElementCommand::AddElementCommand(QInkDoc::Editor *newEditor,
 void AddElementCommand::undo()
 {
     if (atEnd) {
-        editor->document().pages[pageNum].removeElementAt(editor->document().pages[pageNum].elements().size() - 1);
+        editor->document().pages.edit(pageNum).removeElementAt(editor->document().pages[pageNum].elements().size() - 1);
     } else {
-        editor->document().pages[pageNum].removeElementAt(elementNum);
+        editor->document().pages.edit(pageNum).removeElementAt(elementNum);
     }
 }
 
 void AddElementCommand::redo()
 {
     if (atEnd) {
-        editor->document().pages[pageNum].appendElement(element->clone());
+        editor->document().pages.edit(pageNum).appendElement(element->clone());
     } else {
-        editor->document().pages[pageNum].insertElement(elementNum, element->clone());
+        editor->document().pages.edit(pageNum).insertElement(elementNum, element->clone());
     }
 }
 
@@ -96,12 +96,12 @@ RemoveElementCommand::RemoveElementCommand(QInkDoc::Editor *newEditor, size_t ne
 
 void RemoveElementCommand::undo()
 {
-    editor->document().pages[pageNum].insertElement(elementNum, element->clone());
+    editor->document().pages.edit(pageNum).insertElement(elementNum, element->clone());
 }
 
 void RemoveElementCommand::redo()
 {
-    editor->document().pages[pageNum].removeElementAt(elementNum);
+    editor->document().pages.edit(pageNum).removeElementAt(elementNum);
 }
 
 /******************************************************************************
@@ -128,7 +128,7 @@ CreateSelectionCommand::CreateSelectionCommand(QInkDoc::Editor *editor, size_t p
 
 void CreateSelectionCommand::undo()
 {
-    m_editor->document().pages[m_pageNum].insertElements(m_elementsAndPositions);
+    m_editor->document().pages.edit(m_pageNum).insertElements(m_elementsAndPositions);
 
     m_editor->setSelectionShown(false);
 }
@@ -136,7 +136,7 @@ void CreateSelectionCommand::undo()
 void CreateSelectionCommand::redo()
 {
     for (auto &sAndP : m_elementsAndPositions) {
-        m_editor->document().pages[m_pageNum].removeElementAt(sAndP.second);
+        m_editor->document().pages.edit(m_pageNum).removeElementAt(sAndP.second);
     }
     m_editor->selection() = m_selection;
     m_editor->setSelectionShown(true);
@@ -162,9 +162,9 @@ void ReleaseSelectionCommand::undo()
     editor->selection() = selection;
     for (size_t i = 0; i < editor->selection().elements().size(); ++i) {
         if (m_toTheBack) {
-            editor->document().pages[pageNum].removeFirstElement();
+            editor->document().pages.edit(pageNum).removeFirstElement();
         } else {
-            editor->document().pages[pageNum].removeLastElement();
+            editor->document().pages.edit(pageNum).removeLastElement();
         }
     }
     editor->setSelectionShown(true);
@@ -174,9 +174,9 @@ void ReleaseSelectionCommand::redo()
 {
     size_t pageNum = editor->selection().pageNum();
     if (m_toTheBack) {
-        editor->document().pages[pageNum].prependElements(editor->selection().elements());
+        editor->document().pages.edit(pageNum).prependElements(editor->selection().elements());
     } else {
-        editor->document().pages[pageNum].appendElements(editor->selection().elements());
+        editor->document().pages.edit(pageNum).appendElements(editor->selection().elements());
     }
     editor->setSelectionShown(false);
 }

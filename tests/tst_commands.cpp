@@ -102,7 +102,7 @@ std::unique_ptr<QInkDoc::Element> strokeAt(qreal x, qreal y)
 
 // The full contents of a page (size, background and every element as .moj XML),
 // so that two states can be compared exactly.
-QByteArray snapshot(QInkDoc::Page &page)
+QByteArray snapshot(const QInkDoc::Page &page)
 {
     QByteArray xml;
     QXmlStreamWriter writer(&xml);
@@ -116,10 +116,10 @@ QByteArray snapshot(QInkDoc::Page &page)
     return xml;
 }
 
-QByteArray snapshot(QInkDoc::Document &document)
+QByteArray snapshot(const QInkDoc::Document &document)
 {
     QByteArray all;
-    for (auto &page : document.pages) {
+    for (const auto &page : document.pages) {
         all.append(snapshot(page));
     }
     return all;
@@ -163,7 +163,7 @@ struct Canvas {
 
     QInkDoc::Page &page(size_t pageNum = 0)
     {
-        return widget->editor().document().pages.at(pageNum);
+        return widget->editor().document().pages.edit(pageNum);
     }
 
     QUndoStack &stack()
@@ -319,7 +319,7 @@ QInkDoc::Document documentWith(int strokes)
 {
     QInkDoc::Document document;
     for (int i = 0; i < strokes; ++i) {
-        document.pages[0].appendElement(strokeAt(20, 20 + 30 * i));
+        document.pages.edit(0).appendElement(strokeAt(20, 20 + 30 * i));
     }
     return document;
 }
@@ -965,7 +965,7 @@ void TestCommands::documentShownWithoutCopyingItsElements()
 {
     Canvas canvas{QString()};
     QInkDoc::Document document;
-    document.pages.at(0).appendElement(strokeAt(10, 10));
+    document.pages.edit(0).appendElement(strokeAt(10, 10));
     const QInkDoc::Element *read = document.pages.at(0).elements().at(0).get();
     canvas.widget->setDocument(std::move(document));
     QCOMPARE(canvas.page(0).elements().size(), size_t(1));
@@ -1227,7 +1227,7 @@ void TestCommands::pageSettingsApplyToAllPages()
     QInkDoc::Document &document = widget->editor().document();
     QCOMPARE(document.pages.size(), size_t(3));
     const QInkDoc::PageBackground graph = QInkDoc::PageBackground::fromXournal(u"graph", u"r1=20");
-    document.pages.at(1).setBackground(graph);
+    document.pages.edit(1).setBackground(graph);
     const int steps = widget->editor().undoStack().count();
 
     QTimer::singleShot(0, &window, [&] {
@@ -1519,8 +1519,8 @@ void TestCommands::viewCentredOnThePages()
     Canvas canvas{QString()};
     canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
     QInkDoc::Document document;
-    document.pages[0].setWidth(842);
-    document.pages[0].setHeight(1191);
+    document.pages.edit(0).setWidth(842);
+    document.pages.edit(0).setHeight(1191);
     QInkDoc::Page wide;
     wide.setWidth(2384);
     wide.setHeight(3370);
@@ -2561,7 +2561,7 @@ void TestCommands::savingEndsTextEditing()
         text.m_text = QStringLiteral("Hello");
         text.m_font.setPointSizeF(12);
         text.m_transform = QTransform::fromTranslate(100, 100);
-        document.pages[0].appendElement(text.clone());
+        document.pages.edit(0).appendElement(text.clone());
         QVERIFY(document.saveQInk(fileName));
     }
 
@@ -3282,7 +3282,7 @@ void TestCommands::rendererRedrawsDirtyRegions()
     renderer.renderVisible(settings, 0, 0);
     QCOMPARE(renderer.buffers().at(0).toImage().pixelColor(105, 102), QColor(Qt::white));
 
-    document.pages[0].appendElement(strokeAt(100, 100)); // marks its dirty rect
+    document.pages.edit(0).appendElement(strokeAt(100, 100)); // marks its dirty rect
     QVERIFY(!document.pages[0].dirtyRect().isNull());
     renderer.renderDirty(settings);
     QVERIFY(document.pages[0].dirtyRect().isNull());
@@ -3307,7 +3307,7 @@ void TestCommands::regionsDrawnAgainLeaveNoSeams()
     QFETCH(QString, style);
     QFETCH(qreal, devicePixelRatio);
     QInkDoc::Document document;
-    document.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(style, u""));
+    document.pages.edit(0).setBackground(QInkDoc::PageBackground::fromXournal(style, u""));
     PageRenderer renderer(document);
     const PageRenderer::Settings settings{1.5, devicePixelRatio};
     renderer.renderVisible(settings, 0, 0);
@@ -3342,7 +3342,7 @@ void TestCommands::rendererLeavesPagesOutOfViewAlone()
     renderer.renderVisible(settings, 0, 0);
     QVERIFY(renderer.buffers().at(1).isNull());
 
-    document.pages[1].appendElement(strokeAt(100, 100));
+    document.pages.edit(1).appendElement(strokeAt(100, 100));
     renderer.renderDirty(settings);
     QVERIFY(renderer.buffers().at(1).isNull());
     QVERIFY(document.pages[1].dirtyRect().isNull());
@@ -3449,7 +3449,7 @@ void TestCommands::windowShowsTheFileItOpened()
     QVERIFY(dir.isValid());
     const QString fileName = dir.filePath(QStringLiteral("three.qink"));
     QInkDoc::Document threePages;
-    threePages.pages.resize(3);
+    threePages.pages.assign(3, QInkDoc::Page());
     QVERIFY(threePages.saveQInk(fileName));
 
     MainWindow window;
@@ -3624,8 +3624,8 @@ void TestCommands::pageFromAnotherQInkPastes()
 {
     Canvas canvas{QString()};
     QInkDoc::Document other;
-    other.pages.at(0).setWidth(321);
-    other.pages.at(0).setBackground(QInkDoc::PageBackground::fromXournal(u"dotted", u""));
+    other.pages.edit(0).setWidth(321);
+    other.pages.edit(0).setBackground(QInkDoc::PageBackground::fromXournal(u"dotted", u""));
     auto *data = new QMimeData;
     data->setData(QString::fromLatin1(QInkDoc::Clipboard::PageMime), other.toQInkXml());
     QGuiApplication::clipboard()->setMimeData(data);
@@ -5484,7 +5484,7 @@ void TestCommands::cancelWhileOpeningLeavesTheWindowAsItWas()
     const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
     Window w;
     w.draw(100);
-    const QByteArray before = snapshot(w.widget->editor().document().pages.at(0));
+    const QByteArray before = snapshot(w.widget->editor().document().pages.edit(0));
     bool dialogFound = false;
     w.window.setPasswordPrompt([&w, &dialogFound](const QString &, bool) -> std::optional<QByteArray> {
         if (auto *dialog = w.window.findChild<QProgressDialog *>()) {
@@ -5499,7 +5499,7 @@ void TestCommands::cancelWhileOpeningLeavesTheWindowAsItWas()
     QVERIFY(dialogFound);
     QVERIFY(w.window.wasCancelled());
     QCOMPARE(w.widget->editor().document().pages.size(), size_t(1));
-    QCOMPARE(snapshot(w.widget->editor().document().pages.at(0)), before);
+    QCOMPARE(snapshot(w.widget->editor().document().pages.edit(0)), before);
 }
 
 void TestCommands::passwordAskedOnMainThreadWhileOpening()
@@ -5739,7 +5739,7 @@ void TestCommands::textReadOnTheThreadShowsTheSame()
     text.m_color = QInkDoc::black;
     text.m_font = QFont(QStringLiteral("Sans Serif"), 14);
     text.m_transform = QTransform::fromTranslate(40, 60);
-    saved.pages.at(0).appendElement(text.clone());
+    saved.pages.edit(0).appendElement(text.clone());
     const QString file = dir.filePath(QStringLiteral("text.qink"));
     QVERIFY(saved.saveQInk(file));
     QInkDoc::Document onMain;
@@ -6192,9 +6192,9 @@ void TestCommands::pdfThumbnailShowsThePdf()
     QVERIFY(opened.source);
     PanelWindow w({842.0});
     QInkDoc::Document document;
-    document.pages.front().setWidth(200);
-    document.pages.front().setHeight(300);
-    document.pages.front().setPdf(opened.source, 0);
+    document.pages.edit(0).setWidth(200);
+    document.pages.edit(0).setHeight(300);
+    document.pages.edit(0).setPdf(opened.source, 0);
     w.canvas->setDocument(document);
     // Drawn first without the PDF, then again once its picture is drawn.
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
@@ -6219,10 +6219,10 @@ void TestCommands::pdfPictureKeepsTheThumbnailShown()
     PanelWindow w({842.0});
     w.list->pdfQueue().setRenderFunction(slowly(300));
     QInkDoc::Document document;
-    document.pages.front().setWidth(200);
-    document.pages.front().setHeight(300);
-    document.pages.front().setPdf(opened.source, 0);
-    document.pages.front().appendElement(strokeAt(150, 250));
+    document.pages.edit(0).setWidth(200);
+    document.pages.edit(0).setHeight(300);
+    document.pages.edit(0).setPdf(opened.source, 0);
+    document.pages.edit(0).appendElement(strokeAt(150, 250));
     w.canvas->setDocument(document);
     QTRY_VERIFY(w.list->isThumbnailCurrent(0)); // without the picture: it takes 300 ms
     QCOMPARE(w.list->pdfQueue().renderedCount(), 0);
@@ -6340,9 +6340,9 @@ void TestCommands::restoredCopyShowsItsPdf()
     const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(redSquarePdf(dir), {});
     QVERIFY(opened.source);
     QInkDoc::Document document = documentWith(1);
-    document.pages[0].setWidth(200);
-    document.pages[0].setHeight(300);
-    document.pages[0].setPdf(opened.source, 0);
+    document.pages.edit(0).setWidth(200);
+    document.pages.edit(0).setHeight(300);
+    document.pages.edit(0).setPdf(opened.source, 0);
     QString path;
     {
         QInkDoc::Recovery::Copy copy(folder, QStringLiteral("red"), QDateTime::currentDateTime());
@@ -6438,9 +6438,9 @@ void TestCommands::xoppOnAProtectedPdfAsksThePassword()
     const QInkDoc::Pdf::OpenedFile opened = QInkDoc::Pdf::openFile(pdf, answering(asked, "pa55-word"));
     QVERIFY(opened.source);
     QInkDoc::Document document;
-    document.pages[0].setWidth(200);
-    document.pages[0].setHeight(300);
-    document.pages[0].setPdf(opened.source, 0);
+    document.pages.edit(0).setWidth(200);
+    document.pages.edit(0).setHeight(300);
+    document.pages.edit(0).setPdf(opened.source, 0);
     const QString xopp = dir.filePath(QStringLiteral("notes.xopp"));
     QInkDoc::XoppLosses losses;
     QVERIFY(QInkDoc::saveXopp(document, xopp, losses));

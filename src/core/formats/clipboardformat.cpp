@@ -49,7 +49,8 @@ QImage picture(const Page &page)
 QMimeData *pageData(const Page &page)
 {
     Document document;
-    document.pages = {page};
+    document.pages.clear();
+    document.pages.push_back(page);
     auto *data = new QMimeData;
     data->setData(pageMime(), document.toQInkXml());
     data->setImageData(picture(page));
@@ -71,7 +72,8 @@ Document elementsDocument(const Selection &elements)
         page.appendElement(std::move(moved));
     }
     Document document;
-    document.pages = {page};
+    document.pages.clear();
+    document.pages.push_back(page);
     return document;
 }
 

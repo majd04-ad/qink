@@ -278,7 +278,7 @@ void Page::elementsChanged()
     changed();
 }
 
-std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF selectionPolygon)
+std::vector<QPair<std::unique_ptr<Element>, size_t>> Page::getElements(QPolygonF selectionPolygon) const
 {
     std::vector<QPair<std::unique_ptr<Element>, size_t>> elementsAndPositions;
     // An element whose box misses the lasso's neither touches it nor lies inside it: only the
@@ -396,18 +396,5 @@ void Page::prependElements(const std::vector<std::unique_ptr<Element>> &elements
     for (auto element = elements.rbegin(); element != elements.rend(); ++element) {
         prependElement((*element)->clone());
     }
-}
-
-std::set<QString> pdfEntryNames(const std::vector<Page> &pages)
-{
-    std::set<QString> names;
-    const PdfSource *last = nullptr; // pages showing one PDF mostly follow each other
-    for (const Page &page : pages) {
-        if (page.hasPdf() && page.pdf().get() != last) {
-            last = page.pdf().get();
-            names.insert(last->entryName);
-        }
-    }
-    return names;
 }
 }

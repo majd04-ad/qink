@@ -7,9 +7,11 @@
 
 #include "core/formats/qinkdoc.h"
 #include "core/geometry.h"
+#include "core/model/document.h"
 #include "core/model/image.h"
 #include "core/model/page.h"
 #include "core/model/pagebackground.h"
+#include "core/model/pagelist.h"
 #include "core/model/pdfsource.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
@@ -24,6 +26,7 @@
 #include <QPainter>
 #include <QPicture>
 #include <QTest>
+#include <QThread>
 
 #include <algorithm>
 #include <cmath>
@@ -119,6 +122,10 @@ private Q_SLOTS:
     void strokeWithoutWidthIsLassoed();
     void selectionKnowsWhereItsTurnedElementsLie();
     void insertElementsPutsThemBackWhereTheyWere();
+    void copiedPagesAreShared();
+    void editingCopiesThatPageOnly();
+    void editingAnUnsharedPageDoesNotCopy();
+    void copyTakenWhileEditingKeepsItsPages();
     void lassoSelection_data();
     void lassoSelection();
     void removeAndReinsertKeepsOrder();
@@ -1624,6 +1631,83 @@ void TestModel::insertElementsPutsThemBackWhereTheyWere()
     for (size_t i = 0; i < page.elements().size(); ++i) {
         QCOMPARE(page.elementBounds(i), page.elements().at(i)->boundingRect());
     }
+}
+
+namespace
+{
+QInkDoc::PageList fivePages()
+{
+    QInkDoc::PageList list;
+    for (int i = 0; i < 5; ++i) {
+        Page page;
+        page.appendElement(strokeAt(10 * i, 0));
+        list.push_back(std::move(page));
+    }
+    return list;
+}
+}
+
+void TestModel::copiedPagesAreShared()
+{
+    const QInkDoc::PageList original = fivePages();
+    const QInkDoc::PageList copy = original;
+    QCOMPARE(copy.size(), size_t(5));
+    for (size_t i = 0; i < copy.size(); ++i) {
+        QVERIFY(copy.shares(i, original));
+    }
+}
+
+void TestModel::editingCopiesThatPageOnly()
+{
+    QInkDoc::PageList original = fivePages();
+    const QInkDoc::PageList copy = original;
+    original.edit(2).appendElement(strokeAt(0, 50));
+    QCOMPARE(original.at(2).elements().size(), size_t(2));
+    QCOMPARE(copy.at(2).elements().size(), size_t(1));
+    QVERIFY(!copy.shares(2, original));
+    for (const size_t i : {0, 1, 3, 4}) {
+        QVERIFY(copy.shares(i, original));
+    }
+}
+
+void TestModel::editingAnUnsharedPageDoesNotCopy()
+{
+    QInkDoc::PageList list = fivePages();
+    Page *first = &list.edit(1);
+    QCOMPARE(&list.edit(1), first);
+    {
+        const QInkDoc::PageList copy = list;
+        QVERIFY(&list.edit(1) != first); // shared then: copied
+    }
+    Page *second = &list.edit(1);
+    QCOMPARE(&list.edit(1), second); // the copy is gone: no copy again
+}
+
+// A copy read on another thread (as a save's or a recovery copy's) keeps its pages as they were
+// while the window goes on editing them.
+void TestModel::copyTakenWhileEditingKeepsItsPages()
+{
+    QInkDoc::Document original;
+    original.pages = fivePages();
+    QInkDoc::Document copy = original;
+    const QString before = QString::fromUtf8(copy.toQInkXml());
+    std::atomic_bool differs = false;
+    QThread *reader = QThread::create([&copy, &before, &differs] {
+        for (int i = 0; i < 200; ++i) {
+            if (copy.pages.at(0).elements().size() != 1 || QString::fromUtf8(copy.toQInkXml()) != before) {
+                differs = true;
+            }
+        }
+    });
+    reader->start();
+    for (int i = 0; i < 300; ++i) {
+        original.pages.edit(0).appendElement(strokeAt(i, 100));
+    }
+    QVERIFY(reader->wait(60000));
+    delete reader;
+    QVERIFY(!differs);
+    QCOMPARE(copy.pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(original.pages.at(0).elements().size(), size_t(301));
 }
 
 QTEST_MAIN(TestModel)

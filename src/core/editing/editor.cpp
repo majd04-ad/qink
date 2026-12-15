@@ -157,13 +157,13 @@ Selection Editor::textSelection(const QString &text)
 
 void Editor::insertPage(size_t pageNum, const Page &page)
 {
-    m_document.pages.insert(m_document.pages.begin() + static_cast<long>(pageNum), page);
+    m_document.pages.insert(pageNum, page);
     emit pageInserted(pageNum);
 }
 
 void Editor::removePage(size_t pageNum)
 {
-    m_document.pages.erase(m_document.pages.begin() + static_cast<long>(pageNum));
+    m_document.pages.erase(pageNum);
     emit pageRemoved(pageNum);
 }
 
@@ -172,18 +172,13 @@ void Editor::movePage(size_t from, size_t to)
     if (from == to) {
         return;
     }
-    auto &pages = m_document.pages;
-    if (from < to) {
-        std::rotate(pages.begin() + static_cast<long>(from), pages.begin() + static_cast<long>(from) + 1, pages.begin() + static_cast<long>(to) + 1);
-    } else {
-        std::rotate(pages.begin() + static_cast<long>(to), pages.begin() + static_cast<long>(from), pages.begin() + static_cast<long>(from) + 1);
-    }
+    m_document.pages.move(from, to);
     emit pageMoved(from, to);
 }
 
 void Editor::setPageSettings(size_t pageNum, QSizeF size, QColor backgroundColor, const PageBackground &background)
 {
-    Page &page = m_document.pages.at(pageNum);
+    Page &page = m_document.pages.edit(pageNum);
     page.setWidth(size.width());
     page.setHeight(size.height());
     page.setBackgroundColor(backgroundColor);

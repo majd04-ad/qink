@@ -206,7 +206,7 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
     for (auto &page : loaded) {
         page.clearDirtyRect();
     }
-    pages = std::move(loaded);
+    pages = PageList(std::move(loaded));
     setDocumentChanged(true);
     return true;
 }
@@ -637,7 +637,7 @@ bool Document::fromQInkXml(const QByteArray &xml,
     for (auto &page : loaded) {
         page.clearDirtyRect();
     }
-    pages = std::move(loaded);
+    pages = PageList(std::move(loaded));
     m_fromNewerVersion = fromNewerVersion;
     return true;
 }

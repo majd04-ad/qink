@@ -1430,7 +1430,7 @@ void TestInput::smallRepaintShowsLaterPagesInPlace()
     line.penWidth = 6.0;
     line.color = QInkDoc::black;
     line.pattern = QInkDoc::solidLinePattern;
-    document.pages[3].appendElement(line.clone());
+    document.pages.edit(3).appendElement(line.clone());
     w.canvas->setDocument(document);
     w.canvas->zoomTo(1.0);
     QCoreApplication::processEvents();
@@ -3486,7 +3486,7 @@ void TestInput::fingerTapOnTextOpensIt()
     text.m_text = QStringLiteral("Hello");
     text.m_font.setPointSizeF(20);
     text.m_transform = QTransform::fromTranslate(100, 100);
-    w.canvas->editor().document().pages.at(0).appendElement(text.clone());
+    w.canvas->editor().document().pages.edit(0).appendElement(text.clone());
     w.canvas->setCurrentTool(Tool::TEXT);
     QPointingDevice *screen = QTest::createTouchDevice();
 
@@ -3733,7 +3733,7 @@ void TestInput::textToolEditsTextItTouches()
     text.m_text = QStringLiteral("Hello");
     text.m_font.setPointSizeF(20);
     text.m_transform = QTransform::fromTranslate(100, 100);
-    w.canvas->editor().document().pages.at(0).appendElement(text.clone());
+    w.canvas->editor().document().pages.edit(0).appendElement(text.clone());
     w.canvas->setCurrentTool(Tool::TEXT);
 
     w.tablet(QEvent::TabletPress, {110, 110}, 1.0);
