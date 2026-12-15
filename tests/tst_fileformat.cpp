@@ -1516,7 +1516,15 @@ void TestFileFormat::numberTextIsQtsText()
                                   std::numeric_limits<double>::denorm_min(),
                                   std::numeric_limits<double>::infinity(),
                                   -std::numeric_limits<double>::infinity(),
-                                  std::nan("")};
+                                  std::nan(""),
+                                  // where the exponent form starts, before and after rounding
+                                  999999.5,
+                                  9999995.0,
+                                  9999999999.5,
+                                  1e10,
+                                  9.9999995e-5,
+                                  0.0001,
+                                  0.000099999};
     std::mt19937_64 random(20261214);
     std::uniform_real_distribution<double> page(-2000, 2000);
     std::uniform_real_distribution<double> mantissa(-1, 1);
@@ -1539,6 +1547,8 @@ void TestFileFormat::numberTextIsQtsText()
     QByteArray appended = "x";
     QInkDoc::NumberText::append(appended, 2.5, 6);
     QCOMPARE(appended, QByteArray("x2.5"));
+    // More digits than any file asks for are still Qt's.
+    QCOMPARE(QInkDoc::NumberText::of(-1e-300 / 3, 60), QString::number(-1e-300 / 3, 'g', 60).toLatin1());
 }
 
 // A system set to a language with a decimal comma still writes numbers with a point.
@@ -1546,8 +1556,9 @@ void TestFileFormat::numberTextIgnoresTheSystemLanguage()
 {
     const QLocale before;
     QLocale::setDefault(QLocale(QLocale::German));
-    QCOMPARE(QInkDoc::NumberText::of(1.5, 6), QByteArray("1.5"));
+    const QByteArray german = QInkDoc::NumberText::of(1.5, 6);
     QLocale::setDefault(before);
+    QCOMPARE(german, QByteArray("1.5"));
 
     const std::string numeric = std::setlocale(LC_NUMERIC, nullptr);
     if (!std::setlocale(LC_NUMERIC, "de_DE.UTF-8")) {
