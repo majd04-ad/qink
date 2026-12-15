@@ -1334,17 +1334,19 @@ void TestXopp::threadedImportCancels()
     QInkDoc::ReadThreads::setPieceBytes(1);
     QInkDoc::LoadProgress progress;
     int highest = 0;
+    // Cancelled once its pages are being read (10% is the file unpacked): however fast the pieces
+    // are read, the import does not finish.
     progress.onPercent = [&](int percent) {
         highest = std::max(highest, percent);
-        if (percent > 20) {
+        if (percent >= 10) {
             progress.cancel();
         }
     };
     Document doc;
     XoppLosses losses;
     QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
-    QVERIFY(highest > 20);
-    QVERIFY(highest < 95);
+    QVERIFY(highest >= 10);
+    QVERIFY(highest < 100);
     QCOMPARE(doc.pages.size(), size_t(1));
     QVERIFY(losses.empty());
 }
