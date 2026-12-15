@@ -66,7 +66,7 @@ std::optional<QByteArray> notesOf(const Document &document)
         }
         painter.setRenderHint(QPainter::Antialiasing, true);
         for (size_t pageNum = 0; pageNum < document.pages.size(); ++pageNum) {
-            Page page = document.pages[pageNum]; // painting is not const
+            const Page &page = document.pages[pageNum];
             // The paper; nothing for plain white, as the PDF page is white.
             if (!page.hasPdf() && (page.background().style != PageBackground::Style::Plain || page.backgroundColor() != QColor("white"))) {
                 QRectF pageRect = pdfWriter.pageLayout().fullRect(QPageLayout::Point);

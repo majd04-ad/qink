@@ -20,7 +20,7 @@ Image::Image(QPointF position)
     m_transform = transform;
 }
 
-void Image::paint(QPainter &painter, qreal zoom, bool last)
+void Image::paint(QPainter &painter, qreal zoom, bool last) const
 {
     (void)last;
 

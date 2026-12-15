@@ -20,7 +20,7 @@ Stroke::Stroke()
 {
 }
 
-void Stroke::paint(QPainter &painter, qreal zoom, bool last)
+void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
 {
     if (points.length() == 1) {
         QRectF pointRect(zoom * points[0], QSizeF(0, 0));

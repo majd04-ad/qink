@@ -54,7 +54,7 @@ public:
     // The upright rectangle around the box.
     QRectF boundingRect() const;
 
-    virtual void paint(QPainter &painter, qreal zoom, QRectF region = QRect(0, 0, 0, 0)) override;
+    virtual void paint(QPainter &painter, qreal zoom, QRectF region = QRect(0, 0, 0, 0)) const override;
 
     void transform(QTransform transform, size_t pageNum);
 

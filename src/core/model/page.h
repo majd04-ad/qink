@@ -96,7 +96,7 @@ public:
      * @param zoom
      * @param region
      */
-    virtual void paint(QPainter &painter, qreal zoom, QRectF region = QRect(0, 0, 0, 0));
+    virtual void paint(QPainter &painter, qreal zoom, QRectF region = QRect(0, 0, 0, 0)) const;
 
 protected:
     std::vector<std::unique_ptr<Element>> m_elements;

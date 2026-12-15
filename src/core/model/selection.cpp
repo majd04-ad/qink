@@ -202,7 +202,7 @@ bool Selection::empty() const
     }
 }
 
-void Selection::paint(QPainter &painter, qreal zoom, QRectF region)
+void Selection::paint(QPainter &painter, qreal zoom, QRectF region) const
 {
     Q_UNUSED(region)
 

@@ -23,7 +23,7 @@ namespace QInkDoc
 struct Stroke : public Element {
 public:
     Stroke();
-    void paint(QPainter &painter, qreal zoom, bool last = false) override;
+    void paint(QPainter &painter, qreal zoom, bool last = false) const override;
     void toXml(QXmlStreamWriter &writer) override;
     void fromXml(QXmlStreamReader &reader) override;
     std::unique_ptr<Element> clone() const override;

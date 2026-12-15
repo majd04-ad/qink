@@ -34,7 +34,7 @@ Text::Text()
 {
 }
 
-void Text::paint(QPainter &painter, qreal zoom, bool last)
+void Text::paint(QPainter &painter, qreal zoom, bool last) const
 {
     (void)last;
 
