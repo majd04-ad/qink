@@ -695,7 +695,11 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         progress->report(1.0);
         progress->setPart(0.10, 0.95);
     }
-    QXmlStreamReader reader(*xml);
+    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all.
+    QBuffer device;
+    device.setData(*xml);
+    device.open(QIODevice::ReadOnly);
+    QXmlStreamReader reader(&device);
     if (!reader.readNextStartElement() || reader.name() != u"xournal") {
         return false;
     }

@@ -13,6 +13,7 @@
 #include "core/formats/sizelimit.h"
 #include "version.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -131,7 +132,11 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
     if (!xml) {
         return false;
     }
-    QXmlStreamReader reader(*xml);
+    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all.
+    QBuffer device;
+    device.setData(*xml);
+    device.open(QIODevice::ReadOnly);
+    QXmlStreamReader reader(&device);
 
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
@@ -278,7 +283,11 @@ bool Document::fromQInkXml(const QByteArray &xml,
                            const PdfLookup &known,
                            LoadProgress *progress)
 {
-    QXmlStreamReader reader(xml);
+    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all.
+    QBuffer device;
+    device.setData(xml);
+    device.open(QIODevice::ReadOnly);
+    QXmlStreamReader reader(&device);
 
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
