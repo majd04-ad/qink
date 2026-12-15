@@ -267,13 +267,15 @@ void Stroke::toXml(QXmlStreamWriter &writer)
     writer.writeAttribute(QXmlStreamAttribute("width", QString::number(width)));
     // The numbers as QString::number writes them, without a QString each: a document has millions.
     QByteArray numbers;
-    numbers.reserve(this->pressures.size() * 10);
+    numbers.resize(this->pressures.size() * (QInkDoc::NumberText::MaxLength + 1));
+    char *at = numbers.data();
     for (qsizetype k = 0; k < this->pressures.size(); ++k) {
         if (k > 0) {
-            numbers += ' ';
+            *at++ = ' ';
         }
-        QInkDoc::NumberText::append(numbers, this->pressures[k], 6);
+        at = QInkDoc::NumberText::write(at, this->pressures[k], 6);
     }
+    numbers.truncate(at - numbers.constData());
     writer.writeAttribute(QStringLiteral("pressures"), QLatin1StringView(numbers));
     if (capStyle == Qt::FlatCap) {
         writer.writeAttribute(QStringLiteral("capStyle"), QStringLiteral("butt"));
@@ -283,16 +285,17 @@ void Stroke::toXml(QXmlStreamWriter &writer)
     if (fill >= 0) {
         writer.writeAttribute(QStringLiteral("fill"), QString::number(fill));
     }
-    numbers.clear();
-    numbers.reserve(this->points.size() * 2 * 10);
+    numbers.resize(this->points.size() * 2 * (QInkDoc::NumberText::MaxLength + 1));
+    at = numbers.data();
     for (qsizetype k = 0; k < this->points.size(); ++k) {
         if (k > 0) {
-            numbers += ' ';
+            *at++ = ' ';
         }
-        QInkDoc::NumberText::append(numbers, this->points[k].x(), 6);
-        numbers += ' ';
-        QInkDoc::NumberText::append(numbers, this->points[k].y(), 6);
+        at = QInkDoc::NumberText::write(at, this->points[k].x(), 6);
+        *at++ = ' ';
+        at = QInkDoc::NumberText::write(at, this->points[k].y(), 6);
     }
+    numbers.truncate(at - numbers.constData());
     writer.writeCharacters(QLatin1StringView(numbers));
     writer.writeEndElement(); // closing "stroke"
 }

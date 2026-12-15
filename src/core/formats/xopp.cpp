@@ -378,14 +378,31 @@ QString decimal(qreal value)
     return QString::fromLatin1(NumberText::of(value, 10));
 }
 
-// Adds a number as decimal() writes it to a list of them, a space before all but the first.
-void appendDecimal(QByteArray &list, qreal value)
+// Numbers as decimal() writes them, separated by spaces, for a list of at most count numbers.
+class Numbers
 {
-    if (!list.isEmpty()) {
-        list += ' ';
+public:
+    explicit Numbers(qsizetype count)
+    {
+        m_text.resize(count * (NumberText::MaxLength + 1));
+        m_end = m_text.data();
     }
-    NumberText::append(list, value, 10);
-}
+    void add(qreal value)
+    {
+        if (m_end != m_text.constData()) {
+            *m_end++ = ' ';
+        }
+        m_end = NumberText::write(m_end, value, 10);
+    }
+    QLatin1StringView text() const
+    {
+        return QLatin1StringView(m_text.constData(), m_end - m_text.constData());
+    }
+
+private:
+    QByteArray m_text;
+    char *m_end;
+};
 
 // #rrggbbaa.
 QString colorName(const QColor &color, int alpha)
@@ -441,23 +458,22 @@ void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke)
     const auto width = [&](qreal pressure) {
         return std::max(stroke.penWidth * pressure, minimumWidth);
     };
-    QByteArray widths;
+    Numbers widths(pressures.size());
     if (std::all_of(pressures.cbegin(), pressures.cend(), [&](qreal p) {
             return p == pressures.first();
         })) {
-        appendDecimal(widths, width(pressures.first()));
+        widths.add(width(pressures.first()));
     } else {
-        widths.reserve(pressures.size() * 12);
-        appendDecimal(widths, stroke.penWidth);
+        widths.add(stroke.penWidth);
         for (qsizetype i = 0; i + 1 < pressures.size(); ++i) {
-            appendDecimal(widths, width(pressures.at(i)));
+            widths.add(width(pressures.at(i)));
         }
     }
 
     writer.writeStartElement(QStringLiteral("stroke"));
     writer.writeAttribute(QStringLiteral("tool"), seeThrough ? QStringLiteral("highlighter") : QStringLiteral("pen"));
     writer.writeAttribute(QStringLiteral("color"), colorName(stroke.color, seeThrough ? highlighterAlpha : 255));
-    writer.writeAttribute(QStringLiteral("width"), QLatin1StringView(widths));
+    writer.writeAttribute(QStringLiteral("width"), widths.text());
     writer.writeAttribute(QStringLiteral("capStyle"),
                           stroke.capStyle == Qt::FlatCap         ? QStringLiteral("butt")
                               : stroke.capStyle == Qt::SquareCap ? QStringLiteral("square")
@@ -470,13 +486,12 @@ void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke)
     if (!stroke.pattern.isEmpty() && stroke.pattern != solidLinePattern) {
         writer.writeAttribute(QStringLiteral("style"), styleName(stroke.pattern, stroke.penWidth));
     }
-    QByteArray coordinates;
-    coordinates.reserve(points.size() * 2 * 12);
+    Numbers coordinates(points.size() * 2);
     for (const QPointF &point : points) {
-        appendDecimal(coordinates, point.x());
-        appendDecimal(coordinates, point.y());
+        coordinates.add(point.x());
+        coordinates.add(point.y());
     }
-    writer.writeCharacters(QLatin1StringView(coordinates));
+    writer.writeCharacters(coordinates.text());
     writer.writeEndElement();
 }
 
