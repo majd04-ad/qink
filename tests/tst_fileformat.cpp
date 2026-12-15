@@ -1463,6 +1463,11 @@ void TestFileFormat::containerRoundTrip()
     }
     QVERIFY(!reader->contains(QStringLiteral("nope")));
     QCOMPARE(reader->read(QStringLiteral("nope")), std::nullopt);
+    QStringList names;
+    for (const Entry &entry : entries) {
+        names << entry.name;
+    }
+    QCOMPARE(reader->names(), names);
 }
 
 // Compressed entries are deflated at zlib's normal level, not its slowest: an archive marks the

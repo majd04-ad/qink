@@ -12,6 +12,7 @@
 #include <QByteArrayView>
 #include <QHash>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 #include <optional>
@@ -59,6 +60,8 @@ public:
     Reader &operator=(const Reader &) = delete;
 
     bool contains(const QString &name) const;
+    // The names of the entries, in the archive's order.
+    QStringList names() const;
     // What the entries unpack to, as the archive lists it: document.xml as the page XML, the
     // others as the rest.
     SizeLimit::Size listedSize() const;

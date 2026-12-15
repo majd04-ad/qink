@@ -185,6 +185,18 @@ bool Reader::contains(const QString &name) const
     return zip_name_locate(m_zip, name.toUtf8().constData(), 0) >= 0;
 }
 
+QStringList Reader::names() const
+{
+    QStringList names;
+    const zip_int64_t count = zip_get_num_entries(m_zip, 0);
+    for (zip_int64_t i = 0; i < count; ++i) {
+        if (const char *name = zip_get_name(m_zip, zip_uint64_t(i), 0)) {
+            names.append(QString::fromUtf8(name));
+        }
+    }
+    return names;
+}
+
 std::optional<QByteArray> Reader::read(const QString &name)
 {
     if (const auto it = m_read.constFind(name); it != m_read.constEnd()) {

@@ -225,7 +225,7 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
         progress->setPart(0.05, 0.10);
     }
     if (Container::isZip(content)) {
-        const std::unique_ptr<Container::Reader> reader = Container::Reader::open(std::move(content));
+        std::unique_ptr<Container::Reader> reader = Container::Reader::open(std::move(content));
         if (!reader) {
             return false;
         }
@@ -241,7 +241,16 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
             qCDebug(lcDocument) << fileName << "is a ZIP archive but not a QInk document";
             return false;
         }
+        // The other entries copied out, and the archive's bytes freed before the long reading of
+        // the pages: on a large document they are half a gigabyte. One that is damaged is missing.
+        QHash<QString, std::optional<QByteArray>> others;
+        for (const QString &name : reader->names()) {
+            if (name != u"document.xml" && name != u"mimetype") {
+                others.insert(name, reader->read(name));
+            }
+        }
         const std::optional<QByteArray> xml = reader->read(QStringLiteral("document.xml"));
+        reader.reset();
         if (reportAndCheck(progress, 1.0)) {
             return false;
         }
@@ -252,8 +261,8 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
             || !fromQInkXml(
                 *xml,
                 fileName,
-                [&reader, &fileName](const QString &name) {
-                    return reader->contains(name) ? reader->read(name) : pdfBeside(fileName, name);
+                [&others, &fileName](const QString &name) {
+                    return others.contains(name) ? others.value(name) : pdfBeside(fileName, name);
                 },
                 prompt,
                 {},
