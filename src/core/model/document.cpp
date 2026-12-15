@@ -10,7 +10,9 @@
 
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
+#include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
+#include "core/formats/xmlpieces.h"
 #include "version.h"
 
 #include <QBuffer>
@@ -20,8 +22,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QMutex>
+#include <QSemaphore>
+#include <QSet>
 #include <QXmlStreamReader>
 
+#include <atomic>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -285,6 +292,280 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
     return true;
 }
 
+namespace
+{
+
+// What reading a document's pages shares, between the threads reading them when there are several.
+struct PageReading {
+    PageReading(const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt, const PdfLookup &known)
+        : source(source)
+        , entries(entries)
+        , prompt(prompt)
+        , known(known)
+    {
+    }
+    const QString &source;
+    const EntryLookup &entries;
+    const Pdf::PasswordPrompt &prompt;
+    const PdfLookup &known;
+    // Files without a docversion are upstream MrWriter's, which wrote 0 or 1.
+    int docVersion = 0;
+    // The pictures named so far (<image src>), by name.
+    QMutex picturesLock;
+    QHash<QString, Image> decoded;
+    // The PDFs named so far (<background pdf>), by name, with their page counts. Locked while one is
+    // opened, so that each is opened and its password asked once.
+    QMutex pdfsLock;
+    QHash<QString, std::pair<PdfRef, int>> pdfs;
+    // The PDFs that could not be opened (missing, damaged, or their password not given): not tried
+    // again by the other threads.
+    QSet<QString> refused;
+    // PDFs written in the XML (<pdf name>), as on the clipboard: read on one thread only.
+    QHash<QString, QByteArray> inlinePdfs;
+};
+
+// Reads the element the reader is at, if it is part of a page, onto the last of loaded, whose
+// first page is the document's page firstPage. False if the document cannot be read.
+bool readPagePart(QXmlStreamReader &reader, PageReading &reading, std::vector<Page> &loaded, qsizetype firstPage, int &strokeCount)
+{
+    const bool background = isStart(reader, u"background");
+    const bool stroke = isStart(reader, u"stroke");
+    const bool image = isStart(reader, u"image");
+    const bool text = isStart(reader, u"text");
+    if ((background || stroke || image || text) && loaded.empty()) {
+        return false; // outside a page: not a QInk document
+    }
+    const QString &source = reading.source;
+    if (background) {
+        const QXmlStreamAttributes attributes = reader.attributes();
+        loaded.back().setBackgroundColor(QInkDoc::stringToColor(attributes.value("", "color").toString()));
+        // Xournal++'s paper, since docversion 5; plain before.
+        loaded.back().setBackground(PageBackground::fromXournal(attributes.value("", "style"), attributes.value("", "config")));
+        // A PDF page under the page, since docversion 7.
+        if (attributes.hasAttribute(QStringLiteral("pdf"))) {
+            const QString name = attributes.value(QStringLiteral("pdf")).toString();
+            const QMutexLocker lock(&reading.pdfsLock);
+            auto it = reading.pdfs.find(name);
+            if (it == reading.pdfs.end()) {
+                // One the reader has open already: neither read again nor asked about.
+                if (const PdfRef open = reading.known ? reading.known(name) : nullptr) {
+                    // Its page count as it was opened with; read again only if not known.
+                    const int pageCount = open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
+                    if (pageCount > 0) {
+                        it = reading.pdfs.insert(name, {open, pageCount});
+                    }
+                }
+            }
+            if (it == reading.pdfs.end() && reading.refused.contains(name)) {
+                return false;
+            }
+            if (it == reading.pdfs.end()) {
+                std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
+                if (!data && reading.inlinePdfs.contains(name)) {
+                    data = reading.inlinePdfs.value(name);
+                }
+                if (!data) {
+                    qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
+                    reading.refused.insert(name);
+                    return false;
+                }
+                // Named by the page it lies under: a document may hold several, and its file
+                // name is the same for all (a recovery copy's own, when restoring).
+                const QString pdfName = QCoreApplication::translate("Document", "the PDF under page %1").arg(firstPage + static_cast<qsizetype>(loaded.size()));
+                const Pdf::OpenedFile opened = Pdf::open(*data, pdfName, reading.prompt);
+                if (!opened.source) {
+                    qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is damaged or locked";
+                    reading.refused.insert(name);
+                    return false;
+                }
+                // Where it came from before is not known.
+                const int pageCount = static_cast<int>(opened.pageSizes.size());
+                it = reading.pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password, pageCount), pageCount});
+            }
+            bool ok = false;
+            const int pageIndex = attributes.value(QStringLiteral("pdfpage")).toInt(&ok);
+            if (!ok || pageIndex < 0 || pageIndex >= it->second) {
+                qCDebug(lcDocument) << "Could not open" << source << "because it names page" << pageIndex << "of" << name;
+                return false;
+            }
+            loaded.back().setPdf(it->first, pageIndex);
+        }
+    }
+    if (stroke && reader.attributes().value("", "tool") == u"pen") {
+        Stroke newStroke;
+        newStroke.fromXml(reader);
+        if (newStroke.pressures.size() != newStroke.points.size()) {
+            return false;
+        }
+        loaded.back().appendElement(std::make_unique<Stroke>(std::move(newStroke)));
+        strokeCount++;
+    }
+    if (image) {
+        Image newImage(QPointF(0, 0));
+        const QXmlStreamAttributes attributes = reader.attributes();
+        if (attributes.hasAttribute(QStringLiteral("src"))) {
+            // In an entry of the container, since docversion 6.
+            // Decoded once however often it is named: the copies share its pixels and data, so
+            // that a small file naming one picture many times cannot fill the memory. Decoded
+            // outside the lock; a thread that decoded it too keeps the first one's.
+            const QString name = attributes.value(QStringLiteral("src")).toString();
+            std::optional<Image> known;
+            {
+                const QMutexLocker lock(&reading.picturesLock);
+                if (const auto it = reading.decoded.constFind(name); it != reading.decoded.constEnd()) {
+                    known = *it;
+                }
+            }
+            if (!known) {
+                const std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
+                if (!data || !newImage.loadFromData(*data)) {
+                    qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
+                    return false;
+                }
+                const QMutexLocker lock(&reading.picturesLock);
+                const auto it = reading.decoded.constFind(name); // decoded by another thread meanwhile
+                known = it != reading.decoded.constEnd() ? *it : *reading.decoded.insert(name, newImage);
+            }
+            newImage.m_image = known->m_image;
+            newImage.m_data = known->m_data;
+            newImage.readPlacement(attributes);
+        } else {
+            newImage.fromXml(reader);
+        }
+        loaded.back().appendElement(newImage.clone());
+    }
+    if (text) {
+        Text newText;
+        newText.fromXml(reader);
+        // Before docversion 3, text was drawn with the screen's DPI: a font of 12 points was
+        // 16 units high on Linux and Windows. It keeps that size now that points are units.
+        if (reading.docVersion < 3 && newText.m_font.pointSizeF() > 0) {
+            newText.m_font.setPointSizeF(newText.m_font.pointSizeF() * 96.0 / 72.0);
+        }
+        loaded.back().appendElement(newText.clone());
+    }
+    return true;
+}
+
+// Reads one piece of pages; false if it cannot be read or reading is to stop.
+bool readPiece(const XmlPieces::Piece &piece,
+               PageReading &reading,
+               std::vector<Page> &loaded,
+               int &strokeCount,
+               const std::atomic_bool &stop,
+               std::atomic<qint64> &done)
+{
+    // Its pages in an element of their own, so that it is a whole XML document.
+    QByteArray xml;
+    xml.reserve(piece.bytes.size() + 16);
+    xml += "<piece>";
+    xml += piece.bytes;
+    xml += "</piece>";
+    QXmlStreamReader reader(xml);
+    qint64 counted = 0;
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (isStart(reader, u"page")) {
+            if (stop) {
+                return false;
+            }
+            const qint64 offset = std::min<qint64>(reader.characterOffset(), piece.bytes.size());
+            done += offset - counted;
+            counted = offset;
+            loaded.push_back(pageOf(reader));
+            continue;
+        }
+        if (isStart(reader, u"pdf") || !readPagePart(reader, reading, loaded, piece.firstPage, strokeCount)) {
+            return false;
+        }
+    }
+    done += piece.bytes.size() - counted;
+    if (reader.hasError()) {
+        qCDebug(lcDocument) << "Could not open" << reading.source << reader.errorString() << "in its page" << piece.firstPage + 1 << "or after";
+        return false;
+    }
+    return true;
+}
+
+// The pages of xml read on threads, a piece of pages each: true or false as read, std::nullopt
+// where the XML is to be read on one thread (small, or anything a piece cannot be read without).
+std::optional<bool>
+readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &loaded, int &strokeCount, bool &fromNewerVersion, LoadProgress *progress)
+{
+    // PDFs written in the XML (the clipboard's) and PDFs a window has open are for one thread.
+    if (!ReadThreads::enabled() || reading.known || xml.contains("<pdf")) {
+        return std::nullopt;
+    }
+    const XmlPieces::Cut cut = XmlPieces::cut(xml, "page", ReadThreads::pieceBytes());
+    if (cut.pieces.size() < 2) {
+        return std::nullopt;
+    }
+    // Before the pages the XML declaration, in UTF-8, the root's start tag and elements the reader
+    // passes over (its title); after them only the root's end tag. Anything else is left to the
+    // reader on one thread.
+    QXmlStreamReader head(cut.head.toByteArray());
+    QString root;
+    while (!head.atEnd()) {
+        head.readNext();
+        if (head.isStartDocument() && !head.documentEncoding().isEmpty() && head.documentEncoding().compare(u"UTF-8", Qt::CaseInsensitive) != 0) {
+            return std::nullopt;
+        }
+        if (head.isStartElement()) {
+            if (root.isEmpty()) {
+                if (head.name() != u"QInk" && head.name() != u"MrWriter") {
+                    return std::nullopt;
+                }
+                root = head.name().toString();
+                reading.docVersion = head.attributes().value("docversion").toInt();
+            } else if (head.name() == u"background" || head.name() == u"stroke" || head.name() == u"image" || head.name() == u"text") {
+                return std::nullopt;
+            }
+        }
+    }
+    if (root.isEmpty() || head.error() != QXmlStreamReader::PrematureEndOfDocumentError || cut.tail.trimmed() != QByteArray("</" + root.toLatin1() + '>')) {
+        return std::nullopt;
+    }
+    if (reading.docVersion > DOC_VERSION) {
+        fromNewerVersion = true;
+        qCWarning(lcDocument) << reading.source << "has document version" << reading.docVersion << "but this build knows" << DOC_VERSION;
+    }
+
+    const size_t count = cut.pieces.size();
+    std::vector<std::vector<Page>> pages(count);
+    std::vector<int> strokes(count, 0);
+    std::atomic_bool stop = false;
+    std::atomic_bool failed = false;
+    std::atomic<qint64> done = 0;
+    QSemaphore finished;
+    for (size_t i = 0; i < count; ++i) {
+        ReadThreads::pool().start([&, i] {
+            if (!stop && !readPiece(cut.pieces[i], reading, pages[i], strokes[i], stop, done)) {
+                failed = true;
+                stop = true;
+            }
+            finished.release();
+        });
+    }
+    // Only this thread reports, and turns a cancel into a stop; every piece is waited for, as each
+    // reads from what lives here.
+    const qreal total = static_cast<qreal>(xml.size());
+    do {
+        if (reportAndCheck(progress, static_cast<qreal>(done.load()) / total)) {
+            stop = true;
+        }
+    } while (!finished.tryAcquire(static_cast<int>(count), 50));
+    if (stop || failed) {
+        return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        std::move(pages[i].begin(), pages[i].end(), std::back_inserter(loaded));
+        strokeCount += strokes[i];
+    }
+    return true;
+}
+
+}
+
 bool Document::fromQInkXml(const QByteArray &xml,
                            const QString &source,
                            const EntryLookup &entries,
@@ -292,159 +573,64 @@ bool Document::fromQInkXml(const QByteArray &xml,
                            const PdfLookup &known,
                            LoadProgress *progress)
 {
-    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all.
-    QBuffer device;
-    device.setData(xml);
-    device.open(QIODevice::ReadOnly);
-    QXmlStreamReader reader(&device);
-
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
     int strokeCount = 0;
-    // Files without a docversion are upstream MrWriter's, which wrote 0 or 1.
-    int docVersion = 0;
     bool fromNewerVersion = false;
-    // The pictures named so far (<image src>), by name.
-    QHash<QString, Image> decoded;
-    // The PDFs named so far (<background pdf>), by name, with their page counts.
-    QHash<QString, std::pair<PdfRef, int>> pdfs;
-    // PDFs written in the XML (<pdf name>), as on the clipboard.
-    QHash<QString, QByteArray> inlinePdfs;
+    PageReading reading(source, entries, prompt, known);
 
-    while (!reader.atEnd()) {
-        reader.readNext();
-        // The root element: QInk, or MrWriter in files saved before the rename.
-        if (isStart(reader, u"QInk") || isStart(reader, u"MrWriter")) {
-            QXmlStreamAttributes attributes = reader.attributes();
-            docVersion = attributes.value("docversion").toInt();
-            if (docVersion > DOC_VERSION) {
-                fromNewerVersion = true;
-                qCWarning(lcDocument) << source << "has document version" << docVersion << "but this build knows" << DOC_VERSION;
-            }
-            continue;
+    if (const std::optional<bool> threaded = readOnThreads(xml, reading, loaded, strokeCount, fromNewerVersion, progress)) {
+        if (!*threaded) {
+            return false;
         }
-        if (isStart(reader, u"page")) {
-            if (reportAndCheck(progress, readThrough(reader, xml))) {
-                return false;
-            }
-            loaded.push_back(pageOf(reader));
-            continue;
-        }
-        if (isStart(reader, u"pdf")) {
-            const QString name = reader.attributes().value(QStringLiteral("name")).toString();
-            const PdfRef open = known ? known(name) : nullptr;
-            if (open && open->pageCount > 0) {
-                reader.skipCurrentElement(); // open already, and counted: its bytes are not needed
-            } else {
-                inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText().toLatin1()));
-            }
-            continue;
-        }
-        const bool background = isStart(reader, u"background");
-        const bool stroke = isStart(reader, u"stroke");
-        const bool image = isStart(reader, u"image");
-        const bool text = isStart(reader, u"text");
-        if ((background || stroke || image || text) && loaded.empty()) {
-            return false; // outside a page: not a QInk document
-        }
-        if (background) {
-            const QXmlStreamAttributes attributes = reader.attributes();
-            loaded.back().setBackgroundColor(QInkDoc::stringToColor(attributes.value("", "color").toString()));
-            // Xournal++'s paper, since docversion 5; plain before.
-            loaded.back().setBackground(PageBackground::fromXournal(attributes.value("", "style"), attributes.value("", "config")));
-            // A PDF page under the page, since docversion 7.
-            if (attributes.hasAttribute(QStringLiteral("pdf"))) {
-                const QString name = attributes.value(QStringLiteral("pdf")).toString();
-                auto it = pdfs.find(name);
-                if (it == pdfs.end()) {
-                    // One the reader has open already: neither read again nor asked about.
-                    if (const PdfRef open = known ? known(name) : nullptr) {
-                        // Its page count as it was opened with; read again only if not known.
-                        const int pageCount =
-                            open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
-                        if (pageCount > 0) {
-                            it = pdfs.insert(name, {open, pageCount});
-                        }
-                    }
+    } else {
+        // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of
+        // them all.
+        QBuffer device;
+        device.setData(xml);
+        device.open(QIODevice::ReadOnly);
+        QXmlStreamReader reader(&device);
+        while (!reader.atEnd()) {
+            reader.readNext();
+            // The root element: QInk, or MrWriter in files saved before the rename.
+            if (isStart(reader, u"QInk") || isStart(reader, u"MrWriter")) {
+                QXmlStreamAttributes attributes = reader.attributes();
+                reading.docVersion = attributes.value("docversion").toInt();
+                if (reading.docVersion > DOC_VERSION) {
+                    fromNewerVersion = true;
+                    qCWarning(lcDocument) << source << "has document version" << reading.docVersion << "but this build knows" << DOC_VERSION;
                 }
-                if (it == pdfs.end()) {
-                    std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
-                    if (!data && inlinePdfs.contains(name)) {
-                        data = inlinePdfs.value(name);
-                    }
-                    if (!data) {
-                        qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
-                        return false;
-                    }
-                    // Named by the page it lies under: a document may hold several, and its file
-                    // name is the same for all (a recovery copy's own, when restoring).
-                    const QString pdfName = QCoreApplication::translate("Document", "the PDF under page %1").arg(loaded.size());
-                    const Pdf::OpenedFile opened = Pdf::open(*data, pdfName, prompt);
-                    if (!opened.source) {
-                        qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is damaged or locked";
-                        return false;
-                    }
-                    // Where it came from before is not known.
-                    const int pageCount = static_cast<int>(opened.pageSizes.size());
-                    it = pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password, pageCount), pageCount});
-                }
-                bool ok = false;
-                const int pageIndex = attributes.value(QStringLiteral("pdfpage")).toInt(&ok);
-                if (!ok || pageIndex < 0 || pageIndex >= it->second) {
-                    qCDebug(lcDocument) << "Could not open" << source << "because it names page" << pageIndex << "of" << name;
+                continue;
+            }
+            if (isStart(reader, u"page")) {
+                if (reportAndCheck(progress, readThrough(reader, xml))) {
                     return false;
                 }
-                loaded.back().setPdf(it->first, pageIndex);
+                loaded.push_back(pageOf(reader));
+                continue;
             }
-        }
-        if (stroke && reader.attributes().value("", "tool") == u"pen") {
-            Stroke newStroke;
-            newStroke.fromXml(reader);
-            if (newStroke.pressures.size() != newStroke.points.size()) {
+            if (isStart(reader, u"pdf")) {
+                const QString name = reader.attributes().value(QStringLiteral("name")).toString();
+                const PdfRef open = known ? known(name) : nullptr;
+                if (open && open->pageCount > 0) {
+                    reader.skipCurrentElement(); // open already, and counted: its bytes are not needed
+                } else {
+                    reading.inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText().toLatin1()));
+                }
+                continue;
+            }
+            if (!readPagePart(reader, reading, loaded, 0, strokeCount)) {
                 return false;
             }
-            loaded.back().appendElement(std::make_unique<Stroke>(std::move(newStroke)));
-            strokeCount++;
         }
-        if (image) {
-            Image newImage(QPointF(0, 0));
-            const QXmlStreamAttributes attributes = reader.attributes();
-            if (attributes.hasAttribute(QStringLiteral("src"))) {
-                // In an entry of the container, since docversion 6.
-                // Decoded once however often it is named: the copies share its pixels and data, so
-                // that a small file naming one picture many times cannot fill the memory.
-                const QString name = attributes.value(QStringLiteral("src")).toString();
-                if (const auto it = decoded.constFind(name); it != decoded.constEnd()) {
-                    newImage.m_image = it->m_image;
-                    newImage.m_data = it->m_data;
-                } else {
-                    const std::optional<QByteArray> data = entries ? entries(name) : std::nullopt;
-                    if (!data || !newImage.loadFromData(*data)) {
-                        qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
-                        return false;
-                    }
-                    decoded.insert(name, newImage);
-                }
-                newImage.readPlacement(attributes);
-            } else {
-                newImage.fromXml(reader);
-            }
-            loaded.back().appendElement(newImage.clone());
-        }
-        if (text) {
-            Text newText;
-            newText.fromXml(reader);
-            // Before docversion 3, text was drawn with the screen's DPI: a font of 12 points was
-            // 16 units high on Linux and Windows. It keeps that size now that points are units.
-            if (docVersion < 3 && newText.m_font.pointSizeF() > 0) {
-                newText.m_font.setPointSizeF(newText.m_font.pointSizeF() * 96.0 / 72.0);
-            }
-            loaded.back().appendElement(newText.clone());
+        if (reader.hasError()) {
+            qCDebug(lcDocument) << "Could not open" << source << reader.errorString();
+            return false;
         }
     }
 
-    if (reader.hasError() || loaded.empty()) {
-        qCDebug(lcDocument) << "Could not open" << source << reader.errorString();
+    if (loaded.empty()) {
+        qCDebug(lcDocument) << "Could not open" << source << "as it has no pages";
         return false;
     }
     if (reportAndCheck(progress, 1.0)) {

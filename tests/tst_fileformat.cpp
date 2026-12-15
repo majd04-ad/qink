@@ -12,6 +12,7 @@
 #include "core/formats/numbertext.h"
 #include "core/formats/pdfexport.h"
 #include "core/formats/pdfreader.h"
+#include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/xmlpieces.h"
 #include "core/geometry.h"
@@ -39,6 +40,7 @@
 #include <poppler-qt6.h>
 #include <zip.h>
 
+#include <atomic>
 #include <clocale>
 #include <cmath>
 #include <limits>
@@ -249,6 +251,11 @@ private Q_SLOTS:
     void piecesIgnoreLookalikes();
     void piecesRefuseCommentsAndCdata();
     void piecesGroupSmallPages();
+    void threadedReadIsOneThreadsRead();
+    void threadedReadRefusesABadPage();
+    void threadedReadAsksThePasswordOnce();
+    void threadedReadCancels();
+    void threadedReadOpensCommentedFiles();
     void numberTextIsQtsText();
     void strokeXmlIsWrittenAsBefore();
     void numberTextIgnoresTheSystemLanguage();
@@ -1653,6 +1660,182 @@ void TestFileFormat::piecesGroupSmallPages()
     QCOMPARE(pages, qsizetype(100));
 }
 
+namespace
+{
+
+// A document of many pages of every kind, saved: strokes, highlighter, text, one picture shown on
+// ten pages, pages of paper of each style and pages showing a PDF.
+QString manyKindsOfPages(const QTemporaryDir &dir, const QByteArray &password = {})
+{
+    const QInkDoc::Pdf::PasswordPrompt answer = [password](const QString &, bool) -> std::optional<QByteArray> {
+        return password;
+    };
+    PdfFixtures::Spec tall;
+    tall.size = QSizeF(200, 300);
+    PdfFixtures::Spec wide;
+    wide.size = QSizeF(300, 200);
+    const QInkDoc::Pdf::OpenedFile pdf = QInkDoc::Pdf::open(PdfFixtures::pages({tall, wide}, password), QStringLiteral("sheet.pdf"), answer);
+    QImage picture(6, 4, QImage::Format_ARGB32);
+    picture.fill(Qt::magenta);
+    const QList<QInkDoc::PageBackground::Entry> &papers = QInkDoc::PageBackground::xournalEntries();
+    Document doc;
+    doc.pages.clear();
+    for (int i = 0; i < 60; ++i) {
+        QInkDoc::Page page;
+        if (i >= 40 && pdf.source) {
+            page.setWidth(pdf.pageSizes.at(size_t(i % 2)).width());
+            page.setHeight(pdf.pageSizes.at(size_t(i % 2)).height());
+            page.setPdf(pdf.source, i % 2);
+        } else {
+            page.setBackground(papers.at(i % papers.size()).background);
+        }
+        page.appendElement(makeStroke(QPolygonF({QPointF(10 + i, 10), QPointF(50, 40 + i)}), {1.0, 0.5}, Qt::red, 2.0, QInkDoc::solidLinePattern).clone());
+        page.appendElement(
+            makeStroke(QPolygonF({QPointF(20, 20), QPointF(90, 20)}), {1.0, 1.0}, QColor(255, 255, 0, 127), 12.0, QInkDoc::solidLinePattern).clone());
+        QInkDoc::Text text;
+        text.m_text = QStringLiteral("page %1 ²").arg(i + 1);
+        text.m_transform = QTransform::fromTranslate(100, 100);
+        page.appendElement(text.clone());
+        if (i % 6 == 0) {
+            QInkDoc::Image image(QPointF(150, 150));
+            image.m_image = picture;
+            page.appendElement(image.clone());
+        }
+        doc.pages.push_back(std::move(page));
+    }
+    const QString fileName = dir.filePath(QStringLiteral("many.qink"));
+    return doc.saveQInk(fileName) ? fileName : QString();
+}
+
+}
+
+// Read on threads, a document is what it is read on one.
+void TestFileFormat::threadedReadIsOneThreadsRead()
+{
+    QTemporaryDir dir;
+    const QString fileName = manyKindsOfPages(dir);
+    QVERIFY(!fileName.isEmpty());
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    Document threaded;
+    QVERIFY(threaded.loadQInk(fileName));
+    QInkDoc::ReadThreads::setEnabled(false);
+    Document single;
+    QVERIFY(single.loadQInk(fileName));
+    QCOMPARE(threaded.pages.size(), size_t(60));
+    QCOMPARE(threaded.pages.size(), single.pages.size());
+    for (size_t i = 0; i < single.pages.size(); ++i) {
+        QCOMPARE(pageSummary(threaded.pages.at(i)), pageSummary(single.pages.at(i)));
+    }
+    // The picture decoded once, and shared by the pages showing it.
+    const auto pictureOn = [&threaded](size_t page) {
+        return dynamic_cast<const QInkDoc::Image *>(threaded.pages.at(page).elements().back().get())->m_image.cacheKey();
+    };
+    QCOMPARE(pictureOn(54), pictureOn(0));
+}
+
+// One page that cannot be read leaves the document as it was, whichever thread reads it.
+void TestFileFormat::threadedReadRefusesABadPage()
+{
+    QByteArray xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<QInk docversion=\"7\">\n";
+    for (int i = 0; i < 40; ++i) {
+        const QByteArray pressures = i == 29 ? "1" : "1 1";
+        xml +=
+            "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/>"
+            "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"1\" pressures=\""
+            + pressures + "\">0 0 10 10</stroke></page>\n";
+    }
+    xml += "</QInk>\n";
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    Document doc;
+    QVERIFY(!doc.fromQInkXml(xml));
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QVERIFY(doc.pages.at(0).elements().empty());
+    xml.replace("pressures=\"1\"", "pressures=\"1 1\"");
+    QVERIFY(doc.fromQInkXml(xml));
+    QCOMPARE(doc.pages.size(), size_t(40));
+}
+
+// A protected PDF under pages read on many threads: its password is asked once; not given, the
+// document stays as it was.
+void TestFileFormat::threadedReadAsksThePasswordOnce()
+{
+    QTemporaryDir dir;
+    const QString fileName = manyKindsOfPages(dir, "s3cr3t-word");
+    QVERIFY(!fileName.isEmpty());
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    std::atomic_int asked = 0;
+    const QInkDoc::Pdf::PasswordPrompt prompt = [&asked](const QString &, bool) -> std::optional<QByteArray> {
+        ++asked;
+        return QByteArray("s3cr3t-word");
+    };
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(fileName, prompt));
+    QCOMPARE(asked.load(), 1);
+    QCOMPARE(reloaded.pages.at(59).pdf()->password, QByteArray("s3cr3t-word"));
+
+    const QInkDoc::Pdf::PasswordPrompt cancel = [&asked](const QString &, bool) -> std::optional<QByteArray> {
+        ++asked;
+        return std::nullopt;
+    };
+    asked = 0;
+    Document kept;
+    QVERIFY(!kept.loadQInk(fileName, cancel));
+    QCOMPARE(asked.load(), 1);
+    QCOMPARE(kept.pages.size(), size_t(1));
+    QVERIFY(!kept.pages.at(0).hasPdf());
+}
+
+// Cancelled while its pages are read on threads, opening leaves the document as it was.
+void TestFileFormat::threadedReadCancels()
+{
+    Document big;
+    big.pages.clear();
+    for (int i = 0; i < 600; ++i) {
+        QInkDoc::Page page;
+        for (int j = 0; j < 60; ++j) {
+            QPolygonF points;
+            for (int k = 0; k < 20; ++k) {
+                points << QPointF(10 + j + k, 10 + k * 3.7);
+            }
+            page.appendElement(makeStroke(points, QVector<qreal>(20, 0.7), Qt::black, 1.0, QInkDoc::solidLinePattern).clone());
+        }
+        big.pages.push_back(std::move(page));
+    }
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("big.qink"));
+    QVERIFY(big.saveQInk(fileName));
+
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    QInkDoc::LoadProgress progress;
+    int highest = 0;
+    progress.onPercent = [&](int percent) {
+        highest = std::max(highest, percent);
+        if (percent > 10) {
+            progress.cancel();
+        }
+    };
+    Document doc;
+    QVERIFY(!doc.loadQInk(fileName, {}, &progress));
+    QVERIFY(highest > 10);
+    QVERIFY(highest < 100);
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QVERIFY(doc.pages.at(0).elements().empty());
+}
+
+// A document with an XML comment before its pages opens, on one thread.
+void TestFileFormat::threadedReadOpensCommentedFiles()
+{
+    QByteArray xml = "<?xml version=\"1.0\"?>\n<!-- written by hand -->\n<QInk docversion=\"7\">\n";
+    for (int i = 0; i < 5; ++i) {
+        xml += "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/></page>\n";
+    }
+    xml += "</QInk>\n";
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    Document doc;
+    QVERIFY(doc.fromQInkXml(xml));
+    QCOMPARE(doc.pages.size(), size_t(5));
+}
+
 // The mimetype comes first, stored and without an extra field, so that its name and content sit at
 // fixed offsets, as in ODF and EPUB; the XML is compressed and pictures are stored.
 void TestFileFormat::containerLayout()
@@ -2587,6 +2770,8 @@ void TestFileFormat::cleanup()
 {
     SizeLimit::setMachineMemoryForTests(0);
     SizeLimit::setAskAboveForTests(0);
+    QInkDoc::ReadThreads::setPieceBytes(0);
+    QInkDoc::ReadThreads::setEnabled(true);
 }
 
 // What a document needs in memory: its page XML seven times over, the rest as it is.

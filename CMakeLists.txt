@@ -120,6 +120,8 @@ add_library(QInkCore STATIC
     src/core/formats/container.h
     src/core/formats/qinkdoc.cpp
     src/core/formats/qinkdoc.h
+    src/core/formats/readthreads.cpp
+    src/core/formats/readthreads.h
     src/core/formats/recovery.cpp
     src/core/formats/recovery.h
     src/core/formats/recoverywriter.cpp
