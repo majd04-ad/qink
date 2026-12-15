@@ -240,6 +240,7 @@ private Q_SLOTS:
     void threadedImportIsOneThreadsImport();
     void threadedImportCancels();
     void threadedImportRefusesABadPage();
+    void threadedImportSkipsAPageInsideAPage();
     void importFindsThePdfWhereNamed();
     void importFindsThePdfBeside();
     void importFindsAnAttachedPdf();
@@ -1367,6 +1368,39 @@ void TestXopp::threadedImportRefusesABadPage()
         QCOMPARE(doc.pages.size(), size_t(1));
         QVERIFY(doc.pages.at(0).elements().empty());
     }
+}
+
+// A page tag inside a page's layer is passed over as on one thread, and the PDF pages after it
+// lie under the pages they belong to.
+void TestXopp::threadedImportSkipsAPageInsideAPage()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")), 3);
+    QByteArray pages;
+    for (int i = 0; i < 12; ++i) {
+        if (i == 3) {
+            pages += page(layer(R"(<page width="1" height="1"/><stroke tool="pen" color="#000000ff" width="1">0 0 10 10</stroke>)"));
+        } else if (i >= 6) {
+            pages += pdfPage(R"(<background type="pdf" domain="absolute" filename="lecture.pdf" pageno=")" + QByteArray::number(i % 3 + 1) + R"("/>)");
+        } else {
+            pages += page(layer(R"(<stroke tool="pen" color="#000000ff" width="1">0 0 10 10</stroke>)"));
+        }
+    }
+    const QString fileName = writeFile(dir, xournal(pages));
+
+    QInkDoc::ReadThreads::setEnabled(false);
+    Document one;
+    XoppLosses oneLosses;
+    QVERIFY(QInkDoc::loadXopp(one, fileName, oneLosses));
+    QInkDoc::ReadThreads::setEnabled(true);
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    Document many;
+    XoppLosses manyLosses;
+    QVERIFY(QInkDoc::loadXopp(many, fileName, manyLosses));
+    QCOMPARE(many.pages.size(), size_t(12));
+    QCOMPARE(summaries(many), summaries(one));
+    QCOMPARE(manyLosses, oneLosses);
+    QCOMPARE(many.pages.at(11).pdfPage(), 2);
 }
 
 void TestXopp::importFindsThePdfWhereNamed()

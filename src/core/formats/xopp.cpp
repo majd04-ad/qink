@@ -342,14 +342,14 @@ struct XoppPiece {
 };
 
 // Reads one piece of pages; false if it cannot be read or reading is to stop.
-bool readXoppPiece(const XmlPieces::Piece &piece, XoppPiece &read, const std::atomic_bool &stop, std::atomic<qint64> &done)
+// Its PDF pages are counted from its own first page.
+bool readXoppPiece(const XmlPieces::Piece &piece,
+                   const QXmlStreamNamespaceDeclarations &namespaces,
+                   XoppPiece &read,
+                   const std::atomic_bool &stop,
+                   std::atomic<qint64> &done)
 {
-    // Its pages in an element of their own, so that it is a whole XML document.
-    QByteArray xml;
-    xml.reserve(piece.bytes.size() + 16);
-    xml += "<piece>";
-    xml += piece.bytes;
-    xml += "</piece>";
+    const QByteArray xml = XmlPieces::document(piece, namespaces);
     QXmlStreamReader reader(xml);
     reader.readNextStartElement();
     qint64 counted = 0;
@@ -364,7 +364,7 @@ bool readXoppPiece(const XmlPieces::Piece &piece, XoppPiece &read, const std::at
         const qint64 offset = std::min<qint64>(reader.characterOffset(), piece.bytes.size());
         done += offset - counted;
         counted = offset;
-        if (!readPage(reader, read.pages, static_cast<size_t>(piece.firstPage), read.losses, read.pdfs)) {
+        if (!readPage(reader, read.pages, 0, read.losses, read.pdfs)) {
             return false;
         }
     }
@@ -392,6 +392,7 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
     // left to the reader on one thread.
     QXmlStreamReader head(cut.head.toByteArray());
     bool root = false;
+    QXmlStreamNamespaceDeclarations namespaces;
     while (!head.atEnd()) {
         head.readNext();
         if (head.isStartDocument() && !head.documentEncoding().isEmpty() && head.documentEncoding().compare(u"UTF-8", Qt::CaseInsensitive) != 0) {
@@ -402,6 +403,7 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
                 return std::nullopt;
             }
             root = true;
+            namespaces = head.namespaceDeclarations();
         }
     }
     if (!root || head.error() != QXmlStreamReader::PrematureEndOfDocumentError || cut.tail.trimmed() != QByteArrayView("</xournal>")) {
@@ -414,7 +416,7 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
     const bool all = ReadThreads::run(
         read.size(),
         [&](size_t i, const std::atomic_bool &stop) {
-            return readXoppPiece(cut.pieces[i], read[i], stop, done);
+            return readXoppPiece(cut.pieces[i], namespaces, read[i], stop, done);
         },
         [&] {
             return static_cast<qreal>(done.load()) / total;
@@ -425,6 +427,10 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
     }
     // Joined in order: the PDF is the one the first PDF page names, as on one thread.
     for (XoppPiece &piece : read) {
+        const size_t before = pages.size();
+        for (const auto &[pageIndex, pdfPage] : piece.pdfs.pages) {
+            pdfs.pages.emplace_back(before + pageIndex, pdfPage);
+        }
         std::move(piece.pages.begin(), piece.pages.end(), std::back_inserter(pages));
         losses.insert(piece.losses.begin(), piece.losses.end());
         if (!pdfs.named && piece.pdfs.named) {
@@ -432,7 +438,6 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
             pdfs.domain = piece.pdfs.domain;
             pdfs.fileName = piece.pdfs.fileName;
         }
-        pdfs.pages.insert(pdfs.pages.end(), piece.pdfs.pages.begin(), piece.pdfs.pages.end());
     }
     return true;
 }
@@ -486,6 +491,10 @@ bool placePdf(Document &imported,
         }
     }
     for (const auto &[pageIndex, pdfPage] : pdfs.pages) {
+        Q_ASSERT(pageIndex < imported.pages.size());
+        if (pageIndex >= imported.pages.size()) {
+            continue;
+        }
         if (opened.source && pdfPage >= 0 && pdfPage < int(opened.pageSizes.size())) {
             imported.pages[pageIndex].setPdf(opened.source, pdfPage);
         } else {

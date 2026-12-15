@@ -325,7 +325,12 @@ struct PageReading {
 
 // Reads the element the reader is at, if it is part of a page, onto the last of loaded, whose
 // first page is the document's page firstPage. False if the document cannot be read.
-bool readPagePart(QXmlStreamReader &reader, PageReading &reading, std::vector<Page> &loaded, qsizetype firstPage, int &strokeCount)
+bool readPagePart(QXmlStreamReader &reader,
+                  PageReading &reading,
+                  std::vector<Page> &loaded,
+                  qsizetype firstPage,
+                  int &strokeCount,
+                  const std::atomic_bool *stop = nullptr)
 {
     const bool background = isStart(reader, u"background");
     const bool stroke = isStart(reader, u"stroke");
@@ -356,6 +361,10 @@ bool readPagePart(QXmlStreamReader &reader, PageReading &reading, std::vector<Pa
                 }
             }
             if (it == reading.pdfs.end() && reading.refused.contains(name)) {
+                return false;
+            }
+            // Reading stopped (another piece failed, or Cancel): no password is asked for nothing.
+            if (it == reading.pdfs.end() && stop && *stop) {
                 return false;
             }
             if (it == reading.pdfs.end()) {
@@ -451,15 +460,11 @@ bool readPiece(const XmlPieces::Piece &piece,
                PageReading &reading,
                std::vector<Page> &loaded,
                int &strokeCount,
+               const QXmlStreamNamespaceDeclarations &namespaces,
                const std::atomic_bool &stop,
                std::atomic<qint64> &done)
 {
-    // Its pages in an element of their own, so that it is a whole XML document.
-    QByteArray xml;
-    xml.reserve(piece.bytes.size() + 16);
-    xml += "<piece>";
-    xml += piece.bytes;
-    xml += "</piece>";
+    const QByteArray xml = XmlPieces::document(piece, namespaces);
     QXmlStreamReader reader(xml);
     qint64 counted = 0;
     while (!reader.atEnd()) {
@@ -474,7 +479,7 @@ bool readPiece(const XmlPieces::Piece &piece,
             loaded.push_back(pageOf(reader));
             continue;
         }
-        if (isStart(reader, u"pdf") || !readPagePart(reader, reading, loaded, piece.firstPage, strokeCount)) {
+        if (isStart(reader, u"pdf") || !readPagePart(reader, reading, loaded, piece.firstPage, strokeCount, &stop)) {
             return false;
         }
     }
@@ -504,6 +509,7 @@ readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &lo
     // reader on one thread.
     QXmlStreamReader head(cut.head.toByteArray());
     QString root;
+    QXmlStreamNamespaceDeclarations namespaces;
     while (!head.atEnd()) {
         head.readNext();
         if (head.isStartDocument() && !head.documentEncoding().isEmpty() && head.documentEncoding().compare(u"UTF-8", Qt::CaseInsensitive) != 0) {
@@ -515,6 +521,7 @@ readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &lo
                     return std::nullopt;
                 }
                 root = head.name().toString();
+                namespaces = head.namespaceDeclarations();
                 reading.docVersion = head.attributes().value("docversion").toInt();
             } else if (head.name() == u"background" || head.name() == u"stroke" || head.name() == u"image" || head.name() == u"text") {
                 return std::nullopt;
@@ -537,7 +544,7 @@ readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &lo
     const bool read = ReadThreads::run(
         count,
         [&](size_t i, const std::atomic_bool &stop) {
-            return readPiece(cut.pieces[i], reading, pages[i], strokes[i], stop, done);
+            return readPiece(cut.pieces[i], reading, pages[i], strokes[i], namespaces, stop, done);
         },
         [&] {
             return static_cast<qreal>(done.load()) / total;

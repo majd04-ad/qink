@@ -250,12 +250,14 @@ private Q_SLOTS:
     void piecesStartAtPages();
     void piecesIgnoreLookalikes();
     void piecesRefuseCommentsAndCdata();
+    void piecesRefuseNestedPages();
     void piecesGroupSmallPages();
     void threadedReadIsOneThreadsRead();
     void threadedReadRefusesABadPage();
     void threadedReadAsksThePasswordOnce();
     void threadedReadCancels();
     void threadedReadOpensCommentedFiles();
+    void threadedReadKeepsNamespaces();
     void numberTextIsQtsText();
     void strokeXmlIsWrittenAsBefore();
     void numberTextIgnoresTheSystemLanguage();
@@ -1631,6 +1633,19 @@ void TestFileFormat::piecesIgnoreLookalikes()
 }
 
 // XML with comments, CDATA, a DOCTYPE or processing instructions is not cut: what looks like a page there may be none.
+// A page start inside another element (a page, or anything else) may stand for something else:
+// such XML is not cut, and is read on one thread.
+void TestFileFormat::piecesRefuseNestedPages()
+{
+    for (const QByteArray &xml : {QByteArray("<QInk><page><page/></page><page/></QInk>"),
+                                  QByteArray("<QInk><page/><page><layer><page/></layer></page><page/></QInk>"),
+                                  QByteArray("<QInk><title><page/></title><page/><page/></QInk>"),
+                                  QByteArray("<QInk><page/><foo><page/></foo><page/></QInk>")}) {
+        QVERIFY2(QInkDoc::XmlPieces::cut(xml, "page", 1).pieces.empty(), xml.constData());
+    }
+    QCOMPARE(QInkDoc::XmlPieces::cut("<QInk><page/><page></page><foo/><page><x/></page></QInk>", "page", 1).pieces.size(), size_t(3));
+}
+
 void TestFileFormat::piecesRefuseCommentsAndCdata()
 {
     for (const QByteArray &xml : {QByteArray("<QInk><!-- <page --><page/><page/></QInk>"),
@@ -1834,6 +1849,24 @@ void TestFileFormat::threadedReadOpensCommentedFiles()
     Document doc;
     QVERIFY(doc.fromQInkXml(xml));
     QCOMPARE(doc.pages.size(), size_t(5));
+}
+
+// Namespaces the root declares hold in every piece of pages; a comment between pages, holding a
+// page start, leaves the file to one thread.
+void TestFileFormat::threadedReadKeepsNamespaces()
+{
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    for (const QByteArray &between : {QByteArray(), QByteArray("<!-- <page width=\"1\" height=\"1\"> -->")}) {
+        QByteArray xml = "<?xml version=\"1.0\"?>\n<QInk docversion=\"7\" xmlns=\"urn:qink\" xmlns:x=\"urn:x\">\n";
+        for (int i = 0; i < 5; ++i) {
+            xml += "<page width=\"200\" height=\"300\" x:note=\"a\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/><x:extra/></page>\n";
+            xml += between;
+        }
+        xml += "</QInk>\n";
+        Document doc;
+        QVERIFY2(doc.fromQInkXml(xml), xml.constData());
+        QCOMPARE(doc.pages.size(), size_t(5));
+    }
 }
 
 // The mimetype comes first, stored and without an extra field, so that its name and content sit at

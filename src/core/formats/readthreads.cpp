@@ -5,11 +5,12 @@
 #include "core/formats/loadprogress.h"
 #include "core/formats/xmlpieces.h"
 
+#include <QCoreApplication>
 #include <QSemaphore>
-
 #include <QThread>
 
 #include <atomic>
+#include <memory>
 
 namespace QInkDoc::ReadThreads
 {
@@ -22,14 +23,20 @@ std::atomic_bool threadsEnabled = true;
 
 QThreadPool &pool()
 {
-    static QThreadPool threads;
-    static const bool made = [] {
-        threads.setMaxThreadCount(QThread::idealThreadCount());
-        threads.setThreadPriority(QThread::LowPriority);
-        return true;
-    }();
-    Q_UNUSED(made);
-    return threads;
+    struct Pool {
+        QThreadPool threads;
+        Pool()
+        {
+            threads.setMaxThreadCount(QThread::idealThreadCount());
+            threads.setThreadPriority(QThread::LowPriority);
+            // Its threads end with the application, as Qt's own pool's do, not after it.
+            qAddPostRoutine(+[] {
+                pool().waitForDone();
+            });
+        }
+    };
+    static Pool made;
+    return made.threads;
 }
 
 void setPieceBytes(qsizetype bytes)
@@ -55,16 +62,20 @@ bool enabled()
 
 bool run(size_t count, const std::function<bool(size_t i, const std::atomic_bool &stop)> &read, const std::function<qreal()> &fraction, LoadProgress *progress)
 {
-    std::atomic_bool stop = false;
-    std::atomic_bool failed = false;
-    QSemaphore finished;
+    // Shared with the tasks: one may still be inside release() when this returns.
+    struct State {
+        std::atomic_bool stop = false;
+        std::atomic_bool failed = false;
+        QSemaphore finished;
+    };
+    const auto state = std::make_shared<State>();
     for (size_t i = 0; i < count; ++i) {
-        pool().start([&, i] {
-            if (!stop && !read(i, stop)) {
-                failed = true;
-                stop = true;
+        pool().start([state, &read, i] {
+            if (!state->stop && !read(i, state->stop)) {
+                state->failed = true;
+                state->stop = true;
             }
-            finished.release();
+            state->finished.release();
         });
     }
     // Every read is waited for, as each reads from what lives on the caller's stack.
@@ -72,11 +83,11 @@ bool run(size_t count, const std::function<bool(size_t i, const std::atomic_bool
         if (progress) {
             progress->report(fraction());
             if (progress->cancelled()) {
-                stop = true;
+                state->stop = true;
             }
         }
-    } while (!finished.tryAcquire(static_cast<int>(count), 50));
-    return !stop && !failed;
+    } while (!state->finished.tryAcquire(static_cast<int>(count), 50));
+    return !state->stop && !state->failed;
 }
 
 } // namespace QInkDoc::ReadThreads
