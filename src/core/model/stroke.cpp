@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/model/stroke.h"
+#include "core/formats/numbertext.h"
 #include "core/geometry.h"
 
 #include <QImage>
@@ -264,11 +265,16 @@ void Stroke::toXml(QXmlStreamWriter &writer)
     writer.writeAttribute(QXmlStreamAttribute("style", patternString));
     qreal width = this->penWidth;
     writer.writeAttribute(QXmlStreamAttribute("width", QString::number(width)));
-    QString pressures;
-    for (int k = 0; k < this->pressures.length(); ++k) {
-        pressures.append(QString::number(this->pressures[k])).append(" ");
+    // The numbers as QString::number writes them, without a QString each: a document has millions.
+    QByteArray numbers;
+    numbers.reserve(this->points.size() * 2 * 10);
+    for (qsizetype k = 0; k < this->pressures.size(); ++k) {
+        if (k > 0) {
+            numbers += ' ';
+        }
+        QInkDoc::NumberText::append(numbers, this->pressures[k], 6);
     }
-    writer.writeAttribute((QXmlStreamAttribute("pressures", pressures.trimmed())));
+    writer.writeAttribute(QStringLiteral("pressures"), QLatin1StringView(numbers));
     if (capStyle == Qt::FlatCap) {
         writer.writeAttribute(QStringLiteral("capStyle"), QStringLiteral("butt"));
     } else if (capStyle == Qt::SquareCap) {
@@ -277,14 +283,16 @@ void Stroke::toXml(QXmlStreamWriter &writer)
     if (fill >= 0) {
         writer.writeAttribute(QStringLiteral("fill"), QString::number(fill));
     }
-    QString points;
-    for (int k = 0; k < this->points.size(); ++k) {
-        points.append(QString::number(this->points[k].x()));
-        points.append(" ");
-        points.append(QString::number(this->points[k].y()));
-        points.append(" ");
+    numbers.clear();
+    for (qsizetype k = 0; k < this->points.size(); ++k) {
+        if (k > 0) {
+            numbers += ' ';
+        }
+        QInkDoc::NumberText::append(numbers, this->points[k].x(), 6);
+        numbers += ' ';
+        QInkDoc::NumberText::append(numbers, this->points[k].y(), 6);
     }
-    writer.writeCharacters(points.trimmed());
+    writer.writeCharacters(QLatin1StringView(numbers));
     writer.writeEndElement(); // closing "stroke"
 }
 

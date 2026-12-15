@@ -245,6 +245,7 @@ private Q_SLOTS:
     void containerLayout();
     void containerDeflatesAtNormalLevel();
     void numberTextIsQtsText();
+    void strokeXmlIsWrittenAsBefore();
     void numberTextIgnoresTheSystemLanguage();
     void containerIsZip();
     void readerRefusesNonZip_data();
@@ -1474,6 +1475,24 @@ void TestFileFormat::containerDeflatesAtNormalLevel()
     const auto flags = quint16(quint8(archive->at(6)) | quint8(archive->at(7)) << 8);
     QCOMPARE(quint16(archive->at(8)), quint16(8)); // deflate
     QCOMPARE((flags >> 1) & 3, 0);
+}
+
+// Strokes are written as they always were: long fractions, negatives and exponents included.
+void TestFileFormat::strokeXmlIsWrittenAsBefore()
+{
+    Document doc;
+    Stroke stroke;
+    stroke.points = QPolygonF({QPointF(595.2756, -0.000012345), QPointF(1e7, 3.14159265), QPointF(-12.5, 0.1 + 0.2)});
+    stroke.pressures = QVector<qreal>({0.333333333, 1, 0.0000123});
+    stroke.penWidth = 2.26;
+    stroke.color = QColor(10, 20, 30);
+    stroke.pattern = QInkDoc::solidLinePattern;
+    doc.pages.at(0).appendElement(stroke.clone());
+    const QByteArray xml = doc.toQInkXml();
+    const qsizetype start = xml.indexOf("<stroke");
+    QCOMPARE(xml.mid(start, xml.indexOf("</stroke>") + 9 - start),
+             QByteArray("<stroke tool=\"pen\" color=\"#0a141eff\" style=\"solid\" width=\"2.26\" pressures=\"0.333333 1 1.23e-05\">"
+                        "595.276 -1.2345e-05 1e+07 3.14159 -12.5 0.3</stroke>"));
 }
 
 // Numbers are written as Qt writes them, character for character, only faster.
