@@ -3,7 +3,9 @@
 
 #include "core/formats/pdfexport.h"
 #include "core/formats/gzip.h"
+#include "core/formats/loadprogress.h"
 #include "core/formats/pdfexport_p.h"
+#include "core/formats/readthreads.h"
 #include "core/logging.h"
 #include "core/model/document.h"
 
@@ -72,6 +74,81 @@ Source &sourceOf(std::map<QString, std::unique_ptr<Source>> &sources, const PdfR
 }
 
 std::atomic_bool rawNotes = true;
+std::atomic<size_t> chosenPagesPerPiece = 0;
+
+// The notes are drawn in pieces of this many pages, each on a thread of its own.
+constexpr size_t DefaultPagesPerPiece = 200;
+
+// Thrown out of qpdf's writing when the export is cancelled.
+struct Cancelled { };
+
+// qpdf's progress in writing, passed on; a cancel stops it.
+class WritingProgress : public QPDFWriter::ProgressReporter
+{
+public:
+    explicit WritingProgress(LoadProgress &progress)
+        : m_progress(progress)
+    {
+    }
+    void reportProgress(int percent) override
+    {
+        m_progress.report(percent / 100.0);
+        if (m_progress.cancelled()) {
+            throw Cancelled();
+        }
+    }
+
+private:
+    LoadProgress &m_progress;
+};
+
+// The notes of pages first to last (not included); std::nullopt if they cannot be drawn or stop
+// is set. done counts the pages drawn.
+std::optional<QByteArray> notesOf(const Document &document, size_t first, size_t last, const std::atomic_bool *stop, std::atomic<size_t> *done)
+{
+    QBuffer buffer;
+    if (!buffer.open(QIODevice::WriteOnly)) {
+        return std::nullopt;
+    }
+    {
+        QPdfWriter pdfWriter(&buffer);
+        pdfWriter.setResolution(72);
+        pdfWriter.setPageMargins(QMarginsF(0, 0, 0, 0));
+        pdfWriter.setPageSize(pdfPageSize(document.pages.at(first)));
+
+        QPainter painter;
+        if (!painter.begin(&pdfWriter)) {
+            return std::nullopt;
+        }
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        for (size_t pageNum = first; pageNum < last; ++pageNum) {
+            if (stop && *stop) {
+                return std::nullopt;
+            }
+            const Page &page = document.pages[pageNum];
+            // The paper; nothing for plain white, as the PDF page is white.
+            if (!page.hasPdf() && (page.background().style != PageBackground::Style::Plain || page.backgroundColor() != QColor("white"))) {
+                QRectF pageRect = pdfWriter.pageLayout().fullRect(QPageLayout::Point);
+                pageRect.translate(-pageRect.topLeft());
+                painter.fillRect(pageRect, page.backgroundColor()); // to the PDF page's edge, in whole points
+                page.paintBackground(painter, 1.0);
+            }
+            page.paint(painter, 1.0, QRect(0, 0, 0, 0));
+
+            if (pageNum + 1 < last) {
+                pdfWriter.setPageSize(pdfPageSize(document.pages[pageNum + 1]));
+                pdfWriter.newPage();
+            }
+            if (done) {
+                ++*done;
+            }
+        }
+        if (!painter.end()) {
+            return std::nullopt;
+        }
+    }
+    return buffer.data();
+}
 
 // The notes of notesPage as a form XObject in out. Its stream is the page's content stream as Qt
 // compressed it, copied as it is: decoded and compressed again by qpdf, it would cost a third of
@@ -133,42 +210,7 @@ void overlay(QPDF &out, QPDFPageObjectHelper page, QPDFObjectHandle notes, int &
 
 std::optional<QByteArray> notesOf(const Document &document)
 {
-    QBuffer buffer;
-    if (!buffer.open(QIODevice::WriteOnly)) {
-        return std::nullopt;
-    }
-    {
-        QPdfWriter pdfWriter(&buffer);
-        pdfWriter.setResolution(72);
-        pdfWriter.setPageMargins(QMarginsF(0, 0, 0, 0));
-        pdfWriter.setPageSize(pdfPageSize(document.pages.at(0)));
-
-        QPainter painter;
-        if (!painter.begin(&pdfWriter)) {
-            return std::nullopt;
-        }
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        for (size_t pageNum = 0; pageNum < document.pages.size(); ++pageNum) {
-            const Page &page = document.pages[pageNum];
-            // The paper; nothing for plain white, as the PDF page is white.
-            if (!page.hasPdf() && (page.background().style != PageBackground::Style::Plain || page.backgroundColor() != QColor("white"))) {
-                QRectF pageRect = pdfWriter.pageLayout().fullRect(QPageLayout::Point);
-                pageRect.translate(-pageRect.topLeft());
-                painter.fillRect(pageRect, page.backgroundColor()); // to the PDF page's edge, in whole points
-                page.paintBackground(painter, 1.0);
-            }
-            page.paint(painter, 1.0, QRect(0, 0, 0, 0));
-
-            if (pageNum + 1 < document.pages.size()) {
-                pdfWriter.setPageSize(pdfPageSize(document.pages[pageNum + 1]));
-                pdfWriter.newPage();
-            }
-        }
-        if (!painter.end()) {
-            return std::nullopt;
-        }
-    }
-    return buffer.data();
+    return document.pages.empty() ? std::nullopt : notesOf(document, 0, document.pages.size(), nullptr, nullptr);
 }
 
 void setRawNotesForTests(bool raw)
@@ -176,7 +218,12 @@ void setRawNotesForTests(bool raw)
     rawNotes = raw;
 }
 
-bool write(const Document &document, const QString &fileName, QString *error)
+void setPagesPerPieceForTests(size_t pages)
+{
+    chosenPagesPerPiece = pages;
+}
+
+bool write(const Document &document, const QString &fileName, QString *error, LoadProgress *progress)
 {
     const auto fail = [error](const QString &message) {
         qCWarning(lcDocument) << message;
@@ -185,21 +232,56 @@ bool write(const Document &document, const QString &fileName, QString *error)
         }
         return false;
     };
+    const auto cancelled = [error] {
+        if (error) {
+            *error = tr("The export was cancelled.");
+        }
+        return false;
+    };
     if (document.pages.empty()) {
         return fail(tr("The document has no pages."));
     }
-    const std::optional<QByteArray> notes = notesOf(document);
-    if (!notes) {
+
+    // The notes, drawn in pieces of pages on threads: most of the work. Then qpdf lays them over
+    // the PDF pages and writes the export.
+    const size_t pageCount = document.pages.size();
+    const size_t perPiece = chosenPagesPerPiece > 0 ? chosenPagesPerPiece.load() : DefaultPagesPerPiece;
+    const size_t pieceCount = (pageCount + perPiece - 1) / perPiece;
+    std::vector<std::optional<QByteArray>> notes(pieceCount);
+    std::atomic<size_t> drawn = 0;
+    if (progress) {
+        progress->setPart(0.0, 0.6);
+    }
+    const bool allDrawn = ReadThreads::run(
+        pieceCount,
+        [&](size_t i, const std::atomic_bool &stop) {
+            notes[i] = notesOf(document, i * perPiece, std::min(pageCount, (i + 1) * perPiece), &stop, &drawn);
+            return notes[i].has_value();
+        },
+        [&] {
+            return static_cast<qreal>(drawn.load()) / static_cast<qreal>(pageCount);
+        },
+        progress);
+    if (progress && progress->cancelled()) {
+        return cancelled();
+    }
+    if (!allDrawn) {
         return fail(tr("The notes could not be drawn."));
     }
 
     QByteArray exported;
     try {
-        QPDF notesPdf;
-        notesPdf.setSuppressWarnings(true);
-        notesPdf.processMemoryFile("notes", notes->constData(), size_t(notes->size()));
-        const std::vector<QPDFPageObjectHelper> notesPages = QPDFPageDocumentHelper(notesPdf).getAllPages();
-        if (notesPages.size() != document.pages.size()) {
+        std::vector<std::unique_ptr<QPDF>> notesPdfs;
+        std::vector<QPDFPageObjectHelper> notesPages;
+        notesPages.reserve(pageCount);
+        for (const std::optional<QByteArray> &piece : notes) {
+            auto &notesPdf = notesPdfs.emplace_back(std::make_unique<QPDF>());
+            notesPdf->setSuppressWarnings(true);
+            notesPdf->processMemoryFile("notes", piece->constData(), size_t(piece->size()));
+            const std::vector<QPDFPageObjectHelper> pages = QPDFPageDocumentHelper(*notesPdf).getAllPages();
+            notesPages.insert(notesPages.end(), pages.begin(), pages.end());
+        }
+        if (notesPages.size() != pageCount) {
             throw std::runtime_error("the notes have a page count of their own");
         }
 
@@ -211,7 +293,16 @@ bool write(const Document &document, const QString &fileName, QString *error)
         std::map<QString, std::unique_ptr<Source>> sources;
         QPDF *protectedSource = nullptr; // the first protected PDF, whose protection the export takes
         int suffix = 1;
-        for (size_t i = 0; i < document.pages.size(); ++i) {
+        if (progress) {
+            progress->setPart(0.6, 0.7);
+        }
+        for (size_t i = 0; i < pageCount; ++i) {
+            if (progress && i % 64 == 0) {
+                progress->report(static_cast<qreal>(i) / static_cast<qreal>(pageCount));
+                if (progress->cancelled()) {
+                    return cancelled();
+                }
+            }
             const Page &page = document.pages[i];
             if (!page.hasPdf()) {
                 outPages.addPage(notesPages[i], false);
@@ -231,22 +322,40 @@ bool write(const Document &document, const QString &fileName, QString *error)
 
         QPDFWriter writer(out);
         writer.setOutputMemory();
-        writer.setMinimumPDFVersion(notesPdf.getPDFVersion(), notesPdf.getExtensionLevel());
+        for (const std::unique_ptr<QPDF> &notesPdf : notesPdfs) {
+            writer.setMinimumPDFVersion(notesPdf->getPDFVersion(), notesPdf->getExtensionLevel());
+        }
         for (const auto &[name, source] : sources) {
             writer.setMinimumPDFVersion(source->pdf.getPDFVersion(), source->pdf.getExtensionLevel());
         }
         if (protectedSource) {
             writer.copyEncryptionParameters(*protectedSource);
         }
+        if (progress) {
+            progress->setPart(0.7, 0.97);
+            writer.registerProgressReporter(std::make_shared<WritingProgress>(*progress));
+        }
         writer.write();
         const std::shared_ptr<Buffer> buffer = writer.getBufferSharedPointer();
         exported = QByteArray(reinterpret_cast<const char *>(buffer->getBuffer()), qsizetype(buffer->getSize()));
+    } catch (const Cancelled &) {
+        return cancelled();
     } catch (const std::exception &e) {
         return fail(tr("The PDF could not be made: %1").arg(QString::fromLocal8Bit(e.what())));
     }
 
+    if (progress) {
+        progress->setPart(0.97, 1.0);
+        progress->report(0.0);
+        if (progress->cancelled()) {
+            return cancelled();
+        }
+    }
     if (!writeFileSafely(fileName, exported)) {
         return fail(tr("%1 could not be written.").arg(QDir::toNativeSeparators(fileName)));
+    }
+    if (progress) {
+        progress->report(1.0);
     }
     return true;
 }

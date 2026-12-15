@@ -10,6 +10,7 @@ namespace QInkDoc
 {
 
 class Document;
+class LoadProgress;
 
 // Exporting a document as a PDF: one PDF page per page, at the page's size in points. A page
 // showing a PDF page is that page as it is, text, links and annotations kept, with the notes laid
@@ -20,7 +21,9 @@ namespace PdfExport
 // Writes the export to fileName, replacing it only once complete (fileName may be the very PDF
 // a page shows: its bytes are in the document). Exported from a protected PDF, the export is
 // protected as it is. False, with a message in error if given, when it cannot be written.
-bool write(const Document &document, const QString &fileName, QString *error = nullptr);
+// The notes are drawn on threads (ReadThreads), while the calling thread waits; progress, if
+// given, hears how far it has come, and its cancel stops the export: nothing is written.
+bool write(const Document &document, const QString &fileName, QString *error = nullptr, LoadProgress *progress = nullptr);
 
 }
 

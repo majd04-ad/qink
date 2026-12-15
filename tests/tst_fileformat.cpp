@@ -247,6 +247,9 @@ private Q_SLOTS:
     void exportPdfWritesEveryPage();
     void exportedNotesAreCompressedOnce();
     void exportedPdfPagesLookTheSame();
+    void pdfExportOnThreadsMatchesOneThread();
+    void pdfExportCancelsWithoutAFile();
+    void pdfExportReportsProgress();
     void exportPdfDrawsBackgrounds();
     void gzipRoundTrip();
     void gzipKeepsEmptyDataEmpty();
@@ -2451,6 +2454,20 @@ Document pagesOfEveryKindToExport(const QInkDoc::Pdf::OpenedFile &opened)
     return doc;
 }
 
+// 450 pages of every kind to export, in turn.
+Document manyPagesToExport(const QInkDoc::Pdf::OpenedFile &opened)
+{
+    const Document kinds = pagesOfEveryKindToExport(opened);
+    Document doc;
+    doc.pages.clear();
+    for (size_t i = 0; i < 450; ++i) {
+        doc.pages.push_back(kinds.pages.at(i % kinds.pages.size()));
+        doc.pages.editBack().appendElement(
+            makeStroke(QPolygonF({QPointF(10, 10 + i % 200), QPointF(150, 20 + i % 250)}), {1.0, 1.0}, Qt::blue, 2.0, QInkDoc::solidLinePattern).clone());
+    }
+    return doc;
+}
+
 }
 
 void TestFileFormat::pdfPagesRoundTrip()
@@ -2750,6 +2767,79 @@ void TestFileFormat::exportedPdfPagesLookTheSame()
     }
 }
 
+// Drawn in pieces on threads, the notes make the same export as drawn in one.
+void TestFileFormat::pdfExportOnThreadsMatchesOneThread()
+{
+    QTemporaryDir dir;
+    PdfFixtures::Spec turned = pdfPage(QSizeF(200, 300), QRectF(20, 200, 40, 40));
+    turned.rotate = 90;
+    const QInkDoc::Pdf::OpenedFile opened =
+        openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300), QRectF(20, 200, 40, 40)), turned, pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    const QString one = dir.filePath(QStringLiteral("one.pdf"));
+    const QString pieces = dir.filePath(QStringLiteral("pieces.pdf"));
+    QString error;
+    QInkDoc::PdfExport::setPagesPerPieceForTests(100000);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, one, &error), qPrintable(error));
+    QInkDoc::PdfExport::setPagesPerPieceForTests(17);
+    QVERIFY2(QInkDoc::PdfExport::write(doc, pieces, &error), qPrintable(error));
+    const std::unique_ptr<Poppler::Document> exported = Poppler::Document::load(pieces);
+    QVERIFY(exported);
+    QCOMPARE(exported->numPages(), 450);
+    // Each page either side of where pieces meet, and every fifth.
+    for (int i = 0; i < 450; ++i) {
+        if (i % 17 != 0 && i % 17 != 16 && i % 5 != 0) {
+            continue;
+        }
+        const QImage expected = exportedPage(one, i);
+        QVERIFY(!expected.isNull());
+        QVERIFY2(exportedPage(pieces, i) == expected, qPrintable(QString::number(i)));
+    }
+}
+
+// Cancelled, an export writes nothing, and leaves nothing behind.
+void TestFileFormat::pdfExportCancelsWithoutAFile()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    QInkDoc::PdfExport::setPagesPerPieceForTests(17);
+    for (const int at : {0, 30, 80}) {
+        QInkDoc::LoadProgress progress;
+        progress.onPercent = [&progress, at](int percent) {
+            if (percent >= at) {
+                progress.cancel();
+            }
+        };
+        const QString out = dir.filePath(QStringLiteral("out.pdf"));
+        QString error;
+        QVERIFY(!QInkDoc::PdfExport::write(doc, out, &error, &progress));
+        QVERIFY(!QFileInfo::exists(out));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries), QStringList());
+    }
+}
+
+// An export reports how far it has come, rising to 100.
+void TestFileFormat::pdfExportReportsProgress()
+{
+    QTemporaryDir dir;
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(200, 300)), pdfPage(QSizeF(300, 400))}));
+    const Document doc = manyPagesToExport(opened);
+    QInkDoc::PdfExport::setPagesPerPieceForTests(17);
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&percents](int percent) {
+        percents.append(percent);
+    };
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, dir.filePath(QStringLiteral("out.pdf")), &error, &progress), qPrintable(error));
+    QVERIFY2(percents.size() >= 3, qPrintable(QString::number(percents.size())));
+    for (qsizetype i = 1; i < percents.size(); ++i) {
+        QVERIFY(percents.at(i) > percents.at(i - 1));
+    }
+    QCOMPARE(percents.last(), 100);
+}
+
 // The PDF's own text stays text in the export.
 void TestFileFormat::exportKeepsThePdfsText()
 {
@@ -2929,6 +3019,7 @@ void TestFileFormat::cleanup()
     QInkDoc::ReadThreads::setPieceBytes(0);
     QInkDoc::ReadThreads::setEnabled(true);
     QInkDoc::PdfExport::setRawNotesForTests(true);
+    QInkDoc::PdfExport::setPagesPerPieceForTests(0);
 }
 
 // What a document needs in memory: its page XML seven times over, the rest as it is.

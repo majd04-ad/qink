@@ -27,6 +27,9 @@ std::optional<QByteArray> notesOf(const Document &document);
 // compressed again by qpdf as before (tests compare the two).
 void setRawNotesForTests(bool raw);
 
+// How many pages the notes are drawn in a piece of, each on a thread of its own (0: the default).
+void setPagesPerPieceForTests(size_t pages);
+
 } // namespace QInkDoc::PdfExport
 
 #endif // PDFEXPORT_P_H
