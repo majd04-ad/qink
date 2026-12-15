@@ -238,6 +238,7 @@ private Q_SLOTS:
     void gzipStopsAtTheSizeLimit();
     void containerRoundTrip();
     void containerLayout();
+    void containerDeflatesAtNormalLevel();
     void containerIsZip();
     void readerRefusesNonZip_data();
     void readerRefusesNonZip();
@@ -1454,6 +1455,18 @@ void TestFileFormat::containerRoundTrip()
     }
     QVERIFY(!reader->contains(QStringLiteral("nope")));
     QCOMPARE(reader->read(QStringLiteral("nope")), std::nullopt);
+}
+
+// Compressed entries are deflated at zlib's normal level, not its slowest: an archive marks the
+// level in each entry's general purpose bits 1-2 (00 normal, 01 maximum).
+void TestFileFormat::containerDeflatesAtNormalLevel()
+{
+    const std::optional<QByteArray> archive = QInkDoc::Container::build({Entry{QStringLiteral("document.xml"), QByteArray(100000, 'x'), true}});
+    QVERIFY(archive);
+    QVERIFY(archive->startsWith("PK\x03\x04"));
+    const auto flags = quint16(quint8(archive->at(6)) | quint8(archive->at(7)) << 8);
+    QCOMPARE(quint16(archive->at(8)), quint16(8)); // deflate
+    QCOMPARE((flags >> 1) & 3, 0);
 }
 
 // The mimetype comes first, stored and without an extra field, so that its name and content sit at

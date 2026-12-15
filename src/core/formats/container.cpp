@@ -62,6 +62,9 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress 
     // Kept past zip_close, which would free it, to read what was written.
     zip_source_keep(archive);
 
+    // zlib's normal level: libzip's default (0) is its slowest, 9, three times as slow on large
+    // documents for files 1% smaller.
+    constexpr zip_uint32_t DeflateLevel = 6;
     bool added = true;
     for (const Entry &entry : entries) {
         // The entry's bytes are read at zip_close: entries outlives it.
@@ -74,7 +77,7 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress 
             added = false;
             break;
         }
-        if (zip_set_file_compression(zip, zip_uint64_t(index), entry.compressed ? ZIP_CM_DEFLATE : ZIP_CM_STORE, 0) < 0) {
+        if (zip_set_file_compression(zip, zip_uint64_t(index), entry.compressed ? ZIP_CM_DEFLATE : ZIP_CM_STORE, DeflateLevel) < 0) {
             added = false;
             break;
         }
