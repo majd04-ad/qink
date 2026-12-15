@@ -265,8 +265,8 @@ private:
     static int s_reading;
     static bool reading();
     // Runs read on a thread of its own while the window stays painted, showing name if it takes a
-    // while; a Cancel there counts as one at a password (wasCancelled()).
-    bool readInBackground(const QString &name, const BackgroundOpen::Read &read);
+    // while; a Cancel there counts as one at a password (wasCancelled()). Exports run so too.
+    bool readInBackground(const QString &name, const BackgroundOpen::Read &read, BackgroundOpen::Purpose purpose = BackgroundOpen::Purpose::Open);
     // m_passwordPrompt, noting a password not given in m_cancelled.
     QInkDoc::Pdf::PasswordPrompt passwordPrompt();
 

@@ -13,16 +13,22 @@
 
 class QWidget;
 
-// Reads a file on a thread of its own while the window stays painted. After ShowAfterMilliseconds,
-// or before a password is asked, an application-modal progress dialog shows "Opening <name>…"
-// with Cancel, for at least ShowAtLeastMilliseconds. Passwords, and whether to open a very large
+// Reads a file, or writes an export, on a thread of its own while the window stays painted. After
+// ShowAfterMilliseconds, or before a password is asked, an application-modal progress dialog shows
+// "Opening <name>…" (or "Exporting <name>…") with Cancel, for at least ShowAtLeastMilliseconds. Passwords, and whether to open a very large
 // document (SizeLimit), are asked on the main thread.
 class BackgroundOpen
 {
 public:
     using Read = std::function<bool(QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &)>;
 
-    BackgroundOpen(QWidget *window, const QString &name);
+    // What the thread does, as the dialog says it.
+    enum class Purpose {
+        Open,
+        Export
+    };
+
+    BackgroundOpen(QWidget *window, const QString &name, Purpose purpose = Purpose::Open);
     // Runs read and returns its result once the thread has ended; events are handled meanwhile. If
     // the application quits meanwhile, the reading is cancelled.
     bool run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read &read);
@@ -37,6 +43,7 @@ public:
 private:
     QWidget *m_window;
     QString m_name;
+    Purpose m_purpose;
     QInkDoc::LoadProgress m_progress;
 };
 

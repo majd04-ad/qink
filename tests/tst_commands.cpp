@@ -645,6 +645,9 @@ private Q_SLOTS:
     void inputIgnoredWhileOpening();
     void inputToOtherWindowsIgnoredWhileOpening();
     void secondOpenWhileOpeningIsRefused();
+    void exportPdfShowsProgressAndCancels();
+    void exportWhileEditingIsRefused();
+    void exportXournalppShowsProgressAndCancels();
     void openFromSystemWaitsForAnOpening();
     void openDamagedPdfChangesNothing();
     void insertPdfAddsAllPagesAfterTheCurrentOne();
@@ -5705,6 +5708,126 @@ void TestCommands::inputToOtherWindowsIgnoredWhileOpening()
     });
     QVERIFY(w.window.loadFile(pdf));
     QCOMPARE(other.widget->editor().document().pages.at(0).elements().size(), size_t(0));
+}
+
+namespace
+{
+// A document whose export takes a while: many pages of many strokes.
+QInkDoc::Document longToExport()
+{
+    QInkDoc::Document document;
+    document.pages.clear();
+    for (int i = 0; i < 1500; ++i) {
+        QInkDoc::Page page;
+        for (int j = 0; j < 40; ++j) {
+            QPolygonF points;
+            QVector<qreal> pressures;
+            for (int k = 0; k < 30; ++k) {
+                points << QPointF(20 + j * 10 + k, 30 + k * 20 + (i % 7));
+                pressures << 0.5 + 0.01 * k;
+            }
+            QInkDoc::Stroke stroke;
+            stroke.points = points;
+            stroke.pressures = pressures;
+            stroke.penWidth = 1.5;
+            page.appendElement(stroke.clone());
+        }
+        document.pages.push_back(std::move(page));
+    }
+    return document;
+}
+
+// Notes, and closes, any message box shown (not the progress dialog, which is modal too).
+[[nodiscard]] std::unique_ptr<QTimer> noteMessages(bool &told)
+{
+    auto timer = std::make_unique<QTimer>();
+    QObject::connect(timer.get(), &QTimer::timeout, [&told] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            told = true;
+            box->reject();
+        }
+    });
+    timer->start(10);
+    return timer;
+}
+
+// Presses Cancel in the first progress dialog shown in window, noting its text.
+[[nodiscard]] std::unique_ptr<QTimer> cancelProgress(QWidget &window, QString &label)
+{
+    auto timer = std::make_unique<QTimer>();
+    QObject::connect(timer.get(), &QTimer::timeout, &window, [&window, &label, t = timer.get()] {
+        auto *dialog = window.findChild<QProgressDialog *>();
+        if (dialog && dialog->isVisible()) {
+            label = dialog->labelText();
+            if (auto *cancel = dialog->findChild<QPushButton *>()) {
+                cancel->click(); // as the user presses it
+            }
+            t->stop();
+        }
+    });
+    timer->start(20);
+    return timer;
+}
+}
+
+// An export that takes a while shows its progress, named, and Cancel there writes nothing, says
+// nothing and leaves the document as it was.
+void TestCommands::exportPdfShowsProgressAndCancels()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    w.widget->setDocument(longToExport());
+    const QByteArray before = snapshot(w.widget->editor().document());
+    QString label;
+    const auto cancelling = cancelProgress(w.window, label);
+    bool told = false;
+    const auto telling = noteMessages(told);
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QVERIFY(!w.window.exportPdfTo(out));
+    QCOMPARE(label, QStringLiteral("Exporting out.pdf…"));
+    QVERIFY(w.window.wasCancelled());
+    QVERIFY(!told);
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
+    QCOMPARE(snapshot(w.widget->editor().document()), before);
+}
+
+// While an export runs, the window takes no input, as while a file opens.
+void TestCommands::exportWhileEditingIsRefused()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    w.widget->setDocument(longToExport());
+    const size_t before = w.widget->editor().document().pages.at(0).elements().size();
+    std::optional<size_t> drawn;
+    QTimer::singleShot(100, &w.window, [&] {
+        w.pen(QEvent::MouseButtonPress, {100, 100});
+        w.pen(QEvent::MouseMove, {150, 120});
+        w.pen(QEvent::MouseButtonRelease, {150, 120});
+        drawn = w.widget->editor().document().pages.at(0).elements().size();
+    });
+    QVERIFY(w.window.exportPdfTo(dir.filePath(QStringLiteral("out.pdf"))));
+    QCOMPARE(drawn, std::optional<size_t>(before));
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), before);
+}
+
+// The Xournal++ export shows its progress too, and Cancel there writes nothing.
+void TestCommands::exportXournalppShowsProgressAndCancels()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    w.widget->setDocument(longToExport());
+    QString label;
+    const auto cancelling = cancelProgress(w.window, label);
+    bool told = false;
+    const auto telling = noteMessages(told);
+    QVERIFY(!w.window.exportXournalppTo(dir.filePath(QStringLiteral("out.xopp"))));
+    QCOMPARE(label, QStringLiteral("Exporting out.xopp…"));
+    QVERIFY(w.window.wasCancelled());
+    QVERIFY(!told);
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
 }
 
 // A second file asked for while one is read is refused, not read inside the first.

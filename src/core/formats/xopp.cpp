@@ -920,7 +920,18 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             }
         }
     }
+    // Most of the work: the pages' XML, then compressing it. A cancel stops it, nothing written.
+    if (progress) {
+        progress->setPart(0.0, 0.8);
+    }
+    size_t pageNum = 0;
     for (const Page &page : document.pages) {
+        if (progress) {
+            progress->report(static_cast<qreal>(pageNum++) / static_cast<qreal>(document.pages.size()));
+            if (progress->cancelled()) {
+                return false;
+            }
+        }
         writer.writeStartElement(QStringLiteral("page"));
         writer.writeAttribute(QStringLiteral("width"), decimal(page.width()));
         writer.writeAttribute(QStringLiteral("height"), decimal(page.height()));
@@ -984,6 +995,13 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             return false;
         }
     }
+    if (progress) {
+        progress->setPart(0.8, 1.0);
+        progress->report(0.0);
+        if (progress->cancelled()) {
+            return false;
+        }
+    }
     // The PDF where Xournal++ looks for one attached to a .xopp: <file>.bg.pdf. If the .xopp then
     // cannot be written, the PDF there before is put back (or the new one taken away).
     const QString beside = fileName + QStringLiteral(".bg.pdf");
@@ -1006,6 +1024,9 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     }
     qCDebug(lcDocument) << "Exported" << document.pages.size() << "pages to" << fileName;
     losses.insert(found.begin(), found.end());
+    if (progress) {
+        progress->report(1.0);
+    }
     return true;
 }
 

@@ -1225,10 +1225,22 @@ QString MainWindow::exportFileName() const
 
 bool MainWindow::exportPdfTo(const QString &fileName)
 {
+    m_cancelled = false;
     m_mainWidget->finishEditing();
+    // Written on a thread from a copy, which shares the window's pages (ADR 0040).
+    const QInkDoc::Document document = m_mainWidget->snapshot();
     QString error;
-    if (!QInkDoc::PdfExport::write(m_mainWidget->editor().document(), fileName, &error)) {
-        QMessageBox::warning(this, tr("Export PDF"), tr("Could not export %1.\n%2").arg(QDir::toNativeSeparators(fileName), error));
+    const bool written = readInBackground(
+        QFileInfo(fileName).fileName(),
+        [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+            return QInkDoc::PdfExport::write(document, fileName, &error, &progress);
+        },
+        BackgroundOpen::Purpose::Export);
+    if (!written) {
+        // Cancelled, or refused while another file is read: nothing more to say.
+        if (!m_cancelled) {
+            QMessageBox::warning(this, tr("Export PDF"), tr("Could not export %1.\n%2").arg(QDir::toNativeSeparators(fileName), error));
+        }
         return false;
     }
     return true;
@@ -1409,7 +1421,7 @@ bool MainWindow::reading()
     return s_reading > 0;
 }
 
-bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Read &read)
+bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Read &read, BackgroundOpen::Purpose purpose)
 {
     if (reading()) {
         // One file at a time: read inside another's reading, it would end before it.
@@ -1418,7 +1430,7 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
     }
     InputWhileReading noInput;
     qApp->installEventFilter(&noInput);
-    BackgroundOpen opening(this, name);
+    BackgroundOpen opening(this, name, purpose);
     m_opening = &opening;
     ++s_reading;
     const bool done = opening.run(passwordPrompt(), read);
@@ -1429,7 +1441,7 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
         m_closeWhenRead = false;
         QTimer::singleShot(0, this, &QWidget::close);
     }
-    if (opening.progress().stoppedForSize && opening.progress().measured) {
+    if (purpose == BackgroundOpen::Purpose::Open && opening.progress().stoppedForSize && opening.progress().measured) {
         // Not opened, and said why here: no other message follows.
         const QLocale locale;
         QMessageBox box(
@@ -1487,19 +1499,31 @@ bool MainWindow::exportXournalpp()
 
 bool MainWindow::exportXournalppTo(const QString &fileName)
 {
+    m_cancelled = false;
     m_mainWidget->finishEditing();
+    // Written on a thread from a copy, which shares the window's pages (ADR 0040).
+    QInkDoc::Document document = m_mainWidget->snapshot();
+    const QString name = QFileInfo(fileName).fileName();
     QInkDoc::XoppLosses losses;
-    QInkDoc::LoadProgress progress;
-    progress.stopIfTooLargeToOpen = true;
-    bool written = QInkDoc::saveXopp(m_mainWidget->editor().document(), fileName, losses, &progress);
-    if (!written && progress.stoppedForSize && progress.measured) {
+    std::optional<QInkDoc::SizeLimit::Size> tooLarge;
+    bool written = readInBackground(
+        name,
+        [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+            progress.stopIfTooLargeToOpen = true;
+            const bool saved = QInkDoc::saveXopp(document, fileName, losses, &progress);
+            if (!saved && progress.stoppedForSize && progress.measured) {
+                tooLarge = progress.measured;
+            }
+            return saved;
+        },
+        BackgroundOpen::Purpose::Export);
+    // Asked here, on the main thread, once the thread has ended.
+    if (!written && tooLarge) {
         const QLocale locale;
         QMessageBox box(QMessageBox::Warning,
                         tr("Export Very Large Document"),
                         tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
-                            .arg(QFileInfo(fileName).fileName(),
-                                 locale.formattedDataSize(progress.measured->needed()),
-                                 locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+                            .arg(name, locale.formattedDataSize(tooLarge->needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
                         QMessageBox::Save | QMessageBox::Cancel,
                         this);
         box.setDefaultButton(QMessageBox::Save);
@@ -1508,7 +1532,15 @@ bool MainWindow::exportXournalppTo(const QString &fileName)
             return false;
         }
         losses.clear();
-        written = QInkDoc::saveXopp(m_mainWidget->editor().document(), fileName, losses);
+        written = readInBackground(
+            name,
+            [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+                return QInkDoc::saveXopp(document, fileName, losses, &progress);
+            },
+            BackgroundOpen::Purpose::Export);
+    }
+    if (!written && m_cancelled) {
+        return false; // cancelled, or refused while another file is read: nothing more to say
     }
     if (!written) {
         QMessageBox::warning(this, tr("Export Xournal++ File"), tr("Couldn't write %1.").arg(QDir::toNativeSeparators(fileName)));

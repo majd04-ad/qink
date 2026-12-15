@@ -17,15 +17,18 @@
 #include <limits>
 #include <memory>
 
-BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name)
+BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name, Purpose purpose)
     : m_window(window)
     , m_name(name)
+    , m_purpose(purpose)
 {
 }
 
 bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read &read)
 {
-    QProgressDialog dialog(QCoreApplication::translate("BackgroundOpen", "Opening %1…").arg(m_name),
+    QProgressDialog dialog((m_purpose == Purpose::Export ? QCoreApplication::translate("BackgroundOpen", "Exporting %1…")
+                                                         : QCoreApplication::translate("BackgroundOpen", "Opening %1…"))
+                               .arg(m_name),
                            QCoreApplication::translate("BackgroundOpen", "Cancel"),
                            0,
                            100,
@@ -90,14 +93,16 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
                 }
                 show();
                 const QLocale locale;
-                QMessageBox box(QMessageBox::Question,
-                                QCoreApplication::translate("BackgroundOpen", "Very Large Document"),
-                                // A PDF alone is not unpacked: its size is said as it is.
-                                (size.xml > 0 ? QCoreApplication::translate("BackgroundOpen", "%1 is very large: it unpacks to %2 and may need about %3 of memory. Open it anyway?")
-                                              : QCoreApplication::translate("BackgroundOpen", "%1 is very large: it is %2 and may need about %3 of memory. Open it anyway?"))
-                                    .arg(m_name, locale.formattedDataSize(size.unpacked()), locale.formattedDataSize(size.needed())),
-                                QMessageBox::Yes | QMessageBox::No,
-                                m_window);
+                QMessageBox box(
+                    QMessageBox::Question,
+                    QCoreApplication::translate("BackgroundOpen", "Very Large Document"),
+                    // A PDF alone is not unpacked: its size is said as it is.
+                    (size.xml > 0
+                         ? QCoreApplication::translate("BackgroundOpen", "%1 is very large: it unpacks to %2 and may need about %3 of memory. Open it anyway?")
+                         : QCoreApplication::translate("BackgroundOpen", "%1 is very large: it is %2 and may need about %3 of memory. Open it anyway?"))
+                        .arg(m_name, locale.formattedDataSize(size.unpacked()), locale.formattedDataSize(size.needed())),
+                    QMessageBox::Yes | QMessageBox::No,
+                    m_window);
                 box.setDefaultButton(QMessageBox::No);
                 box.setObjectName(QStringLiteral("veryLargeDocument")); // macOS shows no title
                 open = box.exec() == QMessageBox::Yes;

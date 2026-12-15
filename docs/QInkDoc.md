@@ -148,6 +148,8 @@ QInk draws the PDF pages you look at on the side, so that writing and scrolling 
 
 <b>File › Export PDF</b> writes the document as a PDF: each PDF page is the original page, its text, links and annotations kept, with your notes laid over it; other pages are your notes on their paper. Exported from a PDF with a password, the export needs the same password. A document opened from a PDF and not saved yet is offered the name `<PDF name> annotated.pdf`, beside the PDF; you may choose the PDF itself, which is replaced only once the export is complete. If the export fails, QInk says why.
 
+Exporting, to PDF or to Xournal++, never holds the window up either: an export that takes a while shows how far it has come, and <b>Cancel</b> stops it and leaves no file, and any file of that name as it was. While a document is exported, its window waits for it.
+
 A Xournal++ document drawn on a PDF opens with its PDF if the PDF is where the document says, or beside the document under the same name; otherwise those pages come in blank, and QInk says so. Exporting to Xournal++ writes the PDF beside the `.xopp` file, as `<name>.xopp.bg.pdf`, where Xournal++ looks for it. Xournal++ shows one PDF a document: the pages of any other PDF are saved as pictures of their pages, and QInk says so.
 
 **Unsaved work is kept**
