@@ -541,6 +541,7 @@ private Q_SLOTS:
     void removingThePageOfTheSelection();
     void savingEndsTextEditing();
     void snapshotHasTheSelection();
+    void snapshotSharesThePages();
     void snapshotHasTextBeingTyped();
     void snapshotOfExistingTextBeingEdited();
     void snapshotLeavesUnmodifiedDocumentUnmodified();
@@ -4282,6 +4283,33 @@ void TestCommands::snapshotHasTheSelection()
     QVERIFY(canvas.widget->editor().isSelectionShown());
     QCOMPARE(canvas.page().elements().size(), size_t(1));
     QCOMPARE(canvas.stack().count(), steps);
+}
+
+// A snapshot copies no page but the one the shown selection is put back on.
+void TestCommands::snapshotSharesThePages()
+{
+    Canvas canvas{QString()};
+    for (size_t i = 1; i < 10; ++i) {
+        canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), i));
+    }
+    for (size_t i = 0; i < 10; ++i) {
+        canvas.page(i).appendElement(strokeAt(10, 10));
+        canvas.page(i).appendElement(strokeAt(300, 300));
+    }
+    QInkDoc::Selection selection;
+    selection.setSelectionPolygon(QPolygonF(QRectF(0, 0, 100, 100)));
+    selection.setPageNum(4);
+    canvas.stack().push(new CreateSelectionCommand(&canvas.widget->editor(), 4, selection));
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+
+    const QInkDoc::Document snapshot = canvas.widget->snapshot();
+    const QInkDoc::Document &document = canvas.document();
+    QCOMPARE(snapshot.pages.size(), size_t(10));
+    for (size_t i = 0; i < 10; ++i) {
+        QVERIFY2(snapshot.pages.shares(i, document.pages) == (i != 4), qPrintable(QStringLiteral("page %1").arg(i)));
+    }
+    QCOMPARE(snapshot.pages.at(4).elements().size(), size_t(2));
+    QCOMPARE(document.pages.at(4).elements().size(), size_t(1));
 }
 
 void TestCommands::snapshotHasTextBeingTyped()
