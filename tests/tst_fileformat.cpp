@@ -13,6 +13,7 @@
 #include "core/formats/pdfexport.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/sizelimit.h"
+#include "core/formats/xmlpieces.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
@@ -244,6 +245,10 @@ private Q_SLOTS:
     void containerRoundTrip();
     void containerLayout();
     void containerDeflatesAtNormalLevel();
+    void piecesStartAtPages();
+    void piecesIgnoreLookalikes();
+    void piecesRefuseCommentsAndCdata();
+    void piecesGroupSmallPages();
     void numberTextIsQtsText();
     void strokeXmlIsWrittenAsBefore();
     void numberTextIgnoresTheSystemLanguage();
@@ -1584,6 +1589,68 @@ void TestFileFormat::numberTextIgnoresTheSystemLanguage()
     const QByteArray written = QInkDoc::NumberText::of(1.5, 6);
     std::setlocale(LC_NUMERIC, numeric.c_str());
     QCOMPARE(written, QByteArray("1.5"));
+}
+
+// A document's XML is cut before its pages, into pieces that put back together are the XML.
+void TestFileFormat::piecesStartAtPages()
+{
+    const QByteArray xml =
+        "<?xml version=\"1.0\"?>\n<QInk docversion=\"7\">\n"
+        "<page a=\"1\">x</page>\n<page>yy</page>\n<page/>\n</QInk>\n";
+    const QInkDoc::XmlPieces::Cut cut = QInkDoc::XmlPieces::cut(xml, "page", 1);
+    QCOMPARE(cut.pieces.size(), size_t(3));
+    QByteArray joined = cut.head.toByteArray();
+    for (size_t i = 0; i < cut.pieces.size(); ++i) {
+        QVERIFY(cut.pieces[i].bytes.startsWith("<page"));
+        QCOMPARE(cut.pieces[i].firstPage, qsizetype(i));
+        QCOMPARE(cut.pieces[i].pageCount, qsizetype(1));
+        joined += cut.pieces[i].bytes.toByteArray();
+    }
+    joined += cut.tail.toByteArray();
+    QCOMPARE(joined, xml);
+    QCOMPARE(cut.head.toByteArray(), QByteArray("<?xml version=\"1.0\"?>\n<QInk docversion=\"7\">\n"));
+    QCOMPARE(cut.tail.toByteArray(), QByteArray("\n</QInk>\n"));
+}
+
+// Only page elements start a piece: not other elements whose names begin alike, nor text.
+void TestFileFormat::piecesIgnoreLookalikes()
+{
+    const QByteArray xml = "<QInk><pages/><page>a &lt;page b</page><pagex/><page\tc=\"1\"><t>&lt;page</t></page></QInk>";
+    const QInkDoc::XmlPieces::Cut cut = QInkDoc::XmlPieces::cut(xml, "page", 1);
+    QCOMPARE(cut.pieces.size(), size_t(2));
+    QCOMPARE(cut.pieces[0].bytes.toByteArray(), QByteArray("<page>a &lt;page b</page><pagex/>"));
+    QCOMPARE(cut.pieces[1].bytes.toByteArray(), QByteArray("<page\tc=\"1\"><t>&lt;page</t></page>"));
+    QCOMPARE(cut.head.toByteArray(), QByteArray("<QInk><pages/>"));
+}
+
+// XML with comments, CDATA, a DOCTYPE or processing instructions is not cut: what looks like a page there may be none.
+void TestFileFormat::piecesRefuseCommentsAndCdata()
+{
+    for (const QByteArray &xml : {QByteArray("<QInk><!-- <page --><page/><page/></QInk>"),
+                                  QByteArray("<QInk><page><t><![CDATA[<page]]></t></page><page/></QInk>"),
+                                  QByteArray("<!DOCTYPE QInk><QInk><page/><page/></QInk>"),
+                                  QByteArray("<?xml version=\"1.0\"?><QInk><?note <page ?><page/><page/></QInk>"),
+                                  QByteArray("<QInk></QInk>")}) {
+        QVERIFY2(QInkDoc::XmlPieces::cut(xml, "page", 1).pieces.empty(), xml.constData());
+    }
+}
+
+// Pages are put together into pieces of at least the bytes asked for.
+void TestFileFormat::piecesGroupSmallPages()
+{
+    QByteArray xml = "<QInk>";
+    for (int i = 0; i < 100; ++i) {
+        xml += "<page>" + QByteArray(87, 'x') + "</page>"; // 100 bytes
+    }
+    xml += "</QInk>";
+    const QInkDoc::XmlPieces::Cut cut = QInkDoc::XmlPieces::cut(xml, "page", 1000);
+    QCOMPARE(cut.pieces.size(), size_t(10));
+    qsizetype pages = 0;
+    for (const QInkDoc::XmlPieces::Piece &piece : cut.pieces) {
+        QCOMPARE(piece.firstPage, pages);
+        pages += piece.pageCount;
+    }
+    QCOMPARE(pages, qsizetype(100));
 }
 
 // The mimetype comes first, stored and without an extra field, so that its name and content sit at

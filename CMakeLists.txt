@@ -124,6 +124,8 @@ add_library(QInkCore STATIC
     src/core/formats/recovery.h
     src/core/formats/recoverywriter.cpp
     src/core/formats/recoverywriter.h
+    src/core/formats/xmlpieces.cpp
+    src/core/formats/xmlpieces.h
     src/core/formats/xopp.cpp
     src/core/formats/xopp.h
     src/core/geometry.cpp
