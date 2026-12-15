@@ -267,7 +267,7 @@ void Stroke::toXml(QXmlStreamWriter &writer)
     writer.writeAttribute(QXmlStreamAttribute("width", QString::number(width)));
     // The numbers as QString::number writes them, without a QString each: a document has millions.
     QByteArray numbers;
-    numbers.reserve(this->points.size() * 2 * 10);
+    numbers.reserve(this->pressures.size() * 10);
     for (qsizetype k = 0; k < this->pressures.size(); ++k) {
         if (k > 0) {
             numbers += ' ';
@@ -284,6 +284,7 @@ void Stroke::toXml(QXmlStreamWriter &writer)
         writer.writeAttribute(QStringLiteral("fill"), QString::number(fill));
     }
     numbers.clear();
+    numbers.reserve(this->points.size() * 2 * 10);
     for (qsizetype k = 0; k < this->points.size(); ++k) {
         if (k > 0) {
             numbers += ' ';
