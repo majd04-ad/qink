@@ -3,6 +3,7 @@
 
 #include "app/panels/pagelist.h"
 #include "core/editing/editor.h"
+#include "core/model/selection.h"
 
 #include <QAbstractScrollArea>
 #include <QPaintEvent>
@@ -25,11 +26,13 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     m_edgeTimer.setInterval(EdgeScrollMilliseconds);
     connect(&m_edgeTimer, &QTimer::timeout, this, &PageList::scrollAtEdge);
     connect(&m_pdfQueue, &PdfRenderQueue::ready, this, &PageList::pdfPictureReady);
+    connect(&m_drawQueue, &PageDrawQueue::drawn, this, &PageList::thumbnailDrawn);
 
     // Every change to the document is an undo step: drawn again. Pages come, go, move or change
     // size with their own signals, or all at once with a new document (modifiedChanged): laid out
     // again.
     const auto changed = [this] {
+        ++m_generation;
         layOut();
         scheduleRefresh();
     };
@@ -264,10 +267,17 @@ void PageList::layOut()
     update();
 }
 
+qreal PageList::thumbnailZoom(size_t pageNum) const
+{
+    return thumbnailRect(pageNum).width() / m_editor.document().pages.at(pageNum).width();
+}
+
 QSize PageList::pixelSize(size_t pageNum) const
 {
-    const QSizeF size = thumbnailRect(pageNum).size() * devicePixelRatioF();
-    return QSize(qCeil(size.width()), qCeil(size.height()));
+    // As the queue draws it.
+    const QInkDoc::Page &page = m_editor.document().pages.at(pageNum);
+    const qreal zoom = thumbnailZoom(pageNum);
+    return QSize(page.pixelWidth(zoom, devicePixelRatioF()), page.pixelHeight(zoom, devicePixelRatioF()));
 }
 
 QRect PageList::visibleRect() const
@@ -327,51 +337,63 @@ void PageList::refresh()
     dropFarThumbnails();
     const auto &pages = m_editor.document().pages;
     const QRect sight = visibleRect();
-    std::optional<size_t> stale;
-    bool more = false;
+    m_askedSelection.resize(pages.size());
+    std::vector<PageDrawRequest> wanted;
     for (size_t i = 0; i < pages.size() && i < m_rects.size(); ++i) {
-        if (m_rects.at(i).intersects(sight) && !isThumbnailCurrent(i)) {
-            if (stale) {
-                more = true;
-                break;
-            }
-            stale = i;
+        if (!m_rects.at(i).intersects(sight) || isThumbnailCurrent(i)) {
+            continue;
         }
+        const QInkDoc::Page &page = pages.at(i);
+        PageDrawRequest request;
+        request.pageNum = i;
+        request.generation = m_generation;
+        request.page = pages.share(i);
+        request.settings = PageRenderer::Settings{thumbnailZoom(i), devicePixelRatioF()};
+        // Its PDF page if drawn, stretched if drawn at another size; drawn again when it comes.
+        if (page.hasPdf()) {
+            request.pdf = m_pdfQueue.picture(page.pdf(), page.pdfPage(), pixelSize(i));
+        }
+        request.over = selectionOver(i);
+        m_askedSelection[i] = selectionStamp(i);
+        wanted.push_back(std::move(request));
     }
-    if (!stale) {
-        return;
+    if (!wanted.empty()) {
+        requestPdfPages();
     }
-    requestPdfPages();
-    // One thumbnail at a time, so that the pen going down waits for one at most.
-    const size_t i = *stale;
+    // Those asked for before and out of sight now, or current, are stopped.
+    m_drawQueue.request(std::move(wanted));
+}
+
+void PageList::thumbnailDrawn(PageDrawResult &result)
+{
+    const size_t i = result.request.pageNum;
+    const auto &pages = m_editor.document().pages;
+    if (result.request.generation != m_generation || i >= pages.size() || i >= m_thumbnails.size() || i >= m_rects.size() || i >= m_askedSelection.size()
+        || result.request.page->revision() != pages.at(i).revision() || m_askedSelection.at(i) != selectionStamp(i) || result.image.size() != pixelSize(i)) {
+        return; // the page changed since: asked for again
+    }
     const QInkDoc::Page &page = pages.at(i);
-    QPixmap pixmap(pixelSize(i));
-    pixmap.setDevicePixelRatio(devicePixelRatioF());
-    pixmap.fill(page.backgroundColor()); // the pixels past the page's edge too
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    const qreal zoom = m_rects.at(i).width() / page.width();
-    page.paintBackground(painter, zoom);
-    // Its PDF page if drawn, stretched if drawn at another size; drawn again when it comes.
-    if (page.hasPdf()) {
-        const QImage pdf = m_pdfQueue.picture(page.pdf(), page.pdfPage(), pixmap.size());
-        if (!pdf.isNull()) {
-            painter.drawImage(QRectF(QPointF(0, 0), QSizeF(pixmap.size()) / pixmap.devicePixelRatio()), pdf);
-        }
-    }
-    page.paint(painter, zoom);
-    // The selection shown is the page's still, though off it while it is shown.
-    if (m_editor.isSelectionShown() && m_editor.selection().pageNum() == i) {
-        for (const auto &element : m_editor.selection().elements()) {
-            element->paint(painter, zoom);
-        }
-    }
-    painter.end();
-    m_thumbnails[i] = Thumbnail{pixmap, page.revision(), selectionStamp(i), false};
+    // Drawn without its PDF page, which came while it was drawn: drawn again with it.
+    const bool pdfCame = page.hasPdf() && result.request.pdf.isNull() && !m_pdfQueue.picture(page.pdf(), page.pdfPage(), pixelSize(i)).isNull();
+    m_thumbnails[i] = Thumbnail{QPixmap::fromImage(std::move(result.image)), page.revision(), selectionStamp(i), pdfCame};
     update(m_rects.at(i).toAlignedRect().adjusted(-3, -3, 3, 3));
-    if (more) {
-        QMetaObject::invokeMethod(this, &PageList::refresh, Qt::QueuedConnection);
+    if (pdfCame) {
+        scheduleRefresh();
     }
+}
+
+std::shared_ptr<const QInkDoc::Page> PageList::selectionOver(size_t pageNum)
+{
+    const SelectionStamp stamp = selectionStamp(pageNum);
+    if (stamp == SelectionStamp()) {
+        return nullptr;
+    }
+    if (!m_over || stamp != m_overStamp) {
+        // Its elements alone: the selection's own painting adds its frame.
+        m_over = std::make_shared<const QInkDoc::Page>(static_cast<const QInkDoc::Page &>(m_editor.selection()));
+        m_overStamp = stamp;
+    }
+    return m_over;
 }
 
 void PageList::paintEvent(QPaintEvent *event)
@@ -440,6 +462,7 @@ void PageList::hideEvent(QHideEvent *event)
 {
     m_dragged.reset();
     m_edgeTimer.stop();
+    m_drawQueue.request({}); // none drawn while hidden
     PanelList::hideEvent(event);
 }
 
@@ -464,6 +487,11 @@ QPixmap PageList::thumbnail(size_t pageNum) const
 PdfRenderQueue &PageList::pdfQueue()
 {
     return m_pdfQueue;
+}
+
+PageDrawQueue &PageList::drawQueue()
+{
+    return m_drawQueue;
 }
 
 void PageList::requestPdfPages()

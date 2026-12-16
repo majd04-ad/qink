@@ -115,8 +115,14 @@ public:
     // null, stretched to the page) and its elements. region (in logical pixels of the buffer) is
     // drawn alone, on whole device pixels: the image is of the region's device pixels, its top
     // left there; an empty region is the whole page. Any thread may draw; once *stop is true
-    // (stop may be null), the elements left are not drawn.
-    static QImage draw(const QInkDoc::Page &page, const Settings &settings, QRectF region, const QImage &pdf, const std::atomic_bool *stop = nullptr);
+    // (stop may be null), the elements left are not drawn. The elements of over, if any, are
+    // drawn last.
+    static QImage draw(const QInkDoc::Page &page,
+                       const Settings &settings,
+                       QRectF region,
+                       const QImage &pdf,
+                       const std::atomic_bool *stop = nullptr,
+                       const QInkDoc::Page *over = nullptr);
     // The region, out to whole device pixels: what draw() draws of it.
     static QRectF alignedRegion(QRectF region, qreal devicePixelRatio);
     // Whether two regions are better asked for as one: near enough that the one spanning both is

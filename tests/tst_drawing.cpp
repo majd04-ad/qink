@@ -8,11 +8,13 @@
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
+#include "app/panels/pagelist.h"
 #include "core/editing/commands.h"
 #include "core/editing/editor.h"
 #include "core/model/document.h"
 #include "core/model/page.h"
 #include "core/model/pagebackground.h"
+#include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "lookcompare.h"
 
@@ -369,6 +371,22 @@ struct Canvas {
     }
 };
 
+// The Pages tab's list of a canvas's document, in a scroll area of its own, as the side panel
+// shows it.
+struct Thumbnails {
+    QScrollArea area;
+    PageList *list;
+
+    explicit Thumbnails(Canvas &canvas)
+    {
+        area.resize(240, 600);
+        area.setWidgetResizable(true);
+        list = new PageList(canvas.widget->editor());
+        area.setWidget(list);
+        area.show();
+    }
+};
+
 QInkDoc::Document documentOf(int pages, int strokes, bool coloured = false)
 {
     QInkDoc::Document document;
@@ -415,6 +433,9 @@ private slots:
     void resultsHeldWhileWritingAreLaidInAtPenLift();
     void pictureWithItsPdfIsNotDrawnAgainWithout();
     void pictureOfAnotherScaleIsNotCurrent();
+    void thumbnailIsDrawnOnAThread();
+    void thumbnailShowsTheSelection();
+    void penIsNotHeldByAThumbnail();
     void strokesWrittenWhileARegionIsRedrawnStay();
     void regionResultAfterAnEraseIsShownAndAskedAgain();
     void olderRegionNeverCoversANewerOne();
@@ -1555,6 +1576,50 @@ void TestDrawing::regionResultAfterAPageMoveIsNotLaid()
     regions.document.pages.insert(0, QInkDoc::Page());
     regions.renderer.insertPage(0);
     QVERIFY(!regions.renderer.take(asked));
+}
+
+// A thumbnail is drawn by the list's queue, on a worker thread: never on the GUI thread.
+void TestDrawing::thumbnailIsDrawnOnAThread()
+{
+    Canvas canvas(documentOf(1, 3000));
+    Thumbnails thumbnails(canvas);
+    QSignalSpy drawn(&thumbnails.list->drawQueue(), &PageDrawQueue::drawn);
+    QTRY_VERIFY(thumbnails.list->isThumbnailCurrent(0));
+    QVERIFY(drawn.count() >= 1);
+    QCOMPARE(thumbnails.list->drawQueue().drawnOnMainThread(), 0);
+}
+
+// The selection shown is drawn on its page's thumbnail, as the page's still.
+void TestDrawing::thumbnailShowsTheSelection()
+{
+    Canvas canvas(documentOf(1, 0));
+    Thumbnails thumbnails(canvas);
+    QTRY_VERIFY(thumbnails.list->isThumbnailCurrent(0));
+    QInkDoc::Selection selection;
+    selection.appendElement(lineOf({100, 100}, {500, 700}, Qt::red, 30));
+    canvas.widget->editor().paste(selection, 0, QPointF());
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+    QTRY_VERIFY(thumbnails.list->isThumbnailCurrent(0));
+    const QImage image = thumbnails.list->thumbnail(0).toImage();
+    const qreal scale = image.width() / canvas.widget->editor().document().pages.at(0).width();
+    QVERIFY(reddish(image.pixelColor((QPointF(300, 400) * scale).toPoint())));
+}
+
+// The pen put down while a dense page's thumbnail is drawn goes down at once: the thumbnail is
+// drawn on, on its worker.
+void TestDrawing::penIsNotHeldByAThumbnail()
+{
+    Canvas canvas(documentOf(1, 40000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    Thumbnails thumbnails(canvas);
+    QTRY_COMPARE(thumbnails.list->drawQueue().running(), 1);
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.mouse(QEvent::MouseButtonPress, canvas.middleOfView());
+    QCoreApplication::processEvents();
+    QVERIFY(canvas.widget->gestureUnderway());
+    QCOMPARE(thumbnails.list->drawQueue().running(), 1); // still drawing
+    canvas.mouse(QEvent::MouseButtonRelease, canvas.middleOfView());
+    QTRY_VERIFY(thumbnails.list->isThumbnailCurrent(0));
 }
 
 QTEST_MAIN(TestDrawing)

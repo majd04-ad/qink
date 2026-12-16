@@ -55,7 +55,7 @@ bool PageDrawQueue::same(const Entry &entry, const PageDrawRequest &request)
     const PageDrawRequest &asked = entry.job->request;
     return asked.pageNum == request.pageNum && asked.generation == request.generation && entry.page && request.page
         && entry.page->revision() == request.page->revision() && asked.settings == request.settings && asked.region == request.region
-        && asked.pdf.cacheKey() == request.pdf.cacheKey();
+        && asked.pdf.cacheKey() == request.pdf.cacheKey() && entry.over == request.over;
 }
 
 void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
@@ -63,7 +63,7 @@ void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
     if (!threaded()) {
         for (PageDrawRequest &request : wanted) {
             request.sequence = ++m_sequence;
-            QImage image = PageRenderer::draw(*request.page, request.settings, request.region, request.pdf);
+            QImage image = PageRenderer::draw(*request.page, request.settings, request.region, request.pdf, nullptr, request.over.get());
             PageDrawResult result{std::move(request), std::move(image)};
             emit drawn(result);
         }
@@ -89,7 +89,8 @@ void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
             request.sequence = ++m_sequence;
             auto job = std::make_shared<Job>();
             job->page = request.page.get();
-            Entry entry{job, std::move(request.page)};
+            job->over = request.over.get();
+            Entry entry{job, std::move(request.page), std::move(request.over)};
             job->request = std::move(request);
             order.push_back(job);
             kept.push_back(job->request.sequence);
@@ -139,7 +140,7 @@ void PageDrawQueue::work()
         }
         QImage image;
         if (!job->stop) {
-            image = PageRenderer::draw(*job->page, job->request.settings, job->request.region, job->request.pdf, &job->stop);
+            image = PageRenderer::draw(*job->page, job->request.settings, job->request.region, job->request.pdf, &job->stop, job->over);
         }
         const bool stopped = job->stop;
         const quint64 sequence = job->request.sequence;
@@ -170,6 +171,7 @@ void PageDrawQueue::finish(quint64 sequence, QImage image, bool stopped)
     }
     PageDrawResult result{entry.job->request, std::move(image)};
     result.request.page = entry.page;
+    result.request.over = entry.over;
     emit drawn(result);
 }
 
@@ -190,6 +192,7 @@ std::optional<PageDrawRequest> PageDrawQueue::begunWhole(size_t pageNum, quint64
             && asked.settings == settings && asked.pdf.cacheKey() == pdfKey) {
             PageDrawRequest request = asked;
             request.page = entry.page;
+            request.over = entry.over;
             return request;
         }
     }

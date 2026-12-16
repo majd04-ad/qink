@@ -4,6 +4,7 @@
 #ifndef PAGELIST_H
 #define PAGELIST_H
 
+#include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pdfrenderqueue.h"
 #include "app/panels/panellist.h"
 
@@ -19,9 +20,10 @@ class Editor;
 
 // The side panel's Pages tab: every page of the document as a thumbnail, one under another, each as
 // wide as the list, with its number beneath, and the page in view framed. Thumbnails are drawn only
-// for the pages in sight, one at a time, RefreshDelay after the document last changed, and never
-// while the canvas is busy: until then a page shows its last thumbnail, or its colour. Thumbnails
-// far out of sight are let go. A selection shown is drawn on its page's thumbnail.
+// for the pages in sight, on worker threads, RefreshDelay after the document last changed, and not
+// asked for while the canvas is busy: until they come a page shows its last thumbnail, or its
+// colour. Thumbnails far out of sight are let go. A selection shown is drawn on its page's
+// thumbnail.
 class PageList : public PanelList
 {
     Q_OBJECT
@@ -58,6 +60,8 @@ public:
     // Draws the PDF pages of the thumbnails in sight, on a thread of its own: the canvas's queue
     // asks for the pages in its view only.
     PdfRenderQueue &pdfQueue();
+    // Draws the thumbnails.
+    PageDrawQueue &drawQueue();
 
     QSize sizeHint() const override;
     void canvasSettled() override;
@@ -99,8 +103,16 @@ private:
     void scrollAtEdge();
     // Places the thumbnails for the document's pages and the list's width.
     void layOut();
-    // Draws the thumbnails in sight that are not current, unless the canvas is busy.
+    // Asks for the thumbnails in sight that are not current, unless the canvas is busy.
     void refresh();
+    // A thumbnail drawn: kept if the page, its selection shown and the list's width are as they
+    // were when it was asked for.
+    void thumbnailDrawn(PageDrawResult &result);
+    // The selection shown on a page, as a page of its elements to draw over it; the same copy
+    // while the selection is unchanged. Null if none is shown there.
+    std::shared_ptr<const QInkDoc::Page> selectionOver(size_t pageNum);
+    // The zoom a page's thumbnail is drawn at.
+    qreal thumbnailZoom(size_t pageNum) const;
     void scheduleRefresh();
     // Scrolls the list to the page in view.
     void showCurrentPage();
@@ -133,6 +145,13 @@ private:
     QPointF m_dragPos; // on the screen
     QTimer m_edgeTimer; // while a dragged page is held at the top or bottom of the view
     int m_edgeStep = 0;
+    // The order of the pages: a thumbnail asked for in another is let go.
+    quint64 m_generation = 0;
+    std::vector<SelectionStamp> m_askedSelection; // by page, what its thumbnail was asked with
+    std::shared_ptr<const QInkDoc::Page> m_over; // see selectionOver()
+    SelectionStamp m_overStamp;
+    // Last: stopped and waited for before the rest goes.
+    PageDrawQueue m_drawQueue;
 };
 
 #endif // PAGELIST_H

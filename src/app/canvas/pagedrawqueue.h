@@ -29,6 +29,9 @@ struct PageDrawRequest {
     PageRenderer::Settings settings;
     QRectF region; // in logical pixels of the page's picture; empty: the whole page
     QImage pdf;
+    // Drawn over the page's elements, its elements alone: a thumbnail's selection shown. Requests
+    // are the same only with the same copy of it.
+    std::shared_ptr<const QInkDoc::Page> over;
     quint64 sequence = 0; // set by the queue, rising: a later request has a higher one
 };
 
@@ -38,9 +41,9 @@ struct PageDrawResult {
 };
 
 // Draws pages on worker threads, so that a page coming into view, a zoom or an edit never makes the
-// pen or scrolling wait (ADR 0042). One per canvas. Workers draw from copies of pages that never
-// change; the copies are held, and let go, on the GUI thread. The workers run at low priority and
-// leave one core to the GUI thread.
+// pen or scrolling wait (ADR 0042). One per canvas, and one for the thumbnails. Workers draw from
+// copies of pages that never change; the copies are held, and let go, on the GUI thread. The
+// workers run at low priority and leave one core to the GUI thread.
 class PageDrawQueue : public QObject
 {
     Q_OBJECT
@@ -81,8 +84,9 @@ signals:
 private:
     // Shared by the GUI thread and the worker drawing it.
     struct Job {
-        PageDrawRequest request; // without its page: the worker never holds the page's last copy
+        PageDrawRequest request; // without its pages: the worker never holds a page's last copy
         const QInkDoc::Page *page = nullptr; // what the worker reads, held by m_jobs
+        const QInkDoc::Page *over = nullptr; // likewise
         std::atomic_bool stop = false;
         bool started = false; // under m_mutex
     };
@@ -90,6 +94,7 @@ private:
     struct Entry {
         std::shared_ptr<Job> job;
         std::shared_ptr<const QInkDoc::Page> page;
+        std::shared_ptr<const QInkDoc::Page> over;
     };
 
     // Whether a job is of the same drawing as a request (see request()).

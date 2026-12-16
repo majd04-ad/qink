@@ -625,7 +625,12 @@ QRectF PageRenderer::alignedRegion(QRectF region, qreal devicePixelRatio)
     return QRectF(pixels.topLeft() / devicePixelRatio, pixels.bottomRight() / devicePixelRatio);
 }
 
-QImage PageRenderer::draw(const QInkDoc::Page &page, const Settings &settings, QRectF region, const QImage &pdf, const std::atomic_bool *stop)
+QImage PageRenderer::draw(const QInkDoc::Page &page,
+                          const Settings &settings,
+                          QRectF region,
+                          const QImage &pdf,
+                          const std::atomic_bool *stop,
+                          const QInkDoc::Page *over)
 {
     const qreal dpr = settings.devicePixelRatio;
     const QSize pageSize(page.pixelWidth(settings.zoom, dpr), page.pixelHeight(settings.zoom, dpr));
@@ -657,6 +662,9 @@ QImage PageRenderer::draw(const QInkDoc::Page &page, const Settings &settings, Q
         painter.drawImage(QRectF(QPointF(0, 0), QSizeF(pageSize) / dpr), pdf);
     }
     page.paint(painter, settings.zoom, pageRegion, stop);
+    if (over) {
+        over->paint(painter, settings.zoom, pageRegion, stop);
+    }
     painter.end();
     return image;
 }
