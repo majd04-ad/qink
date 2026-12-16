@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "app/canvas/pagedrawqueue.h"
+
+#include <QCoreApplication>
+#include <QThread>
+
+#include <algorithm>
+
+namespace
+{
+std::atomic_bool threadedDrawing = true;
+}
+
+PageDrawQueue::PageDrawQueue(QObject *parent)
+    : QObject(parent)
+{
+    m_pool.setMaxThreadCount(threadsFor(QThread::idealThreadCount()));
+    m_pool.setThreadPriority(QThread::LowPriority);
+}
+
+PageDrawQueue::~PageDrawQueue()
+{
+    {
+        const std::lock_guard lock(m_mutex);
+        m_waiting.clear();
+    }
+    for (auto &[sequence, entry] : m_jobs) {
+        entry.job->stop = true;
+    }
+    m_pool.waitForDone();
+    // The results posted meanwhile go with this object; the pages are let go here, on the GUI
+    // thread.
+}
+
+void PageDrawQueue::setThreaded(bool threaded)
+{
+    threadedDrawing = threaded;
+}
+
+bool PageDrawQueue::threaded()
+{
+    return threadedDrawing;
+}
+
+int PageDrawQueue::threadsFor(int idealThreadCount)
+{
+    return std::max(1, idealThreadCount - 1);
+}
+
+bool PageDrawQueue::same(const PageDrawRequest &a, const PageDrawRequest &b)
+{
+    return a.pageNum == b.pageNum && a.generation == b.generation && a.page && b.page && a.page->revision() == b.page->revision() && a.settings == b.settings
+        && a.region == b.region;
+}
+
+void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
+{
+    if (!threaded()) {
+        for (PageDrawRequest &request : wanted) {
+            request.sequence = ++m_sequence;
+            const QImage image = PageRenderer::draw(*request.page, request.settings, request.region, request.pdf);
+            emit drawn(PageDrawResult{std::move(request), image});
+        }
+        return;
+    }
+    std::vector<quint64> dropped;
+    {
+        const std::lock_guard lock(m_mutex);
+        std::deque<std::shared_ptr<Job>> order;
+        std::vector<quint64> kept;
+        for (PageDrawRequest &request : wanted) {
+            const auto found = std::find_if(m_jobs.begin(), m_jobs.end(), [&request](const auto &item) {
+                const Entry &entry = item.second;
+                PageDrawRequest asked = entry.job->request;
+                asked.page = entry.page;
+                return !entry.job->stop && same(asked, request);
+            });
+            if (found != m_jobs.end()) {
+                kept.push_back(found->first);
+                if (!found->second.job->started) {
+                    order.push_back(found->second.job);
+                }
+                continue;
+            }
+            request.sequence = ++m_sequence;
+            auto job = std::make_shared<Job>();
+            job->page = request.page.get();
+            Entry entry{job, std::move(request.page)};
+            job->request = std::move(request);
+            order.push_back(job);
+            kept.push_back(job->request.sequence);
+            m_jobs.emplace(job->request.sequence, std::move(entry));
+        }
+        for (auto &[sequence, entry] : m_jobs) {
+            if (std::find(kept.cbegin(), kept.cend(), sequence) != kept.cend()) {
+                continue;
+            }
+            if (entry.job->started) {
+                entry.job->stop = true; // let go when its worker reports
+            } else {
+                dropped.push_back(sequence); // never started now: let go at once
+            }
+        }
+        m_waiting = std::move(order);
+        const int wantedWorkers = std::min(static_cast<int>(m_waiting.size()), m_pool.maxThreadCount());
+        while (m_workers < wantedWorkers) {
+            ++m_workers;
+            m_pool.start([this] {
+                work();
+            });
+        }
+    }
+    for (const quint64 sequence : dropped) {
+        m_jobs.erase(sequence);
+    }
+}
+
+void PageDrawQueue::work()
+{
+    for (;;) {
+        std::shared_ptr<Job> job;
+        {
+            const std::lock_guard lock(m_mutex);
+            if (m_waiting.empty()) {
+                --m_workers;
+                return;
+            }
+            job = std::move(m_waiting.front());
+            m_waiting.pop_front();
+            job->started = true;
+            ++m_running;
+        }
+        if (QThread::currentThread() == QCoreApplication::instance()->thread()) {
+            ++m_drawnOnMainThread;
+        }
+        QImage image;
+        if (!job->stop) {
+            image = PageRenderer::draw(*job->page, job->request.settings, job->request.region, job->request.pdf, &job->stop);
+        }
+        const bool stopped = job->stop;
+        const quint64 sequence = job->request.sequence;
+        job.reset();
+        {
+            const std::lock_guard lock(m_mutex);
+            --m_running;
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this, sequence, image, stopped] {
+                finish(sequence, image, stopped);
+            },
+            Qt::QueuedConnection);
+    }
+}
+
+void PageDrawQueue::finish(quint64 sequence, const QImage &image, bool stopped)
+{
+    const auto found = m_jobs.find(sequence);
+    if (found == m_jobs.end()) {
+        return;
+    }
+    const Entry entry = std::move(found->second);
+    m_jobs.erase(found);
+    if (stopped || entry.job->stop || image.isNull()) {
+        return;
+    }
+    PageDrawResult result{entry.job->request, image};
+    result.request.page = entry.page;
+    emit drawn(result);
+}
+
+int PageDrawQueue::waiting() const
+{
+    const std::lock_guard lock(m_mutex);
+    return static_cast<int>(m_waiting.size());
+}
+
+int PageDrawQueue::running() const
+{
+    const std::lock_guard lock(m_mutex);
+    return m_running;
+}
+
+int PageDrawQueue::drawnOnMainThread() const
+{
+    return m_drawnOnMainThread;
+}

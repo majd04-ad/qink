@@ -155,6 +155,14 @@ public:
         return end();
     }
 
+    // Page i, shared: it stays as it is now while the list changes (edit() copies it first), for
+    // drawing it on another thread. Called on the thread that owns the list (the GUI thread), and
+    // the copy is let go there too.
+    std::shared_ptr<const Page> share(size_t i) const
+    {
+        return m_pages.at(i);
+    }
+
     // Changing a page: copies it first if a copy of the list still shares it. Page i may then be a
     // new object: a Page & or element read from it before is the copy's, not this list's, and
     // must be read again after the change.

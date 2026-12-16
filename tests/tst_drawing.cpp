@@ -4,16 +4,21 @@
 // How strokes look, and how pages are drawn: compared with pictures of how they looked before
 // they were drawn faster.
 
+#include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/tools/shapegeometry.h"
+#include "core/model/page.h"
+#include "core/model/pagebackground.h"
 #include "core/model/stroke.h"
 #include "lookcompare.h"
 
 #include <QDir>
 #include <QPainter>
+#include <QThread>
 #include <QtTest>
 
 #include <cmath>
+#include <memory>
 
 using QInkDoc::Stroke;
 
@@ -251,6 +256,46 @@ void paintAsSegments(QPainter &painter, const Stroke &stroke, qreal zoom)
     }
 }
 
+// A page of handwriting on lined paper: strokes words long, from a seed.
+std::shared_ptr<const QInkDoc::Page> pageOf(int strokes, quint64 seed = 1)
+{
+    auto page = std::make_shared<QInkDoc::Page>();
+    page->setBackground(QInkDoc::PageBackground::fromXournal(u"lined", u""));
+    Numbers numbers(seed);
+    for (int i = 0; i < strokes; ++i) {
+        Stroke stroke = hand(seed + static_cast<quint64>(i), 30, true);
+        const QPointF shift(numbers.next(-80, 400), numbers.next(-100, 650));
+        for (QPointF &point : stroke.points) {
+            point += shift;
+        }
+        page->appendElement(std::make_unique<Stroke>(stroke));
+    }
+    return page;
+}
+
+// A picture standing in for a PDF page's, at the page's size in pixels.
+QImage pdfPicture(QSize size)
+{
+    QImage picture(size, QImage::Format_ARGB32_Premultiplied);
+    QPainter painter(&picture);
+    QLinearGradient gradient(0, 0, size.width(), size.height());
+    gradient.setColorAt(0, QColor(250, 240, 220));
+    gradient.setColorAt(1, QColor(220, 230, 250));
+    painter.fillRect(picture.rect(), gradient);
+    return picture;
+}
+
+PageDrawRequest requestOf(std::shared_ptr<const QInkDoc::Page> page, size_t pageNum = 0, QRectF region = QRectF())
+{
+    PageDrawRequest request;
+    request.pageNum = pageNum;
+    request.page = std::move(page);
+    request.settings.zoom = 1.5;
+    request.settings.devicePixelRatio = 1.25;
+    request.region = region;
+    return request;
+}
+
 } // namespace
 
 class TestDrawing : public QObject
@@ -264,6 +309,13 @@ private slots:
     void noInkGoesMissing_data();
     void noInkGoesMissing();
     void strokeOfNoWidthIsAHairline();
+    void queueDrawsAsTheRendererDoes();
+    void queueDrawsRegions();
+    void queueDropsRequestsNoLongerWanted();
+    void queueStopsAStaleJob();
+    void queueNeverDrawsOnTheMainThread();
+    void queueDrawsAtOnceWhenNotThreaded();
+    void queueHasOneThreadOnOneCore();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -373,6 +425,120 @@ void TestDrawing::strokeOfNoWidthIsAHairline()
     stroke.paint(painter, 1.0);
     painter.end();
     QVERIFY(qGray(image.pixel(70, 40)) < 200); // halfway along the first segment
+}
+
+// A page drawn on a worker is the picture the renderer draws on the main thread: paper, lines, the
+// PDF page's picture and the ink.
+void TestDrawing::queueDrawsAsTheRendererDoes()
+{
+    PageDrawRequest request = requestOf(pageOf(300));
+    request.pdf = pdfPicture(QSize(request.page->pixelWidth(1.5, 1.25), request.page->pixelHeight(1.5, 1.25)));
+    PageDrawQueue queue;
+    QList<PageDrawResult> results;
+    connect(&queue, &PageDrawQueue::drawn, this, [&results](const PageDrawResult &result) {
+        results.append(result);
+    });
+    queue.request({request});
+    QTRY_COMPARE(results.size(), 1);
+    const QImage expected = PageRenderer::draw(*request.page, request.settings, QRectF(), request.pdf);
+    QCOMPARE(results.first().image.size(), QSize(request.page->pixelWidth(1.5, 1.25), request.page->pixelHeight(1.5, 1.25)));
+    QCOMPARE(results.first().image, expected);
+    QCOMPARE(results.first().request.pageNum, size_t(0));
+}
+
+// A region of a page is drawn alone, on whole device pixels, as the renderer draws it.
+void TestDrawing::queueDrawsRegions()
+{
+    const QRectF region(100.3, 200.6, 150, 90);
+    const PageDrawRequest request = requestOf(pageOf(300), 2, region);
+    PageDrawQueue queue;
+    QList<PageDrawResult> results;
+    connect(&queue, &PageDrawQueue::drawn, this, [&results](const PageDrawResult &result) {
+        results.append(result);
+    });
+    queue.request({request});
+    QTRY_COMPARE(results.size(), 1);
+    const QRect pixels = QRectF(region.topLeft() * 1.25, region.bottomRight() * 1.25).toAlignedRect();
+    QCOMPARE(results.first().image.size(), pixels.size());
+    QCOMPARE(results.first().image, PageRenderer::draw(*request.page, request.settings, region, QImage()));
+    QCOMPARE(results.first().request.region, region);
+}
+
+// Requests no longer wanted are dropped: those waiting are never drawn.
+void TestDrawing::queueDropsRequestsNoLongerWanted()
+{
+    PageDrawQueue queue;
+    int drawn = 0;
+    connect(&queue, &PageDrawQueue::drawn, this, [&drawn](const PageDrawResult &) {
+        ++drawn;
+    });
+    std::vector<PageDrawRequest> wanted;
+    for (size_t i = 0; i < 10; ++i) {
+        wanted.push_back(requestOf(pageOf(3000, i), i));
+    }
+    queue.request(wanted);
+    queue.request({});
+    QCOMPARE(queue.waiting(), 0);
+    QTRY_COMPARE(queue.running(), 0);
+    QCoreApplication::processEvents();
+    QVERIFY2(drawn <= PageDrawQueue::threadsFor(QThread::idealThreadCount()), qPrintable(QString::number(drawn)));
+}
+
+// A page being drawn that is no longer wanted stops between its elements: its picture never comes,
+// and its copy of the page is let go.
+void TestDrawing::queueStopsAStaleJob()
+{
+    PageDrawQueue queue;
+    int drawn = 0;
+    connect(&queue, &PageDrawQueue::drawn, this, [&drawn](const PageDrawResult &) {
+        ++drawn;
+    });
+    PageDrawRequest request = requestOf(pageOf(40000));
+    request.settings.zoom = 4.0;
+    std::weak_ptr<const QInkDoc::Page> page = request.page;
+    queue.request({request});
+    request = PageDrawRequest();
+    QTRY_COMPARE(queue.running(), 1);
+    queue.request({});
+    QTRY_VERIFY(page.expired());
+    QCOMPARE(queue.running(), 0);
+    QCoreApplication::processEvents();
+    QCOMPARE(drawn, 0);
+}
+
+void TestDrawing::queueNeverDrawsOnTheMainThread()
+{
+    PageDrawQueue queue;
+    int drawn = 0;
+    connect(&queue, &PageDrawQueue::drawn, this, [&drawn](const PageDrawResult &) {
+        ++drawn;
+    });
+    queue.request({requestOf(pageOf(200, 1), 0), requestOf(pageOf(200, 2), 1), requestOf(pageOf(200, 3), 2)});
+    QTRY_COMPARE(drawn, 3);
+    QCOMPARE(queue.drawnOnMainThread(), 0);
+}
+
+// Not threaded (tests that need pictures at once, the benchmark): drawn before request() returns.
+void TestDrawing::queueDrawsAtOnceWhenNotThreaded()
+{
+    PageDrawQueue::setThreaded(false);
+    PageDrawQueue queue;
+    int drawn = 0;
+    connect(&queue, &PageDrawQueue::drawn, this, [&drawn](const PageDrawResult &) {
+        ++drawn;
+    });
+    queue.request({requestOf(pageOf(50))});
+    PageDrawQueue::setThreaded(true);
+    QCOMPARE(drawn, 1);
+    QCOMPARE(queue.waiting(), 0);
+}
+
+// One core left to the main thread and the pen, and at least one worker on a machine of one core.
+void TestDrawing::queueHasOneThreadOnOneCore()
+{
+    QCOMPARE(PageDrawQueue::threadsFor(1), 1);
+    QCOMPARE(PageDrawQueue::threadsFor(2), 1);
+    QCOMPARE(PageDrawQueue::threadsFor(8), 7);
 }
 
 QTEST_MAIN(TestDrawing)

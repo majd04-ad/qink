@@ -7,10 +7,12 @@
 #include "core/model/document.h"
 #include "core/model/stroke.h"
 
+#include <QImage>
 #include <QPainter>
 #include <QPixmap>
 #include <QRectF>
 
+#include <atomic>
 #include <vector>
 
 class PdfRenderQueue;
@@ -24,6 +26,7 @@ public:
     struct Settings {
         qreal zoom = 1.0;
         qreal devicePixelRatio = 1.0;
+        friend bool operator==(const Settings &, const Settings &) = default;
     };
 
     static constexpr QPainter::RenderHints RenderHints = QPainter::Antialiasing | QPainter::SmoothPixmapTransform;
@@ -58,6 +61,15 @@ public:
     // Renders the dirty rect of every page again and clears it.
     void renderDirty(const Settings &settings);
 
+    // A page drawn as its buffer is: its paper, its lines, the picture of its PDF page (pdf, if not
+    // null, stretched to the page) and its elements. region (in logical pixels of the buffer) is
+    // drawn alone, on whole device pixels: the image is of the region's device pixels, its top
+    // left there; an empty region is the whole page. Any thread may draw; once *stop is true
+    // (stop may be null), the elements left are not drawn.
+    static QImage draw(const QInkDoc::Page &page, const Settings &settings, QRectF region, const QImage &pdf, const std::atomic_bool *stop = nullptr);
+    // The region, out to whole device pixels: what draw() draws of it.
+    static QRectF alignedRegion(QRectF region, qreal devicePixelRatio);
+
     // Paints a stroke being drawn straight onto a page's buffer.
     void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, qreal zoom, bool last);
     // A transparent overlay the size of a page's buffer, at its display scale, for gestures being
@@ -65,9 +77,9 @@ public:
     QPixmap emptyOverlay(size_t pageNum) const;
 
 private:
-    // Draws the page's PDF page, if it has one and its picture is drawn (stretched if drawn at
-    // another size).
-    void paintPdf(QPainter &painter, const QInkDoc::Page &page, const Settings &settings) const;
+    // The picture of the page's PDF page, if it has one and it is drawn (at another size if not at
+    // this one), else a null image.
+    QImage pdfPicture(const QInkDoc::Page &page, const Settings &settings) const;
 
     QInkDoc::Document &m_document;
     const PdfRenderQueue *m_pdfPictures = nullptr;

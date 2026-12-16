@@ -77,19 +77,7 @@ void PageRenderer::renderVisible(const Settings &settings, size_t first, size_t 
 void PageRenderer::render(size_t pageNum, const Settings &settings)
 {
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
-    QPixmap pixmap(page.pixelWidth(settings.zoom, settings.devicePixelRatio), page.pixelHeight(settings.zoom, settings.devicePixelRatio));
-    pixmap.setDevicePixelRatio(settings.devicePixelRatio);
-    pixmap.fill(page.backgroundColor());
-
-    QPainter painter;
-    painter.begin(&pixmap);
-    painter.setRenderHints(RenderHints);
-    page.paintBackground(painter, settings.zoom);
-    paintPdf(painter, page, settings);
-    page.paint(painter, settings.zoom);
-    painter.end();
-
-    m_buffers.at(pageNum) = pixmap;
+    m_buffers.at(pageNum) = QPixmap::fromImage(draw(page, settings, QRectF(), pdfPicture(page, settings)));
 }
 
 void PageRenderer::setPdfPictures(const PdfRenderQueue *pictures)
@@ -97,17 +85,54 @@ void PageRenderer::setPdfPictures(const PdfRenderQueue *pictures)
     m_pdfPictures = pictures;
 }
 
-void PageRenderer::paintPdf(QPainter &painter, const QInkDoc::Page &page, const Settings &settings) const
+QImage PageRenderer::pdfPicture(const QInkDoc::Page &page, const Settings &settings) const
 {
     if (!m_pdfPictures || !page.hasPdf()) {
-        return;
+        return QImage();
     }
     const QSize size(page.pixelWidth(settings.zoom, settings.devicePixelRatio), page.pixelHeight(settings.zoom, settings.devicePixelRatio));
-    const QImage picture = m_pdfPictures->picture(page.pdf(), page.pdfPage(), size);
-    if (!picture.isNull()) {
-        // Pixel for pixel when drawn at this size; otherwise stretched until it is.
-        painter.drawImage(QRectF(QPointF(0, 0), QSizeF(size) / settings.devicePixelRatio), picture);
+    return m_pdfPictures->picture(page.pdf(), page.pdfPage(), size);
+}
+
+QRectF PageRenderer::alignedRegion(QRectF region, qreal devicePixelRatio)
+{
+    // Whole device pixels: a region ending partway through a pixel would fill it with the paper
+    // and draw only part of a line over it again, a lighter notch in the line.
+    const QRectF pixels = QRectF(QRectF(region.topLeft() * devicePixelRatio, region.bottomRight() * devicePixelRatio).toAlignedRect());
+    return QRectF(pixels.topLeft() / devicePixelRatio, pixels.bottomRight() / devicePixelRatio);
+}
+
+QImage PageRenderer::draw(const QInkDoc::Page &page, const Settings &settings, QRectF region, const QImage &pdf, const std::atomic_bool *stop)
+{
+    const qreal dpr = settings.devicePixelRatio;
+    const QSize pageSize(page.pixelWidth(settings.zoom, dpr), page.pixelHeight(settings.zoom, dpr));
+    const bool whole = region.isEmpty();
+    if (!whole) {
+        region = alignedRegion(region, dpr);
     }
+    const QSize size = whole ? pageSize : QRectF(region.topLeft() * dpr, region.bottomRight() * dpr).toAlignedRect().size();
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) {
+        return image;
+    }
+    image.setDevicePixelRatio(dpr);
+    image.fill(page.backgroundColor()); // past the page's edge too, in its last pixels
+
+    QPainter painter(&image);
+    painter.setRenderHints(RenderHints);
+    QRectF pageRegion;
+    if (!whole) {
+        painter.translate(-region.topLeft());
+        pageRegion = QRectF(region.topLeft() / settings.zoom, region.bottomRight() / settings.zoom);
+    }
+    page.paintBackground(painter, settings.zoom, pageRegion);
+    if (!pdf.isNull()) {
+        // Pixel for pixel when drawn at this size; otherwise stretched until it is.
+        painter.drawImage(QRectF(QPointF(0, 0), QSizeF(pageSize) / dpr), pdf);
+    }
+    page.paint(painter, settings.zoom, pageRegion, stop);
+    painter.end();
+    return image;
 }
 
 void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &settings)
@@ -115,24 +140,12 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
     if (m_buffers.at(pageNum).isNull()) {
         return; // out of view: rendered whole when it comes into view
     }
-    // Whole device pixels: a region ending partway through a pixel would fill it with the paper
-    // and draw only part of a line over it again, a lighter notch in the line.
-    const qreal dpr = settings.devicePixelRatio;
-    const QRectF pixels = QRectF(QRectF(region.topLeft() * dpr, region.bottomRight() * dpr).toAlignedRect());
-    region = QRectF(pixels.topLeft() / dpr, pixels.bottomRight() / dpr);
-    QPainter painter;
-    painter.begin(&m_buffers[pageNum]);
-    painter.setRenderHints(RenderHints);
-    painter.setClipRect(region);
-    painter.setClipping(true);
-
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
-    painter.fillRect(region, page.backgroundColor()); // past the page's edge too, in its last pixels
-    const QRectF pageRegion(region.topLeft() / settings.zoom, region.bottomRight() / settings.zoom);
-    page.paintBackground(painter, settings.zoom, pageRegion);
-    paintPdf(painter, page, settings);
-    page.paint(painter, settings.zoom, pageRegion);
-    painter.end();
+    region = alignedRegion(region, settings.devicePixelRatio);
+    const QImage drawn = draw(page, settings, region, pdfPicture(page, settings));
+    QPainter painter(&m_buffers[pageNum]);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(region.topLeft(), drawn);
 }
 
 void PageRenderer::renderDirty(const Settings &settings)

@@ -128,6 +128,7 @@ private Q_SLOTS:
     void copiedPagesAreShared();
     void editingCopiesThatPageOnly();
     void editingAnUnsharedPageDoesNotCopy();
+    void pageListShareSurvivesAnEdit();
     void copyTakenWhileEditingKeepsItsPages();
     void copyFreedOnAnotherThreadWhileEditing();
     void lassoSelection_data();
@@ -1695,6 +1696,18 @@ void TestModel::editingAnUnsharedPageDoesNotCopy()
     }
     Page *second = &list.edit(1);
     QCOMPARE(&list.edit(1), second); // the copy is gone: no copy again
+}
+
+// One page shared (as a page drawn on a worker thread holds it) stays as it was while the list
+// changes it: the list copies it first.
+void TestModel::pageListShareSurvivesAnEdit()
+{
+    QInkDoc::PageList list = fivePages();
+    const std::shared_ptr<const Page> shared = list.share(3);
+    list.edit(3).appendElement(strokeAt(0, 50));
+    QCOMPARE(shared->elements().size(), size_t(1));
+    QCOMPARE(list.at(3).elements().size(), size_t(2));
+    QVERIFY(shared.get() != &list.at(3));
 }
 
 // A copy read on another thread (as a save's or a recovery copy's) keeps its pages as they were

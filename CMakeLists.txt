@@ -173,6 +173,8 @@ add_library(QInkApp STATIC
     src/app/canvas/frameclock.cpp
     src/app/canvas/frameclock.h
     src/app/canvas/pagerenderer.cpp
+    src/app/canvas/pagedrawqueue.cpp
+    src/app/canvas/pagedrawqueue.h
     src/app/canvas/pdfrenderqueue.cpp
     src/app/canvas/pdfrenderqueue.h
     src/app/canvas/pagerenderer.h

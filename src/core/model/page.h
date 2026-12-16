@@ -4,6 +4,7 @@
 #ifndef PAGE_H
 #define PAGE_H
 
+#include <atomic>
 #include <memory>
 #include <set>
 #include <vector>
@@ -100,6 +101,9 @@ public:
      * @param region
      */
     virtual void paint(QPainter &painter, qreal zoom, QRectF region = QRect(0, 0, 0, 0)) const;
+    // The same, stopping between elements once *stop is true (a page drawn on a worker thread that
+    // is no longer wanted). stop may be null.
+    void paint(QPainter &painter, qreal zoom, QRectF region, const std::atomic_bool *stop) const;
 
 protected:
     std::vector<std::unique_ptr<Element>> m_elements;

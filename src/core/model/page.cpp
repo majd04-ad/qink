@@ -124,7 +124,15 @@ void Page::setWidth(qreal width)
 
 void Page::paint(QPainter &painter, qreal zoom, QRectF region) const
 {
+    paint(painter, zoom, region, nullptr);
+}
+
+void Page::paint(QPainter &painter, qreal zoom, QRectF region, const std::atomic_bool *stop) const
+{
     for (size_t i = 0; i < m_elements.size(); ++i) {
+        if (stop && stop->load(std::memory_order_relaxed)) {
+            return;
+        }
         if (region.isNull() || QInk::boxesMeet(m_bounds[i], region)) {
             m_elements[i]->paint(painter, zoom);
         }
