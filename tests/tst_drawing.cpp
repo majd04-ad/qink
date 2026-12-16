@@ -185,7 +185,7 @@ class TestDrawing : public QObject
 private slots:
     void strokesLookAsBefore_data();
     void strokesLookAsBefore();
-    void strokeDrawsAsOnePath();
+    void strokeDrawsAsOneShape();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -219,15 +219,29 @@ void TestDrawing::strokesLookAsBefore()
 }
 
 // A solid stroke with round ends reaches the paint engine as one shape, not a line per segment.
-void TestDrawing::strokeDrawsAsOnePath()
+void TestDrawing::strokeDrawsAsOneShape()
 {
-    CallCounter counter;
-    QPainter painter(&counter);
+    // Opaque: its outline's pieces, filled one by one; no line per segment.
+    CallCounter opaque;
+    QPainter painter(&opaque);
     painter.setRenderHints(PageRenderer::RenderHints);
     hand(7, 50, true).paint(painter, 3.0);
     painter.end();
-    QCOMPARE(counter.lines, 0);
-    QCOMPARE(counter.paths, 1);
+    QCOMPARE(opaque.lines, 0);
+    QCOMPARE(opaque.paths, 0);
+    QVERIFY(opaque.polygons >= 1);
+
+    // See-through: one path, so that no piece lies over another.
+    CallCounter seeThrough;
+    painter.begin(&seeThrough);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    Stroke stroke = hand(7, 50, true);
+    stroke.color.setAlpha(128);
+    stroke.paint(painter, 3.0);
+    painter.end();
+    QCOMPARE(seeThrough.lines, 0);
+    QCOMPARE(seeThrough.polygons, 0);
+    QCOMPARE(seeThrough.paths, 1);
 }
 
 QTEST_MAIN(TestDrawing)

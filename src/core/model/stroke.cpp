@@ -49,8 +49,10 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
         }
         // A solid stroke with round ends is one shape, its outline, filled once: quicker than a
         // line per segment by far, and one shape where it is see-through. The pen's newest segment
-        // (last) is drawn alone, as before.
-        if (!last && pattern == solidLinePattern && capStyle == Qt::RoundCap) {
+        // (last) is drawn alone, as before. In a PDF the segments stay lines: a viewer draws
+        // their round ends truly round at any zoom, and the file stays small.
+        const bool toPdf = painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Pdf;
+        if (!last && !toPdf && pattern == solidLinePattern && capStyle == Qt::RoundCap) {
             QPolygonF zoomed;
             QVector<qreal> widths;
             zoomed.reserve(points.size());
@@ -71,7 +73,14 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
             const QBrush brush = painter.brush();
             painter.setPen(Qt::NoPen);
             painter.setBrush(color);
-            painter.drawPath(strokeOutline(zoomed, widths, outlineTolerance(painter)));
+            if (color.alpha() == 255) {
+                // Opaque, its pieces may overlap: filled one by one, as polygons, which is quicker.
+                for (const QPolygonF &piece : strokeOutlinePolygons(zoomed, widths, outlineTolerance(painter))) {
+                    painter.drawPolygon(piece, Qt::WindingFill);
+                }
+            } else {
+                painter.drawPath(strokeOutline(zoomed, widths, outlineTolerance(painter)));
+            }
             painter.setBrush(brush);
             return;
         }

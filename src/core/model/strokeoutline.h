@@ -4,6 +4,7 @@
 #ifndef STROKEOUTLINE_H
 #define STROKEOUTLINE_H
 
+#include <QList>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
@@ -20,6 +21,12 @@ namespace QInkDoc
 // than twice that, they meet halfway. A segment of no width adds nothing; an empty path for fewer
 // than two points.
 QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance);
+
+// The same outline as its pieces, for an opaque stroke, each a closed polygon wound the same way
+// and filled one by one: one per stretch of ink, a long stretch cut every 64 segments (pieces near
+// themselves fill quicker), and a disc where a round end reaches beyond what the outline covers.
+// Not for a see-through stroke: where pieces overlap, or meet along the edge, it would show darker.
+QList<QPolygonF> strokeOutlinePolygons(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance);
 
 // The tolerance outlines are drawn with on this painter: a tenth of a device pixel, in the
 // painter's units. Whatever draws a stroke's outline in parts uses it too, so that the parts are

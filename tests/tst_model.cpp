@@ -170,6 +170,8 @@ private Q_SLOTS:
     void outlineHasNoGapAtAHairpin();
     void outlineOfRepeatedPointsIsFinite();
     void outlineOfNoWidthIsEmpty();
+    void outlineOfUnevenPressureIsOnePiece();
+    void outlineOfALongStrokeIsInPieces();
     void layoutStacksPagesWithGaps();
     void layoutFindsThePageAtAHeight_data();
     void layoutFindsThePageAtAHeight();
@@ -1823,6 +1825,52 @@ void TestModel::outlineOfNoWidthIsEmpty()
 {
     QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(10, 10), QPointF(20, 0)}), {0.0, 0.0}, 0.01).isEmpty());
     QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0)}), {}, 0.01).isEmpty());
+}
+
+// Pressure that changes from point to point by more than the tolerance (pen width 3 at 400 %,
+// the pressure 0.08 apart from point to point) still makes one piece: the joints follow the wider
+// round end, with no disc laid over each (a disc a point made strokes slower to draw than lines,
+// and PDFs larger).
+void TestModel::outlineOfUnevenPressureIsOnePiece()
+{
+    QPolygonF points;
+    QVector<qreal> widths;
+    for (int i = 0; i <= 40; ++i) {
+        points.append(QPointF(i * 4.0, 20 * std::sin(i / 8.0)));
+        if (i > 0) {
+            widths.append(12.0 + (i % 2 == 0 ? 0.5 : -0.5)); // jumps of 1 px at every point
+        }
+    }
+    const QPainterPath outline = QInkDoc::strokeOutline(points, widths, 0.1);
+    QCOMPARE(outline.toSubpathPolygons().size(), 1);
+    for (int i = 0; i + 1 < points.size(); ++i) {
+        // It covers what each segment drawn with round ends covers: its middle and its ends.
+        const QPointF middle = (points.at(i) + points.at(i + 1)) / 2;
+        const QPointF across = QPointF(points.at(i + 1).y() - points.at(i).y(), points.at(i).x() - points.at(i + 1).x());
+        const QPointF side = across / std::hypot(across.x(), across.y()) * (widths.at(i) / 2 - 0.2);
+        QVERIFY(outline.contains(middle + side));
+        QVERIFY(outline.contains(middle - side));
+    }
+}
+
+// A long stroke over the page is filled in pieces of at most 64 segments, each near itself, far
+// quicker than one polygon over the page; the pieces meet with round ends, leaving no gap.
+void TestModel::outlineOfALongStrokeIsInPieces()
+{
+    QPolygonF points;
+    QVector<qreal> widths;
+    for (int i = 0; i < 1000; ++i) {
+        points.append(QPointF(300 + 250 * std::sin(i / 37.0), 300 + 250 * std::cos(i / 23.0)));
+        if (i > 0) {
+            widths.append(2.0);
+        }
+    }
+    const QList<QPolygonF> pieces = QInkDoc::strokeOutlinePolygons(points, widths, 0.1);
+    QCOMPARE(pieces.size(), 16); // 999 segments
+    const QPainterPath outline = QInkDoc::strokeOutline(points, widths, 0.1);
+    for (const QPointF &point : points) {
+        QVERIFY(outline.contains(point));
+    }
 }
 
 // A see-through stroke whose width changes is one shape too: no darker spots where its segments

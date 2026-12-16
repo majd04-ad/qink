@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace QInkDoc
@@ -15,16 +16,23 @@ namespace QInkDoc
 namespace
 {
 
-// A turn of more than 30 degrees.
-constexpr qreal SharpTurnCosine = 0.8660254;
+// The most segments a stretch of an opaque stroke's outline has: a long stroke over the page, as
+// one polygon, is far slower to fill than in pieces of nearby segments.
+constexpr size_t MaxStretch = 64;
+
+// The largest step in width, in tolerances, that a segment too short to meet the wider round end
+// widens to it rather than being covered by a disc: half a device pixel.
+constexpr qreal TaperSteps = 5.0;
 
 struct Segment {
     QPointF from;
     QPointF to;
     QPointF direction; // of unit length
     QPointF normal; // the direction turned a quarter, of unit length
+    qreal length;
     qreal fromRadius;
     qreal toRadius;
+    bool discAtEnd = false; // the joint after it is covered by a disc
 };
 
 qreal cross(QPointF a, QPointF b)
@@ -62,20 +70,52 @@ qreal angleOf(QPointF v)
 // One stretch of segments, each of some length and width: its outline as one polygon. Along the
 // side a stroke turns away from, the joint is round; along the side it turns towards, the outline
 // goes in through the point itself and out again, so that where the two sides cross near the
-// point the winding rule fills it, never leaves it out.
+// point the winding rule fills it, never leaves it out. Where the widths of two segments differ,
+// the joint is the wider one's round end: the narrower one's edge runs until it meets that circle,
+// and the outline follows the circle from there, so it covers what the two segments drawn with
+// round ends cover. Every arc turns the same way as the round ends do.
 QPolygonF outlineOf(const std::vector<Segment> &run, qreal tolerance)
 {
     QPolygonF outline;
-    const auto join = [&](QPointF at, QPointF inNormal, qreal inRadius, QPointF outNormal, qreal outRadius, QPointF outDirection) {
-        // The side of inNormal is the outer one when the stroke turns away from it.
-        if (dot(outDirection, inNormal) < 0) {
+    // From the edge of the segment coming in (direction inDirection, normal inNormal, radius
+    // inRadius at the joint, length inLength) to the edge of the one going out, along the side of
+    // the normals. The outline has reached the incoming edge already, not its end.
+    const auto join =
+        [&](QPointF at, QPointF inDirection, QPointF inNormal, qreal inRadius, QPointF outDirection, QPointF outNormal, qreal outRadius, bool covered) {
+            const bool outer = dot(outDirection, inNormal) < 0; // the stroke turns away from this side
             const qreal turn = std::atan2(cross(inNormal, outNormal), dot(inNormal, outNormal));
-            addArc(outline, at, angleOf(inNormal), turn, inRadius, outRadius, tolerance);
-        } else {
-            outline.append(at);
-            outline.append(at + outNormal * outRadius);
-        }
-    };
+            if (covered) {
+                // A disc covers the joint: any path between the edges will do.
+                outline.append(at + inNormal * inRadius);
+                if (outer) {
+                    addArc(outline, at, angleOf(inNormal), turn, inRadius, outRadius, tolerance);
+                } else {
+                    outline.append(at);
+                    outline.append(at + outNormal * outRadius);
+                }
+                return;
+            }
+            const qreal radius = std::max(inRadius, outRadius);
+            if (inRadius < radius) {
+                // Where the incoming edge meets the circle, then along it to the normal.
+                const qreal along = std::sqrt(radius * radius - inRadius * inRadius);
+                outline.append(at + inNormal * inRadius - inDirection * along);
+                const qreal start = angleOf(inNormal * inRadius - inDirection * along);
+                addArc(outline, at, start, -std::acos(inRadius / radius), radius, radius, tolerance);
+            } else {
+                outline.append(at + inNormal * inRadius);
+            }
+            if (outer) {
+                addArc(outline, at, angleOf(inNormal), turn, radius, radius, tolerance);
+            } else {
+                outline.append(at);
+                outline.append(at + outNormal * radius);
+            }
+            if (outRadius < radius) {
+                // Along the circle from the normal to where the outgoing edge leaves it.
+                addArc(outline, at, angleOf(outNormal), -std::acos(outRadius / radius), radius, radius, tolerance);
+            }
+        };
     const auto cap = [&](QPointF at, QPointF fromNormal, QPointF through, qreal radius) {
         // Half a turn from fromNormal to its opposite, through the direction given.
         const qreal sweep = cross(fromNormal, through) >= 0 ? M_PI : -M_PI;
@@ -110,8 +150,7 @@ QPolygonF outlineOf(const std::vector<Segment> &run, qreal tolerance)
                 outline.append(s.to + corner);
                 continue;
             }
-            outline.append(s.to + s.normal * s.toRadius);
-            join(s.to, s.normal, s.toRadius, next.normal, next.fromRadius, next.direction);
+            join(s.to, s.direction, s.normal, s.toRadius, next.direction, next.normal, next.fromRadius, s.discAtEnd);
         } else {
             outline.append(s.to + s.normal * s.toRadius);
         }
@@ -128,8 +167,7 @@ QPolygonF outlineOf(const std::vector<Segment> &run, qreal tolerance)
                 outline.append(s.from + corner);
                 continue;
             }
-            outline.append(s.from - s.normal * s.fromRadius);
-            join(s.from, -s.normal, s.fromRadius, -previous.normal, previous.toRadius, -previous.direction);
+            join(s.from, -s.direction, -s.normal, s.fromRadius, -previous.direction, -previous.normal, previous.toRadius, previous.discAtEnd);
         } else {
             outline.append(s.from - s.normal * s.fromRadius);
         }
@@ -140,10 +178,12 @@ QPolygonF outlineOf(const std::vector<Segment> &run, qreal tolerance)
 
 }
 
-QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance)
+namespace
 {
-    QPainterPath path;
-    path.setFillRule(Qt::WindingFill);
+
+QList<QPolygonF> outlinePieces(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance, size_t maxStretch)
+{
+    QList<QPolygonF> pieces;
     tolerance = std::max(tolerance, 1e-4);
     const auto addDisc = [&](QPointF centre, qreal radius) {
         // Round the same way as the outlines' round ends (the normal is always the direction
@@ -152,8 +192,7 @@ QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmen
         QPolygonF disc;
         disc.append(centre + QPointF(radius, 0));
         addArc(disc, centre, 0, cross(QPointF(0, 1), QPointF(1, 0)) >= 0 ? 2 * M_PI : -2 * M_PI, radius, radius, tolerance);
-        path.addPolygon(disc);
-        path.closeSubpath();
+        pieces.append(disc);
     };
     // The stroke as one outline per stretch of ink: few edges, so it fills quickly.
     std::vector<Segment> run;
@@ -161,27 +200,33 @@ QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmen
         if (run.empty()) {
             return;
         }
-        // Where two segments meet: widths as good as equal (as pressure changes from point to
-        // point) meet halfway, within tolerance of either; widths that differ more each keep their
-        // own, and the wider one's round end, which reaches beyond the joint, is a disc there.
-        // A sharp turn between segments shorter than the stroke is wide gets a disc too: the round
-        // ends there stick out of the outline.
         for (size_t k = 0; k + 1 < run.size(); ++k) {
             Segment &s = run[k];
             Segment &next = run[k + 1];
-            const qreal wider = std::max(s.toRadius, next.fromRadius);
+            // Widths as good as equal (as pressure changes from point to point) meet halfway,
+            // within tolerance of either, so that a gentle turn is one corner.
             if (std::abs(s.toRadius - next.fromRadius) <= 2 * tolerance) {
                 s.toRadius = next.fromRadius = (s.toRadius + next.fromRadius) / 2;
-            } else {
-                addDisc(s.to, wider);
                 continue;
             }
-            if (dot(s.direction, next.direction) < SharpTurnCosine && std::min(QLineF(s.from, s.to).length(), QLineF(next.from, next.to).length()) < wider) {
-                addDisc(s.to, wider);
+            // Widths that differ more each keep their own: the joint follows the wider one's round
+            // end, where the narrower one's edge meets it. Where the narrower segment is too short
+            // to reach it, a small step widens it to the wider one along its length instead (inside
+            // what the round ends cover, short of it by no more than the step); a large one is
+            // covered by the wider round end as a disc.
+            const qreal wider = std::max(s.toRadius, next.fromRadius);
+            const qreal narrower = std::min(s.toRadius, next.fromRadius);
+            const qreal reach = std::sqrt(wider * wider - narrower * narrower);
+            if (reach > (s.toRadius < next.fromRadius ? s.length : next.length)) {
+                if (wider - narrower <= TaperSteps * tolerance) {
+                    s.toRadius = next.fromRadius = wider;
+                } else {
+                    addDisc(s.to, wider);
+                    s.discAtEnd = true;
+                }
             }
         }
-        path.addPolygon(outlineOf(run, tolerance));
-        path.closeSubpath();
+        pieces.append(outlineOf(run, tolerance));
         run.clear();
     };
     for (qsizetype j = 0; j + 1 < points.size() && j < segmentWidths.size(); ++j) {
@@ -198,9 +243,32 @@ QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmen
             continue;
         }
         const QPointF direction = (b - a) / length;
-        run.push_back(Segment{a, b, direction, QPointF(-direction.y(), direction.x()), radius, radius});
+        run.push_back(Segment{a, b, direction, QPointF(-direction.y(), direction.x()), length, radius, radius});
+        if (run.size() >= maxStretch) {
+            finish(); // the next stretch starts here, round ends meeting as a round joint does
+        }
     }
     finish();
+    return pieces;
+}
+
+}
+
+QList<QPolygonF> strokeOutlinePolygons(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance)
+{
+    return outlinePieces(points, segmentWidths, tolerance, MaxStretch);
+}
+
+QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance)
+{
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    // Not cut into stretches: where two pieces meet along the edge, antialiasing would add up their
+    // coverage, a darker dot on a see-through stroke.
+    for (const QPolygonF &piece : outlinePieces(points, segmentWidths, tolerance, std::numeric_limits<size_t>::max())) {
+        path.addPolygon(piece);
+        path.closeSubpath();
+    }
     return path;
 }
 

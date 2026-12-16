@@ -246,6 +246,7 @@ private Q_SLOTS:
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
     void exportPdfWritesEveryPage();
+    void pdfStrokesKeepTheirSegments();
     void exportedNotesAreCompressedOnce();
     void exportedPdfPagesLookTheSame();
     void pdfExportOnThreadsMatchesOneThread();
@@ -1128,10 +1129,34 @@ void TestFileFormat::exportPdfWritesEveryPage()
 
     QVERIFY(!pages.at(0).content.contains(" re\nf\n"));
     QVERIFY(pages.at(1).content.contains("1 1 0 scn\n/GSa gs\n0 0 400 300 re\nf\n"));
-    // The stroke is vector ink: its outline, from beside one end to beside the other, filled.
-    static const QRegularExpression outline(QStringLiteral("\n9\\.4\\d* 10\\.8\\d* m\n389\\.4\\d* 290\\.8\\d* l\n(.+ l\n)+h\nf\n"));
-    QVERIFY(outline.match(QString::fromLatin1(pages.at(1).content)).hasMatch());
+    QVERIFY(pages.at(1).content.contains("10 10 m\n390 290 l\nS\n"));
     QVERIFY(!pages.at(2).content.contains(" re\nf\n"));
+}
+
+// In a PDF, a stroke is its segments drawn as lines with round ends, as always: a viewer draws their
+// ends truly round at any zoom, and a file of handwriting stays as small as it was (strokes drawn
+// as outlines made Export PDF half again as large and as slow).
+void TestFileFormat::pdfStrokesKeepTheirSegments()
+{
+    Document doc;
+    doc.pages.clear();
+    QInkDoc::Page page;
+    page.setWidth(400.0);
+    page.setHeight(300.0);
+    page.appendElement(
+        makeStroke(QPolygonF({QPointF(10, 10), QPointF(100, 50), QPointF(200, 20)}), {0.5, 1.0, 0.7}, QColor(0, 0, 255), 4.0, QInkDoc::solidLinePattern)
+            .clone());
+    doc.pages.push_back(page);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString pdf = dir.filePath(QStringLiteral("segments.pdf"));
+    QVERIFY(QInkDoc::PdfExport::write(doc, pdf));
+    const QList<PdfPage> pages = readQtPdfPages(pdf);
+    QCOMPARE(pages.size(), 1);
+    QVERIFY(pages.at(0).content.contains("10 10 m\n100 50 l\nS\n"));
+    QVERIFY(pages.at(0).content.contains("100 50 m\n200 20 l\nS\n"));
+    QVERIFY(!pages.at(0).content.contains("h\nf\n"));
 }
 
 void TestFileFormat::gzipRoundTrip()
