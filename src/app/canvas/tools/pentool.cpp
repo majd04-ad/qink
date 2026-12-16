@@ -200,7 +200,7 @@ void PenTool::cancel(const ToolEvent &event)
         const qreal zoom = m_host.zoom();
         const qreal pad = m_stroke.penWidth * pressure * zoom / 2.0 + 2.0;
         const QRectF region(drawn.topLeft() * zoom, drawn.bottomRight() * zoom);
-        m_host.renderer().renderRegion(m_pageNum, region.adjusted(-pad, -pad, pad, pad), m_host.renderSettings());
+        m_host.renderer().requestRegion(m_pageNum, region.adjusted(-pad, -pad, pad, pad), m_host.renderSettings());
     }
     m_drawing = false;
     m_startAtNextMove = false;

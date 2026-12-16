@@ -94,6 +94,9 @@ public:
     void pageChangedWhole(size_t pageNum);
     void forgetPictures();
     void setKeptBudget(qint64 bytes); // tests
+    // Pictures and regions drawn on the main thread so far (render(), renderRegion()), not counting
+    // the paper put up for pages in view without a picture.
+    int mainThreadDraws() const;
 
     // Renders a page again, at once.
     void render(size_t pageNum, const Settings &settings);
@@ -112,6 +115,9 @@ public:
     static QImage draw(const QInkDoc::Page &page, const Settings &settings, QRectF region, const QImage &pdf, const std::atomic_bool *stop = nullptr);
     // The region, out to whole device pixels: what draw() draws of it.
     static QRectF alignedRegion(QRectF region, qreal devicePixelRatio);
+    // Whether two regions are better asked for as one: near enough that the one spanning both is
+    // not much larger than the two.
+    static bool mergeable(QRectF a, QRectF b);
 
     // Paints a stroke being drawn straight onto a page's buffer.
     void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, qreal zoom, bool last);
@@ -147,6 +153,10 @@ private:
     bool newerThanLaid(size_t pageNum, QRectF area, quint64 sequence) const;
     void noteLaid(size_t pageNum, QRectF area, quint64 sequence);
     void forgetPage(size_t pageNum); // its regions, results held and laid
+    // An area of a page's picture changed (an edit's region), at the page's revision now.
+    void logChange(size_t pageNum, QRectF area);
+    // Whether nothing in the area of a page's picture changed since that revision, as logged.
+    bool untouched(size_t pageNum, quint64 revision, QRectF area) const;
 
     // The picture of the page's PDF page, if it has one and it is drawn (at another size if not at
     // this one), else a null image.
@@ -160,6 +170,7 @@ private:
     Settings m_settings; // asked for last
     quint64 m_generation = 0; // raised as pages are inserted, removed or moved
     qint64 m_keptBudget = DefaultKeptBudget;
+    int m_mainThreadDraws = 0;
     std::function<bool()> m_hold;
     std::vector<std::shared_ptr<PageDrawResult>> m_held; // in the order they came
     // Regions asked for whose results are not laid in yet, oldest first: sent with every request.
@@ -169,6 +180,17 @@ private:
         quint64 sequence;
     };
     std::map<size_t, std::vector<Laid>> m_laid; // by page: the newest result laid in over each area
+    // By page, the areas changed since a revision: a result out of date only by changes elsewhere
+    // is as the page is over its own area.
+    struct Change {
+        quint64 revision;
+        QRectF area;
+    };
+    struct ChangeLog {
+        quint64 from = 0; // every change after this revision is logged
+        std::vector<Change> changes;
+    };
+    std::map<size_t, ChangeLog> m_changes;
     // What requestPages() asked for last, for resend().
     bool m_asked = false;
     size_t m_firstVisible = 0;

@@ -755,7 +755,23 @@ void Widget::gestureEnded()
 
 bool Widget::drawingOnPages() const
 {
-    return gestureUnderWay() || (m_gestureTool != nullptr && m_gestureTool != &m_handTool);
+    switch (m_currentState) {
+    case State::DRAWING:
+    case State::HIGHLIGHTING:
+    case State::SHAPING:
+    case State::SELECTING:
+    case State::MOVING_SELECTION:
+    case State::RESIZING_SELECTION:
+    case State::ROTATING_SELECTION:
+        return true;
+    case State::IDLE:
+    case State::TEXTING:
+    case State::SELECTED:
+        break;
+    }
+    // The hand scrolls the pages and the erasers change the document: none paints on the pictures,
+    // and what they change is shown as it is drawn.
+    return m_gestureTool != nullptr && m_gestureTool != &m_handTool && m_gestureTool != &m_eraserTool && m_gestureTool != &m_strokeEraserTool;
 }
 
 bool Widget::gestureUnderWay() const

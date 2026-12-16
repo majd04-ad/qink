@@ -48,6 +48,7 @@ void PageRenderer::clear()
     m_held.clear();
     m_regions.clear();
     m_laid.clear();
+    m_changes.clear();
     ++m_generation;
     if (m_queue) {
         m_queue->request({});
@@ -105,6 +106,7 @@ void PageRenderer::dropRegions()
     }
     m_regions.clear();
     m_laid.clear();
+    m_changes.clear();
 }
 
 void PageRenderer::forgetPage(size_t pageNum)
@@ -116,6 +118,42 @@ void PageRenderer::forgetPage(size_t pageNum)
         return result->request.pageNum == pageNum;
     });
     m_laid.erase(pageNum);
+    m_changes.erase(pageNum);
+}
+
+void PageRenderer::logChange(size_t pageNum, QRectF area)
+{
+    const quint64 revision = m_document.pages.at(pageNum).revision();
+    auto [log, made] = m_changes.try_emplace(pageNum);
+    if (made) {
+        log->second.from = revision; // nothing known of the changes before
+    }
+    std::vector<Change> &changes = log->second.changes;
+    changes.push_back({revision, area.adjusted(-1, -1, 1, 1)}); // and what antialiasing reaches
+    if (changes.size() > 256) {
+        // The oldest let go: results drawn before them are no longer known untouched.
+        log->second.from = changes[127].revision;
+        changes.erase(changes.begin(), changes.begin() + 128);
+    }
+}
+
+bool PageRenderer::untouched(size_t pageNum, quint64 revision, QRectF area) const
+{
+    const auto log = m_changes.find(pageNum);
+    if (log == m_changes.end() || revision < log->second.from) {
+        return false;
+    }
+    return std::none_of(log->second.changes.cbegin(), log->second.changes.cend(), [&](const Change &change) {
+        return change.revision > revision && change.area.intersects(area);
+    });
+}
+
+bool PageRenderer::mergeable(QRectF a, QRectF b)
+{
+    const auto area = [](QRectF r) {
+        return r.width() * r.height();
+    };
+    return area(a.united(b)) <= 1.5 * (area(a) + area(b));
 }
 
 bool PageRenderer::sharp(size_t pageNum, const QImage &pdf) const
@@ -264,6 +302,7 @@ void PageRenderer::requestRegion(size_t pageNum, QRectF region, const Settings &
     if (!(settings == m_settings)) {
         return; // the pictures are of other settings: drawn again whole
     }
+    logChange(pageNum, region);
     addRegion(pageNum, region);
     resend();
 }
@@ -289,7 +328,7 @@ void PageRenderer::addRegion(size_t pageNum, QRectF region)
     const auto newest = std::find_if(m_regions.rbegin(), m_regions.rend(), [pageNum](const auto &asked) {
         return asked->pageNum == pageNum;
     });
-    if (newest != m_regions.rend() && !m_queue->started(**newest)) {
+    if (newest != m_regions.rend() && mergeable((*newest)->region, region) && !m_queue->started(**newest)) {
         region = region.united((*newest)->region);
         m_regions.erase(std::next(newest).base());
     }
@@ -334,7 +373,10 @@ bool PageRenderer::take(PageDrawResult result)
         }
     }
     const QRectF area = whole ? QRectF(QPointF(0, 0), QSizeF(result.image.size()) / result.image.devicePixelRatio()) : asked.region;
-    const std::optional<size_t> appended = page.appendedSince(asked.page->revision());
+    std::optional<size_t> appended = page.appendedSince(asked.page->revision());
+    if (!appended && !whole && untouched(pageNum, asked.page->revision(), area)) {
+        appended = 0; // changed only elsewhere since: as the page is over its area
+    }
     if (appended) {
         lay(pageNum, result, appended);
         return true;
@@ -455,6 +497,7 @@ void PageRenderer::pageChangedWhole(size_t pageNum)
     if (pageNum < m_pictures.size()) {
         m_pictures[pageNum].stale = true;
     }
+    m_changes.erase(pageNum); // changed everywhere
 }
 
 void PageRenderer::forgetPictures()
@@ -462,11 +505,17 @@ void PageRenderer::forgetPictures()
     for (Picture &picture : m_pictures) {
         picture.stale = true;
     }
+    m_changes.clear();
 }
 
 void PageRenderer::setKeptBudget(qint64 bytes)
 {
     m_keptBudget = bytes;
+}
+
+int PageRenderer::mainThreadDraws() const
+{
+    return m_mainThreadDraws;
 }
 
 void PageRenderer::render(size_t pageNum, const Settings &settings)
@@ -476,6 +525,7 @@ void PageRenderer::render(size_t pageNum, const Settings &settings)
     m_pictures.resize(count);
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
     const QImage pdf = pdfPicture(page, settings);
+    ++m_mainThreadDraws;
     m_buffers.at(pageNum) = QPixmap::fromImage(draw(page, settings, QRectF(), pdf));
     m_pictures.at(pageNum) = Picture{settings.zoom, settings.devicePixelRatio, page.revision(), true, false, pdf.cacheKey()};
     forgetPage(pageNum);
@@ -548,6 +598,7 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
         return; // out of view, or of another zoom: drawn whole when wanted
     }
     region = alignedRegion(region, settings.devicePixelRatio);
+    ++m_mainThreadDraws;
     const QImage drawn = draw(page, settings, region, pdfPicture(page, settings));
     QPainter painter(&buffer);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
@@ -571,6 +622,7 @@ void PageRenderer::renderDirty(const Settings &settings)
             if (!m_queue) {
                 renderRegion(pageNum, region, settings);
             } else if (settings == m_settings && pageNum < m_pictures.size()) {
+                logChange(pageNum, region);
                 addRegion(pageNum, region);
                 asked = true;
             }

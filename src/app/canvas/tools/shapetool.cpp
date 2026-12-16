@@ -342,6 +342,8 @@ void ShapeTool::release(const ToolEvent &event)
 
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
 
+    // Shown at once; its region is drawn again on a worker thread, as for every edit.
+    m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), false);
     if (m_shape == Shape::Line) {
         const qreal zoom = m_host.zoom();
         QTransform scaleTrans;
@@ -349,9 +351,7 @@ void ShapeTool::release(const ToolEvent &event)
         QRect clipRect = scaleTrans.mapRect(m_stroke.points.boundingRect()).toRect();
         const int clipRad = static_cast<int>(zoom * m_stroke.penWidth / 2) + 2;
         clipRect = clipRect.normalized().adjusted(-clipRad, -clipRad, clipRad, clipRad);
-        m_host.renderer().renderRegion(m_pageNum, clipRect, m_host.renderSettings());
-    } else {
-        m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), false);
+        m_host.renderer().requestRegion(m_pageNum, clipRect, m_host.renderSettings());
     }
 
     m_host.overlay().clearDrawn();

@@ -420,6 +420,12 @@ private slots:
     void regionResultAfterAnEraseIsShownAndAskedAgain();
     void olderRegionNeverCoversANewerOne();
     void dirtyRegionsAreNotDrawnOnTheMainThread();
+    void penLiftDrawsNothingOnTheMainThread();
+    void erasingShowsWhileTheEraserMoves();
+    void undoAndRedoDrawNothingOnTheMainThread();
+    void shapeLineDrawsNothingOnTheMainThread();
+    void regionUntouchedByAnEditElsewhereIsNotAskedAgain();
+    void regionsFarApartAreNotMerged();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -1020,7 +1026,8 @@ void TestDrawing::regionResultAfterAnEraseIsShownAndAskedAgain()
     QCOMPARE(regions.kept.size(), size_t(1));
     const PageDrawResult asked = regions.kept.back();
     QVERIFY(regions.at({300, 300}).rgb() != QColor(Qt::black).rgb()); // not drawn on the main thread
-    regions.page().removeElementAt(0);
+    regions.page().removeElementAt(regions.page().elements().size() - 1); // erased again
+    regions.renderer.renderDirty(regions.settings);
     regions.kept.clear();
     QVERIFY(regions.renderer.take(asked));
     QCOMPARE(regions.at({300, 300}).rgb(), QColor(Qt::black).rgb());
@@ -1066,6 +1073,162 @@ void TestDrawing::dirtyRegionsAreNotDrawnOnTheMainThread()
     QVERIFY(renderer.buffers().at(0).toImage().pixelColor(300, 820).rgb() != QColor(Qt::red).rgb());
     QTRY_COMPARE(renderer.buffers().at(0).toImage().pixelColor(300, 820).rgb(), QColor(Qt::red).rgb());
     QCOMPARE(queue.drawnOnMainThread(), 0);
+}
+
+namespace
+{
+// A document of one page with these strokes on blank paper, and many more far below them.
+QInkDoc::Document documentWith(std::vector<std::unique_ptr<Stroke>> strokes, int dense = 3000)
+{
+    QInkDoc::Document document;
+    document.pages.clear();
+    QInkDoc::Page page;
+    const auto far = pageOf(dense);
+    for (const auto &element : far->elements()) {
+        auto moved = element->clone();
+        moved->transform(QTransform::fromTranslate(0, 600)); // in the page's lower part
+        page.appendElement(std::move(moved));
+    }
+    for (auto &stroke : strokes) {
+        page.appendElement(std::move(stroke));
+    }
+    document.pages.push_back(page);
+    return document;
+}
+
+bool reddish(QColor colour)
+{
+    return colour.red() > 200 && colour.green() < 140 && colour.blue() < 140;
+}
+
+QColor colourAt(Canvas &canvas, QPointF pagePos)
+{
+    const QPixmap &buffer = canvas.widget->pageBuffers().at(0);
+    return buffer.toImage().pixelColor((pagePos * canvas.widget->zoom() * buffer.devicePixelRatio()).toPoint());
+}
+}
+
+// The pen lifted after a long stroke on a dense page: nothing is drawn on the main thread, and the
+// stroke shows all along, as the pen drew it and then as drawn again.
+void TestDrawing::penLiftDrawsNothingOnTheMainThread()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.widget->setPenColor(Qt::red);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({60, 100}, 0));
+    for (int x = 62; x <= 500; x += 2) {
+        canvas.mouse(QEvent::MouseMove, layout.toCanvas({qreal(x), 100 + 30 * std::sin(x / 20.0)}, 0));
+    }
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({500, 100 + 30 * std::sin(25.0)}, 0));
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+    const QPointF onStroke(200, 100 + 30 * std::sin(10.0));
+    QElapsedTimer timer;
+    timer.start();
+    do {
+        QVERIFY(reddish(colourAt(canvas, onStroke)));
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    } while ((canvas.widget->drawQueue().waiting() + canvas.widget->drawQueue().running() > 0 || !canvas.visibleSharp()) && timer.elapsed() < 10000);
+    QVERIFY(canvas.visibleSharp());
+    QVERIFY(reddish(colourAt(canvas, onStroke)));
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+}
+
+// The stroke eraser moved across five strokes: each is gone from the picture within two results
+// of its erasing, the eraser still down.
+void TestDrawing::erasingShowsWhileTheEraserMoves()
+{
+    std::vector<std::unique_ptr<Stroke>> strokes;
+    for (int i = 0; i < 5; ++i) {
+        strokes.push_back(lineOf({100.0 + 60 * i, 80}, {100.0 + 60 * i, 200}, Qt::blue, 6.0));
+    }
+    Canvas canvas(documentWith(std::move(strokes)));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::STROKE_ERASER);
+    int results = 0;
+    connect(&canvas.widget->drawQueue(), &PageDrawQueue::drawn, this, [&results](const PageDrawResult &) {
+        ++results;
+    });
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({70, 140}, 0));
+    for (int i = 0; i < 5; ++i) {
+        const QPointF stroke(100.0 + 60 * i, 140);
+        QCOMPARE(colourAt(canvas, stroke).rgb(), QColor(Qt::blue).rgb());
+        const int before = results;
+        canvas.mouse(QEvent::MouseMove, layout.toCanvas(stroke + QPointF(0, 30), 0)); // onto it, below where it is looked at
+        QTRY_VERIFY(colourAt(canvas, stroke).rgb() != QColor(Qt::blue).rgb() || results - before > 2);
+        QVERIFY2(results - before <= 2, qPrintable(QString("stroke %1 shown erased after %2 results").arg(i).arg(results - before)));
+    }
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({420, 140}, 0));
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+}
+
+void TestDrawing::undoAndRedoDrawNothingOnTheMainThread()
+{
+    std::vector<std::unique_ptr<Stroke>> strokes;
+    strokes.push_back(lineOf({100, 140}, {400, 140}, Qt::blue, 6.0));
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->editor().undoStack().push(new AddElementCommand(&canvas.widget->editor(), 0, std::move(strokes.front())));
+    canvas.widget->updateAllPageBuffers();
+    QTRY_COMPARE(colourAt(canvas, {250, 140}).rgb(), QColor(Qt::blue).rgb());
+    const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+    canvas.widget->undo();
+    QTRY_VERIFY(colourAt(canvas, {250, 140}).rgb() != QColor(Qt::blue).rgb());
+    canvas.widget->redo();
+    QTRY_COMPARE(colourAt(canvas, {250, 140}).rgb(), QColor(Qt::blue).rgb());
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+}
+
+void TestDrawing::shapeLineDrawsNothingOnTheMainThread()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::LINE);
+    canvas.widget->setPenColor(Qt::red);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({100, 150}, 0));
+    canvas.mouse(QEvent::MouseMove, layout.toCanvas({300, 150}, 0));
+    canvas.mouse(QEvent::MouseMove, layout.toCanvas({450, 150}, 0));
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({450, 150}, 0));
+    QVERIFY(reddish(colourAt(canvas, {300, 150}))); // shown at once
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+}
+
+// A region's result out of date only by an edit elsewhere on the page is as the page is over its
+// area: laid in, and not drawn again.
+void TestDrawing::regionUntouchedByAnEditElsewhereIsNotAskedAgain()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 100}, {400, 100}, Qt::black));
+    regions.renderer.renderDirty(regions.settings);
+    QCOMPARE(regions.kept.size(), size_t(1));
+    const PageDrawResult asked = regions.kept.back();
+    regions.page().appendElement(lineOf({50, 700}, {80, 700}, Qt::red));
+    regions.page().removeElementAt(regions.page().elements().size() - 1); // erased, far below
+    regions.renderer.renderDirty(regions.settings);
+    regions.kept.clear();
+    QVERIFY(regions.renderer.take(asked));
+    QCOMPARE(regions.at({300, 100}).rgb(), QColor(Qt::black).rgb());
+    // Re-sent, the requests hold the erase's region, if still waiting, but not this one again.
+    regions.renderer.requestPages(regions.settings, 0, 0, 0, 0);
+    for (const PageDrawResult &result : regions.kept) {
+        QVERIFY(!result.request.region.intersects(asked.request.region));
+    }
+}
+
+// Regions near each other are asked for as one; far apart, as two: one spanning both would draw
+// all between them.
+void TestDrawing::regionsFarApartAreNotMerged()
+{
+    QVERIFY(PageRenderer::mergeable(QRectF(0, 0, 100, 40), QRectF(0, 30, 100, 40)));
+    QVERIFY(PageRenderer::mergeable(QRectF(0, 0, 100, 40), QRectF(10, 10, 20, 20))); // inside
+    QVERIFY(!PageRenderer::mergeable(QRectF(0, 0, 40, 10), QRectF(500, 800, 40, 10)));
+    QVERIFY(!PageRenderer::mergeable(QRectF(0, 0, 600, 40), QRectF(0, 400, 40, 40)));
 }
 
 QTEST_MAIN(TestDrawing)

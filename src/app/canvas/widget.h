@@ -391,7 +391,7 @@ private:
     size_t lastVisiblePage() const;
     QRect pageArea(size_t pageNum) const; // where the page lies on the canvas, rounded out
     // A tool at work on the pages, which draws on their buffers: pages drawn meanwhile are held
-    // back until it is done. The hand scrolls them and draws nothing.
+    // back until it is done. The hand and the erasers draw nothing on them.
     bool drawingOnPages() const;
     PageRenderer::Settings renderSettings() const override;
 
