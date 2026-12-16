@@ -173,6 +173,14 @@ void PageDrawQueue::finish(quint64 sequence, QImage image, bool stopped)
     emit drawn(result);
 }
 
+bool PageDrawQueue::started(const PageDrawRequest &request) const
+{
+    const std::lock_guard lock(m_mutex);
+    return std::any_of(m_jobs.cbegin(), m_jobs.cend(), [&request](const auto &item) {
+        return !item.second.job->stop && item.second.job->started && same(item.second, request);
+    });
+}
+
 int PageDrawQueue::waiting() const
 {
     const std::lock_guard lock(m_mutex);

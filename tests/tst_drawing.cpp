@@ -416,6 +416,10 @@ private slots:
     void penDownStopsTheDrawOfItsPage();
     void pictureWithItsPdfIsNotDrawnAgainWithout();
     void pictureOfAnotherScaleIsNotCurrent();
+    void strokesWrittenWhileARegionIsRedrawnStay();
+    void regionResultAfterAnEraseIsShownAndAskedAgain();
+    void olderRegionNeverCoversANewerOne();
+    void dirtyRegionsAreNotDrawnOnTheMainThread();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -925,6 +929,143 @@ void TestDrawing::pictureOfAnotherScaleIsNotCurrent()
     QVERIFY(renderer.current(0, {1.0, 1.0}));
     QVERIFY(!renderer.current(0, {1.0, 2.0}));
     QVERIFY(!renderer.current(0, {2.0, 1.0}));
+}
+
+namespace
+{
+// A straight stroke from a to b, in page points.
+std::unique_ptr<Stroke> lineOf(QPointF a, QPointF b, QColor color, qreal width = 4.0)
+{
+    auto stroke = std::make_unique<Stroke>(strokeOf(color, width));
+    stroke->points = {a, b};
+    stroke->pressures = {1.0, 1.0};
+    stroke->finalize();
+    return stroke;
+}
+
+// A renderer over a page of a few strokes, its queue drawing at once; its results taken, or kept
+// to be delivered by the test.
+struct Regions {
+    QInkDoc::Document document = documentOf(1, 20);
+    PageRenderer renderer{document};
+    PageDrawQueue queue;
+    const PageRenderer::Settings settings{2.0, 1.0};
+    bool taking = true;
+    std::vector<PageDrawResult> kept;
+
+    Regions()
+    {
+        PageDrawQueue::setThreaded(false);
+        renderer.setQueue(&queue);
+        QObject::connect(&queue, &PageDrawQueue::drawn, &queue, [this](PageDrawResult &result) {
+            if (taking) {
+                renderer.take(std::move(result));
+            } else {
+                kept.push_back(result);
+            }
+        });
+        renderer.requestPages(settings, 0, 0, 0, 0);
+        taking = false;
+    }
+    ~Regions()
+    {
+        PageDrawQueue::setThreaded(true);
+    }
+    QInkDoc::Page &page()
+    {
+        return document.pages.edit(0);
+    }
+    // The colour of the picture at a page position.
+    QColor at(QPointF pagePos) const
+    {
+        return renderer.buffers().at(0).toImage().pixelColor((pagePos * settings.zoom).toPoint());
+    }
+    // The result kept last of those of the page as it is now.
+    PageDrawResult current() const
+    {
+        for (auto it = kept.rbegin(); it != kept.rend(); ++it) {
+            if (it->request.page->revision() == document.pages.at(0).revision()) {
+                return *it;
+            }
+        }
+        return {};
+    }
+};
+}
+
+// Strokes written while a region is redrawn are painted over its result when it comes: none of
+// them goes missing from the picture.
+void TestDrawing::strokesWrittenWhileARegionIsRedrawnStay()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::black));
+    regions.renderer.renderDirty(regions.settings);
+    QCOMPARE(regions.kept.size(), size_t(1));
+    const PageDrawResult asked = regions.kept.back();
+    regions.page().appendElement(lineOf({100, 280}, {100, 320}, Qt::red));
+    regions.page().appendElement(lineOf({200, 280}, {200, 320}, Qt::blue));
+    QVERIFY(regions.renderer.take(asked));
+    QCOMPARE(regions.at({100, 300}).rgb(), QColor(Qt::red).rgb());
+    QCOMPARE(regions.at({200, 300}).rgb(), QColor(Qt::blue).rgb());
+    QCOMPARE(regions.at({300, 300}).rgb(), QColor(Qt::black).rgb());
+}
+
+// A region's result out of date by an erase is laid in all the same, being closer to the page
+// than the picture, and the region is asked for again.
+void TestDrawing::regionResultAfterAnEraseIsShownAndAskedAgain()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::black));
+    regions.renderer.renderDirty(regions.settings);
+    QCOMPARE(regions.kept.size(), size_t(1));
+    const PageDrawResult asked = regions.kept.back();
+    QVERIFY(regions.at({300, 300}).rgb() != QColor(Qt::black).rgb()); // not drawn on the main thread
+    regions.page().removeElementAt(0);
+    regions.kept.clear();
+    QVERIFY(regions.renderer.take(asked));
+    QCOMPARE(regions.at({300, 300}).rgb(), QColor(Qt::black).rgb());
+    QCOMPARE(regions.kept.size(), size_t(1));
+    QCOMPARE(regions.kept.back().request.page->revision(), regions.document.pages.at(0).revision());
+}
+
+// Results for one area arriving out of order: an older one out of date never covers a newer one.
+void TestDrawing::olderRegionNeverCoversANewerOne()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::black));
+    regions.renderer.renderDirty(regions.settings);
+    QCOMPARE(regions.kept.size(), size_t(1));
+    const PageDrawResult older = regions.kept.back();
+    regions.page().removeElementAt(0);
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::red));
+    regions.renderer.renderDirty(regions.settings);
+    const PageDrawResult newer = regions.current();
+    QVERIFY(newer.request.page);
+    QVERIFY(newer.request.sequence > older.request.sequence);
+    QVERIFY(regions.renderer.take(newer));
+    QCOMPARE(regions.at({300, 300}).rgb(), QColor(Qt::red).rgb());
+    QVERIFY(!regions.renderer.take(older));
+    QCOMPARE(regions.at({300, 300}).rgb(), QColor(Qt::red).rgb());
+}
+
+// An edit's region is drawn on a worker thread: the picture shows it once the result comes.
+void TestDrawing::dirtyRegionsAreNotDrawnOnTheMainThread()
+{
+    QInkDoc::Document document = documentOf(1, 2000);
+    PageRenderer renderer(document);
+    PageDrawQueue queue;
+    renderer.setQueue(&queue);
+    connect(&queue, &PageDrawQueue::drawn, this, [&renderer](PageDrawResult &result) {
+        renderer.take(std::move(result));
+    });
+    const PageRenderer::Settings settings{1.0, 1.0};
+    renderer.requestPages(settings, 0, 0, 0, 0);
+    QTRY_VERIFY(renderer.current(0, settings));
+    document.pages.edit(0).appendElement(lineOf({20, 820}, {500, 820}, Qt::red, 6.0));
+    renderer.renderDirty(settings);
+    QVERIFY(renderer.buffers().at(0).toImage().pixelColor(300, 820).rgb() != QColor(Qt::red).rgb());
+    QTRY_COMPARE(renderer.buffers().at(0).toImage().pixelColor(300, 820).rgb(), QColor(Qt::red).rgb());
+    QCOMPARE(queue.drawnOnMainThread(), 0);
 }
 
 QTEST_MAIN(TestDrawing)

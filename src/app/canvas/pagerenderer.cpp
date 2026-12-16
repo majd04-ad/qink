@@ -6,6 +6,7 @@
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pdfrenderqueue.h"
 #include "core/formats/qinkdoc.h"
+#include "core/geometry.h"
 
 #include <QImage>
 #include <QPen>
@@ -32,6 +33,12 @@ void PageRenderer::copyBuffersFrom(const PageRenderer &other)
 {
     m_buffers = other.m_buffers;
     m_pictures = other.m_pictures;
+    // A region the other canvas still waits for is wrong in the picture: drawn again whole here.
+    for (const auto &region : other.m_regions) {
+        if (region->pageNum < m_pictures.size()) {
+            m_pictures[region->pageNum].stale = true;
+        }
+    }
 }
 
 void PageRenderer::clear()
@@ -39,6 +46,8 @@ void PageRenderer::clear()
     m_buffers.clear();
     m_pictures.clear();
     m_held.clear();
+    m_regions.clear();
+    m_laid.clear();
     ++m_generation;
     if (m_queue) {
         m_queue->request({});
@@ -47,6 +56,7 @@ void PageRenderer::clear()
 
 void PageRenderer::insertPage(size_t pageNum)
 {
+    dropRegions();
     if (pageNum <= m_buffers.size()) {
         m_buffers.insert(m_buffers.begin() + static_cast<long>(pageNum), QPixmap());
         m_pictures.insert(m_pictures.begin() + static_cast<long>(pageNum), Picture());
@@ -57,6 +67,7 @@ void PageRenderer::insertPage(size_t pageNum)
 
 void PageRenderer::removePage(size_t pageNum)
 {
+    dropRegions();
     if (pageNum < m_buffers.size()) {
         m_buffers.erase(m_buffers.begin() + static_cast<long>(pageNum));
         m_pictures.erase(m_pictures.begin() + static_cast<long>(pageNum));
@@ -67,6 +78,7 @@ void PageRenderer::removePage(size_t pageNum)
 
 void PageRenderer::movePage(size_t from, size_t to)
 {
+    dropRegions();
     m_held.clear();
     ++m_generation;
     if (from >= m_buffers.size() || to >= m_buffers.size() || from == to) {
@@ -82,6 +94,28 @@ void PageRenderer::movePage(size_t from, size_t to)
     };
     rotate(m_buffers);
     rotate(m_pictures);
+}
+
+void PageRenderer::dropRegions()
+{
+    for (const auto &region : m_regions) {
+        if (region->pageNum < m_pictures.size()) {
+            m_pictures[region->pageNum].stale = true;
+        }
+    }
+    m_regions.clear();
+    m_laid.clear();
+}
+
+void PageRenderer::forgetPage(size_t pageNum)
+{
+    std::erase_if(m_regions, [pageNum](const auto &region) {
+        return region->pageNum == pageNum;
+    });
+    std::erase_if(m_held, [pageNum](const auto &result) {
+        return result->request.pageNum == pageNum;
+    });
+    m_laid.erase(pageNum);
 }
 
 bool PageRenderer::sharp(size_t pageNum, const QImage &pdf) const
@@ -114,7 +148,15 @@ void PageRenderer::placeholder(size_t pageNum)
 
 void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept)
 {
+    if (m_asked && !(settings == m_settings)) {
+        dropRegions(); // of pictures of the old settings, all drawn again
+    }
     m_settings = settings;
+    m_asked = true;
+    m_firstVisible = firstVisible;
+    m_lastVisible = lastVisible;
+    m_firstKept = firstKept;
+    m_lastKept = lastKept;
     const QInkDoc::PageList &pages = m_document.pages;
     const size_t count = pages.size();
     m_buffers.resize(count);
@@ -165,10 +207,14 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
         if (!wantedPage[pageNum]) {
             m_buffers[pageNum] = QPixmap();
             m_pictures[pageNum] = Picture();
-            m_held.erase(pageNum);
+            forgetPage(pageNum);
         }
     }
+    // The regions asked for first: what an edit changed, shown as soon as can be.
     std::vector<PageDrawRequest> wanted;
+    for (const auto &region : m_regions) {
+        wanted.push_back(*region);
+    }
     for (size_t k = 0; k < order.size(); ++k) {
         const size_t pageNum = order[k];
         if (k < visibleCount && m_buffers[pageNum].isNull()) {
@@ -178,12 +224,12 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
         if (sharp(pageNum, pdf)) {
             continue;
         }
-        if (const auto held = m_held.find(pageNum); held != m_held.end()) {
-            const PageDrawRequest &asked = held->second->request;
-            if (asked.generation == m_generation && asked.settings == settings && asked.page->revision() == pages.at(pageNum).revision()
-                && asked.pdf.cacheKey() == pdf.cacheKey()) {
-                continue; // drawn already, and laid in once the gesture is over
-            }
+        if (std::any_of(m_held.cbegin(), m_held.cend(), [&](const auto &held) {
+                const PageDrawRequest &asked = held->request;
+                return asked.pageNum == pageNum && asked.region.isEmpty() && asked.generation == m_generation && asked.settings == settings
+                    && asked.page->revision() == pages.at(pageNum).revision() && asked.pdf.cacheKey() == pdf.cacheKey();
+            })) {
+            continue; // drawn already, and laid in once the gesture is over
         }
         if (!m_queue) {
             render(pageNum, settings);
@@ -202,31 +248,167 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
     }
 }
 
+void PageRenderer::resend()
+{
+    if (m_asked) {
+        requestPages(m_settings, m_firstVisible, m_lastVisible, m_firstKept, m_lastKept);
+    }
+}
+
+void PageRenderer::requestRegion(size_t pageNum, QRectF region, const Settings &settings)
+{
+    if (!m_queue) {
+        renderRegion(pageNum, region, settings);
+        return;
+    }
+    if (!(settings == m_settings)) {
+        return; // the pictures are of other settings: drawn again whole
+    }
+    addRegion(pageNum, region);
+    resend();
+}
+
+void PageRenderer::addRegion(size_t pageNum, QRectF region)
+{
+    const QInkDoc::Page &page = m_document.pages.at(pageNum);
+    Picture &picture = m_pictures.at(pageNum);
+    const QPixmap &buffer = m_buffers.at(pageNum);
+    if (!picture.ink || picture.stale || picture.zoom != m_settings.zoom || picture.devicePixelRatio != m_settings.devicePixelRatio
+        || buffer.width() != page.pixelWidth(m_settings.zoom, m_settings.devicePixelRatio)) {
+        return; // drawn again whole: the page is not current
+    }
+    region = alignedRegion(region.intersected(QRectF(QPointF(0, 0), QSizeF(buffer.size()) / buffer.devicePixelRatio())), m_settings.devicePixelRatio);
+    if (region.isEmpty()) {
+        return;
+    }
+    // Every change to a page's elements marks its region dirty: with the region drawn, the picture
+    // is of the page as it is. It counts as such meanwhile, so the whole page is not asked for.
+    picture.revision = page.revision();
+    // Into the newest region of the page not yet begun, which costs no work done; one begun is let
+    // finish, so a long edit (an eraser moving) shows a step behind at most, never nothing.
+    const auto newest = std::find_if(m_regions.rbegin(), m_regions.rend(), [pageNum](const auto &asked) {
+        return asked->pageNum == pageNum;
+    });
+    if (newest != m_regions.rend() && !m_queue->started(**newest)) {
+        region = region.united((*newest)->region);
+        m_regions.erase(std::next(newest).base());
+    }
+    auto request = std::make_shared<PageDrawRequest>();
+    request->pageNum = pageNum;
+    request->generation = m_generation;
+    request->page = m_document.pages.share(pageNum);
+    request->settings = m_settings;
+    request->region = region;
+    request->pdf = pdfPicture(page, m_settings);
+    m_regions.push_back(std::move(request));
+}
+
 bool PageRenderer::take(PageDrawResult result)
 {
     const PageDrawRequest &asked = result.request;
     const size_t pageNum = asked.pageNum;
-    if (asked.generation != m_generation || !asked.region.isEmpty() || !(asked.settings == m_settings) || pageNum >= m_buffers.size() || !asked.page
-        || asked.page->revision() != m_document.pages.at(pageNum).revision() || result.image.isNull()) {
+    if (asked.generation != m_generation || !(asked.settings == m_settings) || pageNum >= m_buffers.size() || !asked.page || result.image.isNull()) {
         return false;
     }
-    if (sharp(pageNum, asked.pdf)) {
+    const QInkDoc::Page &page = m_document.pages.at(pageNum);
+    const bool whole = asked.region.isEmpty();
+    const QPixmap &buffer = m_buffers[pageNum];
+    if (!whole
+        && (buffer.width() != page.pixelWidth(m_settings.zoom, m_settings.devicePixelRatio) || buffer.devicePixelRatio() != m_settings.devicePixelRatio)) {
+        return false; // a buffer of another size: drawn again whole
+    }
+    if (whole && asked.page->revision() == page.revision() && sharp(pageNum, asked.pdf)) {
         return false; // there already
     }
     if (m_hold && m_hold()) {
-        m_held[pageNum] = std::make_shared<PageDrawResult>(std::move(result));
+        m_held.push_back(std::make_shared<PageDrawResult>(std::move(result)));
         return false;
     }
-    lay(pageNum, result);
-    return true;
+    // Its region asked for is answered, whatever comes of it.
+    if (!whole) {
+        const auto answered = std::find_if(m_regions.cbegin(), m_regions.cend(), [&asked](const auto &region) {
+            return region->pageNum == asked.pageNum && region->region == asked.region && region->page->revision() == asked.page->revision();
+        });
+        if (answered != m_regions.cend()) {
+            m_regions.erase(answered);
+        }
+    }
+    const QRectF area = whole ? QRectF(QPointF(0, 0), QSizeF(result.image.size()) / result.image.devicePixelRatio()) : asked.region;
+    const std::optional<size_t> appended = page.appendedSince(asked.page->revision());
+    if (appended) {
+        lay(pageNum, result, appended);
+        return true;
+    }
+    // Out of date by more than strokes written: laid in if closer to the page than what the area
+    // shows, and asked for again.
+    const bool laid = newerThanLaid(pageNum, area, asked.sequence);
+    if (laid) {
+        lay(pageNum, result, std::nullopt);
+    }
+    if (!whole) {
+        addRegion(pageNum, area);
+    }
+    resend(); // a whole page laid in out of date is asked for again
+    return laid;
 }
 
-void PageRenderer::lay(size_t pageNum, PageDrawResult &result)
+void PageRenderer::lay(size_t pageNum, PageDrawResult &result, std::optional<size_t> appended)
 {
     const PageDrawRequest &asked = result.request;
-    m_buffers[pageNum] = QPixmap::fromImage(std::move(result.image)); // its pixels, not a copy
-    m_pictures[pageNum] = Picture{asked.settings.zoom, asked.settings.devicePixelRatio, asked.page->revision(), true, false, asked.pdf.cacheKey()};
-    m_held.erase(pageNum);
+    const QInkDoc::Page &page = m_document.pages.at(pageNum);
+    const bool whole = asked.region.isEmpty();
+    QRectF area;
+    if (whole) {
+        area = QRectF(QPointF(0, 0), QSizeF(result.image.size()) / result.image.devicePixelRatio());
+        m_buffers[pageNum] = QPixmap::fromImage(std::move(result.image)); // its pixels, not a copy
+        // Of the page as it is if the strokes appended since are painted on below; else of the
+        // page as it was, and asked for again.
+        m_pictures[pageNum] = Picture{asked.settings.zoom,
+                                      asked.settings.devicePixelRatio,
+                                      appended ? page.revision() : asked.page->revision(),
+                                      true,
+                                      false,
+                                      asked.pdf.cacheKey()};
+    } else {
+        area = asked.region;
+        QPainter painter(&m_buffers[pageNum]);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(area.topLeft(), result.image);
+    }
+    noteLaid(pageNum, area, asked.sequence);
+    if (appended && *appended > 0) {
+        // In the page's drawing order, over what was drawn before them, within the area.
+        QPainter painter(&m_buffers[pageNum]);
+        painter.setRenderHints(RenderHints);
+        painter.setClipRect(area);
+        const QRectF pageArea(area.topLeft() / asked.settings.zoom, area.bottomRight() / asked.settings.zoom);
+        const size_t count = page.elements().size();
+        for (size_t i = count - std::min(*appended, count); i < count; ++i) {
+            if (QInk::boxesMeet(page.elementBounds(i), pageArea)) {
+                page.elements()[i]->paint(painter, asked.settings.zoom);
+            }
+        }
+    }
+}
+
+bool PageRenderer::newerThanLaid(size_t pageNum, QRectF area, quint64 sequence) const
+{
+    const auto found = m_laid.find(pageNum);
+    if (found == m_laid.end()) {
+        return true;
+    }
+    return std::none_of(found->second.cbegin(), found->second.cend(), [&](const Laid &laid) {
+        return laid.sequence > sequence && laid.area.intersects(area);
+    });
+}
+
+void PageRenderer::noteLaid(size_t pageNum, QRectF area, quint64 sequence)
+{
+    std::vector<Laid> &laid = m_laid[pageNum];
+    std::erase_if(laid, [&](const Laid &before) {
+        return before.sequence < sequence && area.contains(before.area);
+    });
+    laid.push_back({area, sequence});
 }
 
 void PageRenderer::setHold(std::function<bool()> hold)
@@ -237,10 +419,11 @@ void PageRenderer::setHold(std::function<bool()> hold)
 std::vector<size_t> PageRenderer::releaseHeld()
 {
     std::vector<size_t> laid;
-    const auto held = std::move(m_held);
+    auto held = std::move(m_held);
     m_held.clear();
-    for (const auto &[pageNum, result] : held) {
-        if (take(std::move(*result))) {
+    for (const auto &result : held) {
+        const size_t pageNum = result->request.pageNum;
+        if (take(std::move(*result)) && std::find(laid.cbegin(), laid.cend(), pageNum) == laid.cend()) {
             laid.push_back(pageNum);
         }
     }
@@ -295,7 +478,7 @@ void PageRenderer::render(size_t pageNum, const Settings &settings)
     const QImage pdf = pdfPicture(page, settings);
     m_buffers.at(pageNum) = QPixmap::fromImage(draw(page, settings, QRectF(), pdf));
     m_pictures.at(pageNum) = Picture{settings.zoom, settings.devicePixelRatio, page.revision(), true, false, pdf.cacheKey()};
-    m_held.erase(pageNum);
+    forgetPage(pageNum);
 }
 
 void PageRenderer::setPdfPictures(const PdfRenderQueue *pictures)
@@ -380,12 +563,22 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
 
 void PageRenderer::renderDirty(const Settings &settings)
 {
+    bool asked = false;
     for (size_t pageNum = 0; pageNum < m_document.pages.size(); ++pageNum) {
         const QRectF &dirtyRect = m_document.pages.at(pageNum).dirtyRect();
         if (!dirtyRect.isNull()) {
-            renderRegion(pageNum, QRectF(dirtyRect.topLeft() * settings.zoom, dirtyRect.bottomRight() * settings.zoom), settings);
+            const QRectF region(dirtyRect.topLeft() * settings.zoom, dirtyRect.bottomRight() * settings.zoom);
+            if (!m_queue) {
+                renderRegion(pageNum, region, settings);
+            } else if (settings == m_settings && pageNum < m_pictures.size()) {
+                addRegion(pageNum, region);
+                asked = true;
+            }
             m_document.pages[pageNum].clearDirtyRect();
         }
+    }
+    if (asked) {
+        resend();
     }
 }
 

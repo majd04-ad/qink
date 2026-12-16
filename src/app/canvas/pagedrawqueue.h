@@ -61,6 +61,9 @@ public:
     static int threadsFor(int idealThreadCount);
 
     int waiting() const; // requests not yet started
+    // Whether the drawing of a request asked for (the same, as request() has it) has begun: on the
+    // GUI thread. Not threaded, none has.
+    bool started(const PageDrawRequest &request) const;
     int running() const; // pages being drawn
     int drawnOnMainThread() const; // pages drawn on the GUI thread while threaded: always 0
 

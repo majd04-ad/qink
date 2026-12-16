@@ -16,10 +16,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class PageDrawQueue;
 class PdfRenderQueue;
+struct PageDrawRequest;
 struct PageDrawResult;
 
 // The canvas's page buffers: each page of the document as a picture, on its paper, at the canvas's
@@ -69,9 +71,14 @@ public:
     // these settings where their pictures are not; other pages' pictures are let go. A page in
     // view without a picture shows its paper at once.
     void requestPages(const Settings &settings, size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept);
-    // A picture drawn: laid in if it is of the page as it is now, at the settings asked for last,
-    // and not there already. Whether the page's buffer changed. While held (a gesture under way),
-    // it is kept back instead, and the page not asked for again meanwhile.
+    // Asks for a region of a page's picture (in its logical pixels) to be drawn again, after an
+    // edit there: the picture counts as the page as it is meanwhile. Without a queue, drawn at once.
+    void requestRegion(size_t pageNum, QRectF region, const Settings &settings);
+    // A picture drawn (a page's or a region's), at the settings asked for last, laid in. If only
+    // elements were appended to the page since it was drawn, they are painted over it; if anything
+    // else changed, it is laid in only if newer than all laid in over its area, and the area is
+    // asked for again. Whether the page's buffer changed. While held (a gesture under way), it is
+    // kept back instead, and the page not asked for again meanwhile.
     bool take(PageDrawResult result);
     void setHold(std::function<bool()> hold);
     // The pictures held back, laid in now: the pages whose buffers changed.
@@ -93,7 +100,8 @@ public:
     // Renders a region of a page's buffer (in logical pixels) again, if the page has a buffer of
     // these settings.
     void renderRegion(size_t pageNum, QRectF region, const Settings &settings);
-    // Renders the dirty rect of every page again and clears it.
+    // Asks for the dirty rect of every page with a picture of these settings (requestRegion), and
+    // clears it. A page without one is drawn again whole anyway.
     void renderDirty(const Settings &settings);
 
     // A page drawn as its buffer is: its paper, its lines, the picture of its PDF page (pdf, if not
@@ -127,7 +135,18 @@ private:
     bool sharp(size_t pageNum, const QImage &pdf) const;
     // Its paper, at once, for a page in view without a picture.
     void placeholder(size_t pageNum);
-    void lay(size_t pageNum, PageDrawResult &result);
+    // A result's picture into the buffer, the elements appended since painted over it if known.
+    void lay(size_t pageNum, PageDrawResult &result, std::optional<size_t> appended);
+    // The region asked for, without sending the requests yet.
+    void addRegion(size_t pageNum, QRectF region);
+    // Sends the requests: the regions asked for, then the pages as requestPages() asked last.
+    void resend();
+    // Regions asked for and not laid in are let go; their pages are drawn again whole.
+    void dropRegions();
+    // Whether no result laid in over the area is newer than sequence.
+    bool newerThanLaid(size_t pageNum, QRectF area, quint64 sequence) const;
+    void noteLaid(size_t pageNum, QRectF area, quint64 sequence);
+    void forgetPage(size_t pageNum); // its regions, results held and laid
 
     // The picture of the page's PDF page, if it has one and it is drawn (at another size if not at
     // this one), else a null image.
@@ -142,7 +161,20 @@ private:
     quint64 m_generation = 0; // raised as pages are inserted, removed or moved
     qint64 m_keptBudget = DefaultKeptBudget;
     std::function<bool()> m_hold;
-    std::map<size_t, std::shared_ptr<PageDrawResult>> m_held; // by page, the latest
+    std::vector<std::shared_ptr<PageDrawResult>> m_held; // in the order they came
+    // Regions asked for whose results are not laid in yet, oldest first: sent with every request.
+    std::vector<std::shared_ptr<PageDrawRequest>> m_regions;
+    struct Laid {
+        QRectF area;
+        quint64 sequence;
+    };
+    std::map<size_t, std::vector<Laid>> m_laid; // by page: the newest result laid in over each area
+    // What requestPages() asked for last, for resend().
+    bool m_asked = false;
+    size_t m_firstVisible = 0;
+    size_t m_lastVisible = 0;
+    size_t m_firstKept = 0;
+    size_t m_lastKept = 0;
 };
 
 #endif // PAGERENDERER_H
