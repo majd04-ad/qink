@@ -5,6 +5,7 @@
 // they were drawn faster.
 
 #include "app/canvas/pagerenderer.h"
+#include "app/canvas/tools/shapegeometry.h"
 #include "core/model/stroke.h"
 #include "lookcompare.h"
 
@@ -176,6 +177,80 @@ QString referencePath(const QString &name, qreal scale)
     return QStringLiteral(QINK_TEST_DATA_DIR "/look/%1@%2.png").arg(name, QString::number(scale));
 }
 
+// Strokes whose round ends and joints a drawing could lose: an arrow's barbs turn back exactly on
+// themselves, pressure rises and falls over points close together as the pen goes down and up, a
+// long stroke is cut into pieces.
+Stroke coverageCase(const QString &name, qreal &scale)
+{
+    scale = 1.0;
+    Stroke stroke = strokeOf(Qt::black, 2.0);
+    const auto even = [&stroke]() {
+        stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
+    };
+    if (name == QLatin1String("arrow") || name == QLatin1String("double arrow")) {
+        stroke.points = shapePoints(name == QLatin1String("arrow") ? Shape::Arrow : Shape::DoubleArrow, QPointF(60, 60), QPointF(300, 220), 2.0, false);
+        even();
+        scale = 3.0;
+    } else if (name == QLatin1String("reversal")) {
+        stroke.points = {QPointF(50, 150), QPointF(300, 150), QPointF(100, 150)};
+        stroke.penWidth = 20.0;
+        even();
+    } else if (name.startsWith(QLatin1String("pen down and up"))) {
+        // Pressure rising over 12 points, 0.02 to 0.15 apart, a line, and falling again.
+        const QStringList parts = name.split(QLatin1Char(' '));
+        stroke.penWidth = parts.at(4).toDouble();
+        scale = parts.at(5).toDouble();
+        QPointF at(80, 150);
+        for (int i = 0; i < 12; ++i) {
+            stroke.points.append(at);
+            stroke.pressures.append(0.1 + 0.9 * i / 11.0);
+            at += QPointF(0.02 + 0.13 * i / 11.0, 0.01 * i);
+        }
+        for (int i = 0; i < 20; ++i) {
+            at += QPointF(4, 0.5);
+            stroke.points.append(at);
+            stroke.pressures.append(1.0);
+        }
+        for (int i = 11; i >= 0; --i) {
+            at += QPointF(0.02 + 0.13 * i / 11.0, -0.01 * i);
+            stroke.points.append(at);
+            stroke.pressures.append(0.1 + 0.9 * i / 11.0);
+        }
+    } else if (name == QLatin1String("cut at a turn")) {
+        for (int i = 0; i <= 64; ++i) {
+            stroke.points.append(QPointF(40 + i * 4.0, 100));
+        }
+        stroke.points.append(QPointF(40 + 60 * 4.0, 103)); // turns back right where it is cut
+        stroke.points.append(QPointF(40, 106));
+        stroke.penWidth = 6.0;
+        even();
+        scale = 2.0;
+    } else if (name == QLatin1String("tap")) {
+        Numbers numbers(187);
+        QPointF at(150, 150);
+        for (int i = 0; i < 30; ++i) {
+            stroke.points.append(at);
+            stroke.pressures.append(0.2 + 0.8 * std::sin(M_PI * i / 29.0));
+            at += QPointF(numbers.next(-0.08, 0.08), numbers.next(-0.08, 0.08));
+        }
+        stroke.penWidth = 8.0;
+        scale = 3.0;
+    }
+    return stroke;
+}
+
+// A stroke as it was drawn before: a line per segment, each with round ends.
+void paintAsSegments(QPainter &painter, const Stroke &stroke, qreal zoom)
+{
+    QPen pen(stroke.color);
+    pen.setCapStyle(Qt::RoundCap);
+    for (qsizetype j = 1; j < stroke.points.size(); ++j) {
+        pen.setWidthF(zoom * stroke.penWidth * (stroke.pressures.at(j - 1) + stroke.pressures.at(j)) / 2.0);
+        painter.setPen(pen);
+        painter.drawLine(zoom * stroke.points.at(j - 1), zoom * stroke.points.at(j));
+    }
+}
+
 } // namespace
 
 class TestDrawing : public QObject
@@ -186,6 +261,9 @@ private slots:
     void strokesLookAsBefore_data();
     void strokesLookAsBefore();
     void strokeDrawsAsOneShape();
+    void noInkGoesMissing_data();
+    void noInkGoesMissing();
+    void strokeOfNoWidthIsAHairline();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -242,6 +320,59 @@ void TestDrawing::strokeDrawsAsOneShape()
     QCOMPARE(seeThrough.lines, 0);
     QCOMPARE(seeThrough.polygons, 0);
     QCOMPARE(seeThrough.paths, 1);
+}
+
+void TestDrawing::noInkGoesMissing_data()
+{
+    QTest::addColumn<QString>("name");
+    for (const char *name :
+         {"arrow", "double arrow", "reversal", "pen down and up 12 1", "pen down and up 5 2", "pen down and up 2.5 3.125", "cut at a turn", "tap"}) {
+        QTest::newRow(name) << QString::fromLatin1(name);
+    }
+}
+
+// Where a line per segment, as strokes were drawn before, inked a pixel fully, the stroke drawn now
+// inks it too: no round end, joint or turn left out. (The look tests above allow a few pixels
+// anywhere, which a lost round end fits within.)
+void TestDrawing::noInkGoesMissing()
+{
+    QFETCH(QString, name);
+    qreal scale = 1.0;
+    const Stroke stroke = coverageCase(name, scale);
+    QImage before(QSize(400, 300) * scale, QImage::Format_ARGB32_Premultiplied);
+    before.fill(Qt::white);
+    QImage now = before;
+    QPainter painter(&before);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    paintAsSegments(painter, stroke, scale);
+    painter.end();
+    painter.begin(&now);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    stroke.paint(painter, scale);
+    painter.end();
+    int missing = 0;
+    for (int y = 0; y < now.height(); ++y) {
+        for (int x = 0; x < now.width(); ++x) {
+            missing += qGray(before.pixel(x, y)) <= 55 && qGray(now.pixel(x, y)) > 205 ? 1 : 0;
+        }
+    }
+    QCOMPARE(missing, 0);
+}
+
+// A stroke of no width, or pressed with none, shows as the thinnest line, as it always has and as
+// it does in a PDF: not invisible yet still there to select and erase.
+void TestDrawing::strokeOfNoWidthIsAHairline()
+{
+    Stroke stroke = strokeOf(Qt::black, 2.0);
+    stroke.points = {QPointF(20, 20), QPointF(120, 60), QPointF(200, 30)};
+    stroke.pressures = {0.0, 0.0, 0.0};
+    QImage image(QSize(240, 100), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    stroke.paint(painter, 1.0);
+    painter.end();
+    QVERIFY(qGray(image.pixel(70, 40)) < 200); // halfway along the first segment
 }
 
 QTEST_MAIN(TestDrawing)

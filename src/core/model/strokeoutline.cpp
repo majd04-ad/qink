@@ -4,6 +4,7 @@
 #include "core/model/strokeoutline.h"
 
 #include <QLineF>
+#include <qmath.h>
 
 #include <algorithm>
 #include <cmath>
@@ -82,8 +83,12 @@ QPolygonF outlineOf(const std::vector<Segment> &run, qreal tolerance)
     // the normals. The outline has reached the incoming edge already, not its end.
     const auto join =
         [&](QPointF at, QPointF inDirection, QPointF inNormal, qreal inRadius, QPointF outDirection, QPointF outNormal, qreal outRadius, bool covered) {
-            const bool outer = dot(outDirection, inNormal) < 0; // the stroke turns away from this side
-            const qreal turn = std::atan2(cross(inNormal, outNormal), dot(inNormal, outNormal));
+            // The side the stroke turns away from is the outer one. Where it turns exactly back on
+            // itself (an arrow's barb), neither side is: both go round the half turn, the way the
+            // round ends do, so that its round end is there.
+            const bool reversal = cross(inDirection, outDirection) == 0 && dot(inDirection, outDirection) < 0;
+            const bool outer = reversal || dot(outDirection, inNormal) < 0;
+            const qreal turn = reversal ? -M_PI : std::atan2(cross(inNormal, outNormal), dot(inNormal, outNormal));
             if (covered) {
                 // A disc covers the joint: any path between the edges will do.
                 outline.append(at + inNormal * inRadius);
@@ -200,6 +205,14 @@ QList<QPolygonF> outlinePieces(const QPolygonF &points, const QVector<qreal> &se
         if (run.empty()) {
             return;
         }
+        const size_t n = run.size();
+        // Each point's round end as drawn segment by segment: the wider of its segments'.
+        std::vector<qreal> pointRadius(n + 1);
+        pointRadius[0] = run.front().fromRadius;
+        pointRadius[n] = run.back().toRadius;
+        for (size_t k = 1; k < n; ++k) {
+            pointRadius[k] = std::max(run[k - 1].toRadius, run[k].fromRadius);
+        }
         for (size_t k = 0; k + 1 < run.size(); ++k) {
             Segment &s = run[k];
             Segment &next = run[k + 1];
@@ -226,6 +239,42 @@ QList<QPolygonF> outlinePieces(const QPolygonF &points, const QVector<qreal> &se
                 }
             }
         }
+        // Over points close together whose widths rise or fall, as where the pen goes down or up,
+        // a wider point's round end reaches back or on over narrower ones farther than each
+        // joint, deciding alone, keeps: where the outline falls short of it, it is a disc.
+        const auto pointAt = [&](size_t k) {
+            return k < n ? run[k].from : run[n - 1].to;
+        };
+        const auto halfWidthAt = [&](size_t k) {
+            return k == 0 ? run.front().fromRadius : k == n ? run.back().toRadius : std::max(run[k - 1].toRadius, run[k].fromRadius);
+        };
+        for (size_t k = 0; k <= n; ++k) {
+            if (k > 0 && k < n && run[k - 1].discAtEnd) {
+                continue;
+            }
+            const qreal radius = pointRadius[k];
+            const QPointF at = pointAt(k);
+            bool short_ = false;
+            for (const int step : {-1, 1}) {
+                qreal along = 0;
+                for (size_t j = k, steps = 0; !short_ && steps < MaxStretch; ++steps) {
+                    if ((step < 0 && j == 0) || (step > 0 && j == n)) {
+                        break;
+                    }
+                    along += run[step < 0 ? j - 1 : j].length;
+                    j = step < 0 ? j - 1 : j + 1;
+                    if (along >= radius) {
+                        break;
+                    }
+                    const QPointF d = pointAt(j) - at;
+                    const qreal reach = radius * radius - dot(d, d);
+                    short_ = reach > 0 && std::sqrt(reach) > halfWidthAt(j) + 2 * tolerance;
+                }
+            }
+            if (short_) {
+                addDisc(at, radius);
+            }
+        }
         pieces.append(outlineOf(run, tolerance));
         run.clear();
     };
@@ -237,6 +286,10 @@ QList<QPolygonF> outlinePieces(const QPolygonF &points, const QVector<qreal> &se
         }
         const QPointF a = points.at(j);
         const QPointF b = points.at(j + 1);
+        if (!std::isfinite(a.x()) || !std::isfinite(a.y()) || !std::isfinite(b.x()) || !std::isfinite(b.y())) {
+            finish(); // a point that is no number: left out, the stroke goes on as another piece
+            continue;
+        }
         const qreal length = QLineF(a, b).length();
         if (!(length > 0)) {
             addDisc(a, radius); // the round ends of a segment of no length

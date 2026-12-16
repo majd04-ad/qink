@@ -47,8 +47,8 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
             paintSeeThroughFilled(painter, zoom);
             return;
         }
-        // A solid stroke with round ends is one shape, its outline, filled once: quicker than a
-        // line per segment by far, and one shape where it is see-through. The pen's newest segment
+        // A solid stroke with round ends is filled as its outline: quicker than a line per segment
+        // by far, and one shape where it is see-through. The pen's newest segment
         // (last) is drawn alone, as before. In a PDF the segments stay lines: a viewer draws
         // their round ends truly round at any zoom, and the file stays small.
         const bool toPdf = painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Pdf;
@@ -70,6 +70,7 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
             if (filled) {
                 paintFill(painter, zoomed);
             }
+            const QPen oldPen = painter.pen();
             const QBrush brush = painter.brush();
             painter.setPen(Qt::NoPen);
             painter.setBrush(color);
@@ -81,6 +82,20 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
             } else {
                 painter.drawPath(strokeOutline(zoomed, widths, outlineTolerance(painter)));
             }
+            // A segment of no width has no outline: the thinnest line, as a pen of no width draws.
+            if (std::any_of(widths.cbegin(), widths.cend(), [](qreal width) {
+                    return width == 0;
+                })) {
+                QPen hairline(color, 0);
+                hairline.setCapStyle(Qt::RoundCap);
+                painter.setPen(hairline);
+                for (qsizetype j = 0; j < widths.size(); ++j) {
+                    if (widths.at(j) == 0) {
+                        painter.drawLine(zoomed.at(j), zoomed.at(j + 1));
+                    }
+                }
+            }
+            painter.setPen(oldPen);
             painter.setBrush(brush);
             return;
         }

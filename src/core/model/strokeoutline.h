@@ -15,11 +15,13 @@ namespace QInkDoc
 
 // The outline of a stroke through points (already zoomed), as one path to fill with the winding
 // rule: each segment, from point j to point j + 1, as wide as segmentWidths[j], round at the ends
-// and where it turns, painted in one go. That is the shape the segments drawn one by one with
-// round caps cover, within tolerance (in the points' units): round parts are made of straight
-// pieces no farther than that from true circles, and where neighbouring widths differ by no more
-// than twice that, they meet halfway. A segment of no width adds nothing; an empty path for fewer
-// than two points.
+// and where it turns. That is the shape the segments drawn one by one with round caps cover,
+// within tolerance (in the points' units): round parts are made of straight pieces no farther than
+// that from true circles; neighbouring widths that differ by no more than twice that meet halfway,
+// and a segment too short to meet a slightly wider neighbour's round end widens to it; a round end
+// reaching beyond the outline, as over points close together where the pen goes down or up, is a
+// disc. A segment of no width, or with a point that is no number, adds nothing; an empty path for
+// fewer than two points.
 QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance);
 
 // The same outline as its pieces, for an opaque stroke, each a closed polygon wound the same way

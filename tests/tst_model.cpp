@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -172,6 +173,7 @@ private Q_SLOTS:
     void outlineOfNoWidthIsEmpty();
     void outlineOfUnevenPressureIsOnePiece();
     void outlineOfALongStrokeIsInPieces();
+    void outlineSkipsPointsThatAreNoNumbers();
     void layoutStacksPagesWithGaps();
     void layoutFindsThePageAtAHeight_data();
     void layoutFindsThePageAtAHeight();
@@ -1871,6 +1873,24 @@ void TestModel::outlineOfALongStrokeIsInPieces()
     for (const QPointF &point : points) {
         QVERIFY(outline.contains(point));
     }
+}
+
+// A point that is no number (from a damaged file) is left out, with its segments: the outline's
+// points are all numbers, and the rest of the stroke is there.
+void TestModel::outlineSkipsPointsThatAreNoNumbers()
+{
+    const qreal nan = std::numeric_limits<qreal>::quiet_NaN();
+    const QPolygonF points({QPointF(0, 0), QPointF(10, 0), QPointF(nan, 5), QPointF(30, 0), QPointF(40, 0)});
+    const QList<QPolygonF> pieces = QInkDoc::strokeOutlinePolygons(points, {4.0, 4.0, 4.0, 4.0}, 0.1);
+    QVERIFY(!pieces.isEmpty());
+    for (const QPolygonF &piece : pieces) {
+        for (const QPointF &point : piece) {
+            QVERIFY(std::isfinite(point.x()) && std::isfinite(point.y()));
+        }
+    }
+    const QPainterPath outline = QInkDoc::strokeOutline(points, {4.0, 4.0, 4.0, 4.0}, 0.1);
+    QVERIFY(outline.contains(QPointF(5, 0)));
+    QVERIFY(outline.contains(QPointF(35, 0)));
 }
 
 // A see-through stroke whose width changes is one shape too: no darker spots where its segments
