@@ -129,6 +129,12 @@ private Q_SLOTS:
     void editingCopiesThatPageOnly();
     void editingAnUnsharedPageDoesNotCopy();
     void pageListShareSurvivesAnEdit();
+    void appendedSinceCountsAppends();
+    void appendedSinceIsZeroWithoutChange();
+    void appendedSinceIsUnknownAfterAnyOtherChange_data();
+    void appendedSinceIsUnknownAfterAnyOtherChange();
+    void appendedSinceSurvivesACopy();
+    void appendedSinceIsUnknownForAnotherBranch();
     void copyTakenWhileEditingKeepsItsPages();
     void copyFreedOnAnotherThreadWhileEditing();
     void lassoSelection_data();
@@ -1937,6 +1943,117 @@ void TestModel::seeThroughPressureStrokeIsEven()
         }
     }
     QVERIFY2(lightest - darkest <= 2, qPrintable(QStringLiteral("greys from %1 to %2").arg(darkest).arg(lightest)));
+}
+
+namespace
+{
+std::unique_ptr<Stroke> appendable(qreal x)
+{
+    return std::make_unique<Stroke>(makeStroke(QPolygonF({QPointF(x, 10), QPointF(x + 5, 20)}), 1.0));
+}
+}
+
+// What was appended to a page since one of its revisions, as a picture drawn at that revision
+// needs to catch up: the strokes written meanwhile.
+void TestModel::appendedSinceCountsAppends()
+{
+    QInkDoc::Page page;
+    page.appendElement(appendable(1));
+    const quint64 drawn = page.revision();
+    page.appendElement(appendable(2));
+    page.appendElement(appendable(3));
+    page.appendElements([] {
+        std::vector<std::unique_ptr<QInkDoc::Element>> more;
+        more.push_back(appendable(4));
+        return more;
+    }());
+    QCOMPARE(page.appendedSince(drawn), std::optional<size_t>(3));
+}
+
+void TestModel::appendedSinceIsZeroWithoutChange()
+{
+    QInkDoc::Page page;
+    page.appendElement(appendable(1));
+    QCOMPARE(page.appendedSince(page.revision()), std::optional<size_t>(0));
+}
+
+// Anything but an append since: not known, the picture is drawn again.
+void TestModel::appendedSinceIsUnknownAfterAnyOtherChange_data()
+{
+    QTest::addColumn<int>("change");
+    QTest::newRow("remove") << 0;
+    QTest::newRow("insert") << 1;
+    QTest::newRow("prepend") << 2;
+    QTest::newRow("element changed") << 3;
+    QTest::newRow("colour") << 4;
+    QTest::newRow("paper") << 5;
+    QTest::newRow("size") << 6;
+}
+
+void TestModel::appendedSinceIsUnknownAfterAnyOtherChange()
+{
+    QFETCH(int, change);
+    QInkDoc::Page page;
+    page.appendElement(appendable(1));
+    page.appendElement(appendable(2));
+    const quint64 drawn = page.revision();
+    page.appendElement(appendable(3));
+    switch (change) {
+    case 0:
+        page.removeElementAt(0);
+        break;
+    case 1:
+        page.insertElement(1, appendable(9));
+        break;
+    case 2:
+        page.prependElement(appendable(9));
+        break;
+    case 3:
+        QVERIFY(page.changePenWidth(0, 4.0));
+        break;
+    case 4:
+        page.setBackgroundColor(Qt::yellow);
+        break;
+    case 5:
+        page.setBackground(QInkDoc::PageBackground::fromXournal(u"lined", u""));
+        break;
+    case 6:
+        page.setWidth(300);
+        break;
+    }
+    page.appendElement(appendable(4));
+    QCOMPARE(page.appendedSince(drawn), std::nullopt);
+    // From the change on, appends are known again.
+    const quint64 later = page.revision();
+    page.appendElement(appendable(5));
+    QCOMPARE(page.appendedSince(later), std::optional<size_t>(1));
+}
+
+void TestModel::appendedSinceSurvivesACopy()
+{
+    QInkDoc::Page page;
+    page.appendElement(appendable(1));
+    const quint64 drawn = page.revision();
+    page.appendElement(appendable(2));
+    const QInkDoc::Page copy = page;
+    QCOMPARE(copy.appendedSince(drawn), std::optional<size_t>(1));
+    QInkDoc::Page assigned;
+    assigned = page;
+    QCOMPARE(assigned.appendedSince(drawn), std::optional<size_t>(1));
+}
+
+// A revision of a state an undo went back from is none of the page's now: the picture drawn at it
+// shows strokes the page no longer has.
+void TestModel::appendedSinceIsUnknownForAnotherBranch()
+{
+    QInkDoc::Page page;
+    page.appendElement(appendable(1));
+    const QInkDoc::Page before = page;
+    page.appendElement(appendable(2));
+    const quint64 undone = page.revision();
+    page = before; // as an undo puts back the copy it kept
+    page.appendElement(appendable(3));
+    QCOMPARE(page.appendedSince(undone), std::nullopt);
 }
 
 QTEST_MAIN(TestModel)

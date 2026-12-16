@@ -44,6 +44,8 @@ Page::Page(const Page &page)
     m_pdf = page.m_pdf;
     m_pdfPage = page.m_pdfPage;
     m_revision = page.m_revision;
+    m_otherChange = page.m_otherChange;
+    m_appends = page.m_appends;
 }
 
 Page &Page::operator=(Page const &page)
@@ -61,6 +63,8 @@ Page &Page::operator=(Page const &page)
     m_pdf = page.m_pdf;
     m_pdfPage = page.m_pdfPage;
     m_revision = page.m_revision;
+    m_otherChange = page.m_otherChange;
+    m_appends = page.m_appends;
     return *this;
 }
 
@@ -177,6 +181,26 @@ quint64 Page::revision() const
 void Page::changed()
 {
     m_revision = ++revisions;
+    m_otherChange = m_revision;
+    m_appends.clear();
+}
+
+void Page::appended()
+{
+    m_revision = ++revisions;
+    m_appends.push_back(m_revision);
+}
+
+std::optional<size_t> Page::appendedSince(quint64 revision) const
+{
+    if (revision == m_otherChange) {
+        return m_appends.size();
+    }
+    const auto at = std::lower_bound(m_appends.cbegin(), m_appends.cend(), revision);
+    if (at == m_appends.cend() || *at != revision) {
+        return std::nullopt;
+    }
+    return static_cast<size_t>(m_appends.cend() - at - 1);
 }
 
 const QRectF &Page::dirtyRect() const
@@ -377,7 +401,7 @@ void Page::appendElement(std::unique_ptr<Element> element)
 {
     const QRectF bounds = element->boundingRect();
     m_dirtyRect = m_dirtyRect.united(bounds);
-    changed();
+    appended();
     m_elements.push_back(std::move(element));
     m_bounds.push_back(bounds);
 }

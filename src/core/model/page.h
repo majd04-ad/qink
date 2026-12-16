@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -66,6 +67,10 @@ public:
     // change to the page's elements, size, colour or paper. A copy has its page's revision, as it
     // looks the same.
     quint64 revision() const;
+    // How many elements at the end were appended since that revision of this page, if appends were
+    // its only changes since; nothing if anything else changed, or if it is no revision of this
+    // page's (as of a state an undo went back from). A picture drawn at it catches up with them.
+    std::optional<size_t> appendedSince(quint64 revision) const;
 
     bool changeFont(size_t elementNum, QFont font);
 
@@ -121,13 +126,17 @@ private:
 
     mutable QRectF m_dirtyRect;
     quint64 m_revision = 0;
+    quint64 m_otherChange = 0; // the revision of the last change that was not an append
+    std::vector<quint64> m_appends; // the revisions of the appends since, in order
     std::vector<QRectF> m_bounds; // elementBounds, one for each element
 
     // Element i's bounds after it changed in place; the area it covered before and covers now is dirty.
     void elementChanged(size_t i);
 
-    // Takes a new revision.
+    // Takes a new revision, for a change that is not an append.
     void changed();
+    // Takes a new revision for an element appended.
+    void appended();
 };
 }
 
