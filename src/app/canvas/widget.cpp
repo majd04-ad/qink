@@ -69,14 +69,19 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_pdfQueue, &PdfRenderQueue::ready, this, &Widget::pdfPictureReady);
     // Pages are drawn on worker threads, and laid in as they come; nor while the pen is at work.
     m_renderer.setQueue(&m_drawQueue);
-    m_renderer.setHold([this]() {
-        return drawingOnPages();
+    // Only the page a tool draws on, and those beside it (a pen put down between pages takes the
+    // one it moves onto): the others are laid in as they come.
+    m_renderer.setHold([this](size_t pageNum) {
+        return drawingOnPages() && pageNum + 1 >= m_gesturePage && pageNum <= m_gesturePage + 1;
     });
     // The queue's only receiver: take() moves the result, its picture with it, into the buffer.
     connect(&m_drawQueue, &PageDrawQueue::drawn, this, [this](PageDrawResult &result) {
         const size_t pageNum = result.request.pageNum;
         if (m_renderer.take(std::move(result))) {
             update(pageArea(pageNum));
+            if (pageNum == currentPage() && !drawingOnPages()) {
+                readyOverlay(); // of the picture's size
+            }
         }
     });
     // Once the pen is up, they are shown.
@@ -337,6 +342,12 @@ QString Widget::statusText() const
 qreal Widget::zoom() const
 {
     return m_zoom;
+}
+
+qreal Widget::paintZoom(size_t pageNum) const
+{
+    const qreal zoom = m_renderer.bufferZoom(pageNum);
+    return zoom > 0.0 ? zoom : m_zoom;
 }
 
 QInkDoc::Selection &Widget::clipboard()
@@ -1186,13 +1197,9 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
         settleZoom();
     }
     const Tool tool = lent.value_or(m_currentTool);
-    // And of the page as it is: one still drawn on a thread is drawn here, and its draw there
-    // stopped. Not for the hand, which draws nothing on them. Until Task 10.
-    if (const size_t pageNum = pageLayout().pageAt(qRound(toolEvent.pos.y()));
-        tool != Tool::HAND && pageNum < m_editor.document().pages.size() && !m_renderer.current(pageNum, renderSettings())) {
-        m_renderer.render(pageNum, renderSettings());
-        updateAllPageBuffers();
-    }
+    // Tools paint on the page's picture as it is, stretched if of another zoom (paintZoom()): its
+    // results wait until the gesture ends.
+    m_gesturePage = pageLayout().pageAt(qRound(toolEvent.pos.y()));
 
     // With any tool but the hand, the selection shown is moved, rotated or resized by the part the
     // pen goes down on, and let go when the pen goes down elsewhere.
@@ -1866,8 +1873,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
         }
         return;
     }
-    // Tools draw straight onto the buffers, at the canvas's zoom: while one is at work, the pages
-    // are drawn sharp at once.
+    // A tool at work goes on on the pictures it has (paintZoom()): the zoom is not previewed.
     if (m_gestureTool) {
         m_gestureTool->aboutToZoom();
         preview = false;
@@ -1925,21 +1931,6 @@ void Widget::settleZoom()
         m_editor.selection().updateBuffer(m_zoom);
     }
     updateAllPageBuffers();
-    // A tool at work draws onto the pages in view, which must be of the new zoom: drawn here, as
-    // pictures drawn on threads are held until the pen is up. Until Task 10.
-    if (drawingOnPages() && !m_editor.document().pages.empty()) {
-        const size_t last = std::min(lastVisiblePage(), m_editor.document().pages.size() - 1);
-        bool drawn = false;
-        for (size_t i = firstVisiblePage(); i <= last; ++i) {
-            if (!m_renderer.current(i, renderSettings())) {
-                m_renderer.render(i, renderSettings());
-                drawn = true;
-            }
-        }
-        if (drawn) {
-            updateAllPageBuffers(); // their draws on threads stopped
-        }
-    }
     readyOverlay(); // of the new zoom's size
     update();
     emit zoomSettled();

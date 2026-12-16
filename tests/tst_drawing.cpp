@@ -413,7 +413,6 @@ private slots:
     void pictureOfAnOpaquePageNeedsNoScan();
     void handDragShowsPagesScrolledIntoView();
     void resultsHeldWhileWritingAreLaidInAtPenLift();
-    void penDownStopsTheDrawOfItsPage();
     void pictureWithItsPdfIsNotDrawnAgainWithout();
     void pictureOfAnotherScaleIsNotCurrent();
     void strokesWrittenWhileARegionIsRedrawnStay();
@@ -426,6 +425,11 @@ private slots:
     void shapeLineDrawsNothingOnTheMainThread();
     void regionUntouchedByAnEditElsewhereIsNotAskedAgain();
     void regionsFarApartAreNotMerged();
+    void penDownAfterAZoomDoesNotWait();
+    void inkTurnsSharpWithThePage();
+    void zoomDuringAStrokeDoesNotWait();
+    void highlighterAndShapesAfterAZoomLandWhereDrawn();
+    void highlighterShowsAtOnceWhenLifted();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -880,22 +884,6 @@ void TestDrawing::resultsHeldWhileWritingAreLaidInAtPenLift()
     QTRY_VERIFY(canvas.visibleSharp());
 }
 
-// The pen put down on a page still being drawn draws it at once (until pages are written on as
-// they are shown): the worker's draw of it is stopped, as it would hold a copy of the page.
-void TestDrawing::penDownStopsTheDrawOfItsPage()
-{
-    Canvas canvas(documentOf(1, 40000));
-    canvas.widget->zoomTo(3.0);
-    canvas.widget->updateAllPageBuffers();
-    QTRY_VERIFY(canvas.widget->drawQueue().running() == 1);
-    canvas.widget->setCurrentTool(Tool::PEN);
-    const QPointF at = canvas.middleOfView();
-    canvas.mouse(QEvent::MouseButtonPress, at);
-    QVERIFY(canvas.sharp(0));
-    QTRY_VERIFY_WITH_TIMEOUT(canvas.widget->drawQueue().running() == 0 && canvas.widget->drawQueue().waiting() == 0, 100);
-    canvas.mouse(QEvent::MouseButtonRelease, at);
-}
-
 // A page's picture with its PDF page is not drawn again without it, as when the PDF pictures are
 // not there yet in a new window: it would show without its PDF until they come.
 void TestDrawing::pictureWithItsPdfIsNotDrawnAgainWithout()
@@ -1103,8 +1091,18 @@ bool reddish(QColor colour)
 
 QColor colourAt(Canvas &canvas, QPointF pagePos)
 {
+    // At the buffer's own scale, which is another zoom's while a picture is stretched.
     const QPixmap &buffer = canvas.widget->pageBuffers().at(0);
-    return buffer.toImage().pixelColor((pagePos * canvas.widget->zoom() * buffer.devicePixelRatio()).toPoint());
+    const qreal scale = buffer.width() / canvas.widget->editor().document().pages.at(0).width();
+    return buffer.toImage().pixelColor((pagePos * scale).toPoint());
+}
+
+// The pen dragged through page positions on page 0, as the canvas lays it out now.
+void drag(Canvas &canvas, QPointF from, QPointF to, int steps = 40)
+{
+    for (int i = 1; i <= steps; ++i) {
+        canvas.mouse(QEvent::MouseMove, canvas.widget->pageLayout().toCanvas(from + (to - from) * (qreal(i) / steps), 0));
+    }
 }
 }
 
@@ -1229,6 +1227,99 @@ void TestDrawing::regionsFarApartAreNotMerged()
     QVERIFY(PageRenderer::mergeable(QRectF(0, 0, 100, 40), QRectF(10, 10, 20, 20))); // inside
     QVERIFY(!PageRenderer::mergeable(QRectF(0, 0, 40, 10), QRectF(500, 800, 40, 10)));
     QVERIFY(!PageRenderer::mergeable(QRectF(0, 0, 600, 40), QRectF(0, 400, 40, 40)));
+}
+
+// The pen put down right after a zoom, its page still the old picture stretched: it writes at once,
+// on that picture, nothing drawn on the main thread.
+void TestDrawing::penDownAfterAZoomDoesNotWait()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.widget->setPenColor(Qt::red);
+    const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+    canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
+    canvas.mouse(QEvent::MouseButtonPress, canvas.widget->pageLayout().toCanvas({100, 150}, 0));
+    drag(canvas, {100, 150}, {300, 150});
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+    QVERIFY(canvas.widget->pageRenderer().pictureZoom(0) != canvas.widget->zoom()); // still stretched
+    QVERIFY(reddish(colourAt(canvas, {200, 150})));
+    canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({300, 150}, 0));
+}
+
+// Once the pen is up, the page turns sharp with the stroke in it, where it was written.
+void TestDrawing::inkTurnsSharpWithThePage()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.widget->setPenColor(Qt::red);
+    canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
+    canvas.mouse(QEvent::MouseButtonPress, canvas.widget->pageLayout().toCanvas({100, 150}, 0));
+    drag(canvas, {100, 150}, {300, 150});
+    canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({300, 150}, 0));
+    QTRY_VERIFY(canvas.visibleSharp());
+    QCOMPARE(canvas.widget->pageRenderer().pictureZoom(0), canvas.widget->zoom());
+    QVERIFY(reddish(colourAt(canvas, {200, 150})));
+}
+
+// A zoom while the pen writes: it writes on, nothing drawn on the main thread, and both parts of
+// the stroke are in the sharp page after.
+void TestDrawing::zoomDuringAStrokeDoesNotWait()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.widget->setPenColor(Qt::red);
+    const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+    canvas.mouse(QEvent::MouseButtonPress, canvas.widget->pageLayout().toCanvas({100, 150}, 0));
+    drag(canvas, {100, 150}, {250, 150});
+    canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
+    drag(canvas, {250, 150}, {450, 150});
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+    QVERIFY(reddish(colourAt(canvas, {380, 150}))); // on the picture shown meanwhile
+    canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({450, 150}, 0));
+    QTRY_VERIFY(canvas.visibleSharp());
+    QVERIFY(reddish(colourAt(canvas, {150, 150})));
+    QVERIFY(reddish(colourAt(canvas, {380, 150})));
+    QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+}
+
+// The highlighter and a shape drawn right after a zoom, on the stretched picture: what lands in
+// the document is where the pen went on the page.
+void TestDrawing::highlighterAndShapesAfterAZoomLandWhereDrawn()
+{
+    for (const Tool tool : {Tool::HIGHLIGHTER, Tool::RECT}) {
+        Canvas canvas(documentWith({}));
+        QTRY_VERIFY(canvas.visibleSharp());
+        canvas.widget->setCurrentTool(tool);
+        const int draws = canvas.widget->pageRenderer().mainThreadDraws();
+        canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
+        canvas.mouse(QEvent::MouseButtonPress, canvas.widget->pageLayout().toCanvas({100, 100}, 0));
+        drag(canvas, {100, 100}, {300, 200});
+        canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({300, 200}, 0));
+        QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+        const auto &elements = canvas.widget->editor().document().pages.at(0).elements();
+        const auto *stroke = dynamic_cast<const Stroke *>(elements.back().get());
+        QVERIFY(stroke);
+        const QRectF box = stroke->points.boundingRect();
+        QVERIFY2(std::abs(box.left() - 100) < 2 && std::abs(box.top() - 100) < 2 && std::abs(box.right() - 300) < 2 && std::abs(box.bottom() - 200) < 2,
+                 qPrintable(QString("drawn from %1,%2 to %3,%4").arg(box.left()).arg(box.top()).arg(box.right()).arg(box.bottom())));
+        QTRY_VERIFY(canvas.visibleSharp());
+    }
+}
+
+// The highlighter lifted: its stroke is on the page at once, before its region is drawn again.
+void TestDrawing::highlighterShowsAtOnceWhenLifted()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::HIGHLIGHTER);
+    const QColor paper = colourAt(canvas, {200, 150});
+    canvas.mouse(QEvent::MouseButtonPress, canvas.widget->pageLayout().toCanvas({100, 150}, 0));
+    drag(canvas, {100, 150}, {300, 150});
+    canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({300, 150}, 0));
+    QVERIFY(colourAt(canvas, {200, 150}).rgb() != paper.rgb());
 }
 
 QTEST_MAIN(TestDrawing)

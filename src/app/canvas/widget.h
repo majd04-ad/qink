@@ -176,6 +176,7 @@ public:
     // Zooms around the middle of the view, and draws the pages sharp at once.
     void zoomTo(qreal newZoom);
     qreal zoom() const override;
+    qreal paintZoom(size_t pageNum) const override;
     void zoomFitWidth();
     void zoomFitHeight();
     // The largest zoom: MAX_ZOOM, or real size where that lies above it (on a screen of very many
@@ -437,6 +438,7 @@ private:
     PageRenderer m_renderer; // renders m_editor's document: declared after it
     PdfRenderQueue m_pdfQueue;
     PageDrawQueue m_drawQueue; // after m_renderer and the document: stopped and waited for first
+    size_t m_gesturePage = 0; // the page under the pen when the gesture began
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt;
     // Asks for the pictures of the PDF pages in view, then of those kept beyond it, at the canvas's
     // zoom and display scale.

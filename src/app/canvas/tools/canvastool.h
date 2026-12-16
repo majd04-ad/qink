@@ -78,6 +78,10 @@ public:
     virtual QInkDoc::Editor &editor() = 0;
     virtual QInkDoc::PageLayout pageLayout() const = 0;
     virtual qreal zoom() const = 0;
+    // The zoom tools paint onto a page's picture or overlay at: the picture's, which is another
+    // than the canvas's while it is stretched, as right after a zoom; the canvas's without one.
+    // Rectangles of the canvas to repaint keep the canvas's zoom.
+    virtual qreal paintZoom(size_t pageNum) const = 0;
     virtual PageRenderer &renderer() = 0;
     virtual PageRenderer::Settings renderSettings() const = 0;
     // The overlay tools that use one show their gestures on. The canvas keeps it ready while such a

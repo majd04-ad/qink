@@ -164,7 +164,7 @@ void ShapeTool::endPolygon(bool closed)
         }
         stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
         m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, stroke.clone()));
-        m_host.renderer().paintStroke(m_pageNum, stroke, m_host.zoom(), false);
+        m_host.renderer().paintStroke(m_pageNum, stroke, false);
     }
     m_corners.clear();
     showPolygon();
@@ -253,7 +253,9 @@ void ShapeTool::paintOverlay()
     overlay.fit(m_host.renderer(), m_pageNum);
     overlay.clearDrawn(); // the outline it had
 
-    const qreal zoom = m_host.zoom();
+    // On the overlay at the picture's zoom; on the canvas at the canvas's.
+    const qreal zoom = m_host.paintZoom(m_pageNum);
+    const qreal toCanvas = m_host.zoom() / zoom;
     const QList<QRectF> cover = outlineCover(zoom);
     for (const QRectF &rect : cover) {
         overlay.markDrawn(rect);
@@ -270,7 +272,7 @@ void ShapeTool::paintOverlay()
     }
     m_shown.clear();
     for (const QRectF &rect : cover) {
-        m_shown.append(rect.translated(pageTopLeft).toAlignedRect());
+        m_shown.append(QRectF(rect.topLeft() * toCanvas, rect.size() * toCanvas).translated(pageTopLeft).toAlignedRect());
         m_host.updateCanvas(m_shown.last());
     }
 }
@@ -343,9 +345,9 @@ void ShapeTool::release(const ToolEvent &event)
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
 
     // Shown at once; its region is drawn again on a worker thread, as for every edit.
-    m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), false);
+    m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
     if (m_shape == Shape::Line) {
-        const qreal zoom = m_host.zoom();
+        const qreal zoom = m_host.paintZoom(m_pageNum); // the region is of the picture
         QTransform scaleTrans;
         scaleTrans = scaleTrans.scale(zoom, zoom);
         QRect clipRect = scaleTrans.mapRect(m_stroke.points.boundingRect()).toRect();

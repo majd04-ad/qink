@@ -89,7 +89,7 @@ void PenTool::startStrokePart(QPointF pagePos, qreal pressure)
 void PenTool::finishStrokePart()
 {
     m_stroke.finalize();
-    m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), false);
+    m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
     m_finishedStrokes.push_back(m_stroke);
     m_penOnPage = false;
 }
@@ -138,7 +138,7 @@ void PenTool::move(const ToolEvent &event)
         }
         m_stroke.points.append(pointAt(t1));
         m_stroke.pressures.append(pressureAt(t1));
-        m_host.renderer().paintStroke(m_pageNum, m_stroke, m_host.zoom(), true);
+        m_host.renderer().paintStroke(m_pageNum, m_stroke, true);
 
         const QPointF drawnFrom = m_previousMousePos + t0 * (mousePos - m_previousMousePos);
         const QPointF drawnTo = m_previousMousePos + t1 * (mousePos - m_previousMousePos);
@@ -197,7 +197,7 @@ void PenTool::cancel(const ToolEvent &event)
         add(stroke);
     }
     if (m_penOnPage || !m_finishedStrokes.empty()) {
-        const qreal zoom = m_host.zoom();
+        const qreal zoom = m_host.paintZoom(m_pageNum); // of the picture it painted on
         const qreal pad = m_stroke.penWidth * pressure * zoom / 2.0 + 2.0;
         const QRectF region(drawn.topLeft() * zoom, drawn.bottomRight() * zoom);
         m_host.renderer().requestRegion(m_pageNum, region.adjusted(-pad, -pad, pad, pad), m_host.renderSettings());

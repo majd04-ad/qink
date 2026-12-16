@@ -80,7 +80,8 @@ public:
     // asked for again. Whether the page's buffer changed. While held (a gesture under way), it is
     // kept back instead, and the page not asked for again meanwhile.
     bool take(PageDrawResult result);
-    void setHold(std::function<bool()> hold);
+    // Whether a page's results are held: a tool is drawing on its picture.
+    void setHold(std::function<bool(size_t pageNum)> hold);
     // The pictures held back, laid in now: the pages whose buffers changed.
     std::vector<size_t> releaseHeld();
     // The zoom of a page's picture, 0 without one (or with its paper alone), and the revision of
@@ -89,6 +90,9 @@ public:
     quint64 pictureRevision(size_t pageNum) const;
     // Whether the page's picture is of the page as it is, at these settings (its PDF picture aside).
     bool current(size_t pageNum, const Settings &settings) const;
+    // The zoom of what a page's buffer shows (its picture, or its paper), 0 without one: what tools
+    // paint onto it at, a picture of another zoom being stretched until its new one comes.
+    qreal bufferZoom(size_t pageNum) const;
     // A page changed as a whole (its size, colour or paper): its picture is out of date until
     // drawn again whole. All pages, with forgetPictures().
     void pageChangedWhole(size_t pageNum);
@@ -119,8 +123,8 @@ public:
     // not much larger than the two.
     static bool mergeable(QRectF a, QRectF b);
 
-    // Paints a stroke being drawn straight onto a page's buffer.
-    void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, qreal zoom, bool last);
+    // Paints a stroke being drawn straight onto a page's buffer, at the buffer's zoom.
+    void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, bool last);
     // A transparent overlay the size of a page's buffer, at its display scale, for gestures being
     // shown on it. Quicker to make than a pixmap filled transparent, by far when the page is large.
     QPixmap emptyOverlay(size_t pageNum) const;
@@ -171,7 +175,7 @@ private:
     quint64 m_generation = 0; // raised as pages are inserted, removed or moved
     qint64 m_keptBudget = DefaultKeptBudget;
     int m_mainThreadDraws = 0;
-    std::function<bool()> m_hold;
+    std::function<bool(size_t)> m_hold;
     std::vector<std::shared_ptr<PageDrawResult>> m_held; // in the order they came
     // Regions asked for whose results are not laid in yet, oldest first: sent with every request.
     std::vector<std::shared_ptr<PageDrawRequest>> m_regions;

@@ -359,7 +359,7 @@ bool PageRenderer::take(PageDrawResult result)
     if (whole && asked.page->revision() == page.revision() && sharp(pageNum, asked.pdf)) {
         return false; // there already
     }
-    if (m_hold && m_hold()) {
+    if (m_hold && m_hold(pageNum)) {
         m_held.push_back(std::make_shared<PageDrawResult>(std::move(result)));
         return false;
     }
@@ -453,7 +453,7 @@ void PageRenderer::noteLaid(size_t pageNum, QRectF area, quint64 sequence)
     laid.push_back({area, sequence});
 }
 
-void PageRenderer::setHold(std::function<bool()> hold)
+void PageRenderer::setHold(std::function<bool(size_t)> hold)
 {
     m_hold = std::move(hold);
 }
@@ -490,6 +490,11 @@ bool PageRenderer::current(size_t pageNum, const Settings &settings) const
     const Picture &picture = m_pictures[pageNum];
     return picture.ink && !picture.stale && picture.zoom == settings.zoom && picture.devicePixelRatio == settings.devicePixelRatio
         && picture.revision == m_document.pages.at(pageNum).revision();
+}
+
+qreal PageRenderer::bufferZoom(size_t pageNum) const
+{
+    return pageNum < m_buffers.size() && !m_buffers[pageNum].isNull() ? m_pictures[pageNum].zoom : 0.0;
 }
 
 void PageRenderer::pageChangedWhole(size_t pageNum)
@@ -634,9 +639,10 @@ void PageRenderer::renderDirty(const Settings &settings)
     }
 }
 
-void PageRenderer::paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, qreal zoom, bool last)
+void PageRenderer::paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, bool last)
 {
-    if (m_buffers.at(pageNum).isNull()) {
+    const qreal zoom = bufferZoom(pageNum);
+    if (zoom <= 0.0) {
         return; // out of view: rendered whole, with the stroke, when it comes into view
     }
     QPainter painter;

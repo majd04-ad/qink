@@ -90,11 +90,14 @@ void HighlighterTool::addPoint(QPointF pagePos)
     // Only the region around the new segment changes: there the overlay is cleared and the whole
     // stroke drawn again, clipped to it.
     const QRect changed = canvasRect(previous, pagePos);
-    const qreal zoom = m_host.zoom();
+    // The overlay is of the page's picture, at its zoom, stretched with it if of another.
+    const qreal zoom = m_host.paintZoom(m_pageNum);
+    const qreal toOverlay = zoom / m_host.zoom();
     const QPointF pageTopLeft = m_host.pageLayout().toCanvas(QPointF(0.0, 0.0), m_pageNum);
     ToolOverlay &overlay = m_host.overlay();
     QPainter painter(&overlay.pixmap());
-    const QRectF region = overlay.clearForPainting(painter, QRectF(changed).translated(-pageTopLeft));
+    const QRectF onPage = QRectF(changed).translated(-pageTopLeft);
+    const QRectF region = overlay.clearForPainting(painter, QRectF(onPage.topLeft() * toOverlay, onPage.size() * toOverlay));
     painter.setRenderHints(PageRenderer::RenderHints);
     if (m_stroke.points.size() == 1) {
         m_stroke.paint(painter, zoom); // a dot
@@ -112,7 +115,7 @@ void HighlighterTool::paintNear(QPainter &painter, const QRectF &region) const
     // stretch of them outlined as Stroke::paint outlines the whole (what the outline does at a
     // point depends on that point's neighbours alone), all filled at once. Where a stretch ends,
     // its round end lies within the left-out segment's reach, which is away from the region.
-    const qreal zoom = m_host.zoom();
+    const qreal zoom = m_host.paintZoom(m_pageNum);
     const qreal width = m_stroke.penWidth * zoom;
     const qreal halfWidth = width / 2.0;
     const qreal tolerance = QInkDoc::outlineTolerance(painter);
@@ -222,6 +225,8 @@ void HighlighterTool::commitStroke()
 {
     m_stroke.finalize(); // as the pen's: too short to see, it is a dot
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
+    // On the page at once, as the overlay is cleared: its region is drawn again on a worker thread.
+    m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
 }
 
 void HighlighterTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const
