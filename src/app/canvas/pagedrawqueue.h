@@ -50,7 +50,7 @@ public:
 
     // Draws these, in this order. Requests waiting that are not among them are dropped, and pages
     // being drawn that are not are stopped: their pictures never come. Two requests are the same
-    // when their page number, generation, page revision, settings and region match; one asked for
+    // when their page number, generation, page revision, settings, region and PDF picture match; one asked for
     // again is not drawn twice.
     void request(std::vector<PageDrawRequest> wanted);
 
@@ -65,8 +65,9 @@ public:
     int drawnOnMainThread() const; // pages drawn on the GUI thread while threaded: always 0
 
 signals:
-    // A page is drawn; on the GUI thread.
-    void drawn(const PageDrawResult &result);
+    // A page is drawn; on the GUI thread. A receiver may move the result away, the picture with
+    // it: it is the picture's only copy, which a QPixmap takes over without copying its pixels.
+    void drawn(PageDrawResult &result);
 
 private:
     // Shared by the GUI thread and the worker drawing it.
@@ -86,7 +87,7 @@ private:
     // A worker: draws jobs from the front of m_waiting until none are left.
     void work();
     // On the GUI thread: a job drawn (or stopped, image null) is let go, its picture told.
-    void finish(quint64 sequence, const QImage &image, bool stopped);
+    void finish(quint64 sequence, QImage image, bool stopped);
 
     QThreadPool m_pool;
     // On the GUI thread: every job not yet finished, by sequence, holding its page.

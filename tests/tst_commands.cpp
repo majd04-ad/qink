@@ -6,6 +6,7 @@
 // canvas shows (its state, page buffers and size) is checked too. tst_editor checks the commands
 // on an editor alone.
 
+#include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
 #include "app/canvas/ruler.h"
@@ -3317,7 +3318,7 @@ void TestCommands::rendererKeepsBuffersForPagesInView()
     PageRenderer renderer(document);
     const PageRenderer::Settings settings{1.5, 2.0};
 
-    renderer.renderVisible(settings, 1, 1);
+    renderer.requestPages(settings, 1, 1, 1, 1);
     QCOMPARE(renderer.buffers().size(), size_t(3));
     QVERIFY(renderer.buffers().at(0).isNull());
     QCOMPARE(renderer.buffers().at(1).size(), QSize(1785, 2526)); // 595 x 842 x 1.5 x 2
@@ -3337,7 +3338,7 @@ void TestCommands::rendererRedrawsDirtyRegions()
     QInkDoc::Document document;
     PageRenderer renderer(document);
     const PageRenderer::Settings settings{1.0, 1.0};
-    renderer.renderVisible(settings, 0, 0);
+    renderer.requestPages(settings, 0, 0, 0, 0);
     QCOMPARE(renderer.buffers().at(0).toImage().pixelColor(105, 102), QColor(Qt::white));
 
     document.pages.edit(0).appendElement(strokeAt(100, 100)); // marks its dirty rect
@@ -3368,7 +3369,7 @@ void TestCommands::regionsDrawnAgainLeaveNoSeams()
     document.pages.edit(0).setBackground(QInkDoc::PageBackground::fromXournal(style, u""));
     PageRenderer renderer(document);
     const PageRenderer::Settings settings{1.5, devicePixelRatio};
-    renderer.renderVisible(settings, 0, 0);
+    renderer.requestPages(settings, 0, 0, 0, 0);
     const QImage whole = renderer.buffers().at(0).toImage();
 
     for (int i = 0; i < 40; ++i) {
@@ -3397,7 +3398,7 @@ void TestCommands::rendererLeavesPagesOutOfViewAlone()
     document.pages.push_back(document.pages.at(0));
     PageRenderer renderer(document);
     const PageRenderer::Settings settings{1.0, 1.0};
-    renderer.renderVisible(settings, 0, 0);
+    renderer.requestPages(settings, 0, 0, 0, 0);
     QVERIFY(renderer.buffers().at(1).isNull());
 
     document.pages.edit(1).appendElement(strokeAt(100, 100));
@@ -3405,7 +3406,7 @@ void TestCommands::rendererLeavesPagesOutOfViewAlone()
     QVERIFY(renderer.buffers().at(1).isNull());
     QVERIFY(document.pages[1].dirtyRect().isNull());
 
-    renderer.renderVisible(settings, 1, 1);
+    renderer.requestPages(settings, 1, 1, 1, 1);
     QVERIFY(renderer.buffers().at(1).toImage().pixelColor(105, 102) != QColor(Qt::white));
 }
 
@@ -3457,6 +3458,9 @@ void TestCommands::initTestCase()
     // Recovery copies of the windows made here go into a folder of this run's own.
     static QTemporaryDir recovery;
     QInkDoc::Recovery::setDefaultFolder(recovery.path());
+    // Pages drawn at once when asked for, as these tests look at them straight after: drawing
+    // them on worker threads is tested in tst_drawing.
+    PageDrawQueue::setThreaded(false);
 }
 
 // Not undo commands: opening a file (from the command line, or the system's file-open request)

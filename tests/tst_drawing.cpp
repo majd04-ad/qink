@@ -7,13 +7,20 @@
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/tools/shapegeometry.h"
+#include "app/canvas/widget.h"
+#include "core/editing/commands.h"
+#include "core/editing/editor.h"
+#include "core/model/document.h"
 #include "core/model/page.h"
 #include "core/model/pagebackground.h"
 #include "core/model/stroke.h"
 #include "lookcompare.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QPainter>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QThread>
 #include <QtTest>
 
@@ -296,6 +303,70 @@ PageDrawRequest requestOf(std::shared_ptr<const QInkDoc::Page> page, size_t page
     return request;
 }
 
+// A page of handwriting on paper of a colour of its own.
+QInkDoc::Page densePage(int strokes, quint64 seed, QColor paper = Qt::white)
+{
+    QInkDoc::Page page = *pageOf(strokes, seed);
+    page.setBackgroundColor(paper);
+    return page;
+}
+
+// A canvas as the window shows it, on a document of pages.
+struct Canvas {
+    QScrollArea area;
+    Widget *widget;
+
+    explicit Canvas(QInkDoc::Document document)
+    {
+        area.resize(800, 600);
+        widget = new Widget(&area);
+        area.show();
+        widget->setDocument(std::move(document));
+    }
+
+    const PageRenderer &pictures() const
+    {
+        return widget->pageRenderer();
+    }
+    // The pages in view, as the canvas finds them.
+    std::pair<size_t, size_t> visible() const
+    {
+        const QInkDoc::PageLayout layout = widget->pageLayout();
+        const int top = area.verticalScrollBar()->value();
+        return {layout.pageAt(top), layout.pageAt(top + area.viewport()->height())};
+    }
+    bool sharp(size_t pageNum) const
+    {
+        return pictures().pictureZoom(pageNum) == widget->zoom()
+            && pictures().pictureRevision(pageNum) == widget->editor().document().pages.at(pageNum).revision();
+    }
+    bool visibleSharp() const
+    {
+        const auto [first, last] = visible();
+        for (size_t i = first; i <= last; ++i) {
+            if (!sharp(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    void scrollTo(size_t pageNum, int below = 0)
+    {
+        area.verticalScrollBar()->setValue(qRound(widget->pageLayout().toCanvas(QPointF(0, 0), pageNum).y()) + below);
+        widget->updateAllPageBuffers(); // as the window does when it scrolls
+    }
+};
+
+QInkDoc::Document documentOf(int pages, int strokes, bool coloured = false)
+{
+    QInkDoc::Document document;
+    document.pages.clear();
+    for (int i = 0; i < pages; ++i) {
+        document.pages.push_back(densePage(strokes, static_cast<quint64>(i + 1), coloured ? QColor::fromHsv(i * 37 % 360, 60, 250) : QColor(Qt::white)));
+    }
+    return document;
+}
+
 } // namespace
 
 class TestDrawing : public QObject
@@ -316,6 +387,18 @@ private slots:
     void queueNeverDrawsOnTheMainThread();
     void queueDrawsAtOnceWhenNotThreaded();
     void queueHasOneThreadOnOneCore();
+    void pageComingIntoViewIsDrawnOnAThread();
+    void pageWithAPictureNeverGoesBlank();
+    void newPageShowsItsPaperAtOnce();
+    void pagesNearTheViewAreKept();
+    void keptPicturesStayWithinTheBudget();
+    void staleResultIsNotShown();
+    void resultForAPageMovedMeanwhileIsDropped();
+    void newDocumentDropsPicturesOfTheOld();
+    void closingWhileAPageIsDrawnIsQuick();
+    void otherDisplayScaleDrawsAgain();
+    void pictureIsLaidInWithoutACopy();
+    void pictureOfAnOpaquePageNeedsNoScan();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -539,6 +622,203 @@ void TestDrawing::queueHasOneThreadOnOneCore()
     QCOMPARE(PageDrawQueue::threadsFor(1), 1);
     QCOMPARE(PageDrawQueue::threadsFor(2), 1);
     QCOMPARE(PageDrawQueue::threadsFor(8), 7);
+}
+
+// A page scrolled into view shows its paper at once and its ink once a worker has drawn it: the
+// main thread never draws it.
+void TestDrawing::pageComingIntoViewIsDrawnOnAThread()
+{
+    Canvas canvas(documentOf(8, 3000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.scrollTo(5);
+    const auto [first, last] = canvas.visible();
+    for (size_t i = first; i <= last; ++i) {
+        const QPixmap &buffer = canvas.widget->pageBuffers().at(i);
+        QVERIFY(!buffer.isNull());
+        QCOMPARE(buffer.width(), canvas.widget->editor().document().pages.at(i).pixelWidth(canvas.widget->zoom(), canvas.widget->devicePixelRatio()));
+    }
+    QTRY_VERIFY(canvas.visibleSharp());
+    QCOMPARE(canvas.widget->drawQueue().drawnOnMainThread(), 0);
+}
+
+// While a zoom is drawn sharp, every page in view shows something: its old picture stretched,
+// never nothing.
+void TestDrawing::pageWithAPictureNeverGoesBlank()
+{
+    Canvas canvas(documentOf(4, 2000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
+    QElapsedTimer timer;
+    timer.start();
+    while (!canvas.visibleSharp() && timer.elapsed() < 20000) {
+        const auto [first, last] = canvas.visible();
+        for (size_t i = first; i <= last; ++i) {
+            QVERIFY(!canvas.widget->pageBuffers().at(i).isNull());
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    }
+    QVERIFY(canvas.visibleSharp());
+}
+
+// A page inserted in view shows its paper at once.
+void TestDrawing::newPageShowsItsPaperAtOnce()
+{
+    Canvas canvas(documentOf(2, 100));
+    QTRY_VERIFY(canvas.visibleSharp());
+    QInkDoc::Page page;
+    page.setWidth(595);
+    page.setHeight(842);
+    page.setBackgroundColor(QColor(200, 230, 255));
+    canvas.widget->editor().undoStack().push(new InsertPageCommand(&canvas.widget->editor(), 0, page));
+    const QPixmap &buffer = canvas.widget->pageBuffers().at(0);
+    QVERIFY(!buffer.isNull());
+    QCOMPARE(buffer.toImage().pixelColor(5, 5), QColor(200, 230, 255));
+}
+
+// Pages within a screen's height of the view are drawn after it and kept; farther ones are not.
+void TestDrawing::pagesNearTheViewAreKept()
+{
+    Canvas canvas(documentOf(10, 200));
+    canvas.scrollTo(4, 100); // page 4 alone in view: 3 and 5 are each within a screen's height
+    QCOMPARE(canvas.visible(), std::make_pair(size_t(4), size_t(4)));
+    QTRY_VERIFY(canvas.sharp(3) && canvas.sharp(5));
+    QVERIFY(canvas.widget->pageBuffers().at(9).isNull());
+    QCOMPARE(canvas.pictures().pictureZoom(9), 0.0);
+}
+
+// The kept pictures beyond the view take no more than their budget.
+void TestDrawing::keptPicturesStayWithinTheBudget()
+{
+    Canvas canvas(documentOf(10, 200));
+    const QInkDoc::Page &page = canvas.widget->editor().document().pages.at(0);
+    const qint64 onePage = qint64(page.pixelWidth(canvas.widget->zoom(), canvas.widget->devicePixelRatio()))
+        * page.pixelHeight(canvas.widget->zoom(), canvas.widget->devicePixelRatio()) * 4;
+    canvas.widget->pageRenderer().setKeptBudget(onePage + onePage / 2);
+    canvas.scrollTo(4);
+    const auto [first, last] = canvas.visible();
+    QTRY_VERIFY(canvas.visibleSharp());
+    QTest::qWait(200);
+    int kept = 0;
+    for (size_t i = 0; i < 10; ++i) {
+        if ((i < first || i > last) && !canvas.widget->pageBuffers().at(i).isNull()) {
+            ++kept;
+        }
+    }
+    QCOMPARE(kept, 1);
+}
+
+// Two zooms back to back: what was drawn for the first never shows.
+void TestDrawing::staleResultIsNotShown()
+{
+    Canvas canvas(documentOf(4, 3000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    const qreal start = canvas.widget->zoom();
+    canvas.widget->zoomTo(start * 1.5);
+    canvas.widget->zoomTo(start * 0.8);
+    QElapsedTimer timer;
+    timer.start();
+    while (!canvas.visibleSharp() && timer.elapsed() < 20000) {
+        for (size_t i = 0; i < 4; ++i) {
+            QVERIFY(canvas.pictures().pictureZoom(i) != start * 1.5);
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    }
+    QVERIFY(canvas.visibleSharp());
+}
+
+// A page moved while pages are drawn: each page shows its own picture, not that of the page that
+// was at its place.
+void TestDrawing::resultForAPageMovedMeanwhileIsDropped()
+{
+    Canvas canvas(documentOf(3, 3000, true));
+    canvas.widget->editor().undoStack().push(new MovePageCommand(&canvas.widget->editor(), 0, 1));
+    QTRY_VERIFY(canvas.sharp(0) && canvas.sharp(1));
+    QTest::qWait(300);
+    for (size_t i = 0; i < 2; ++i) {
+        QCOMPARE(canvas.widget->pageBuffers().at(i).toImage().pixelColor(2, 2).rgba(), canvas.widget->editor().document().pages.at(i).backgroundColor().rgba());
+    }
+}
+
+// Another document opened while pages of the first are drawn: they never show.
+void TestDrawing::newDocumentDropsPicturesOfTheOld()
+{
+    Canvas canvas(documentOf(3, 3000, true));
+    QInkDoc::Document other = documentOf(3, 10);
+    for (size_t i = 0; i < 3; ++i) {
+        other.pages.edit(i).setBackgroundColor(QColor(10, 20, 30));
+    }
+    canvas.widget->setDocument(std::move(other));
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 1500) {
+        const QPixmap &buffer = canvas.widget->pageBuffers().at(0);
+        if (!buffer.isNull()) {
+            QCOMPARE(buffer.toImage().pixelColor(2, 2), QColor(10, 20, 30));
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+    }
+    QVERIFY(canvas.visibleSharp());
+}
+
+// Closing a window while dense pages are drawn does not wait for them.
+void TestDrawing::closingWhileAPageIsDrawnIsQuick()
+{
+    auto canvas = std::make_unique<Canvas>(documentOf(4, 40000));
+    canvas->widget->zoomTo(3.0);
+    QTRY_VERIFY(canvas->widget->drawQueue().running() > 0);
+    QElapsedTimer timer;
+    timer.start();
+    canvas.reset();
+    QVERIFY2(timer.elapsed() < 200, qPrintable(QString::number(timer.elapsed())));
+}
+
+// Pages asked for at another display scale (the window moved to another screen) are drawn again,
+// and what was drawn at the old one is not laid in.
+void TestDrawing::otherDisplayScaleDrawsAgain()
+{
+    QInkDoc::Document document = documentOf(2, 3000);
+    PageRenderer renderer(document);
+    PageDrawQueue queue;
+    renderer.setQueue(&queue);
+    connect(&queue, &PageDrawQueue::drawn, this, [&renderer](const PageDrawResult &result) {
+        renderer.take(result);
+    });
+    renderer.requestPages({1.0, 1.0}, 0, 1, 0, 1);
+    renderer.requestPages({1.0, 2.0}, 0, 1, 0, 1);
+    QTRY_VERIFY(renderer.pictureZoom(0) == 1.0 && renderer.pictureZoom(1) == 1.0 && renderer.buffers().at(1).devicePixelRatio() == 2.0);
+    QCOMPARE(renderer.buffers().at(0).width(), document.pages.at(0).pixelWidth(1.0, 2.0));
+    QCOMPARE(renderer.buffers().at(0).devicePixelRatio(), 2.0);
+}
+
+// A picture drawn becomes the page's buffer as it is: copying it would take the GUI thread some
+// milliseconds a page, and freeing the copy makes glibc keep later large blocks on the heap,
+// where they must be cleared (see PageRenderer::emptyOverlay).
+void TestDrawing::pictureIsLaidInWithoutACopy()
+{
+    QInkDoc::Document document = documentOf(1, 50);
+    PageRenderer renderer(document);
+    PageDrawQueue queue;
+    renderer.setQueue(&queue);
+    const uchar *drawn = nullptr;
+    connect(&queue, &PageDrawQueue::drawn, this, [&renderer, &drawn](PageDrawResult &result) {
+        drawn = result.image.constBits();
+        renderer.take(std::move(result));
+    });
+    renderer.requestPages({1.0, 1.0}, 0, 0, 0, 0);
+    QTRY_VERIFY(renderer.pictureZoom(0) == 1.0);
+    QVERIFY(drawn != nullptr);
+    QCOMPARE(renderer.buffers().at(0).toImage().constBits(), drawn);
+}
+
+// A page's picture is drawn in an opaque format when its paper is opaque: of one that may have
+// alpha, QPixmap first reads every pixel to find whether it has, some milliseconds on the GUI
+// thread for a large page. Paper that is see-through keeps its alpha.
+void TestDrawing::pictureOfAnOpaquePageNeedsNoScan()
+{
+    QInkDoc::Page page = densePage(20, 1, QColor(Qt::white));
+    QVERIFY(!PageRenderer::draw(page, {1.0, 1.0}, QRectF(), QImage()).hasAlphaChannel());
+    page.setBackgroundColor(QColor(255, 255, 255, 128));
+    QVERIFY(PageRenderer::draw(page, {1.0, 1.0}, QRectF(), QImage()).hasAlphaChannel());
 }
 
 QTEST_MAIN(TestDrawing)

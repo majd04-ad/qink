@@ -7,6 +7,7 @@
 
 #include "app/appsettings.h"
 #include "app/canvas/frameclock.h"
+#include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/realsize.h"
 #include "app/canvas/widget.h"
 #include "app/input/glide.h"
@@ -767,6 +768,9 @@ void TestInput::initTestCase()
     // Recovery copies of the windows made here go into a folder of this run's own.
     static QTemporaryDir recovery;
     QInkDoc::Recovery::setDefaultFolder(recovery.path());
+    // Pages drawn at once when asked for, as these tests look at them straight after: drawing
+    // them on worker threads is tested in tst_drawing.
+    PageDrawQueue::setThreaded(false);
 }
 
 void TestInput::init()

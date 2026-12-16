@@ -22,6 +22,7 @@
 #include <functional>
 #include <optional>
 
+#include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
 #include "app/canvas/ruler.h"
@@ -90,6 +91,9 @@ public:
     const std::vector<QPixmap> &pageBuffers() const;
     // Draws the PDF pages in view on a thread of its own.
     PdfRenderQueue &pdfQueue();
+    PageDrawQueue &drawQueue(); // draws the pages on worker threads
+    const PageRenderer &pageRenderer() const; // the pictures of the pages
+    PageRenderer &pageRenderer();
     // What asks for the password of a PDF pasted from another document.
     void setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt);
 
@@ -385,6 +389,7 @@ private:
     bool pageVisible(size_t buffNum) const;
     size_t firstVisiblePage() const;
     size_t lastVisiblePage() const;
+    QRect pageArea(size_t pageNum) const; // where the page lies on the canvas, rounded out
     PageRenderer::Settings renderSettings() const override;
 
     // ToolHost
@@ -428,6 +433,7 @@ private:
     QInkDoc::Editor m_editor;
     PageRenderer m_renderer; // renders m_editor's document: declared after it
     PdfRenderQueue m_pdfQueue;
+    PageDrawQueue m_drawQueue; // after m_renderer and the document: stopped and waited for first
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt;
     // Asks for the pictures of the PDF pages in view, at the canvas's zoom and display scale.
     void requestPdfPages();

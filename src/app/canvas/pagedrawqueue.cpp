@@ -52,7 +52,7 @@ int PageDrawQueue::threadsFor(int idealThreadCount)
 bool PageDrawQueue::same(const PageDrawRequest &a, const PageDrawRequest &b)
 {
     return a.pageNum == b.pageNum && a.generation == b.generation && a.page && b.page && a.page->revision() == b.page->revision() && a.settings == b.settings
-        && a.region == b.region;
+        && a.region == b.region && a.pdf.cacheKey() == b.pdf.cacheKey();
 }
 
 void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
@@ -60,8 +60,9 @@ void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
     if (!threaded()) {
         for (PageDrawRequest &request : wanted) {
             request.sequence = ++m_sequence;
-            const QImage image = PageRenderer::draw(*request.page, request.settings, request.region, request.pdf);
-            emit drawn(PageDrawResult{std::move(request), image});
+            QImage image = PageRenderer::draw(*request.page, request.settings, request.region, request.pdf);
+            PageDrawResult result{std::move(request), std::move(image)};
+            emit drawn(result);
         }
         return;
     }
@@ -148,14 +149,14 @@ void PageDrawQueue::work()
         }
         QMetaObject::invokeMethod(
             this,
-            [this, sequence, image, stopped] {
-                finish(sequence, image, stopped);
+            [this, sequence, image = std::move(image), stopped]() mutable {
+                finish(sequence, std::move(image), stopped);
             },
             Qt::QueuedConnection);
     }
 }
 
-void PageDrawQueue::finish(quint64 sequence, const QImage &image, bool stopped)
+void PageDrawQueue::finish(quint64 sequence, QImage image, bool stopped)
 {
     const auto found = m_jobs.find(sequence);
     if (found == m_jobs.end()) {
@@ -166,7 +167,7 @@ void PageDrawQueue::finish(quint64 sequence, const QImage &image, bool stopped)
     if (stopped || entry.job->stop || image.isNull()) {
         return;
     }
-    PageDrawResult result{entry.job->request, image};
+    PageDrawResult result{entry.job->request, std::move(image)};
     result.request.page = entry.page;
     emit drawn(result);
 }
