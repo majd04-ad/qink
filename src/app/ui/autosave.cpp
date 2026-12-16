@@ -164,8 +164,8 @@ void Autosave::askHeldTooLarge()
     if (!m_heldTooLarge || m_askingTooLarge || (!m_finishingSaves && m_canvas.gestureUnderWay())) {
         return;
     }
-    m_askingTooLarge = std::exchange(m_heldTooLarge, std::nullopt);
-    const HeldTooLarge &asking = *m_askingTooLarge;
+    const HeldTooLarge asking = *std::exchange(m_heldTooLarge, std::nullopt);
+    m_askingTooLarge = asking;
     bool save = asking.saving.document == m_document;
     if (save && m_tooLargeQuestion) {
         // Runs an event loop: saves finishing meanwhile are held (tooLarge) for this answer.
