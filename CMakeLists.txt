@@ -153,6 +153,8 @@ add_library(QInkCore STATIC
     src/core/model/pdfsource.h
     src/core/model/stroke.cpp
     src/core/model/stroke.h
+    src/core/model/strokeoutline.cpp
+    src/core/model/strokeoutline.h
     src/core/model/text.cpp
     src/core/model/text.h
     src/core/view/pagelayout.cpp

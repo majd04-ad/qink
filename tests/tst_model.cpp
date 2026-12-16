@@ -15,6 +15,7 @@
 #include "core/model/pdfsource.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
+#include "core/model/strokeoutline.h"
 #include "core/model/text.h"
 #include "core/view/pagelayout.h"
 #include "photofixture.h"
@@ -162,6 +163,11 @@ private Q_SLOTS:
     void polygonHelpers();
     void transformStringRoundTrip();
     void pagePaintsOnlyElementsInRegion();
+    void outlineOfTwoPointsIsACapsule();
+    void outlineCoversEveryDisc();
+    void outlineHasNoGapAtAHairpin();
+    void outlineOfRepeatedPointsIsFinite();
+    void outlineOfNoWidthIsEmpty();
     void layoutStacksPagesWithGaps();
     void layoutFindsThePageAtAHeight_data();
     void layoutFindsThePageAtAHeight();
@@ -1735,6 +1741,73 @@ void TestModel::copyFreedOnAnotherThreadWhileEditing()
     }
     QCOMPARE(list.at(0).elements().size(), size_t(401));
     QCOMPARE(list.at(1).elements().size(), size_t(1));
+}
+
+// The outline of a stroke: as wide as each point's width, round at its ends and turns.
+void TestModel::outlineOfTwoPointsIsACapsule()
+{
+    const QPainterPath outline = QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(100, 0)}), {10.0, 10.0}, 0.0001);
+    const QRectF bounds = outline.boundingRect();
+    QVERIFY(std::abs(bounds.left() + 5) < 0.01 && std::abs(bounds.top() + 5) < 0.01);
+    QVERIFY(std::abs(bounds.width() - 110) < 0.01 && std::abs(bounds.height() - 10) < 0.01);
+    QVERIFY(outline.contains(QPointF(50, 4.9)));
+    QVERIFY(!outline.contains(QPointF(50, 5.1)));
+    QVERIFY(outline.contains(QPointF(-4.9, 0)));
+    QVERIFY(!outline.contains(QPointF(-5.1, 0)));
+    QVERIFY(outline.contains(QPointF(104.9, 0)));
+}
+
+void TestModel::outlineCoversEveryDisc()
+{
+    // A wobbly line whose width goes smoothly from 3 to 9, as pressure makes it, with sharp turns
+    // between points close together: around every point, the disc of its width is inside.
+    QPolygonF points;
+    QVector<qreal> widths;
+    qreal angle = 0.3;
+    QPointF at(50, 50);
+    for (int i = 0; i < 60; ++i) {
+        points.append(at);
+        widths.append(6.0 + 3.0 * std::sin(i * 0.15));
+        angle += 0.9 * std::sin(i * 1.7);
+        at += QPointF(std::cos(angle), std::sin(angle)) * (1.0 + (i % 5));
+    }
+    const QPainterPath outline = QInkDoc::strokeOutline(points, widths, 0.01);
+    for (qsizetype i = 0; i < points.size(); ++i) {
+        const qreal radius = 0.95 * widths.at(i) / 2;
+        for (int k = 0; k < 16; ++k) {
+            const QPointF probe = points.at(i) + QPointF(std::cos(k * 0.3927), std::sin(k * 0.3927)) * radius;
+            QVERIFY2(outline.contains(probe), qPrintable(QStringLiteral("point %1, angle %2").arg(i).arg(k)));
+        }
+    }
+}
+
+void TestModel::outlineHasNoGapAtAHairpin()
+{
+    const QPainterPath outline = QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(100, 0), QPointF(0, 1)}), {10.0, 10.0, 10.0}, 0.01);
+    QVERIFY(outline.contains(QPointF(104.9, 0.5)));
+    QVERIFY(outline.contains(QPointF(50, 0.5)));
+    QVERIFY(outline.contains(QPointF(50, 5.5)));
+}
+
+void TestModel::outlineOfRepeatedPointsIsFinite()
+{
+    QPolygonF points;
+    for (int i = 0; i < 5; ++i) {
+        points.append(QPointF(10, 10));
+    }
+    points.append(QPointF(30, 10));
+    points.append(QPointF(30, 30));
+    const QPainterPath outline = QInkDoc::strokeOutline(points, QVector<qreal>(points.size(), 4.0), 0.01);
+    const QRectF bounds = outline.boundingRect();
+    QVERIFY(std::isfinite(bounds.width()) && std::isfinite(bounds.height()));
+    QVERIFY(!bounds.isEmpty());
+    QVERIFY(outline.contains(QPointF(10, 11.9))); // the repeated point is a disc
+}
+
+void TestModel::outlineOfNoWidthIsEmpty()
+{
+    QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(10, 10), QPointF(20, 0)}), {0.0, 0.0, 0.0}, 0.01).isEmpty());
+    QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0)}), {4.0}, 0.01).isEmpty());
 }
 
 QTEST_MAIN(TestModel)
