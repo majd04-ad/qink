@@ -49,10 +49,13 @@ int PageDrawQueue::threadsFor(int idealThreadCount)
     return std::max(1, idealThreadCount - 1);
 }
 
-bool PageDrawQueue::same(const PageDrawRequest &a, const PageDrawRequest &b)
+bool PageDrawQueue::same(const Entry &entry, const PageDrawRequest &request)
 {
-    return a.pageNum == b.pageNum && a.generation == b.generation && a.page && b.page && a.page->revision() == b.page->revision() && a.settings == b.settings
-        && a.region == b.region && a.pdf.cacheKey() == b.pdf.cacheKey();
+    // In place: the job's request (its page held beside it) is not copied for each comparison.
+    const PageDrawRequest &asked = entry.job->request;
+    return asked.pageNum == request.pageNum && asked.generation == request.generation && entry.page && request.page
+        && entry.page->revision() == request.page->revision() && asked.settings == request.settings && asked.region == request.region
+        && asked.pdf.cacheKey() == request.pdf.cacheKey();
 }
 
 void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
@@ -74,9 +77,7 @@ void PageDrawQueue::request(std::vector<PageDrawRequest> wanted)
         for (PageDrawRequest &request : wanted) {
             const auto found = std::find_if(m_jobs.begin(), m_jobs.end(), [&request](const auto &item) {
                 const Entry &entry = item.second;
-                PageDrawRequest asked = entry.job->request;
-                asked.page = entry.page;
-                return !entry.job->stop && same(asked, request);
+                return !entry.job->stop && same(entry, request);
             });
             if (found != m_jobs.end()) {
                 kept.push_back(found->first);

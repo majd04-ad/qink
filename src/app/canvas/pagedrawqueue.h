@@ -83,7 +83,8 @@ private:
         std::shared_ptr<const QInkDoc::Page> page;
     };
 
-    static bool same(const PageDrawRequest &a, const PageDrawRequest &b);
+    // Whether a job is of the same drawing as a request (see request()).
+    static bool same(const Entry &entry, const PageDrawRequest &request);
     // A worker: draws jobs from the front of m_waiting until none are left.
     void work();
     // On the GUI thread: a job drawn (or stopped, image null) is let go, its picture told.

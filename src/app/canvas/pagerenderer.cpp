@@ -88,8 +88,15 @@ bool PageRenderer::sharp(size_t pageNum, const QImage &pdf) const
 {
     const Picture &picture = m_pictures.at(pageNum);
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
-    return picture.ink && !picture.stale && picture.zoom == m_settings.zoom && picture.devicePixelRatio == m_settings.devicePixelRatio
-        && picture.revision == page.revision() && (!page.hasPdf() || picture.pdfKey == pdf.cacheKey());
+    if (!current(pageNum, m_settings)) {
+        return false;
+    }
+    // Its PDF page: a picture with one is not drawn again with a picture of the PDF page of another
+    // size, or none (a new window's, or one the PDF pictures' budget let go): only with one of its
+    // own size, newer.
+    const bool exact =
+        pdf.size() == QSize(page.pixelWidth(m_settings.zoom, m_settings.devicePixelRatio), page.pixelHeight(m_settings.zoom, m_settings.devicePixelRatio));
+    return !page.hasPdf() || picture.pdfKey == pdf.cacheKey() || (picture.pdfKey != 0 && !exact);
 }
 
 void PageRenderer::placeholder(size_t pageNum)
@@ -248,6 +255,16 @@ qreal PageRenderer::pictureZoom(size_t pageNum) const
 quint64 PageRenderer::pictureRevision(size_t pageNum) const
 {
     return pageNum < m_pictures.size() && m_pictures[pageNum].ink && !m_pictures[pageNum].stale ? m_pictures[pageNum].revision : 0;
+}
+
+bool PageRenderer::current(size_t pageNum, const Settings &settings) const
+{
+    if (pageNum >= m_pictures.size()) {
+        return false;
+    }
+    const Picture &picture = m_pictures[pageNum];
+    return picture.ink && !picture.stale && picture.zoom == settings.zoom && picture.devicePixelRatio == settings.devicePixelRatio
+        && picture.revision == m_document.pages.at(pageNum).revision();
 }
 
 void PageRenderer::pageChangedWhole(size_t pageNum)

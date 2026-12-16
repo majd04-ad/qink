@@ -390,6 +390,9 @@ private:
     size_t firstVisiblePage() const;
     size_t lastVisiblePage() const;
     QRect pageArea(size_t pageNum) const; // where the page lies on the canvas, rounded out
+    // A tool at work on the pages, which draws on their buffers: pages drawn meanwhile are held
+    // back until it is done. The hand scrolls them and draws nothing.
+    bool drawingOnPages() const;
     PageRenderer::Settings renderSettings() const override;
 
     // ToolHost
@@ -435,8 +438,9 @@ private:
     PdfRenderQueue m_pdfQueue;
     PageDrawQueue m_drawQueue; // after m_renderer and the document: stopped and waited for first
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt;
-    // Asks for the pictures of the PDF pages in view, at the canvas's zoom and display scale.
-    void requestPdfPages();
+    // Asks for the pictures of the PDF pages in view, then of those kept beyond it, at the canvas's
+    // zoom and display scale.
+    void requestPdfPages(size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept);
     // A PDF picture is drawn: the pages in view showing it are drawn again, now or after the gesture.
     void pdfPictureReady(const QString &entryName, int pageIndex, QSize size);
 

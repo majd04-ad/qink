@@ -350,6 +350,18 @@ struct Canvas {
         }
         return true;
     }
+    // The mouse, at a canvas position: drawn with as the pen is.
+    void mouse(QEvent::Type type, QPointF pos)
+    {
+        const Qt::MouseButton changed = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(Qt::LeftButton);
+        QMouseEvent event(type, pos, widget->mapToGlobal(pos), changed, buttons, Qt::NoModifier);
+        QApplication::sendEvent(widget, &event);
+    }
+    QPointF middleOfView() const
+    {
+        return widget->mapFrom(area.viewport(), QPointF(area.viewport()->rect().center()));
+    }
     void scrollTo(size_t pageNum, int below = 0)
     {
         area.verticalScrollBar()->setValue(qRound(widget->pageLayout().toCanvas(QPointF(0, 0), pageNum).y()) + below);
@@ -399,6 +411,11 @@ private slots:
     void otherDisplayScaleDrawsAgain();
     void pictureIsLaidInWithoutACopy();
     void pictureOfAnOpaquePageNeedsNoScan();
+    void handDragShowsPagesScrolledIntoView();
+    void resultsHeldWhileWritingAreLaidInAtPenLift();
+    void penDownStopsTheDrawOfItsPage();
+    void pictureWithItsPdfIsNotDrawnAgainWithout();
+    void pictureOfAnotherScaleIsNotCurrent();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -819,6 +836,95 @@ void TestDrawing::pictureOfAnOpaquePageNeedsNoScan()
     QVERIFY(!PageRenderer::draw(page, {1.0, 1.0}, QRectF(), QImage()).hasAlphaChannel());
     page.setBackgroundColor(QColor(255, 255, 255, 128));
     QVERIFY(PageRenderer::draw(page, {1.0, 1.0}, QRectF(), QImage()).hasAlphaChannel());
+}
+
+// Scrolling with the hand tool, the pages coming into view are laid in as they are drawn: the hand
+// paints nothing on them, so nothing is held back until it lets go.
+void TestDrawing::handDragShowsPagesScrolledIntoView()
+{
+    Canvas canvas(documentOf(8, 3000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::HAND);
+    const QPointF at = canvas.middleOfView();
+    canvas.mouse(QEvent::MouseButtonPress, at);
+    canvas.mouse(QEvent::MouseMove, at - QPointF(0, 5));
+    canvas.scrollTo(5, 100);
+    QTRY_VERIFY(canvas.visibleSharp()); // the mouse still down
+    canvas.mouse(QEvent::MouseButtonRelease, at - QPointF(0, 5));
+}
+
+// Pages drawn while the pen writes wait, and are laid in once it is up: none is lost.
+void TestDrawing::resultsHeldWhileWritingAreLaidInAtPenLift()
+{
+    Canvas canvas(documentOf(3, 2000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::PEN);
+    const QPointF at = canvas.middleOfView();
+    canvas.mouse(QEvent::MouseButtonPress, at);
+    canvas.mouse(QEvent::MouseMove, at + QPointF(10, 0));
+    canvas.widget->updateAllPageBuffers(true); // every page asked for again, as after a change of colour
+    QTRY_COMPARE(canvas.widget->drawQueue().waiting() + canvas.widget->drawQueue().running(), 0);
+    QCoreApplication::processEvents();
+    QVERIFY(!canvas.visibleSharp()); // held
+    canvas.mouse(QEvent::MouseButtonRelease, at + QPointF(10, 0));
+    QTRY_VERIFY(canvas.visibleSharp());
+}
+
+// The pen put down on a page still being drawn draws it at once (until pages are written on as
+// they are shown): the worker's draw of it is stopped, as it would hold a copy of the page.
+void TestDrawing::penDownStopsTheDrawOfItsPage()
+{
+    Canvas canvas(documentOf(1, 40000));
+    canvas.widget->zoomTo(3.0);
+    canvas.widget->updateAllPageBuffers();
+    QTRY_VERIFY(canvas.widget->drawQueue().running() == 1);
+    canvas.widget->setCurrentTool(Tool::PEN);
+    const QPointF at = canvas.middleOfView();
+    canvas.mouse(QEvent::MouseButtonPress, at);
+    QVERIFY(canvas.sharp(0));
+    QTRY_VERIFY_WITH_TIMEOUT(canvas.widget->drawQueue().running() == 0 && canvas.widget->drawQueue().waiting() == 0, 100);
+    canvas.mouse(QEvent::MouseButtonRelease, at);
+}
+
+// A page's picture with its PDF page is not drawn again without it, as when the PDF pictures are
+// not there yet in a new window: it would show without its PDF until they come.
+void TestDrawing::pictureWithItsPdfIsNotDrawnAgainWithout()
+{
+    PageDrawQueue::setThreaded(false);
+    QInkDoc::Document document = documentOf(1, 10);
+    auto source = std::make_shared<QInkDoc::PdfSource>();
+    source->entryName = QStringLiteral("pdfs/test.pdf");
+    document.pages.edit(0).setPdf(source, 0);
+    PageRenderer renderer(document);
+    PageDrawQueue queue;
+    renderer.setQueue(&queue);
+    const PageRenderer::Settings settings{1.0, 1.0};
+    renderer.requestPages(settings, 0, 0, 0, 0); // drawn, but not laid in: nothing takes it
+    QImage pdf(document.pages.at(0).pixelWidth(1.0), document.pages.at(0).pixelHeight(1.0), QImage::Format_RGB32);
+    pdf.fill(Qt::gray);
+    PageDrawRequest request;
+    request.page = document.pages.share(0);
+    request.settings = settings;
+    request.pdf = pdf;
+    QVERIFY(renderer.take(PageDrawResult{request, PageRenderer::draw(*request.page, settings, QRectF(), pdf)}));
+    int asked = 0;
+    connect(&queue, &PageDrawQueue::drawn, this, [&asked](const PageDrawResult &) {
+        ++asked;
+    });
+    renderer.requestPages(settings, 0, 0, 0, 0);
+    PageDrawQueue::setThreaded(true);
+    QCOMPARE(asked, 0);
+}
+
+// A picture of another display scale is not current: the pen is not put down on it.
+void TestDrawing::pictureOfAnotherScaleIsNotCurrent()
+{
+    QInkDoc::Document document = documentOf(1, 10);
+    PageRenderer renderer(document);
+    renderer.requestPages({1.0, 1.0}, 0, 0, 0, 0); // without a queue: drawn at once
+    QVERIFY(renderer.current(0, {1.0, 1.0}));
+    QVERIFY(!renderer.current(0, {1.0, 2.0}));
+    QVERIFY(!renderer.current(0, {2.0, 1.0}));
 }
 
 QTEST_MAIN(TestDrawing)

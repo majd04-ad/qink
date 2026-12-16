@@ -64,14 +64,15 @@ Widget::Widget(QScrollArea *scrollArea)
     m_renderer.setPdfPictures(&m_pdfQueue);
     // Never while the pen is at work: PDF pictures drawn meanwhile wait until it is up.
     m_pdfQueue.setHold([this]() {
-        return gestureUnderWay() || m_gestureTool != nullptr;
+        return drawingOnPages();
     });
     connect(&m_pdfQueue, &PdfRenderQueue::ready, this, &Widget::pdfPictureReady);
     // Pages are drawn on worker threads, and laid in as they come; nor while the pen is at work.
     m_renderer.setQueue(&m_drawQueue);
     m_renderer.setHold([this]() {
-        return gestureUnderWay() || m_gestureTool != nullptr;
+        return drawingOnPages();
     });
+    // The queue's only receiver: take() moves the result, its picture with it, into the buffer.
     connect(&m_drawQueue, &PageDrawQueue::drawn, this, [this](PageDrawResult &result) {
         const size_t pageNum = result.request.pageNum;
         if (m_renderer.take(std::move(result))) {
@@ -81,7 +82,7 @@ Widget::Widget(QScrollArea *scrollArea)
     // Once the pen is up, they are shown.
     for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::gestureFinished}) {
         connect(this, signal, this, [this]() {
-            if (!gestureUnderWay() && !m_gestureTool) {
+            if (!drawingOnPages()) {
                 m_pdfQueue.releaseHeld();
                 for (const size_t pageNum : m_renderer.releaseHeld()) {
                     update(pageArea(pageNum));
@@ -276,17 +277,33 @@ void Widget::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
     m_passwordPrompt = std::move(prompt);
 }
 
-void Widget::requestPdfPages()
+void Widget::requestPdfPages(size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept)
 {
     const QInkDoc::PageList &pages = m_editor.document().pages;
     std::vector<PdfRenderQueue::Request> wanted;
     if (!pages.empty()) {
         const qreal dpr = devicePixelRatio();
-        const size_t last = std::min(lastVisiblePage(), pages.size() - 1);
-        for (size_t i = firstVisiblePage(); i <= last; ++i) {
+        const auto want = [&](size_t i) {
             const QInkDoc::Page &page = pages[i];
             if (page.hasPdf()) {
                 wanted.push_back({page.pdf(), page.pdfPage(), QSize(page.pixelWidth(m_zoom, dpr), page.pixelHeight(m_zoom, dpr))});
+            }
+        };
+        // Those in view first, then those kept beyond it, nearest first: their pages are drawn
+        // with them, not once without and again with.
+        lastVisible = std::min(lastVisible, pages.size() - 1);
+        firstVisible = std::min(firstVisible, lastVisible);
+        lastKept = std::min(std::max(lastKept, lastVisible), pages.size() - 1);
+        firstKept = std::min(firstKept, firstVisible);
+        for (size_t i = firstVisible; i <= lastVisible; ++i) {
+            want(i);
+        }
+        for (size_t d = 1; lastVisible + d <= lastKept || firstVisible >= firstKept + d; ++d) {
+            if (lastVisible + d <= lastKept) {
+                want(lastVisible + d);
+            }
+            if (firstVisible >= firstKept + d) {
+                want(firstVisible - d);
             }
         }
     }
@@ -400,8 +417,10 @@ void Widget::updateAllPageBuffers(bool force)
     const int viewHeight = m_scrollArea->height();
     const size_t firstKept = layout.pageAt(std::max(0, viewTop - viewHeight));
     const size_t lastKept = layout.pageAt(viewTop + 2 * viewHeight);
-    m_renderer.requestPages(renderSettings(), firstVisiblePage(), lastVisiblePage(), firstKept, lastKept);
-    requestPdfPages();
+    const size_t firstVisible = firstVisiblePage();
+    const size_t lastVisible = lastVisiblePage();
+    m_renderer.requestPages(renderSettings(), firstVisible, lastVisible, firstKept, lastKept);
+    requestPdfPages(firstVisible, lastVisible, firstKept, lastKept);
 }
 
 void Widget::updateAllDirtyBuffers()
@@ -411,7 +430,17 @@ void Widget::updateAllDirtyBuffers()
         settleZoom();
     }
     m_renderer.renderDirty(renderSettings());
-    updateAllPageBuffers(); // a page changed whole meanwhile, or not yet drawn
+    // Asked for again only if a page in view is not current: a region of another size not drawn,
+    // or a page not yet drawn. Not at every eraser move or text tick otherwise.
+    if (const size_t count = m_editor.document().pages.size(); count > 0) {
+        const size_t last = std::min(lastVisiblePage(), count - 1);
+        for (size_t i = firstVisiblePage(); i <= last; ++i) {
+            if (!m_renderer.current(i, renderSettings())) {
+                updateAllPageBuffers();
+                break;
+            }
+        }
+    }
     update();
 }
 
@@ -724,6 +753,11 @@ void Widget::gestureEnded()
     emit gestureFinished();
 }
 
+bool Widget::drawingOnPages() const
+{
+    return gestureUnderWay() || (m_gestureTool != nullptr && m_gestureTool != &m_handTool);
+}
+
 bool Widget::gestureUnderWay() const
 {
     switch (m_currentState) {
@@ -812,6 +846,10 @@ void Widget::paintEvent(QPaintEvent *event)
                                         rectTarget.height() * scaleY);
                 if (buffer.isNull()) {
                     painter.fillRect(rectTarget, page.backgroundColor());
+                } else if (rectSource.size() != rectTarget.size() * dpr) {
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    painter.drawPixmap(rectTarget, buffer, rectSource);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
                 } else {
                     painter.drawPixmap(rectTarget, buffer, rectSource);
                 }
@@ -1131,12 +1169,14 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
     if (m_zoomSettleTimer.isActive()) {
         settleZoom();
     }
-    // And of the page as it is: one still drawn on a thread is drawn here. Until Task 10.
-    if (const size_t pageNum = pageLayout().pageAt(qRound(toolEvent.pos.y())); pageNum < m_editor.document().pages.size()
-        && (m_renderer.pictureZoom(pageNum) != m_zoom || m_renderer.pictureRevision(pageNum) != m_editor.document().pages.at(pageNum).revision())) {
-        m_renderer.render(pageNum, renderSettings());
-    }
     const Tool tool = lent.value_or(m_currentTool);
+    // And of the page as it is: one still drawn on a thread is drawn here, and its draw there
+    // stopped. Not for the hand, which draws nothing on them. Until Task 10.
+    if (const size_t pageNum = pageLayout().pageAt(qRound(toolEvent.pos.y()));
+        tool != Tool::HAND && pageNum < m_editor.document().pages.size() && !m_renderer.current(pageNum, renderSettings())) {
+        m_renderer.render(pageNum, renderSettings());
+        updateAllPageBuffers();
+    }
 
     // With any tool but the hand, the selection shown is moved, rotated or resized by the part the
     // pen goes down on, and let go when the pen goes down elsewhere.
@@ -1871,12 +1911,17 @@ void Widget::settleZoom()
     updateAllPageBuffers();
     // A tool at work draws onto the pages in view, which must be of the new zoom: drawn here, as
     // pictures drawn on threads are held until the pen is up. Until Task 10.
-    if (m_gestureTool && !m_editor.document().pages.empty()) {
+    if (drawingOnPages() && !m_editor.document().pages.empty()) {
         const size_t last = std::min(lastVisiblePage(), m_editor.document().pages.size() - 1);
+        bool drawn = false;
         for (size_t i = firstVisiblePage(); i <= last; ++i) {
-            if (m_renderer.pictureZoom(i) != m_zoom) {
+            if (!m_renderer.current(i, renderSettings())) {
                 m_renderer.render(i, renderSettings());
+                drawn = true;
             }
+        }
+        if (drawn) {
+            updateAllPageBuffers(); // their draws on threads stopped
         }
     }
     readyOverlay(); // of the new zoom's size

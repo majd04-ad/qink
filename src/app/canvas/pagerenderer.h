@@ -80,6 +80,8 @@ public:
     // the page it shows.
     qreal pictureZoom(size_t pageNum) const;
     quint64 pictureRevision(size_t pageNum) const;
+    // Whether the page's picture is of the page as it is, at these settings (its PDF picture aside).
+    bool current(size_t pageNum, const Settings &settings) const;
     // A page changed as a whole (its size, colour or paper): its picture is out of date until
     // drawn again whole. All pages, with forgetPictures().
     void pageChangedWhole(size_t pageNum);
