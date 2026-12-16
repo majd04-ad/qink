@@ -1128,7 +1128,9 @@ void TestFileFormat::exportPdfWritesEveryPage()
 
     QVERIFY(!pages.at(0).content.contains(" re\nf\n"));
     QVERIFY(pages.at(1).content.contains("1 1 0 scn\n/GSa gs\n0 0 400 300 re\nf\n"));
-    QVERIFY(pages.at(1).content.contains("10 10 m\n390 290 l\nS\n"));
+    // The stroke is vector ink: its outline, from beside one end to beside the other, filled.
+    static const QRegularExpression outline(QStringLiteral("\n9\\.4\\d* 10\\.8\\d* m\n389\\.4\\d* 290\\.8\\d* l\n(.+ l\n)+h\nf\n"));
+    QVERIFY(outline.match(QString::fromLatin1(pages.at(1).content)).hasMatch());
     QVERIFY(!pages.at(2).content.contains(" re\nf\n"));
 }
 

@@ -185,6 +185,7 @@ class TestDrawing : public QObject
 private slots:
     void strokesLookAsBefore_data();
     void strokesLookAsBefore();
+    void strokeDrawsAsOnePath();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -215,6 +216,18 @@ void TestDrawing::strokesLookAsBefore()
     const LookDifference difference = lookDifference(drawn, reference);
     QVERIFY2(difference.mean <= 1.0 && difference.overFraction <= 0.001,
              qPrintable(QStringLiteral("mean %1, %2 % of pixels over").arg(difference.mean).arg(difference.overFraction * 100)));
+}
+
+// A solid stroke with round ends reaches the paint engine as one shape, not a line per segment.
+void TestDrawing::strokeDrawsAsOnePath()
+{
+    CallCounter counter;
+    QPainter painter(&counter);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    hand(7, 50, true).paint(painter, 3.0);
+    painter.end();
+    QCOMPARE(counter.lines, 0);
+    QCOMPARE(counter.paths, 1);
 }
 
 QTEST_MAIN(TestDrawing)

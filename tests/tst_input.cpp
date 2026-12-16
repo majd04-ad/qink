@@ -30,6 +30,7 @@
 #include "core/formats/recovery.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "lookcompare.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QDialogButtonBox>
@@ -944,7 +945,10 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
 {
     // Every pixel of a highlight being drawn, as many small moves that turn back over themselves,
     // is the pixel the document draws once the pen is lifted: no seams where the moves meet, at any
-    // display scale (ctest runs these tests at 125% too).
+    // display scale (ctest runs these tests at 125% too). While drawing, only the outline near each
+    // move is drawn, so its edges are cut differently from the whole stroke's outline drawn
+    // afterwards, and antialiasing may round a pixel a level or two apart; a seam, the see-through
+    // ink laid twice, is tens of levels.
     Window w;
     w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
     const QInkDoc::PageLayout layout = w.canvas->pageLayout();
@@ -961,7 +965,7 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
     const QRect area = QRectF(at(40, 80), at(260, 220)).toAlignedRect();
     const QImage whileDrawing = w.canvas->grab(area).toImage();
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
-    QCOMPARE(w.canvas->grab(area).toImage(), whileDrawing);
+    QCOMPARE(lookDifference(w.canvas->grab(area).toImage(), whileDrawing, 2).overFraction, 0.0);
 }
 
 void TestInput::pageRemovedWhileDrawingEndsTheStrokeFirst_data()

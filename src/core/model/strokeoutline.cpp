@@ -140,7 +140,7 @@ QPolygonF outlineOf(const std::vector<Segment> &run, qreal tolerance)
 
 }
 
-QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &widths, qreal tolerance)
+QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &segmentWidths, qreal tolerance)
 {
     QPainterPath path;
     path.setFillRule(Qt::WindingFill);
@@ -158,58 +158,56 @@ QPainterPath strokeOutline(const QPolygonF &points, const QVector<qreal> &widths
     // The stroke as one outline per stretch of ink: few edges, so it fills quickly.
     std::vector<Segment> run;
     const auto finish = [&]() {
-        if (!run.empty()) {
-            path.addPolygon(outlineOf(run, tolerance));
-            path.closeSubpath();
+        if (run.empty()) {
+            return;
         }
+        // Where two segments meet: widths as good as equal (as pressure changes from point to
+        // point) meet halfway, within tolerance of either; widths that differ more each keep their
+        // own, and the wider one's round end, which reaches beyond the joint, is a disc there.
+        // A sharp turn between segments shorter than the stroke is wide gets a disc too: the round
+        // ends there stick out of the outline.
+        for (size_t k = 0; k + 1 < run.size(); ++k) {
+            Segment &s = run[k];
+            Segment &next = run[k + 1];
+            const qreal wider = std::max(s.toRadius, next.fromRadius);
+            if (std::abs(s.toRadius - next.fromRadius) <= 2 * tolerance) {
+                s.toRadius = next.fromRadius = (s.toRadius + next.fromRadius) / 2;
+            } else {
+                addDisc(s.to, wider);
+                continue;
+            }
+            if (dot(s.direction, next.direction) < SharpTurnCosine && std::min(QLineF(s.from, s.to).length(), QLineF(next.from, next.to).length()) < wider) {
+                addDisc(s.to, wider);
+            }
+        }
+        path.addPolygon(outlineOf(run, tolerance));
+        path.closeSubpath();
         run.clear();
     };
-    const qsizetype count = std::min(points.size(), widths.size());
-    QPointF lone; // a stretch of ink whose points are all in one place is a disc
-    qreal loneRadius = 0.0;
-    qsizetype from = 0; // the point the next segment starts at
-    for (qsizetype j = 1; j < count; ++j) {
-        const qreal r0 = widths.at(from) / 2;
-        const qreal r1 = widths.at(j) / 2;
-        if (!(r0 > 0) && !(r1 > 0)) {
-            if (run.empty() && loneRadius > 0) {
-                addDisc(lone, loneRadius);
-            }
-            loneRadius = 0.0;
+    for (qsizetype j = 0; j + 1 < points.size() && j < segmentWidths.size(); ++j) {
+        const qreal radius = segmentWidths.at(j) / 2;
+        if (!(radius > 0)) {
             finish(); // no ink here: the stroke goes on as another piece
-            from = j;
             continue;
         }
-        const QPointF a = points.at(from);
-        const QPointF b = points.at(j);
+        const QPointF a = points.at(j);
+        const QPointF b = points.at(j + 1);
         const qreal length = QLineF(a, b).length();
         if (!(length > 0)) {
-            // The same place again: one point, as wide as the widest there.
-            if (run.empty()) {
-                lone = a;
-                loneRadius = std::max({loneRadius, r0, r1});
-            }
+            addDisc(a, radius); // the round ends of a segment of no length
             continue;
         }
         const QPointF direction = (b - a) / length;
-        if (!run.empty()) {
-            // Where the stroke turns sharply between segments shorter than it is wide, the round
-            // end each segment drawn alone has there sticks out of the outline: a disc covers it.
-            const Segment &previous = run.back();
-            const bool sharp = dot(previous.direction, direction) < SharpTurnCosine && std::min(QLineF(previous.from, previous.to).length(), length) < r0;
-            if (sharp) {
-                addDisc(a, r0);
-            }
-        }
-        run.push_back(Segment{a, b, direction, QPointF(-direction.y(), direction.x()), std::max(r0, run.empty() ? loneRadius : 0.0), r1});
-        loneRadius = 0.0;
-        from = j;
-    }
-    if (run.empty() && loneRadius > 0) {
-        addDisc(lone, loneRadius);
+        run.push_back(Segment{a, b, direction, QPointF(-direction.y(), direction.x()), radius, radius});
     }
     finish();
     return path;
+}
+
+qreal outlineTolerance(const QPainter &painter)
+{
+    const qreal deviceScale = std::sqrt(std::abs(painter.deviceTransform().determinant()));
+    return 0.1 / std::max(deviceScale, 1e-6);
 }
 
 }

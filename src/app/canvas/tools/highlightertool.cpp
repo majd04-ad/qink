@@ -4,6 +4,7 @@
 #include "app/canvas/tools/highlightertool.h"
 #include "core/editing/commands.h"
 #include "core/formats/qinkdoc.h"
+#include "core/model/strokeoutline.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -107,26 +108,39 @@ void HighlighterTool::addPoint(QPointF pagePos)
 
 void HighlighterTool::paintNear(QPainter &painter, const QRectF &region) const
 {
-    // As Stroke::paint draws a see-through stroke of one width. Where segments are left out the path
-    // breaks, and the round caps there are the round joins it would have had.
+    // As Stroke::paint draws the stroke, its outline, of only the segments near the region: each
+    // stretch of them outlined as Stroke::paint outlines the whole (what the outline does at a
+    // point depends on that point's neighbours alone), all filled at once. Where a stretch ends,
+    // its round end lies within the left-out segment's reach, which is away from the region.
     const qreal zoom = m_host.zoom();
-    const qreal halfWidth = m_stroke.penWidth * zoom / 2.0;
+    const qreal width = m_stroke.penWidth * zoom;
+    const qreal halfWidth = width / 2.0;
+    const qreal tolerance = QInkDoc::outlineTolerance(painter);
     QPainterPath path;
-    bool joined = false;
+    path.setFillRule(Qt::WindingFill);
+    QPolygonF stretch;
+    const auto finish = [&]() {
+        if (stretch.size() > 1) {
+            path.addPath(QInkDoc::strokeOutline(stretch, QVector<qreal>(stretch.size() - 1, width), tolerance));
+        }
+        stretch.clear();
+    };
     for (qsizetype i = 1; i < m_stroke.points.size(); ++i) {
         const QPointF from = zoom * m_stroke.points.at(i - 1);
         const QPointF to = zoom * m_stroke.points.at(i);
         if (!QRectF(from, to).normalized().adjusted(-halfWidth, -halfWidth, halfWidth, halfWidth).intersects(region)) {
-            joined = false;
+            finish();
             continue;
         }
-        if (!joined) {
-            path.moveTo(from);
-            joined = true;
+        if (stretch.isEmpty()) {
+            stretch.append(from);
         }
-        path.lineTo(to);
+        stretch.append(to);
     }
-    painter.strokePath(path, QPen(m_stroke.color, m_stroke.penWidth * zoom, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    finish();
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(m_stroke.color);
+    painter.drawPath(path);
 }
 
 void HighlighterTool::move(const ToolEvent &event)

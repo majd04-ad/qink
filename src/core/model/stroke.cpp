@@ -4,6 +4,7 @@
 #include "core/model/stroke.h"
 #include "core/formats/numbertext.h"
 #include "core/geometry.h"
+#include "core/model/strokeoutline.h"
 
 #include <QImage>
 #include <QPaintEngine>
@@ -44,6 +45,34 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
         const bool filled = fill >= 0 && !last;
         if (filled && color.alpha() < 255) {
             paintSeeThroughFilled(painter, zoom);
+            return;
+        }
+        // A solid stroke with round ends is one shape, its outline, filled once: quicker than a
+        // line per segment by far, and one shape where it is see-through. The pen's newest segment
+        // (last) is drawn alone, as before.
+        if (!last && pattern == solidLinePattern && capStyle == Qt::RoundCap) {
+            QPolygonF zoomed;
+            QVector<qreal> widths;
+            zoomed.reserve(points.size());
+            widths.reserve(points.size());
+            const auto pressureAt = [this](qsizetype i) {
+                return i < pressures.size() ? pressures.at(i) : 1.0;
+            };
+            for (qsizetype i = 0; i < points.size(); ++i) {
+                zoomed.append(zoom * points.at(i));
+                if (i > 0) {
+                    // Each segment as wide as the mean of its ends, as always.
+                    widths.append(zoom * penWidth * (pressureAt(i - 1) + pressureAt(i)) / 2.0);
+                }
+            }
+            if (filled) {
+                paintFill(painter, zoomed);
+            }
+            const QBrush brush = painter.brush();
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawPath(strokeOutline(zoomed, widths, outlineTolerance(painter)));
+            painter.setBrush(brush);
             return;
         }
         QPolygonF zoomed;

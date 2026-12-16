@@ -138,6 +138,7 @@ private Q_SLOTS:
     void strokeTransformScalesPenWidth();
     void strokeFinalizeCollapsesTinyStrokes();
     void seeThroughStrokeIsEvenlySeeThrough();
+    void seeThroughPressureStrokeIsEven();
     void filledStrokePaintsInside();
     void filledSeeThroughStrokeIsEvenlySeeThrough();
     void filledSeeThroughStrokeHasNoSeam();
@@ -164,6 +165,7 @@ private Q_SLOTS:
     void transformStringRoundTrip();
     void pagePaintsOnlyElementsInRegion();
     void outlineOfTwoPointsIsACapsule();
+    void outlineCoversEveryDisc_data();
     void outlineCoversEveryDisc();
     void outlineHasNoGapAtAHairpin();
     void outlineOfRepeatedPointsIsFinite();
@@ -1743,10 +1745,11 @@ void TestModel::copyFreedOnAnotherThreadWhileEditing()
     QCOMPARE(list.at(1).elements().size(), size_t(1));
 }
 
-// The outline of a stroke: as wide as each point's width, round at its ends and turns.
+// The outline of a stroke is the shape its segments cover, each round at both ends and as wide
+// as its segment width.
 void TestModel::outlineOfTwoPointsIsACapsule()
 {
-    const QPainterPath outline = QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(100, 0)}), {10.0, 10.0}, 0.0001);
+    const QPainterPath outline = QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(100, 0)}), {10.0}, 0.0001);
     const QRectF bounds = outline.boundingRect();
     QVERIFY(std::abs(bounds.left() + 5) < 0.01 && std::abs(bounds.top() + 5) < 0.01);
     QVERIFY(std::abs(bounds.width() - 110) < 0.01 && std::abs(bounds.height() - 10) < 0.01);
@@ -1757,23 +1760,35 @@ void TestModel::outlineOfTwoPointsIsACapsule()
     QVERIFY(outline.contains(QPointF(104.9, 0)));
 }
 
+void TestModel::outlineCoversEveryDisc_data()
+{
+    QTest::addColumn<bool>("smooth");
+    QTest::newRow("widths changing smoothly, as pressure makes them") << true;
+    QTest::newRow("widths jumping from segment to segment") << false;
+}
+
 void TestModel::outlineCoversEveryDisc()
 {
-    // A wobbly line whose width goes smoothly from 3 to 9, as pressure makes it, with sharp turns
-    // between points close together: around every point, the disc of its width is inside.
+    // A wobbly line with sharp turns between points close together: around every point, the disc
+    // of its widest segment is inside, as the segments' round ends cover it.
+    QFETCH(bool, smooth);
     QPolygonF points;
     QVector<qreal> widths;
     qreal angle = 0.3;
     QPointF at(50, 50);
     for (int i = 0; i < 60; ++i) {
         points.append(at);
-        widths.append(6.0 + 3.0 * std::sin(i * 0.15));
         angle += 0.9 * std::sin(i * 1.7);
         at += QPointF(std::cos(angle), std::sin(angle)) * (1.0 + (i % 5));
+        if (i > 0) {
+            widths.append(smooth ? 6.0 + 3.0 * std::sin(i * 0.15) : 2.0 + (i * 7 % 11));
+        }
     }
     const QPainterPath outline = QInkDoc::strokeOutline(points, widths, 0.01);
     for (qsizetype i = 0; i < points.size(); ++i) {
-        const qreal radius = 0.95 * widths.at(i) / 2;
+        const qreal before = i > 0 ? widths.at(i - 1) : 0.0;
+        const qreal after = i + 1 < points.size() ? widths.at(i) : 0.0;
+        const qreal radius = 0.95 * std::max(before, after) / 2;
         for (int k = 0; k < 16; ++k) {
             const QPointF probe = points.at(i) + QPointF(std::cos(k * 0.3927), std::sin(k * 0.3927)) * radius;
             QVERIFY2(outline.contains(probe), qPrintable(QStringLiteral("point %1, angle %2").arg(i).arg(k)));
@@ -1783,7 +1798,7 @@ void TestModel::outlineCoversEveryDisc()
 
 void TestModel::outlineHasNoGapAtAHairpin()
 {
-    const QPainterPath outline = QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(100, 0), QPointF(0, 1)}), {10.0, 10.0, 10.0}, 0.01);
+    const QPainterPath outline = QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(100, 0), QPointF(0, 1)}), {10.0, 10.0}, 0.01);
     QVERIFY(outline.contains(QPointF(104.9, 0.5)));
     QVERIFY(outline.contains(QPointF(50, 0.5)));
     QVERIFY(outline.contains(QPointF(50, 5.5)));
@@ -1797,7 +1812,7 @@ void TestModel::outlineOfRepeatedPointsIsFinite()
     }
     points.append(QPointF(30, 10));
     points.append(QPointF(30, 30));
-    const QPainterPath outline = QInkDoc::strokeOutline(points, QVector<qreal>(points.size(), 4.0), 0.01);
+    const QPainterPath outline = QInkDoc::strokeOutline(points, QVector<qreal>(points.size() - 1, 4.0), 0.01);
     const QRectF bounds = outline.boundingRect();
     QVERIFY(std::isfinite(bounds.width()) && std::isfinite(bounds.height()));
     QVERIFY(!bounds.isEmpty());
@@ -1806,8 +1821,41 @@ void TestModel::outlineOfRepeatedPointsIsFinite()
 
 void TestModel::outlineOfNoWidthIsEmpty()
 {
-    QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(10, 10), QPointF(20, 0)}), {0.0, 0.0, 0.0}, 0.01).isEmpty());
-    QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0)}), {4.0}, 0.01).isEmpty());
+    QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0), QPointF(10, 10), QPointF(20, 0)}), {0.0, 0.0}, 0.01).isEmpty());
+    QVERIFY(QInkDoc::strokeOutline(QPolygonF({QPointF(0, 0)}), {}, 0.01).isEmpty());
+}
+
+// A see-through stroke whose width changes is one shape too: no darker spots where its segments
+// meet.
+void TestModel::seeThroughPressureStrokeIsEven()
+{
+    Stroke stroke;
+    stroke.color = QColor(0, 0, 0, 128);
+    stroke.penWidth = 6.0;
+    stroke.pattern = QInkDoc::solidLinePattern;
+    for (int i = 0; i <= 40; ++i) {
+        const qreal a = i * 0.04;
+        stroke.points.append(QPointF(60 + 60 * std::cos(a), 60 + 60 * std::sin(a)) + QPointF(10, 10));
+        stroke.pressures.append(0.7 + 0.3 * std::sin(i * 0.3));
+    }
+    QImage image(400, 400, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    stroke.paint(painter, 2.0);
+    painter.end();
+    // Along the middle of the stroke, well inside it: one colour.
+    int lightest = 0;
+    int darkest = 255;
+    for (qsizetype i = 0; i + 1 < stroke.points.size(); ++i) {
+        for (const qreal t : {0.0, 0.25, 0.5, 0.75}) {
+            const QPointF at = (stroke.points.at(i) * (1 - t) + stroke.points.at(i + 1) * t) * 2.0;
+            const int grey = qGray(image.pixel(at.toPoint()));
+            lightest = std::max(lightest, grey);
+            darkest = std::min(darkest, grey);
+        }
+    }
+    QVERIFY2(lightest - darkest <= 2, qPrintable(QStringLiteral("greys from %1 to %2").arg(darkest).arg(lightest)));
 }
 
 QTEST_MAIN(TestModel)
