@@ -53,6 +53,7 @@ void HighlighterTool::choosePage(size_t pageNum)
 {
     m_pageNum = pageNum;
     m_pageChosen = true;
+    m_host.paintingOn(m_pageNum);
     m_host.overlay().fit(m_host.renderer(), m_pageNum);
 }
 

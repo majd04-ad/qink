@@ -123,8 +123,15 @@ public:
     // not much larger than the two.
     static bool mergeable(QRectF a, QRectF b);
 
-    // Paints a stroke being drawn straight onto a page's buffer, at the buffer's zoom.
+    // Paints a stroke being drawn straight onto a page's buffer, at the buffer's zoom. Results
+    // asked for before are not laid over it.
     void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, bool last);
+    // Paints the elements appended to a page since a revision of it straight onto its buffer, as
+    // paintStroke(): what a selection let go adds, shown before its region is drawn again.
+    void paintAppended(size_t pageNum, quint64 sinceRevision);
+    // The most elements appended since a result was asked for that are painted over it when it is
+    // laid in, on the GUI thread; past it the result's area is drawn again.
+    static constexpr size_t MaxCaughtUp = 64;
     // A transparent overlay the size of a page's buffer, at its display scale, for gestures being
     // shown on it. Quicker to make than a pixmap filled transparent, by far when the page is large.
     QPixmap emptyOverlay(size_t pageNum) const;
@@ -148,7 +155,7 @@ private:
     // A result's picture into the buffer, the elements appended since painted over it if known.
     void lay(size_t pageNum, PageDrawResult &result, std::optional<size_t> appended);
     // The region asked for, without sending the requests yet.
-    void addRegion(size_t pageNum, QRectF region);
+    bool addRegion(size_t pageNum, QRectF region); // false if not asked: the page is drawn whole
     // Sends the requests: the regions asked for, then the pages as requestPages() asked last.
     void resend();
     // Regions asked for and not laid in are let go; their pages are drawn again whole.
@@ -156,6 +163,10 @@ private:
     // Whether no result laid in over the area is newer than sequence.
     bool newerThanLaid(size_t pageNum, QRectF area, quint64 sequence) const;
     void noteLaid(size_t pageNum, QRectF area, quint64 sequence);
+    // Painted straight onto a page's buffer: newer than every result asked for so far.
+    void noteDrawn(size_t pageNum, QRectF area);
+    // Paints elements of a page from first on, meeting the area of its buffer (all if empty).
+    QRectF paintElements(size_t pageNum, size_t first, qreal zoom, QRectF area);
     void forgetPage(size_t pageNum); // its regions, results held and laid
     // An area of a page's picture changed (an edit's region), at the page's revision now.
     void logChange(size_t pageNum, QRectF area);
@@ -184,6 +195,11 @@ private:
         quint64 sequence;
     };
     std::map<size_t, std::vector<Laid>> m_laid; // by page: the newest result laid in over each area
+    // Each area's result at most; the oldest past it is forgotten, at worst laid over.
+    static constexpr size_t MaxLaid = 64;
+    // While held results are laid in: requests sent once all are.
+    bool m_resendDeferred = false;
+    bool m_resendWanted = false;
     // By page, the areas changed since a revision: a result out of date only by changes elsewhere
     // is as the page is over its own area.
     struct Change {

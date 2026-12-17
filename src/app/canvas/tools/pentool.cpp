@@ -38,6 +38,7 @@ void PenTool::startAt(const ToolEvent &event)
 
     m_startAtNextMove = false;
     m_pageNum = pageNum;
+    m_host.paintingOn(m_pageNum);
     m_finishedStrokes.clear();
     m_penOnPage = pageRect(m_pageNum).contains(pagePos);
     m_pageChosen = m_penOnPage;
@@ -70,6 +71,7 @@ bool PenTool::choosePage(QPointF fromMousePos, QPointF toMousePos)
         return false;
     }
     m_pageNum = entered->first;
+    m_host.paintingOn(m_pageNum);
     m_pageChosen = true;
     return true;
 }

@@ -82,6 +82,9 @@ public:
     // than the canvas's while it is stretched, as right after a zoom; the canvas's without one.
     // Rectangles of the canvas to repaint keep the canvas's zoom.
     virtual qreal paintZoom(size_t pageNum) const = 0;
+    // A tool paints on a page's picture, or on an overlay of its size, in this gesture: results for
+    // the page wait until the gesture is over, as they would wipe what it painted.
+    virtual void paintingOn(size_t pageNum) = 0;
     virtual PageRenderer &renderer() = 0;
     virtual PageRenderer::Settings renderSettings() const = 0;
     // The overlay tools that use one show their gestures on. The canvas keeps it ready while such a

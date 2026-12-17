@@ -69,10 +69,10 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_pdfQueue, &PdfRenderQueue::ready, this, &Widget::pdfPictureReady);
     // Pages are drawn on worker threads, and laid in as they come; nor while the pen is at work.
     m_renderer.setQueue(&m_drawQueue);
-    // Only the page a tool draws on, and those beside it (a pen put down between pages takes the
-    // one it moves onto): the others are laid in as they come.
+    // Only the pages a tool paints on (paintingOn()): the others are laid in as they come, the
+    // pages under a selection being moved too.
     m_renderer.setHold([this](size_t pageNum) {
-        return drawingOnPages() && pageNum + 1 >= m_gesturePage && pageNum <= m_gesturePage + 1;
+        return drawingOnPages() && std::find(m_paintedPages.cbegin(), m_paintedPages.cend(), pageNum) != m_paintedPages.cend();
     });
     // The queue's only receiver: take() moves the result, its picture with it, into the buffer.
     connect(&m_drawQueue, &PageDrawQueue::drawn, this, [this](PageDrawResult &result) {
@@ -342,6 +342,13 @@ QString Widget::statusText() const
 qreal Widget::zoom() const
 {
     return m_zoom;
+}
+
+void Widget::paintingOn(size_t pageNum)
+{
+    if (std::find(m_paintedPages.cbegin(), m_paintedPages.cend(), pageNum) == m_paintedPages.cend()) {
+        m_paintedPages.push_back(pageNum);
+    }
 }
 
 qreal Widget::paintZoom(size_t pageNum) const
@@ -1197,9 +1204,9 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
         settleZoom();
     }
     const Tool tool = lent.value_or(m_currentTool);
-    // Tools paint on the page's picture as it is, stretched if of another zoom (paintZoom()): its
-    // results wait until the gesture ends.
-    m_gesturePage = pageLayout().pageAt(qRound(toolEvent.pos.y()));
+    // Tools paint on the page's picture as it is, stretched if of another zoom (paintZoom()): the
+    // results for the pages they paint on wait until the gesture ends (paintingOn()).
+    m_paintedPages.clear();
 
     // With any tool but the hand, the selection shown is moved, rotated or resized by the part the
     // pen goes down on, and let go when the pen goes down elsewhere.
@@ -1789,7 +1796,15 @@ void Widget::tapText(QPointF globalPos)
 void Widget::letGoSelection()
 {
     if (currentState() == State::SELECTED) {
+        // Its strokes painted onto the page at once: they are no longer drawn as the selection,
+        // and the page's region may wait for the gesture this begins.
+        const size_t pageNum = m_editor.selection().pageNum();
+        const quint64 revision = pageNum < m_editor.document().pages.size() ? m_editor.document().pages.at(pageNum).revision() : 0;
         m_editor.releaseSelection();
+        if (pageNum < m_editor.document().pages.size()) {
+            m_renderer.paintAppended(pageNum, revision);
+            update(pageArea(pageNum));
+        }
         updateAllDirtyBuffers();
         setCurrentState(State::IDLE);
     }

@@ -99,6 +99,7 @@ void ShapeTool::press(const ToolEvent &event)
         return;
     }
     m_pageNum = m_host.pageLayout().pageAt(event.pos.y());
+    m_host.paintingOn(m_pageNum);
     m_firstMousePos = event.pos;
 
     const PenStyle style = m_host.penStyle();
@@ -132,6 +133,7 @@ void ShapeTool::pressCorner(const ToolEvent &event)
     }
     if (m_corners.isEmpty()) {
         m_pageNum = pageNum;
+        m_host.paintingOn(m_pageNum);
         const PenStyle style = m_host.penStyle();
         m_stroke = QInkDoc::Stroke();
         m_stroke.pattern = style.pattern;
@@ -346,15 +348,6 @@ void ShapeTool::release(const ToolEvent &event)
 
     // Shown at once; its region is drawn again on a worker thread, as for every edit.
     m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
-    if (m_shape == Shape::Line) {
-        const qreal zoom = m_host.paintZoom(m_pageNum); // the region is of the picture
-        QTransform scaleTrans;
-        scaleTrans = scaleTrans.scale(zoom, zoom);
-        QRect clipRect = scaleTrans.mapRect(m_stroke.points.boundingRect()).toRect();
-        const int clipRad = static_cast<int>(zoom * m_stroke.penWidth / 2) + 2;
-        clipRect = clipRect.normalized().adjusted(-clipRad, -clipRad, clipRad, clipRad);
-        m_host.renderer().requestRegion(m_pageNum, clipRect, m_host.renderSettings());
-    }
 
     m_host.overlay().clearDrawn();
     m_host.setCurrentState(CanvasState::IDLE);

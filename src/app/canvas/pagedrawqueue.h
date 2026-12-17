@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 // A page to draw: a copy of it that never changes (shared, as PageList::share gives it), at a zoom
@@ -65,7 +66,12 @@ public:
     // GUI thread. Not threaded, none has.
     bool started(const PageDrawRequest &request) const;
     int running() const; // pages being drawn
+    // The whole page being drawn for these, if its drawing has begun, of whatever revision: asked
+    // for again as it is, it is let finish. On the GUI thread.
+    std::optional<PageDrawRequest> begunWhole(size_t pageNum, quint64 generation, const PageRenderer::Settings &settings, qint64 pdfKey) const;
     int drawnOnMainThread() const; // pages drawn on the GUI thread while threaded: always 0
+    // The sequence the next request will have: every request asked before has a lower one.
+    quint64 nextSequence() const;
 
 signals:
     // A page is drawn; on the GUI thread. A receiver may move the result away, the picture with

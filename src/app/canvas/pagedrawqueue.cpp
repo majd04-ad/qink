@@ -181,6 +181,21 @@ bool PageDrawQueue::started(const PageDrawRequest &request) const
     });
 }
 
+std::optional<PageDrawRequest> PageDrawQueue::begunWhole(size_t pageNum, quint64 generation, const PageRenderer::Settings &settings, qint64 pdfKey) const
+{
+    const std::lock_guard lock(m_mutex);
+    for (const auto &[sequence, entry] : m_jobs) {
+        const PageDrawRequest &asked = entry.job->request;
+        if (entry.job->started && !entry.job->stop && asked.region.isEmpty() && asked.pageNum == pageNum && asked.generation == generation
+            && asked.settings == settings && asked.pdf.cacheKey() == pdfKey) {
+            PageDrawRequest request = asked;
+            request.page = entry.page;
+            return request;
+        }
+    }
+    return std::nullopt;
+}
+
 int PageDrawQueue::waiting() const
 {
     const std::lock_guard lock(m_mutex);
@@ -191,6 +206,11 @@ int PageDrawQueue::running() const
 {
     const std::lock_guard lock(m_mutex);
     return m_running;
+}
+
+quint64 PageDrawQueue::nextSequence() const
+{
+    return m_sequence + 1;
 }
 
 int PageDrawQueue::drawnOnMainThread() const

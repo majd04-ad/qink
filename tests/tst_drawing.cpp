@@ -430,6 +430,16 @@ private slots:
     void zoomDuringAStrokeDoesNotWait();
     void highlighterAndShapesAfterAZoomLandWhereDrawn();
     void highlighterShowsAtOnceWhenLifted();
+    void selectionLetGoStaysWhileThePenWrites();
+    void erasingRightAfterAZoomTurnsThePageSharp();
+    void olderResultNeverCoversInkPaintedOnThePage();
+    void penMovedOntoAFarPageHoldsItsResults();
+    void heldRegionIsNotDrawnAgainAtResend();
+    void manyStrokesWrittenMeanwhileAreDrawnNotPainted();
+    void bufferOfAnotherPageSizeIsNotPaintedOn();
+    void shapeLineAsksForItsRegionOnce();
+    void heldResultsLaidInAskForNoPageTwice();
+    void regionResultAfterAPageMoveIsNotLaid();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -1320,6 +1330,231 @@ void TestDrawing::highlighterShowsAtOnceWhenLifted()
     drag(canvas, {100, 150}, {300, 150});
     canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({300, 150}, 0));
     QVERIFY(colourAt(canvas, {200, 150}).rgb() != paper.rgb());
+}
+
+// Strokes let go of as the selection, as the pen goes down elsewhere, show while it writes: they
+// are painted onto the page at once, not when their region comes after the pen is up.
+void TestDrawing::selectionLetGoStaysWhileThePenWrites()
+{
+    std::vector<std::unique_ptr<Stroke>> strokes;
+    strokes.push_back(lineOf({100, 150}, {300, 150}, Qt::red, 8.0));
+    Canvas canvas(documentWith(std::move(strokes), 0));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->selectAll();
+    QCOMPARE(canvas.widget->currentState(), Widget::State::SELECTED);
+    QTRY_VERIFY(canvas.visibleSharp() && !reddish(colourAt(canvas, {200, 150}))); // off the page while selected
+    canvas.widget->setCurrentTool(Tool::PEN);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({100, 400}, 0));
+    drag(canvas, {100, 400}, {300, 400});
+    QVERIFY(reddish(colourAt(canvas, {200, 150})));
+    QTRY_COMPARE(canvas.widget->drawQueue().waiting() + canvas.widget->drawQueue().running(), 0);
+    QCoreApplication::processEvents();
+    QVERIFY(reddish(colourAt(canvas, {200, 150})));
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({300, 400}, 0));
+    QTRY_VERIFY(canvas.visibleSharp());
+    QVERIFY(reddish(colourAt(canvas, {200, 150})));
+}
+
+// Erasing at once after a zoom, a stroke at each move: the page still turns sharp while the
+// eraser goes on, its draw not begun again at every erase.
+void TestDrawing::erasingRightAfterAZoomTurnsThePageSharp()
+{
+    std::vector<std::unique_ptr<Stroke>> strokes;
+    for (int i = 0; i < 300; ++i) {
+        strokes.push_back(lineOf({60.0 + i, 80}, {60.0 + i, 200}, Qt::blue, 0.5));
+    }
+    Canvas canvas(documentWith(std::move(strokes), 20000));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::STROKE_ERASER);
+    canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({55, 140}, 0));
+    bool sharpened = false;
+    for (int i = 0; i < 300 && !sharpened; ++i) {
+        canvas.mouse(QEvent::MouseMove, layout.toCanvas({60.0 + i, 140}, 0));
+        QTest::qWait(4);
+        sharpened = canvas.widget->pageRenderer().pictureZoom(0) == canvas.widget->zoom();
+    }
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({370, 140}, 0));
+    QVERIFY(sharpened);
+}
+
+// Ink painted straight onto a picture is newer than any result asked for before it: an older
+// result over its area, out of date by more than strokes written, is not laid over it.
+void TestDrawing::olderResultNeverCoversInkPaintedOnThePage()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 700}, {100, 700}, Qt::black)); // to erase, far away
+    regions.renderer.renderDirty(regions.settings);
+    regions.kept.clear();
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::black));
+    regions.renderer.renderDirty(regions.settings);
+    const PageDrawResult older = regions.kept.back(); // the line's region, asked last
+    QVERIFY(older.request.region.contains(QPointF(200, 300) * regions.settings.zoom));
+    regions.page().removeElementAt(regions.page().elements().size() - 2); // erased: appends not known
+    regions.renderer.renderDirty(regions.settings);
+    auto red = lineOf({200, 280}, {200, 320}, Qt::red);
+    regions.renderer.paintStroke(0, *red, false); // as the pen paints it
+    regions.page().appendElement(std::move(red));
+    regions.renderer.renderDirty(regions.settings);
+    regions.renderer.take(older);
+    QCOMPARE(regions.at({200, 300}).rgb(), QColor(Qt::red).rgb());
+}
+
+// The pen put down beside the pages and moved onto one far from where it went down: the results
+// for the page it writes on wait until it is up, as they would wipe its ink.
+void TestDrawing::penMovedOntoAFarPageHoldsItsResults()
+{
+    QInkDoc::Document document = documentOf(5, 0);
+    for (size_t i = 0; i < 5; ++i) {
+        document.pages.edit(i).setHeight(100);
+    }
+    Canvas canvas(std::move(document));
+    canvas.widget->zoomTo(1.0);
+    QTRY_VERIFY(canvas.visibleSharp());
+    QCOMPARE(canvas.visible().second, size_t(4));
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.widget->setPenColor(Qt::red);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    const QPointF beside = layout.toCanvas({-10, 50}, 0);
+    canvas.mouse(QEvent::MouseButtonPress, beside);
+    canvas.mouse(QEvent::MouseMove, layout.toCanvas({-10, 50}, 3));
+    for (int x = 20; x <= 300; x += 10) {
+        canvas.mouse(QEvent::MouseMove, layout.toCanvas({qreal(x), 50}, 3));
+    }
+    const auto onPage3 = [&canvas] {
+        const QPixmap &buffer = canvas.widget->pageBuffers().at(3);
+        const qreal scale = buffer.width() / canvas.widget->editor().document().pages.at(3).width();
+        return buffer.toImage().pixelColor((QPointF(150, 50) * scale).toPoint());
+    };
+    QVERIFY(reddish(onPage3()));
+    canvas.widget->updateAllPageBuffers(true); // every page asked for again
+    QTRY_COMPARE(canvas.widget->drawQueue().waiting() + canvas.widget->drawQueue().running(), 0);
+    QCoreApplication::processEvents();
+    QVERIFY(reddish(onPage3()));
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({300, 50}, 3));
+}
+
+// A region's result held while the pen writes is not drawn again when the requests are sent again
+// meanwhile.
+void TestDrawing::heldRegionIsNotDrawnAgainAtResend()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    std::vector<QRectF> regions;
+    connect(&canvas.widget->drawQueue(), &PageDrawQueue::drawn, this, [&regions](const PageDrawResult &result) {
+        if (!result.request.region.isEmpty()) {
+            regions.push_back(result.request.region);
+        }
+    });
+    canvas.widget->setCurrentTool(Tool::PEN);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({100, 150}, 0));
+    drag(canvas, {100, 150}, {300, 150});
+    PageRenderer &renderer = canvas.widget->pageRenderer();
+    const PageRenderer::Settings settings{canvas.widget->zoom(), canvas.widget->devicePixelRatioF()};
+    renderer.requestRegion(0, QRectF(40, 40, 30, 30), settings);
+    QTRY_COMPARE(regions.size(), size_t(1));
+    canvas.widget->updateAllPageBuffers(); // the requests sent again, as at a scroll
+    QTest::qWait(100);
+    QCOMPARE(regions.size(), size_t(1));
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({300, 150}, 0));
+}
+
+// Strokes appended by the hundred while a region is drawn (a paste) are not painted on the main
+// thread over its result: the region is asked for again.
+void TestDrawing::manyStrokesWrittenMeanwhileAreDrawnNotPainted()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::black));
+    regions.renderer.renderDirty(regions.settings);
+    const PageDrawResult asked = regions.kept.back();
+    for (int i = 0; i < 300; ++i) {
+        regions.page().appendElement(lineOf({200, 280}, {200, 320}, Qt::red));
+    }
+    regions.renderer.renderDirty(regions.settings); // as every edit is told
+    regions.kept.clear();
+    regions.renderer.take(asked);
+    QVERIFY(regions.at({200, 300}).rgb() != QColor(Qt::red).rgb());
+    QVERIFY(!regions.kept.empty()); // asked for again
+    QCOMPARE(regions.kept.back().request.page->revision(), regions.document.pages.at(0).revision());
+}
+
+// A page's buffer of its size before a change is not painted on: a stroke would land elsewhere
+// than written, the buffer being stretched to the page's new size.
+void TestDrawing::bufferOfAnotherPageSizeIsNotPaintedOn()
+{
+    Regions regions;
+    QVERIFY(regions.renderer.bufferZoom(0) > 0.0);
+    regions.page().setHeight(regions.page().height() / 2);
+    regions.renderer.pageChangedWhole(0);
+    QCOMPARE(regions.renderer.bufferZoom(0), 0.0);
+}
+
+// A straight line, painted at once, has its region drawn again once, not twice.
+void TestDrawing::shapeLineAsksForItsRegionOnce()
+{
+    Canvas canvas(documentWith({}));
+    QTRY_VERIFY(canvas.visibleSharp());
+    std::vector<QRectF> regions;
+    connect(&canvas.widget->drawQueue(), &PageDrawQueue::drawn, this, [&regions](const PageDrawResult &result) {
+        if (!result.request.region.isEmpty()) {
+            regions.push_back(result.request.region);
+        }
+    });
+    canvas.widget->setCurrentTool(Tool::LINE);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({100, 150}, 0));
+    canvas.mouse(QEvent::MouseMove, layout.toCanvas({450, 150}, 0));
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({450, 150}, 0));
+    QTRY_VERIFY(canvas.visibleSharp() && canvas.widget->drawQueue().waiting() + canvas.widget->drawQueue().running() == 0);
+    QTest::qWait(50);
+    QCOMPARE(regions.size(), size_t(1));
+}
+
+// Results held while the pen wrote, laid in at once when it is up: one asked for again on the way
+// asks for no page whose result is still to be laid in.
+void TestDrawing::heldResultsLaidInAskForNoPageTwice()
+{
+    QInkDoc::Document document = documentOf(3, 20);
+    PageRenderer renderer(document);
+    PageDrawQueue queue;
+    PageDrawQueue::setThreaded(false);
+    renderer.setQueue(&queue);
+    bool holding = true;
+    renderer.setHold([&holding](size_t) {
+        return holding;
+    });
+    std::vector<PageDrawResult> asked;
+    QObject::connect(&queue, &PageDrawQueue::drawn, &queue, [&](PageDrawResult &result) {
+        if (holding) {
+            renderer.take(std::move(result));
+        } else {
+            asked.push_back(result);
+        }
+    });
+    const PageRenderer::Settings settings{1.0, 1.0};
+    renderer.requestPages(settings, 0, 2, 0, 2); // all three held
+    document.pages.edit(0).removeElementAt(0); // page 0's result out of date by an erase
+    holding = false;
+    renderer.releaseHeld();
+    PageDrawQueue::setThreaded(true);
+    QCOMPARE(asked.size(), size_t(1));
+    QCOMPARE(asked.front().request.pageNum, size_t(0));
+}
+
+// A region's result asked for before a page was moved is not laid in: its page number is
+// another page's now.
+void TestDrawing::regionResultAfterAPageMoveIsNotLaid()
+{
+    Regions regions;
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::red));
+    regions.renderer.renderDirty(regions.settings);
+    const PageDrawResult asked = regions.kept.back();
+    regions.document.pages.insert(0, QInkDoc::Page());
+    regions.renderer.insertPage(0);
+    QVERIFY(!regions.renderer.take(asked));
 }
 
 QTEST_MAIN(TestDrawing)
