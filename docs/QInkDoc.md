@@ -118,7 +118,7 @@ To use a kept drawing, drag it onto a page, with the pen or the mouse, or with a
 
 Right-click a kept drawing, press a button of the pen on it, or press and hold it with a finger and lift without moving, for its menu: <b>Copy</b>, after which <b>Edit › Paste</b> pastes it, and <b>Delete…</b>, which asks first, as it cannot be undone.
 
-The eraser end of the pen does nothing in the Side Panel, and while the pen is near the screen your fingers do nothing there either. The thumbnails are drawn once you stop drawing, never while the pen is on the page.
+The eraser end of the pen does nothing in the Side Panel, and while the pen is near the screen your fingers do nothing there either. The thumbnails are drawn on the side once you stop drawing, and never hold up the pen.
 
 **Copying between windows**
 

@@ -54,8 +54,8 @@ public:
 
     // Draws these, in this order. Requests waiting that are not among them are dropped, and pages
     // being drawn that are not are stopped: their pictures never come. Two requests are the same
-    // when their page number, generation, page revision, settings, region and PDF picture match; one asked for
-    // again is not drawn twice.
+    // when their page number, generation, page revision, settings, region and PDF picture match, and
+    // they have the same copy of over; one asked for again is not drawn twice.
     void request(std::vector<PageDrawRequest> wanted);
 
     // While false, request() draws on the calling thread before it returns (tests, benchmark).

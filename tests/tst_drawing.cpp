@@ -382,6 +382,13 @@ struct Thumbnails {
         area.resize(240, 600);
         area.setWidgetResizable(true);
         list = new PageList(canvas.widget->editor());
+        // Told when the canvas is busy, and when it is no longer, as the main window tells it.
+        list->setCanvasBusy([widget = canvas.widget] {
+            return widget->busy();
+        });
+        for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::zoomSettled}) {
+            QObject::connect(canvas.widget, signal, list, &PanelList::canvasSettled);
+        }
         area.setWidget(list);
         area.show();
     }
@@ -436,6 +443,7 @@ private slots:
     void thumbnailIsDrawnOnAThread();
     void thumbnailShowsTheSelection();
     void penIsNotHeldByAThumbnail();
+    void thumbnailOverAStretchedPdfPictureIsDrawnAgain();
     void strokesWrittenWhileARegionIsRedrawnStay();
     void regionResultAfterAnEraseIsShownAndAskedAgain();
     void olderRegionNeverCoversANewerOne();
@@ -1605,21 +1613,62 @@ void TestDrawing::thumbnailShowsTheSelection()
     QVERIFY(reddish(image.pixelColor((QPointF(300, 400) * scale).toPoint())));
 }
 
-// The pen put down while a dense page's thumbnail is drawn goes down at once: the thumbnail is
-// drawn on, on its worker.
+// The pen put down while a dense page's thumbnail is drawn goes down at once, and the draw is
+// stopped: it holds a copy of the page, which the stroke would then copy whole at pen lift. The
+// thumbnail is drawn once the pen is up.
 void TestDrawing::penIsNotHeldByAThumbnail()
 {
     Canvas canvas(documentOf(1, 40000));
     QTRY_VERIFY(canvas.visibleSharp());
     Thumbnails thumbnails(canvas);
     QTRY_COMPARE(thumbnails.list->drawQueue().running(), 1);
+    const QInkDoc::Element *first = canvas.widget->editor().document().pages.at(0).elements().front().get();
+    QSignalSpy drawn(&thumbnails.list->drawQueue(), &PageDrawQueue::drawn);
     canvas.widget->setCurrentTool(Tool::PEN);
     canvas.mouse(QEvent::MouseButtonPress, canvas.middleOfView());
-    QCoreApplication::processEvents();
     QVERIFY(canvas.widget->gestureUnderway());
-    QCOMPARE(thumbnails.list->drawQueue().running(), 1); // still drawing
-    canvas.mouse(QEvent::MouseButtonRelease, canvas.middleOfView());
-    QTRY_VERIFY(thumbnails.list->isThumbnailCurrent(0));
+    QTRY_COMPARE(thumbnails.list->drawQueue().running() + thumbnails.list->drawQueue().waiting(), 0);
+    QCoreApplication::processEvents(); // the stopped draw reported
+    QCOMPARE(drawn.count(), 0); // stopped, not drawn to the end
+    canvas.mouse(QEvent::MouseMove, canvas.middleOfView() + QPointF(30, 0));
+    canvas.mouse(QEvent::MouseButtonRelease, canvas.middleOfView() + QPointF(30, 0));
+    QCOMPARE(canvas.widget->editor().document().pages.at(0).elements().front().get(), first); // not copied
+    QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0), 10000);
+}
+
+// A PDF page's thumbnail drawn over its picture of another size (stretched, after the list is
+// widened) is drawn again once the picture of its size has come, even when it came first.
+void TestDrawing::thumbnailOverAStretchedPdfPictureIsDrawnAgain()
+{
+    QInkDoc::Document document = documentWith({}, 20000); // slow to draw: the PDF picture comes first
+    auto source = std::make_shared<QInkDoc::PdfSource>();
+    source->entryName = QStringLiteral("pdfs/made-up.pdf");
+    document.pages.edit(0).setPdf(source, 0);
+    Canvas canvas(std::move(document));
+    canvas.widget->pdfQueue().setRenderFunction([](const QInkDoc::PdfRef &, int, QSize size, const std::atomic<bool> &) {
+        QImage image(size, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        return image;
+    });
+    Thumbnails thumbnails(canvas);
+    // Blue at the list's width now, green at any other.
+    QSize firstSize;
+    thumbnails.list->pdfQueue().setRenderFunction([&firstSize](const QInkDoc::PdfRef &, int, QSize size, const std::atomic<bool> &) {
+        QImage image(size, QImage::Format_RGB32);
+        image.fill(firstSize.isEmpty() || size == firstSize ? Qt::blue : Qt::green);
+        return image;
+    });
+    const auto colour = [&thumbnails] {
+        const QImage image = thumbnails.list->thumbnail(0).toImage();
+        const qreal scale = image.width() / 595.0;
+        return image.pixelColor((QPointF(300, 100) * scale).toPoint()).rgb();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0) && colour() == QColor(Qt::blue).rgb(), 10000);
+    firstSize = thumbnails.list->thumbnail(0).size();
+    thumbnails.area.resize(340, 600); // the page still fits the view: no scroll bar
+    QTRY_VERIFY(thumbnails.list->thumbnail(0).size() != firstSize || !thumbnails.list->isThumbnailCurrent(0));
+    QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0) && thumbnails.list->thumbnail(0).size() != firstSize, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0) && colour() == QColor(Qt::green).rgb(), 10000);
 }
 
 QTEST_MAIN(TestDrawing)

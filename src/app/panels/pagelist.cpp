@@ -300,6 +300,16 @@ void PageList::scheduleRefresh()
 
 void PageList::canvasSettled()
 {
+    // Told at every change of the canvas's state, the pen going down too: thumbnails being drawn
+    // are stopped, as each holds a copy of its page, which the stroke would then copy whole. They
+    // are asked for again once the canvas settles.
+    if (canvasBusy()) {
+        if (m_drawQueue.running() + m_drawQueue.waiting() > 0) {
+            m_drawQueue.request({});
+            m_refreshWaiting = true;
+        }
+        return;
+    }
     if (m_refreshWaiting) {
         m_refreshWaiting = false;
         scheduleRefresh();
@@ -373,8 +383,10 @@ void PageList::thumbnailDrawn(PageDrawResult &result)
         return; // the page changed since: asked for again
     }
     const QInkDoc::Page &page = pages.at(i);
-    // Drawn without its PDF page, which came while it was drawn: drawn again with it.
-    const bool pdfCame = page.hasPdf() && result.request.pdf.isNull() && !m_pdfQueue.picture(page.pdf(), page.pdfPage(), pixelSize(i)).isNull();
+    // Drawn without its PDF page's picture of its size (with none, or one of another size
+    // stretched), which came while it was drawn: drawn again with it.
+    const bool pdfCame = page.hasPdf() && m_pdfQueue.hasPicture(page.pdf(), page.pdfPage(), pixelSize(i))
+        && m_pdfQueue.picture(page.pdf(), page.pdfPage(), pixelSize(i)).cacheKey() != result.request.pdf.cacheKey();
     m_thumbnails[i] = Thumbnail{QPixmap::fromImage(std::move(result.image)), page.revision(), selectionStamp(i), pdfCame};
     update(m_rects.at(i).toAlignedRect().adjusted(-3, -3, 3, 3));
     if (pdfCame) {
@@ -386,6 +398,10 @@ std::shared_ptr<const QInkDoc::Page> PageList::selectionOver(size_t pageNum)
 {
     const SelectionStamp stamp = selectionStamp(pageNum);
     if (stamp == SelectionStamp()) {
+        if (!m_editor.isSelectionShown()) {
+            m_over.reset(); // not kept once the selection is gone
+            m_overStamp = SelectionStamp();
+        }
         return nullptr;
     }
     if (!m_over || stamp != m_overStamp) {
