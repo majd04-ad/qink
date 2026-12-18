@@ -146,6 +146,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test, in `tst_xopp`.
 - **Related**: ADR 0036, F-004.
 - **Format impact**: no.
+- **Verification**: holds, severity kept (low). Read `xopp.cpp:766-806` and `:811-822`, and `pdfreader.cpp:113-120` (`readAll()` with no check of its own); rebuilt and re-ran the evidence test: the honest spelling is refused at the lowered limit, the two other spellings open with the PDF in memory, as described. What the bypass costs is only the question and the refusal of ADR 0036 for a PDF (or, with F-004, any regular file) that is already on the victim's disk and whose path the sender knows, so it stays low; the `std::bad_alloc` for a file larger than memory is by reading (`QFile::readAll()` on the open thread, nothing catches it), not run.
 
 ### F-019 · low · Untrusted input · The clipboard has no size limit, though ADR 0036 says it stays within 1 GiB
 

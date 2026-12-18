@@ -37,3 +37,30 @@ FAIL!  : TestF034::separateGesturesAreSeparateUndoSteps() Compared values are no
 PASS   : TestF034::cleanupTestCase()
 Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 2ms
 ```
+
+## The same with real pen gestures
+
+`tst_f034_gestures_on_canvas.cpp` does it on a real canvas (`Widget` in a `QScrollArea`, as
+`tests/tst_commands.cpp`; the test function fits there): it draws a stroke, lassoes it with the
+select tool, drags the selection 100 to the right, lifts the pen, drags it 200 down, then calls
+`Widget::undo()` once.
+
+```cmake
+qink_add_test(tst_f034_gestures_on_canvas QInkApp)
+target_sources(tst_f034_gestures_on_canvas PRIVATE cursors.qrc)
+```
+
+Output at 263abef (wrong: one undo step, and one Undo takes back both drags):
+
+```
+QINFO  : TestF034Canvas::twoDragsAreTwoUndoSteps() undo steps for two drags: 1
+QINFO  : TestF034Canvas::twoDragsAreTwoUndoSteps() left edge at the start 98.59 after the first drag 198.59 after one Undo 98.59
+FAIL!  : TestF034Canvas::twoDragsAreTwoUndoSteps() Compared doubles are not the same (fuzzy compare)
+   Actual   (left())    : 98.59
+   Expected (afterFirst): 198.59
+   Loc: [tests/tst_f034_gestures_on_canvas.cpp(72)]
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 43ms
+```
+
+A sanitizer build also prints the known `widget.cpp:1495` report of `Widget::eventFilter`, which is
+not this finding.
