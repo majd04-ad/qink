@@ -1,0 +1,12 @@
+********* Start testing of TstF025 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF025::initTestCase()
+QINFO  : TstF025::whatIsSavedCanBeOpened(9,998 pictures) 9998 pictures: saved true 3685593 bytes
+PASS   : TstF025::whatIsSavedCanBeOpened(9,998 pictures)
+QINFO  : TstF025::whatIsSavedCanBeOpened(9,999 pictures) 9999 pictures: saved true 3685964 bytes
+QWARN  : TstF025::whatIsSavedCanBeOpened(9,999 pictures) qink.document: A ZIP archive with more than 10000 entries is not read
+FAIL!  : TstF025::whatIsSavedCanBeOpened(9,999 pictures) 'opened.loadQInk(file)' returned FALSE. (QInk saved this file and cannot open it)
+   Loc: [tst_f025_entry_limit.cpp(52)]
+PASS   : TstF025::cleanupTestCase()
+Totals: 3 passed, 1 failed, 0 skipped, 0 blacklisted, 1375ms
+********* Finished testing of TstF025 *********

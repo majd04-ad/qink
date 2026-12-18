@@ -1,0 +1,51 @@
+// qtbase v6.11.0, src/gui/text/qfont.cpp, QFont::toString() (https://github.com/qt/qtbase/blob/v6.11.0/src/gui/text/qfont.cpp)
+2155:QString QFont::toString() const
+2156-{
+2157-    const QChar comma(u',');
+2158-    QString fontDescription = family() + comma +
+2159-        QString::number(     pointSizeF()) + comma +
+2160-        QString::number(      pixelSize()) + comma +
+2161-        QString::number((int) styleHint()) + comma +
+2162-        QString::number(         weight()) + comma +
+2163-        QString::number((int)     style()) + comma +
+2164-        QString::number((int) underline()) + comma +
+2165-        QString::number((int) strikeOut()) + comma +
+2166-        QString::number((int)fixedPitch()) + comma +
+2167-        QString::number((int)   false) + comma +
+2168-        QString::number((int)capitalization()) + comma +
+2169-        QString::number((int)letterSpacingType()) + comma +
+2170-        QString::number(letterSpacing()) + comma +
+2171-        QString::number(wordSpacing()) + comma +
+2172-        QString::number(stretch()) + comma +
+2173-        QString::number((int)styleStrategy()) + comma +
+2174-        styleName();
+2175-
+2176-    fontDescription += comma + QString::number(d->features.size());
+2177-    for (const auto &[tag, value] : std::as_const(d->features).asKeyValueRange())
+2178-        fontDescription += comma + QLatin1StringView{tag.toString()} + u'=' + QString::number(value);
+2179-
+2180-    fontDescription += comma + QString::number(d->request.variableAxisValues.size());
+2181-    for (const auto &[tag, value] : std::as_const(d->request.variableAxisValues).asKeyValueRange())
+2182-        fontDescription += comma + QLatin1StringView{tag.toString()} + u'=' + QString::number(value);
+2183-
+2184-    return fontDescription;
+2185-}
+
+// qtbase v6.8.3, src/gui/text/qfont.cpp, QFont::fromString() (https://github.com/qt/qtbase/blob/v6.8.3/src/gui/text/qfont.cpp)
+2203:bool QFont::fromString(const QString &descrip)
+2204-{
+2205-    const auto sr = QStringView(descrip).trimmed();
+2206-    const auto l = sr.split(u',');
+2207-    const int count = l.size();
+2208-    if (!count || (count > 2 && count < 9) || count == 9 || count > 17 ||
+2209-        l.first().isEmpty()) {
+2210-        qWarning("QFont::fromString: Invalid description '%s'",
+2211-                 descrip.isEmpty() ? "(empty)" : descrip.toLatin1().data());
+2212-        return false;
+2213-    }
+2214-
+
+// qtbase v6.10.1: toString() as in 6.8 (no feature or axis counts); fromString() refuses more than 17 fields:
+2210-    const int count = l.size();
+2211-    if (!count || (count > 2 && count < 9) || count == 9 || count > 17 ||
+2212-        l.first().isEmpty()) {

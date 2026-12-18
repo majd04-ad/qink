@@ -1,0 +1,23 @@
+********* Start testing of TstF026 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF026::initTestCase()
+QINFO  : TstF026::textKeepsItsSize(docversion 7) "<QInk version=\"1.0.0\" docversion=\"7\">" -> size 12 newer: false
+PASS   : TstF026::textKeepsItsSize(docversion 7)
+QWARN  : TstF026::textKeepsItsSize(docversion 8) qink.document: "" has document version 8 but this build knows 7
+QINFO  : TstF026::textKeepsItsSize(docversion 8) "<QInk version=\"1.1.0\" docversion=\"8\">" -> size 12 newer: true
+PASS   : TstF026::textKeepsItsSize(docversion 8)
+QINFO  : TstF026::textKeepsItsSize(docversion 7.1) "<QInk version=\"1.1.0\" docversion=\"7.1\">" -> size 16 newer: false
+FAIL!  : TstF026::textKeepsItsSize(docversion 7.1) 'text->m_font.pointSizeF() == 12.0 || document.isFromNewerVersion()' returned FALSE. (the text's size changed and nothing says so)
+   Loc: [tst_f026_docversion.cpp(37)]
+QINFO  : TstF026::textKeepsItsSize(docversion 8-beta) "<QInk version=\"1.1.0\" docversion=\"8-beta\">" -> size 16 newer: false
+FAIL!  : TstF026::textKeepsItsSize(docversion 8-beta) 'text->m_font.pointSizeF() == 12.0 || document.isFromNewerVersion()' returned FALSE. (the text's size changed and nothing says so)
+   Loc: [tst_f026_docversion.cpp(37)]
+QWARN  : TstF026::textKeepsItsSize(docversion ' 8') qink.document: "" has document version 8 but this build knows 7
+QINFO  : TstF026::textKeepsItsSize(docversion ' 8') "<QInk version=\"1.1.0\" docversion=\" 8 \">" -> size 12 newer: true
+PASS   : TstF026::textKeepsItsSize(docversion ' 8')
+QINFO  : TstF026::textKeepsItsSize(no docversion, QInk 1.0 named) "<QInk version=\"1.0.0\">" -> size 16 newer: false
+FAIL!  : TstF026::textKeepsItsSize(no docversion, QInk 1.0 named) 'text->m_font.pointSizeF() == 12.0 || document.isFromNewerVersion()' returned FALSE. (the text's size changed and nothing says so)
+   Loc: [tst_f026_docversion.cpp(37)]
+PASS   : TstF026::cleanupTestCase()
+Totals: 5 passed, 3 failed, 0 skipped, 0 blacklisted, 21ms
+********* Finished testing of TstF026 *********

@@ -1,0 +1,31 @@
+********* Start testing of TstF024 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF024::initTestCase()
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(a bin of deleted strokes) qink.document: "" has document version 8 but this build knows 7
+QINFO  : TstF024::contentOfUnknownElementsIsNotInk(a bin of deleted strokes) pages 1 page 1 holds QList("stroke", "stroke", "stroke") size 595 x 842
+FAIL!  : TstF024::contentOfUnknownElementsIsNotInk(a bin of deleted strokes) 'read == 1 || read == -1' returned FALSE. (3 elements on the page)
+   Loc: [tst_f024_unknown_elements.cpp(57)]
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(a template's page inside a page) qink.document: "" has document version 8 but this build knows 7
+QINFO  : TstF024::contentOfUnknownElementsIsNotInk(a template's page inside a page) pages 2 page 1 holds QList("stroke") size 595 x 842
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(a template's page inside a page) qink.document: "" has document version 8 but this build knows 7
+FAIL!  : TstF024::contentOfUnknownElementsIsNotInk(a template's page inside a page) Compared values are not the same
+   Actual   (document.pages.size()): 2
+   Expected (size_t(1))            : 1
+   Loc: [tst_f024_unknown_elements.cpp(60)]
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(an embedded SVG drawing) qink.document: "" has document version 8 but this build knows 7
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(an embedded SVG drawing) QFont::fromString: Invalid description '(empty)'
+QINFO  : TstF024::contentOfUnknownElementsIsNotInk(an embedded SVG drawing) pages 1 page 1 holds QList("stroke", "text", "image") size 595 x 842
+FAIL!  : TstF024::contentOfUnknownElementsIsNotInk(an embedded SVG drawing) 'read == 1 || read == -1' returned FALSE. (3 elements on the page)
+   Loc: [tst_f024_unknown_elements.cpp(57)]
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(a stroke of another namespace) qink.document: "" has document version 8 but this build knows 7
+QINFO  : TstF024::contentOfUnknownElementsIsNotInk(a stroke of another namespace) pages 1 page 1 holds QList("stroke", "stroke") size 595 x 842
+FAIL!  : TstF024::contentOfUnknownElementsIsNotInk(a stroke of another namespace) 'read == 1 || read == -1' returned FALSE. (2 elements on the page)
+   Loc: [tst_f024_unknown_elements.cpp(57)]
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(a note with its own text element) qink.document: "" has document version 8 but this build knows 7
+QWARN  : TstF024::contentOfUnknownElementsIsNotInk(a note with its own text element) QFont::fromString: Invalid description '(empty)'
+QINFO  : TstF024::contentOfUnknownElementsIsNotInk(a note with its own text element) pages 1 page 1 holds QList("stroke", "text") size 595 x 842
+FAIL!  : TstF024::contentOfUnknownElementsIsNotInk(a note with its own text element) 'read == 1 || read == -1' returned FALSE. (2 elements on the page)
+   Loc: [tst_f024_unknown_elements.cpp(57)]
+PASS   : TstF024::cleanupTestCase()
+Totals: 2 passed, 5 failed, 0 skipped, 0 blacklisted, 15ms
+********* Finished testing of TstF024 *********

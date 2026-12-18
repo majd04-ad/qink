@@ -23,19 +23,24 @@
 
 namespace
 {
-// The most memory this process has held, in MiB (Linux: VmHWM of /proc/self/status); -1 elsewhere.
+// The most memory this process has held since the last call, in MiB (Linux: VmHWM of
+// /proc/self/status, started again by writing 5 to /proc/self/clear_refs); -1 elsewhere.
 qint64 peakMemoryMiB()
 {
+    qint64 peak = -1;
     QFile status(QStringLiteral("/proc/self/status"));
-    if (!status.open(QIODevice::ReadOnly)) {
-        return -1;
-    }
-    for (const QByteArray &line : status.readAll().split('\n')) {
-        if (line.startsWith("VmHWM:")) {
-            return line.mid(6).trimmed().split(' ').first().toLongLong() / 1024;
+    if (status.open(QIODevice::ReadOnly)) {
+        for (const QByteArray &line : status.readAll().split('\n')) {
+            if (line.startsWith("VmHWM:")) {
+                peak = line.mid(6).trimmed().split(' ').first().toLongLong() / 1024;
+            }
         }
     }
-    return -1;
+    QFile reset(QStringLiteral("/proc/self/clear_refs"));
+    if (reset.open(QIODevice::WriteOnly)) {
+        reset.write("5");
+    }
+    return peak;
 }
 
 QByteArray qink(const QByteArray &page)
@@ -87,10 +92,10 @@ void TestF006App::aSmallFileNeedsLittleMemory()
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(content);
     }
-    const qint64 before = peakMemoryMiB();
-    if (before < 0) {
+    if (peakMemoryMiB() < 0) {
         QSKIP("needs /proc/self/status");
     }
+    const qint64 before = peakMemoryMiB(); // what the process holds now
     MainWindow window;
     window.resize(1200, 900);
     window.show();

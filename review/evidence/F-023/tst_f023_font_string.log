@@ -1,0 +1,16 @@
+********* Start testing of TstF023 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF023::initTestCase()
+QWARN  : TstF023::textFromQInkOnQt611KeepsItsFont() QFont::fromString: Invalid description 'DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1,,0,0'
+QINFO  : TstF023::textFromQInkOnQt611KeepsItsFont() Qt 6.8.3 reads the 6.8 form as "DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1"
+QINFO  : TstF023::textFromQInkOnQt611KeepsItsFont() Qt 6.8.3 reads the 6.11 form as "Sans Serif,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+FAIL!  : TstF023::textFromQInkOnQt611KeepsItsFont() Compared values are not the same
+   Actual   (qt611->m_font.family()): "Sans Serif"
+   Expected (qt68->m_font.family()) : "DejaVu Serif"
+   Loc: [tst_f023_font_string.cpp(35)]
+QINFO  : TstF023::fontIsWrittenInAFormOfQInksOwn() written:  font="DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1"
+FAIL!  : TstF023::fontIsWrittenInAFormOfQInksOwn() '!xml.contains(text.m_font.toString().toUtf8())' returned FALSE. (the font attribute is QFont::toString() of the Qt that QInk was built with)
+   Loc: [tst_f023_font_string.cpp(52)]
+PASS   : TstF023::cleanupTestCase()
+Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted, 15ms
+********* Finished testing of TstF023 *********
