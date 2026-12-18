@@ -1,0 +1,31 @@
+$ head -4 docs/line-based-file-format.md; sed -n 44,49p docs/line-based-file-format.md
+# Line based file format
+
+This is a draft of the new line based text file format. It should be line based, to allow git to be used.
+
+```
+MrDoc; doc-version:1; app-version:0.0.1
+Page; width:595; height:842; style:solid; color:#000000ff
+Stroke; #000000ff; solid; 1.41; points: 10.1 12.2 15.7 16.2 ; pressure: 0.9 0.85
+Text; font:"Times New Roman"; color:#ffffffff; width:300; text:"This is the text"
+```
+
+$ grep -rn "line-based\|src/xopp.cpp" CLAUDE.md README.md docs/*.md | cut -c1-200
+CLAUDE.md:45:- `docs/` — The user manual (`QInkDoc.md`, rendered to the bundled `QInkDoc.html` by `make_doc.sh`), the line-based file format notes, and Architecture Decision Records (`docs/adr/`).
+CLAUDE.md:108:4. **File Format Stability:** Maintain strict backward compatibility with `.qink` (and the older `.moj`) documents, and keep importing `.xoj` and importing and exporting `.xopp` (`src/xo
+
+$ ls src/xopp.cpp src/core/formats/xopp.cpp
+ls: cannot access 'src/xopp.cpp': No such file or directory
+src/core/formats/xopp.cpp
+
+$ grep -rln "docversion" docs/ src/version.h | sort
+docs/adr/0008-rename-to-qink.md
+docs/adr/0010-text-sizes-in-page-points.md
+docs/adr/0028-page-backgrounds.md
+docs/adr/0034-pdf-annotation.md
+src/version.h
+
+$ grep -rn "pressures\|capStyle\|matrix=" docs/*.md docs/adr/*.md | cut -c1-160
+docs/adr/0024-fill-and-line-ends.md:19:**A stroke keeps a fill and its line ends.** `Stroke` has `capStyle` (round,
+docs/adr/0024-fill-and-line-ends.md:38:**In Xournal++ files.** `fill` and `capStyle` are read and written. A filled
+docs/adr/0031-zip-container.md:37:written as `<image src="..." matrix="..."/>`: the same picture pasted

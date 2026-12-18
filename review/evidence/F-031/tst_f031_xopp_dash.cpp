@@ -18,7 +18,7 @@ using namespace QInkDoc;
 namespace
 {
 
-Stroke line(qreal y, qreal width = 2.0)
+[[maybe_unused]] Stroke line(qreal y, qreal width = 2.0)
 {
     Stroke stroke;
     stroke.points = QPolygonF({QPointF(10, y), QPointF(60, y + 5), QPointF(100, y)});

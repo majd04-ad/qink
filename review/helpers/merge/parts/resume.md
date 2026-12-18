@@ -1,6 +1,7 @@
 ## How to resume (for a session picking this up after a cut-off)
 
-State at 2026-12-18 15:05 UTC: the three builds exist and their test runs are done (see
+State at 2026-12-18 22:10 UTC (second 5-hour window; the helpers were stopped by the limit a second
+time at 15:05 UTC and the machine was restarted in between, keeping its disk). Earlier: the three builds exist and their test runs are done (see
 `review/tools.md`); findings F-001 to F-003 are verified (`review/areas/00-baseline.md`). Fifteen
 area reviewers were started at about 14:45 UTC; twelve were stopped after about seven minutes by the
 account's 5-hour usage limit (HTTP 429) and were resumed from their saved conversations with
@@ -46,9 +47,25 @@ Helpers and the files they write (tag, area file, agent id for `SendMessage`):
 | a10b | `10-tests-app.md` | a4848f5379a316f6f |
 | a11 | `11-manual-docs.md` | a093db97b4a31315e |
 | a13 | `13-static-analysis.md` (clang-tidy, clazy, cppcheck, leaks) | a10c192a8f4317245 |
+| a14 | `14-format-freeze.md` (the format as a design about to be frozen) | a04f93183f8b28a6a |
 
 Area 12 (across areas) starts when the others are done. Verifiers (one per area file, a fresh agent
 given `VERIFY.md`) are listed here as they are started:
 
 | Area file | Verifier agent id | State |
 |---|---|---|
+| `02-untrusted-input.md` | a640f591c50eeb001 (tag v02) | started 22:10 UTC |
+
+Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
+
+- Fuzzers: `/opt/qink-review/scratch/a02fuzz/run/drive.sh` (17 libFuzzer harnesses written by a02fuzz, two at a
+  time, 10 minutes each, in rounds; started 21:58 UTC; `touch run/STOP` ends it after the current round; results in
+  `run/summary.tsv`, `run/logs/`, `run/crashes/`). The harness sources are to be copied to
+  `review/evidence/fuzz-harnesses/` by a02fuzz when it is resumed.
+- TSan with an instrumented Qt: Qt 6.8.3 built with `-fsanitize=thread` is in `/opt/qt-tsan`, QInk built against it
+  in `build-tsan-qt`; the full test run's log is `/opt/qink-review/scratch/ctest-tsan-qt.log`.
+
+Usage limit: one 5-hour window pays for only about 15 helpers working 8 minutes. Run **four helpers at a time**,
+most valuable areas first, and let each finish. Order of the waves: (1) a02, a01, a14, a04 and the verifier of
+area 2; (2) a03 (give it the TSan-with-instrumented-Qt log), a02fuzz (give it the fuzzers' results), a05, a06;
+(3) a07, a08a, a08b, a09; (4) a10a, a10b, a11, a13; verifiers as area files are finished; area 12 last.
