@@ -109,17 +109,18 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 ### F-036 · low · Document model and undo · Redoing a cut puts the cut elements back on QInk's clipboard, over what was copied since
 
 - **Where**: `src/core/editing/commands.cpp:475` (`CutCommand::redo`); `src/app/canvas/widget.cpp:2376` (`Widget::cut`), `:2253` (`Widget::paste`)
-- **Status**: proven (test) for the editor; the effect on Paste follows from `Widget::paste` as read
+- **Status**: proven (test)
 - **What is wrong**: the cut command writes the clipboard object each time it is redone. The system clipboard is written once, by `Widget::cut`, so after a redo the two can differ.
-- **How it fails**: cut A, undo. Copy B without touching this window's history: in another QInk window (all windows of a process share one clipboard object) or with Copy in the Saved list. Back in the first window, redo. Paste in QInk now pastes A (it prefers its own copy while it owns the system clipboard), other programs and another QInk process paste B.
-- **Evidence**: `review/evidence/F-036/` (`tst_f036_cut_redo_clipboard`, core only): after the redo the clipboard holds 1 element (the cut one), not the 2 copied last.
+- **How it fails**: cut A, undo. Copy B without touching this window's history: in another QInk window (all windows of a process share one clipboard object, `Widget::clipboard()`) or with Copy in the Saved list (`mainwindow.cpp:2402`, `Widget::copyElements`, no undo step). Back in the first window, redo. Paste in QInk now pastes A (`Widget::paste` prefers its own copy while `QClipboard::ownsClipboard()` is true, as it is on a real desktop after QInk copied), other programs and another QInk process paste B. A second form, which needs no clipboard ownership: after the undo, Copy Page in another window (QInk's clipboard is emptied on purpose, `widget.cpp:2127`, "the clipboard holds a page now, not elements to paste"); redo in the first window, and Paste pastes A again.
+- **Evidence**: `review/evidence/F-036/`. `tst_f036_cut_redo_clipboard` (core only): after the redo the clipboard holds 1 element (the cut one), not the 2 copied last. `tst_f036_paste_after_redo` (real `Widget`s, added by the verifier): after Cut, Undo, Saved-list Copy, Redo, QInk's clipboard holds 1 element and the system clipboard 2; after Cut, Undo, Copy Page in a second window, Redo, `Widget::paste()` pastes the cut stroke (one new undo step) though a page was copied last.
 - **Why it happens**: `CutCommand::redo()`: `m_clipboard = previousSelection;` on every redo; `Widget::cut()` calls `putOnSystemClipboard(m_clipboard)` only when the user cuts.
 - **Suggested fix**: copying is not part of the undoable change. Let `Editor::cut` copy to the clipboard once, before pushing, and let the command only take the selection away (what `DeleteCommand` does).
-- **Test to add**: the evidence test, in `tst_editor`.
+- **Test to add**: the first evidence test in `tst_editor`, the two functions of the second in `tst_commands` (next to `copiedPageIsNoElementsToPaste`).
 - **Related**: none.
 - **Format impact**: no.
+- **Verification**: holds, severity kept; status raised from "for the editor only" to proven on a real canvas. Read `CutCommand::redo` (`commands.cpp:475`), `Widget::cut`, `copyElements`, `copyPage`, `paste` and the Saved list's Copy; rebuilt and re-ran the core test, and wrote and ran `tst_f036_paste_after_redo` on real `Widget`s (see Evidence). Limit of the proof: the offscreen platform never reports `ownsClipboard()`, so for the Saved-list form the wrong Paste itself could not be run there (the two clipboards differing is shown; which one Paste takes on a real desktop is read from `widget.cpp:2253`); for the Copy Page form the wrong Paste is shown directly. Low: it needs a redo of a cut after copying something elsewhere, and nothing is lost.
 
-### F-037 · low · Document model and undo · `Page::operator=` empties a page (or selection) assigned to itself
+### F-037 · low · Document model and undo · A page or selection assigned to itself loses all its elements (latent: no caller does it today)
 
 - **Where**: `src/core/model/page.cpp:51`
 - **Status**: proven (test)
@@ -131,8 +132,9 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 - **Test to add**: the evidence test, in `tst_model`.
 - **Related**: CLAUDE.md §4 (value semantics for model objects).
 - **Format impact**: no.
+- **Verification**: the code is as described and the evidence test fails as claimed (page 2 -> 0 elements, selection 1 -> 0; rebuilt and re-run, plain build). Not reachable from the application at this commit: I searched every assignment of a `Page` or `Selection` in `src/` (the commands assign between the editor's selection and a copy they keep; `Widget::copyElements` is called with the editor's selection or a kept drawing, never with `Widget::clipboard()`; `SelectTool` assigns a local; `Widget::cloneFrom` assigns from another widget; the move assignment is defaulted, so standard algorithms on pages do not go through this operator). Kept as a low, latent defect rather than dropped: a value type that silently destroys its content on `x = x` breaks the value semantics CLAUDE.md §4 asks for, the fix is one line, and the fixer should know. It is not a 1.0 blocker.
 
-### F-038 · low · Document model and undo · A mirrored stroke gets a pen width that is not a number
+### F-038 · low · Document model and undo · A mirrored stroke would get a pen width that is not a number (latent: nothing in the application mirrors today)
 
 - **Where**: `src/core/model/stroke.cpp:446` (`Stroke::transform`)
 - **Status**: proven (test)
@@ -144,6 +146,7 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 - **Test to add**: the evidence test, in `tst_model`.
 - **Related**: F-018 (numbers that are not finite entering the model).
 - **Format impact**: no.
+- **Verification**: the code is as described (`stroke.cpp:446`–`452`) and the evidence test fails as claimed (width `nan`; rebuilt and re-run, plain build). Not reachable from the application at this commit: `Element::transform` is called only from `Selection::transform` and `Selection::finalize` (`selection.cpp:286`, `:311`), and every transform that reaches them is a move, a turn, a resize with both factors above 0.01 (`selecttool.cpp:357`–`367`; the box is padded to at least 10 points by `Selection::finalize`, so the factors cannot be NaN either) or the fixed 0.5 of a pasted picture (`widget.cpp:2565`): the determinant is always positive. No file format carries a transform for strokes. Kept as a low, latent defect rather than dropped, because the fix is one word and a NaN width would be written to the file by the first feature that mirrors; it is not a 1.0 blocker and may be left out of the fix list without risk.
 
 ### F-039 · low · Document model and undo · Undefined float-to-int conversion in the outline of a very wide stroke
 

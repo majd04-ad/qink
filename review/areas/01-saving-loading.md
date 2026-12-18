@@ -110,20 +110,47 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   Save always writes `<folder>/<that name>.qink`. Whenever the file chosen or opened is not
   exactly `<name>.qink`, the first save goes to one file and every later Ctrl+S to another, and
   an existing file of that other name is replaced without a question.
-- **How it fails**: (a) Normal use where the Save dialog does not add the extension (Qt's own
-  dialog and the GTK dialog; the dialog is opened without a default suffix): the user names the
-  notes of the first lecture "Math 1.1". The file `Math 1.1` is written, the document is now
-  called "Math 1" and every Ctrl+S writes `Math 1.qink`. Next lecture, a new document named
-  "Math 1.2": the file `Math 1.2` is written at naming time, and the first Ctrl+S replaces
-  `Math 1.qink`, the whole first lecture, without a word. What is left of lecture one is the
-  file `Math 1.1` as it was at the moment it was named (in the proof: 1 of 5 strokes). Dates
-  typed as "18.12.2026" collide the same way (`18.12.qink`), as does "notes v1.1"/"notes v1.2".
+- **How it fails**: (a) Where the Save dialog returns the name without `.qink` (see "Which
+  dialogs" below): the user names the notes of the first lecture "Math 1.1". The file
+  `Math 1.1` is written, the document is now called "Math 1" and every Ctrl+S writes
+  `Math 1.qink`. Next lecture, a new document named "Math 1.2": the file `Math 1.2` is written
+  at naming time, and the first Ctrl+S replaces `Math 1.qink`, the whole first lecture, without
+  a word. What is left of lecture one is the file `Math 1.1` as it was at the moment it was
+  named (in the proof: 1 of 5 strokes), which QInk cannot even open (`loadFile` goes by the
+  suffix). "notes v1.1"/"notes v1.2" and "Kapitel 2.1"/"Kapitel 2.2" collide the same way. A
+  name without a dot does not collide, but is split too: "Math" writes the file `Math` once and
+  `Math.qink` from then on, and an existing `Math.qink` is replaced without a question.
   (b) A folder holds `notes.moj` (an old MrWriter file, still read per CLAUDE.md 6.4) and a
-  different `notes.qink`. Open `notes.moj`, draw, Ctrl+S: `notes.qink` is replaced by the
-  `.moj`'s contents; no question, the title says "notes".
+  different `notes.qink`: the state every MrWriter user is in after the first save of a `.moj`,
+  since that save makes `notes.qink` beside it and the Open dialog lists both. Open `notes.moj`
+  again, draw, Ctrl+S: `notes.qink` is replaced by the `.moj`'s contents plus the new stroke; no
+  question, the title says "notes". (`NOTES.QINK` is opened as a QInk file and saved as
+  `NOTES.qink`, another file where names are case sensitive.)
+- **Which dialogs, and when a question is asked** (verifier; from Qt 6.8.3's sources for what
+  Qt does, from memory of GTK, KDE, Windows and macOS for what their dialogs do with a name;
+  only Qt's own dialog was run): the dialog's own overwrite question is about the name it returns, so it never
+  covers the file Ctrl+S writes later. `askForFileName` proposes
+  `<home>/<date>-Note-<time>.qink` and sets no default suffix.
+  - Qt's own dialog: opens with the whole proposed name selected, `.qink` included
+    (`QFileDialogPrivate::init`: `lineEdit()->selectAll()`), and adds nothing
+    (`addDefaultSuffixToFiles` needs a default suffix). Typing a name removes the suffix: (a)
+    happens in the ordinary flow (proven). This is the dialog of the released Linux AppImage on
+    every desktop: linuxdeploy-plugin-qt bundles only `libqxdgdesktopportal.so` of the platform
+    themes unless `DEPLOY_PLATFORM_THEMES` is set (`release.yml` does not set it), Qt uses that
+    one only inside Flatpak or Snap, and Qt's built-in KDE and GNOME themes have no file dialog.
+  - GTK 3 dialog (distribution packages on GNOME, Xfce, Cinnamon ...) and the GTK portal: add
+    nothing either, but select the proposed name only up to the last dot, so `.qink` stays
+    unless the user clears the field.
+  - Windows: Qt gives the dialog `qink` as default extension from the filter
+    (`QWindowsNativeSaveFileDialog::setNameFilters`); Windows adds it unless the name ends in an
+    extension it knows as a file type ("Math 1.1" becomes `Math 1.1.qink`; "notes.txt" stays and
+    Save then writes `notes.qink`). macOS: the panel is given `qink` as allowed type and adds
+    it. KDE's own dialog adds it (its "automatically select filename extension" is on by
+    default). On these three (a) is an edge case; (b) is the same everywhere.
 - **Evidence**: `review/evidence/F-009/` (`tst_f009_save_other_file.cpp`, three tests; the third
-  drives the real Save dialog). Output: `file "Math 1.1": 1 elements`, `file "Math 1.2": 1
-  elements`, `file "Math 1.qink": 2 elements`, nothing asked.
+  types the names into the real Save dialog with key clicks). Output: `Save dialog proposes
+  2026-12-18-Note-22-21.qink | selected: 2026-12-18-Note-22-21.qink`, then `file "Math 1.1": 1
+  elements`, `file "Math 1.2": 1 elements`, `file "Math 1.qink": 2 elements`, nothing asked.
 - **Why it happens**: `Document::setFileName` keeps `absolutePath()` and `completeBaseName()`;
   `MainWindow::saveFile` builds `path + '/' + docName + ".qink"`; `saveAs` writes the name as
   given and then calls `setFileName`, which drops what follows the last dot.
@@ -135,8 +162,17 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   get Save As on its first save.
 - **Test to add**: `tst_commands`: the three evidence tests. `tst_fileformat`'s
   `setFileNameSetsPathAndName` has to follow the new rule.
-- **Related**: F-010 (the same overwrite through a restored copy), CLAUDE.md 6.4.
+- **Related**: F-010 (the same overwrite through a restored copy), CLAUDE.md 6.4, ADR 0012 (the
+  AppImage and what it bundles).
 - **Format impact**: no.
+- **Verification**: confirmed, severity kept; (a) alone is critical where Qt's own dialog shows
+  (the released AppImage), (b) alone would be high. Read `askForFileName`, `saveAs`, `saveFile`
+  and `Document::setFileName`: no suffix is added and none is checked anywhere, and no ADR or
+  manual text chooses "the file is `<name>.qink`". Re-ran the three tests (GCC Debug build): the
+  first two fail as described; the third passed in my first run because its `selectFile()`
+  "typing" depended on timing, so I changed it to key clicks in the name field (three runs,
+  same failure each time; see the README). The dialog analysis above is from Qt's and
+  linuxdeploy-plugin-qt's sources; GTK, KDE, Windows and macOS dialogs were not run.
 
 ### F-010 · high · Saving and loading · After a crash, the restored copy of an imported `X.xopp` is named `X`, and Save silently overwrites an existing `X.qink`
 
@@ -164,6 +200,15 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   restore the copy in a new window, the document is untitled and Save asks.
 - **Related**: F-009, ADR 0032 (binding a restored copy to its file).
 - **Format impact**: no (the recovery description may gain a field).
+- **Verification**: confirmed, severity kept. Read `loadFile` (`mainwindow.cpp:2221`, passes the
+  `.xopp` name to `showDocument`), `Autosave::documentShown` (`autosave.cpp:61`, records it as
+  the original), `restore` (`:2236-2238`, names the document after it) and `saveFile`; File >
+  Import (`:1274`) passes no name and is not affected, so the routes are the ones that reach
+  `loadFile`: the command line, "Open with" (the `.desktop` file claims the `.xopp`/`.xoj`
+  types) and `openFromSystem`. ADR 0032 binds a restored copy to its file "so that Save never
+  overwrites a newer file"; here the file checked is the `.xopp` and the file written is
+  another one. Re-ran the test (GCC Debug build): `maths.qink` 9 elements, then 2, nothing
+  asked. High, not more: it needs a crash, and a `.qink` of the same name beside the `.xopp`.
 
 ### F-011 · high · Saving and loading · With one file open in two windows (or changed on disk by another program), the later Save silently throws away what the other saved
 
@@ -177,7 +222,9 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   File > Open in a second window). Draw three strokes in A, save: the file has 4 elements. Draw
   one in B, save: the file has 2. No question in B; A still shows "Saved" for work that is no
   longer on disk, and closing A does not ask. The same when Syncthing or Nextcloud brings a
-  newer version of the file while it is open (tablet and laptop, the use this app is made for).
+  newer version of the file while it is open (a tablet that keeps the document open for days
+  and a laptop; ADR 0032 itself counts on "folders that sync tools watch"): the sync tool sees
+  an ordinary local change and uploads it, so no conflict copy is made either.
 - **Evidence**: `review/evidence/F-011/` (`tst_f011_two_windows.cpp`).
 - **Why it happens**: the writer already keeps a fingerprint of the original (size, time,
   SHA-256; `Recovery::fingerprint`), used only to decide whether a restored copy may be bound to
@@ -192,6 +239,15 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   window and expects the question.
 - **Related**: ADR 0032 (fingerprint), ADR 0033 (saving on the writer thread).
 - **Format impact**: no.
+- **Verification**: confirmed, severity kept. Searched `src/` for any guard: `QLockFile` is used
+  for recovery copies only (`recovery.cpp`), the only `QFileSystemWatcher` watches the saved
+  drawings, `fingerprint()` is called by the writer (`recoverywriter.cpp:61`, `:70`) and by
+  `restore` and never before a save, and `main.cpp` and `openFromSystem` open a new window for
+  the same file without looking. Neither the manual nor an ADR promises anything about one file
+  in two windows, so this is a missing protection and not a broken promise; many editors lack
+  it too. High is kept because the loss is silent and the situation is ordinary for a notes
+  app: a forgotten window and a second double-click, or a synced folder. Re-ran the test (GCC
+  Debug build): 4 elements after A saved, 2 after B, nothing asked, A shows "Saved".
 
 ### F-012 · medium · Saving and loading · A file from a newer QInk is saved over without a question at save time, what this version does not know is stripped, and the format has no rule for it
 
@@ -241,37 +297,6 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   `tst_xopp`: a `cust:` style survives `.xopp` → `.qink` → `.xopp`.
 - **Related**: F-028 (the same finding, reported by another reviewer), F-031, FF-2, ADR 0009.
 - **Format impact**: yes.
-
-### F-029 · medium · Saving and loading · Where no temporary file can be made beside the document, a save that fails part way destroys the document on disk
-
-- **Where**: `src/core/formats/gzip.cpp:141-149` (`writeFileSafely`), also
-  `src/core/formats/pdfexport.cpp:361-362` (Export PDF)
-- **Status**: proven (test)
-- **What is wrong**: `writeFileSafely` and the PDF export set
-  `QSaveFile::setDirectWriteFallback(true)`. In a folder where the user may write the file but
-  not create files (a shared folder with rights per file; the comment names "a folder that is
-  read-only for all but this file"), the file is truncated and written in place. If that write
-  stops part way (full disk, quota, crash, power cut, pulled cable) the old document is gone and
-  the new one is incomplete. Elsewhere the same failure leaves the old file untouched.
-- **How it fails**: proven with a folder of mode 0555 holding a writable `notes.qink`: a normal
-  save works there; a save cut off after 4096 bytes returns false ("Couldn't save ...") and
-  leaves 4096 bytes that cannot be opened. The document is still in memory and modified, so the
-  user can save elsewhere; but if the cause was a crash or power cut, what remains is the last
-  recovery copy, or nothing if no copy had been written yet (a save within the idle delay).
-- **Evidence**: `review/evidence/F-029/` (`tst_f029_in_place_write.cpp`; Unix, not as root). Its
-  first test shows the normal case holding: old file intact, no temporary file left.
-- **Why it happens**: with the fallback, `QSaveFile::open` opens the target itself with
-  truncation when the temporary file cannot be made (EACCES on Unix); `commit()` then has
-  nothing to roll back.
-- **Suggested fix**: keep the old bytes before writing in place (in memory, or as a copy in the
-  recovery folder that is removed only after the write is flushed) and put them back when the
-  write fails; and write or keep a recovery copy before an in-place save starts, so a crash in
-  the middle leaves one. Or drop the fallback and tell the user to save elsewhere. Either way
-  the manual should say which saves are not atomic.
-- **Test to add**: `tst_fileformat`, beside `failedSaveKeepsTheFile`: the evidence test.
-- **Related**: ADR 0033; `tst_fileformat::failedSaveKeepsTheFile` and
-  `cancelledExportLeavesTheFileAsItWas` cover the normal case only.
-- **Format impact**: no.
 
 ### F-014 · low · Saving and loading · Discard does not bring the copy up to date as ADR 0032 and the manual say: with a busy writer a just restored copy, or the last strokes, are not in `discarded/`
 
@@ -469,7 +494,29 @@ Checked and found right (by test where a test is named, otherwise by reading):
   the name in its file name would cost little. The crash window exists only at the first copy.
 - **ADR 0032, Discard**: see F-014; the ADR and the test `closeDoesNotWaitForACopy` disagree.
 - **No single instance, no "changed on disk" check** (F-011): a design gap more than a bug.
-- **Direct write fallback** (F-029) is a decision taken in a code comment, with no ADR.
+- **Writing in place where no temporary file can be made** (was F-029, dropped as a finding
+  because ADR 0031, "Saving", and ADR 0041 choose it: "written in place where no file can be
+  made beside it"). What the ADRs do not say is what it costs: such a save is not atomic.
+  `writeFileSafely` (`src/core/formats/gzip.cpp:141-149`) and Export PDF
+  (`src/core/formats/pdfexport.cpp:361-362`) set `QSaveFile::setDirectWriteFallback(true)`;
+  Qt 6.8.3 (`qsavefile.cpp:246`) takes the fallback on Unix only, and only when making the
+  temporary file fails with EACCES: a folder the user may not write to that holds a file they
+  may write (a shared folder with rights per file, a share whose server refuses new files, a
+  single file handed into a sandbox or container, a device in `/dev`). Not on a read-only
+  mount (EROFS), a full disk (ENOSPC) or FAT, and not on Windows. There the file is truncated
+  when it is opened and written in place; if the write stops part way (the share goes away, a
+  crash, kill or power cut, or a full disk when the document grew by more than the space the
+  truncation freed) the old document is gone and the new one incomplete.
+  `review/evidence/F-029/` shows it (folder of mode 0555 with a writable `notes.qink`, the write
+  cut at 4096 bytes with `RLIMIT_FSIZE`, which is a fair stand-in for any short write since
+  `QSaveFile` treats them alike: `saveQInk` returns false, 547 good bytes became 4096 that
+  cannot be opened; re-run by the verifier). After a failed write the document is still in
+  memory and modified, so the user can save elsewhere; after a crash what remains is the last
+  recovery copy, or nothing if none had been written yet. Proposals: keep the old bytes until
+  the in-place write is flushed (in memory, or as a copy in the recovery folder) and put them
+  back when it fails; write the recovery copy before an in-place save starts; say in the
+  manual and in ADR 0031 that these saves are not atomic. Test to add beside
+  `tst_fileformat::failedSaveKeepsTheFile`: the evidence test.
 - **`Writer::save` starts a new generation before the save is known to work** (F-015).
 
 ## Notes for other areas
@@ -503,3 +550,10 @@ Checked and found right (by test where a test is named, otherwise by reading):
   follows from it, not run.
 - Recovery with two running processes, pruning after a week and the generation logic: read, not
   run beyond the tests above.
+
+## Dropped after verification
+
+- F-029 · Where no temporary file can be made beside the document, a save that fails part way
+  destroys the document on disk · true as described and reproduced, but the in-place write is
+  a recorded decision (ADR 0031 "Saving", ADR 0041), not a defect; the reviewer had found no
+  ADR for it. Its substance and proposals are in "Design notes".

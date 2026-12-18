@@ -1,5 +1,189 @@
 [
   {
+    "id": "F-004",
+    "severity": "high",
+    "area": "Untrusted input",
+    "title": "A crafted .xopp makes QInk read any PDF on the disk and put it into what the user saves and sends back",
+    "where": [
+      "src/core/formats/xopp.cpp:447",
+      "src/app/ui/mainwindow.cpp:1553"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-004/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-007",
+      "ADR 0009",
+      "ADR 0034"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-005",
+    "severity": "high",
+    "area": "Untrusted input",
+    "title": "An imported .xoj can be saved as a .qink that QInk then refuses to open",
+    "where": [
+      "src/core/model/document.cpp:176-190",
+      "src/core/model/stroke.cpp:369"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-005/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-006",
+      "F-016",
+      "F-025",
+      "CLAUDE.md section 6"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-006",
+    "severity": "high",
+    "area": "Untrusted input",
+    "title": "A file of 200 bytes can ask for a page of any size: gigabytes of memory, or the program ends",
+    "where": [
+      "src/core/model/page.cpp:103-126",
+      "src/core/model/document.cpp:71",
+      ".qink",
+      ".xoj",
+      "src/core/formats/xopp.cpp:296",
+      ".xopp",
+      "src/core/formats/pdfreader.cpp:64",
+      "src/app/ui/mainwindow.cpp:1298",
+      "src/core/model/pagebackground.cpp:59",
+      "src/app/canvas/pagerenderer.cpp:179"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-006/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-005",
+      "ADR 0031",
+      "ADR 0036"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-040",
+    "severity": "high",
+    "area": "Untrusted input",
+    "title": "A crafted file's embedded SVG reads a local image by path into what the user saves and sends back",
+    "where": [
+      "src/core/model/image.cpp:96-111",
+      ".qink",
+      "document.cpp:414-440",
+      ".xopp",
+      "CMakeLists.txt:268"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-040/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-004",
+      "F-016",
+      "F-017",
+      "F-021",
+      "ADR 0031"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-016",
+    "severity": "medium",
+    "area": "Untrusted input",
+    "title": "A picture of more than 64 megapixels is saved into a .qink that cannot be opened again",
+    "where": [
+      "src/core/model/image.cpp:63-80",
+      "src/core/model/document.cpp:429",
+      "src/core/editing/editor.cpp:137",
+      "src/app/canvas/widget.cpp:2540"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-016/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-005",
+      "F-020",
+      "F-021",
+      "F-025",
+      "ADR 0031"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-017",
+    "severity": "medium",
+    "area": "Untrusted input",
+    "title": "Pictures in a file are decoded by every image plugin Qt has, not only PNG and JPEG",
+    "where": [
+      "src/core/model/image.cpp:96-111",
+      ".qink",
+      "document.cpp:414-440",
+      ".xopp",
+      "xopp.cpp"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-017/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-021",
+      "F-027",
+      "ADR 0031"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-021",
+    "severity": "medium",
+    "area": "Untrusted input",
+    "title": "A .qink of a few KB opens into gigabytes of pixels, and no limit counts them",
+    "where": [
+      "src/core/model/document.cpp:414-440",
+      "src/core/formats/container.cpp:149",
+      "src/core/formats/sizelimit.h"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-021/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-006",
+      "F-016",
+      "ADR 0031",
+      "ADR 0036",
+      "ADR 0039"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-028",
+    "severity": "medium",
+    "area": "Untrusted input",
+    "title": "A custom dash pattern imported from Xournal++ becomes a solid line when the document is saved",
+    "where": [
+      "src/core/model/stroke.cpp:306-318",
+      "src/core/formats/xopp.cpp:126"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-028/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-005",
+      "ADR 0009",
+      "CLAUDE.md section 7"
+    ],
+    "format_impact": true
+  },
+  {
     "id": "F-001",
     "severity": "medium",
     "area": "Tests",
@@ -15,6 +199,86 @@
     "related": [
       "F-003",
       "CLAUDE.md section 6.3"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-007",
+    "severity": "low",
+    "area": "Untrusted input",
+    "title": "A .xopp can keep its PDF out of the size check that ADR 0036 promises",
+    "where": [
+      "src/core/formats/xopp.cpp:766-807",
+      "src/core/formats/pdfreader.cpp"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-007/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-004",
+      "ADR 0036"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-018",
+    "severity": "low",
+    "area": "Untrusted input",
+    "title": "Numbers in a file are not checked: \"nan\", \"inf\" and 1e308 become widths, pressures and coordinates",
+    "where": [
+      "src/core/model/stroke.cpp:369-410",
+      "src/core/model/document.cpp:176-181",
+      ".xoj",
+      "src/core/model/strokeoutline.cpp:57",
+      "src/core/formats/xopp.cpp:52-56"
+    ],
+    "status": "proven (ASan)",
+    "evidence": "review/evidence/F-018/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-005",
+      "F-006"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-019",
+    "severity": "low",
+    "area": "Untrusted input",
+    "title": "The clipboard has no size limit, though ADR 0036 says it stays within 1 GiB",
+    "where": [
+      "src/core/formats/clipboardformat.cpp",
+      "src/core/model/document.cpp:565",
+      "src/app/canvas/widget.cpp"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-019/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-006",
+      "F-021",
+      "ADR 0036"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-020",
+    "severity": "low",
+    "area": "Untrusted input",
+    "title": "Dropping a file that cannot be read as a picture adds an empty picture and an undo step, and says nothing",
+    "where": [
+      "src/app/canvas/widget.cpp:2540-2577"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-020/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-016",
+      "F-017"
     ],
     "format_impact": false
   },

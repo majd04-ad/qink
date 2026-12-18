@@ -59,7 +59,7 @@ HEADING = re.compile(r"^### (F-\d{3,}) · (\w+) · (.+?) · (.+?)\s*$")
 
 def parse_area_file(path, problems):
     text = path.read_text()
-    status = re.search(r"^Status:\s*(.+)$", text, re.M)
+    status = re.search(r"^(?:[-*] )?(?:\*\*)?Status(?:\*\*)?:\s*(.+)$", text, re.M)
     verified = bool(status and status.group(1).strip().upper().startswith("VERIFIED"))
     findings = []
     lines = text.split("\n")

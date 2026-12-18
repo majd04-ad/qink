@@ -1,3 +1,5 @@
+DROPPED: the in-place write is a recorded decision (ADR 0031 "Saving", ADR 0041); the test is true and still reproduces, see "Design notes" in `review/areas/01-saving-loading.md`.
+
 # F-029: where no temporary file can be made, a failed save destroys the document on disk
 
 `tst_f029_in_place_write.cpp` is a `Qt6::Test` case that states what should hold; it fails at the reviewed commit.
