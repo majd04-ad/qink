@@ -28,19 +28,39 @@ Run here against the Clang AddressSanitizer + UBSan build of 263abef (no sanitiz
 QINFO  : TestF009::mojBesideAQinkOfTheSameName() asked or told: QList() title: "QInk - notes[*]"
 QINFO  : TestF009::mojBesideAQinkOfTheSameName() the .moj had 8 elements; notes.qink had 5 and now has 9
 FAIL!  : TestF009::mojBesideAQinkOfTheSameName() '!replaced || !told.isEmpty()' returned FALSE. (notes.qink, another document, was replaced without a question)
-   Loc: [tst_f009_save_other_file.cpp(278)]
+   Loc: [tst_f009_save_other_file.cpp(289)]
 QINFO  : TestF009::saveAsWithoutSuffixThenSave() files: QList("lecture 1.2", "lecture 1.qink") title: "QInk - lecture 1[*]" told: QList()
 QINFO  : TestF009::saveAsWithoutSuffixThenSave() the file chosen has 1 elements (the window has 2 ); 'lecture 1.qink' had 7 and now has 2
 FAIL!  : TestF009::saveAsWithoutSuffixThenSave() '!replaced || !told.isEmpty()' returned FALSE. ('lecture 1.qink', another document, was replaced without a question)
-   Loc: [tst_f009_save_other_file.cpp(306)]
+   Loc: [tst_f009_save_other_file.cpp(317)]
+QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() Save dialog proposes 2026-12-18-Note-22-21.qink | selected: 2026-12-18-Note-22-21.qink
 QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() after the first lecture: QList("Math 1.1", "Math 1.qink")
+QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() Save dialog proposes 2026-12-18-Note-22-21.qink | selected: 2026-12-18-Note-22-21.qink
 QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() file "Math 1.1": 1 elements
 QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() file "Math 1.2": 1 elements
 QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() file "Math 1.qink": 2 elements
 QINFO  : TestF009::chapterNamesTypedInTheSaveDialogCollide() asked on the second lecture's Ctrl+S: QList()
 FAIL!  : TestF009::chapterNamesTypedInTheSaveDialogCollide() 'firstLectureKept || !told.isEmpty()' returned FALSE. (the five strokes of the first lecture are in no file any more, and nothing was asked)
-   Loc: [tst_f009_save_other_file.cpp(357)]
+   Loc: [tst_f009_save_other_file.cpp(368)]
 Totals: 2 passed, 3 failed, 0 skipped, 0 blacklisted, 712ms
 ```
 
 Expected after a fix: the other file is untouched (or a question was asked), and Save writes the file that was chosen.
+
+## Changed by the verifier (v01)
+
+The third test used `QFileDialog::selectFile()` to "type" the name. That call leaves the name
+field alone when the field has the focus, so the test depended on timing: in the verifier's first
+run the second document was saved under the proposed name and the test passed for the wrong
+reason. It now types the name with key clicks into the name field, as a user does, and prints
+what the dialog proposes and what is selected: Qt's own dialog opens with the whole proposed
+name selected, `.qink` included (`QFileDialogPrivate::init` calls `lineEdit()->selectAll()`), so
+typing a name removes the suffix. Three runs against the GCC Debug build of 263abef gave the
+output above each time (first two tests as before).
+
+Which Save dialogs leave the name without `.qink` (reading of Qt 6.8.3 and of
+linuxdeploy-plugin-qt, not run): Qt's own dialog always (it is what the released Linux AppImage
+shows, since the AppImage bundles no GTK or KDE platform theme plugin); the GTK dialog and the
+GTK portal dialog when the user removes the suffix from the proposed name (GTK selects the name
+up to the last dot). The Windows and macOS dialogs and KDE's own dialog add `.qink` to a name
+whose ending they do not know as a file type.

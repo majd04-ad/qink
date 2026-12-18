@@ -39,21 +39,31 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 ### F-008 · critical · Saving and loading · One pasted control character in a text box makes the whole document impossible to save, and its recovery copies fail too
 
 - **Where**: `src/core/model/document.cpp:786` (also `src/core/model/text.cpp:69`,
-  `src/app/canvas/tools/texttool.cpp:33` and `:140`, `src/core/formats/xopp.cpp:661` and `:987`,
-  `src/app/ui/mainwindow.cpp:252-257`)
+  `src/app/canvas/tools/texttool.cpp:33` and `:140`, `src/app/canvas/widget.cpp:2368-2374`
+  (`pasteText`), `src/core/formats/xopp.cpp:661` and `:987`, `src/app/ui/mainwindow.cpp:252-257`)
 - **Status**: proven (test)
 - **What is wrong**: a text element may hold any character the text box accepts, but
   `QXmlStreamWriter` refuses characters XML 1.0 cannot hold (U+0000-U+0008, U+000B vertical tab,
   U+000C form feed, U+000E-U+001F, U+FFFE, U+FFFF, a lone surrogate). One such character anywhere
   makes `toQInkXml()` return nothing, so Save, Save As, every recovery copy, Export to Xournal++,
   the clipboard XML and saved drawings all fail for the whole document, from then on.
-- **How it fails**: copy text from a slide (PowerPoint and Word put U+000B on the clipboard for a
-  line break inside a paragraph) or from an old PDF (form feeds, ligature bytes), paste it into a
-  text box, go on writing. Ctrl+S answers "Couldn't save <file>." with no reason; the file on disk
-  keeps its old contents. The recovery copy fails as well: the only sign is one status bar line
+- **How it fails**: copy text from a slide (PowerPoint keeps a Shift+Enter line break as U+000B
+  and copies it so, see pptfaq.com FAQ00992 and python-pptx's change log; Word is said to do the
+  same, neither was run here) or from a PDF whose fonts lack a Unicode table (old TeX fonts have
+  the ligatures ff, fi, fl at 0x0B-0x0F), then Ctrl+V in a text box or Edit > Paste Text, and
+  go on writing. Ctrl+S answers "Couldn't save <file>." with no reason; the file on disk keeps
+  its old contents. The recovery copy fails as well: the only sign is one status bar line
   ("Could not keep a copy of unsaved changes in ..."), and no copy exists. Everything written
   after the paste exists only in memory; a crash, a power cut or giving up and closing loses it.
-  Nothing tells the user that the text box is the cause.
+  Nothing tells the user that the text is the cause. Ways out, for a user who guesses it: delete
+  that text or undo back past it (the writer keeps no state, the next save works), or Export
+  PDF, which does not go through XML.
+- **Routes in** (checked by the verifier): paste or drop into the text box (`QPlainTextEdit`
+  keeps the character; `toPlainText()` returns it) and Edit > Paste Text
+  (`Widget::pasteText` makes a text of `QMimeData::text()` as it is). Not by typing (Qt's text
+  control inserts only printable characters and tab) and not through a file: Qt's reader refuses
+  a `.qink`, `.xopp` or `.xoj` that holds such a character, raw or as `&#xb;`
+  (`tst_v01_f008_routes.cpp`). U+007F-U+009F are harmless.
 - **Evidence**: `review/evidence/F-008/` (`tst_f008_control_character.cpp`). Core rows: each of
   `\f`, `\v`, U+0001, ESC, NUL, U+FFFE, U+FFFF and a lone surrogate makes `toQInkXml()` empty and
   `saveQInk` and `saveXopp` false. Window test: paste "first line\vsecond line" into the text
@@ -65,19 +75,31 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   failure. Nothing between the text box (`m_text.m_text = m_edit->toPlainText()`) and the writer
   removes such characters, and nothing names the cause.
 - **Suggested fix**: never let one text fail the document. (1) Clean the text where it enters the
-  model (text tool, clipboard paste, `.xopp`/`.xoj` import, old files): drop or replace what XML
-  1.0 cannot hold, turning U+000B/U+000C into a line break. (2) Clean again in `Text::toXml` and
-  `writeText` of `xopp.cpp` as the last line of defence, so that a document that somehow holds
-  one still saves. (3) When writing does fail, say why. Other option: keep the characters by
-  escaping them in a QInk-specific way, which changes the format.
+  model (the text tool when it takes the editor's text, and `Editor::textSelection` for Paste
+  Text): drop or replace what XML 1.0 cannot hold, turning U+000B/U+000C into a line break.
+  (2) Clean again in `Text::toXml` and `writeText` of `xopp.cpp` as the last line of defence, so
+  that a document that somehow holds one still saves. (3) When writing does fail, say why. Other
+  option: keep the characters by escaping them in a QInk-specific way, which changes the format.
 - **Test to add**: `tst_fileformat`: a data-driven test, one row per character class, that a
   document with such a text saves and reads back (with the character replaced). `tst_commands`:
   paste into the text box, Save succeeds, a recovery copy is written. Today the only text
   round trip tested is `Hello <MrWriter> & "friends"`.
-- **Related**: F-022 (the same finding, reported by another reviewer), F-015, F-033, ADR 0032,
-  ADR 0031. Reader side: `\r` and `\r\n` in a text are written and come back as `\n` (XML
-  line-end rule); harmless, but a text is not byte-stable.
+- **Related**: F-022 (an ID taken for the same defect by another reviewer and left unused; not
+  in any area file), F-015, F-033, ADR 0032, ADR 0031. Reader side: `\r` and `\r\n` in a text
+  are written and come back as `\n` (XML line-end rule); harmless, but a text is not
+  byte-stable. Import side (not this finding, see "Notes for other areas"): a `.xopp` in which
+  Xournal++ wrote such a character cannot be opened at all.
 - **Format impact**: no (cleaning); yes only if the characters were to be kept by escaping.
+- **Verification**: confirmed, severity kept. Read Qt 6.8.3's
+  `QXmlStreamWriterPrivate::writeEscaped` (`qxmlstream.cpp:3031-3041`): `\v`, `\f`, every other
+  character up to U+001F but tab, LF and CR, U+FFFE, U+FFFF and a lone surrogate (decoded as 0)
+  set `hasEncodingError`, nothing else does, and `toQInkXml` (`document.cpp:786`) and `saveXopp`
+  (`xopp.cpp:987`) return nothing for the whole document on `hasError()`. Rebuilt and re-ran both
+  evidence tests (GCC Debug build: 9 of 12 fail as the README shows; the window test pastes with
+  `QPlainTextEdit::paste()`, the real route). Added a probe for the routes in. Critical is kept
+  on this reasoning: the trigger is one paste of ordinary-looking text, and from then on no
+  route to disk works (Save, Save As, recovery copy, `.xopp`), with a message that names no
+  cause; it is not silent, which is the argument for high.
 
 ### F-009 · critical · Saving and loading · Save writes `<name up to the last dot>.qink`, not the file that was chosen or opened: notes named "Math 1.1" and "Math 1.2" overwrite each other, and `X.moj` overwrites `X.qink`
 

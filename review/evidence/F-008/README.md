@@ -60,3 +60,31 @@ Totals: 3 passed, 9 failed, 0 skipped, 0 blacklisted, 1139ms
 ```
 
 Expected after a fix: all rows pass (the character is replaced or dropped), a recovery copy is written and Save writes 4 elements.
+
+## Added by the verifier (v01)
+
+Both tests were rebuilt against the GCC Debug build of 263abef and run again: the same output
+(3 passed, 9 failed).
+
+`tst_v01_f008_routes.cpp` (links `QInkCore`; `qink_add_test(tst_v01_f008_routes QInkCore)`) is a
+probe, not a test to add: it prints by which routes such a character can reach a text. It
+passes; read its output:
+
+```
+xoppWithCharacter(raw VT) loadXopp: false
+xoppWithCharacter(char ref VT, as g_markup_escape_text writes) loadXopp: false
+xoppWithCharacter(raw FF) loadXopp: false
+xoppWithCharacter(raw U+0001) loadXopp: false
+xoppWithCharacter(C1 U+0085) loadXopp: true
+xoppWithCharacter(C1 U+0085) text: "a\u0085b" toQInkXml empty: false saveQInk: true
+xoppWithCharacter(DEL) loadXopp: true
+xoppWithCharacter(DEL) text: "a\u007Fb" toQInkXml empty: false saveQInk: true
+pasteTextRoute() toQInkXml empty: true
+```
+
+So: the characters come in by paste only (Ctrl+V in the text box, and Edit > Paste Text, which
+makes a text of `QMimeData::text()` unchanged). They do not come in through a file: Qt's XML
+reader refuses a file that holds one, raw or as `&#xb;`. That is a defect of its own on the
+import side: Xournal++ writes a text's control characters raw (`XmlTextNode::writeOut` replaces
+only `&`, `<`, `>`) and reads them back, QInk cannot open such a `.xopp` at all. U+007F to
+U+009F are written and read without trouble.

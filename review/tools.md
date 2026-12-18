@@ -55,11 +55,46 @@ TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:history_size=4" review/hel
 
 ## ThreadSanitizer
 
-_In progress._ The first TSan run used the Qt from conda-forge, which is not built with TSan. Qt's own
-locks (`QMutex` is a futex, not a pthread mutex) and its event queue are then invisible to TSan, so every
-object handed from one thread to another through a queued call is reported as a race. Grouped by the QInk
-frames of the two stacks, the 20,420 reports fall into 916 groups, and the large ones are all of that kind
-(for example `Recovery::Writer::post`, `recoverywriter.cpp:35-39`: the job is moved into a queued call and
-run on the writer thread). A Qt 6.8.3 built with `-fsanitize=thread` (from the `qt/qtbase` and `qt/qtsvg`
-mirrors on GitHub, tag `v6.8.3`) is being built to repeat the run with Qt's locks visible.
+Two runs. **Only the second one counts.**
 
+1. **With the Qt from conda-forge (not instrumented)**, build folder `build-tsan`: 20,420 reports. Qt's own
+   locks (`QMutex` is a futex, not a pthread mutex) and its event queue are invisible to TSan in such a Qt,
+   so every object handed from one thread to another through a queued call is reported as a race. Grouped
+   by the QInk frames of the two stacks (`review/helpers/tsan_groups.py`) they fall into 916 groups, the
+   large ones all of that kind (for example `Recovery::Writer::post`, `recoverywriter.cpp:35-39`: the job
+   is moved into a queued call and run on the writer thread). This run is noise.
+2. **With a Qt 6.8.3 built with `-fsanitize=thread`**, build folder `build-tsan-qt`. Qt base and Qt SVG
+   were built from the `qt/qtbase` and `qt/qtsvg` mirrors on GitHub (tag `v6.8.3`; `download.qt.io` is not
+   reachable) with Clang 18.1.3 and installed to `/opt/qt-tsan`; 1,154 build steps, about 50 minutes on
+   this machine while it was busy. poppler, qpdf, libzip, zlib, freetype and fontconfig stay uninstrumented.
+   Result: **17 reports in 4 groups** (all in `tst_commands` and `tst_commands_scaled`), which the threads
+   area triaged by hand; `tst_recovery`, which had given hundreds of reports in run 1, gives none.
+
+   | Test | Result under TSan with the instrumented Qt |
+   |---|---|
+   | `tst_fileformat`, `tst_model`, `tst_xopp`, `tst_editor`, `tst_recovery`, `tst_settings`, `tst_icons`, `tst_shapes`, `tst_ruler`, `tst_pdf` | pass, no report |
+   | `tst_commands`, `tst_commands_scaled` | every test function passes; TSan reports (the 17) |
+   | `tst_drawing` | no TSan report; 3 test functions fail on timing under TSan's slowdown (`closingWhileAPageIsDrawnIsQuick`: `timer.elapsed() < 200`, got 297; `penIsNotHeldByAThumbnail`; `erasingRightAfterAZoomTurnsThePageSharp`: 5,000 ms timeout, 5,350 needed) |
+   | `tst_input`, `tst_input_scaled` | no TSan report as far as they ran; `emptyOverlayIsQuickToMake` fails on timing (`overlay < filled / 4`); the first run of `tst_input` was killed by the container's memory limit at 10.8 GB (TSan's overhead: the plain binary peaks at 281 MB), and was run again alone with a memory cap |
+
+   Total time for the 15 tests: 1,262 s.
+
+```bash
+# Qt with TSan (qtbase; qtsvg is configured the same way against the result)
+git clone --depth 1 --branch v6.8.3 https://github.com/qt/qtbase.git
+cmake -S qtbase -B build-qtbase -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_INSTALL_PREFIX=/opt/qt-tsan \
+  -DCMAKE_PREFIX_PATH=$QINK_ENV -DFEATURE_sanitize_thread=ON -DQT_BUILD_EXAMPLES=OFF -DQT_BUILD_TESTS=OFF \
+  -DFEATURE_sql=OFF -DFEATURE_dbus=OFF -DFEATURE_opengl=OFF -DFEATURE_vulkan=OFF -DFEATURE_xcb=OFF \
+  -DFEATURE_printsupport=OFF -DFEATURE_network=OFF -DFEATURE_glib=OFF -DFEATURE_icu=OFF \
+  -DFEATURE_system_pcre2=OFF -DFEATURE_system_harfbuzz=OFF -DFEATURE_system_doubleconversion=OFF
+ninja -C build-qtbase && cmake --install build-qtbase
+
+# QInk against it
+cmake -S . -B build-tsan-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+  -DCMAKE_PREFIX_PATH="/opt/qt-tsan;/opt/deps/libzip;/opt/deps/qpdf;/opt/deps/poppler;$QINK_ENV" \
+  -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -O1" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread -Wl,-rpath,/opt/qt-tsan/lib $LDFLAGS"
+cmake --build build-tsan-qt
+TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:history_size=4" review/helpers/as-user.sh ctest --test-dir build-tsan-qt -V --timeout 9000
+```

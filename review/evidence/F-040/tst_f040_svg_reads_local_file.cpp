@@ -17,6 +17,7 @@
 #include "core/model/image.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QFile>
 #include <QImageReader>
 #include <QTemporaryDir>
@@ -55,6 +56,7 @@ void TestF040::svgInADocumentDoesNotReadLocalFiles()
 
     // The victim's own private picture, somewhere on their disk.
     QTemporaryDir home;
+    QVERIFY(QDir(home.path()).mkpath(QStringLiteral("Pictures")));
     const QString secret = home.filePath(QStringLiteral("Pictures/private.png"));
     QImage green(64, 64, QImage::Format_RGB32);
     green.fill(QColor(0, 255, 0)); // stands for the victim's confidential image

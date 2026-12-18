@@ -18,6 +18,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QLineEdit>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -118,7 +119,17 @@ std::unique_ptr<QInkDoc::Element> strokeAt(qreal x, qreal y)
 {
     return [path](QWidget *modal) {
         if (auto dialog = qobject_cast<QFileDialog *>(modal)) {
-            dialog->selectFile(path);
+            // As a user does: the dialog opens with the proposed name ("<date>-Note-<time>.qink")
+            // in the name field, all of it selected, ".qink" included (QFileDialog calls
+            // selectAll()), so the first key typed replaces the suffix too. (selectFile() is not
+            // used: it leaves the name field alone when the field has the focus, which made this
+            // test depend on timing.)
+            auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+            if (!edit) {
+                qFatal("not Qt's own file dialog");
+            }
+            qInfo().noquote() << "Save dialog proposes" << edit->text() << "| selected:" << edit->selectedText();
+            QTest::keyClicks(edit, path);
             static_cast<QDialog *>(dialog)->accept();
         }
     };

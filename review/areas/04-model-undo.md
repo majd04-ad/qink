@@ -90,6 +90,7 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 - **Test to add**: the first evidence test in `tst_editor` (adapted to how gestures are told apart) and the second in `tst_commands`; and one more there: a drag moved back to its start within the gesture still leaves no undo step (ADR 0030).
 - **Related**: ADR 0030 (merge and obsolete are described for one drag), ADR 0011. Design note 1.
 - **Format impact**: no.
+- **Verification**: holds, severity kept. Read `mergeWith`, `id()` and all five pushes (`selecttool.cpp:194`, `:230`, `:272`, `:375`, `widget.cpp:2481`): nothing is pushed at pen release and nothing separates gestures; any other command in between (a colour change, say) also ends the merge. No ADR and no line of the manual asks for the merge across gestures: ADR 0030 and the project's own test (`tst_commands.cpp:825`, "Consecutive transforms (as while dragging) merge into one undo step") describe it for one drag. Rebuilt and re-ran both evidence tests on the plain build: 1 undo step for three gestures (core) and for two drags with the pen lifted in between (real `Widget`, real press/move/release events), and one Undo goes back to the start. The same holds for Rotate from the menu (`Widget::rotateSelection`) pressed twice.
 
 ### F-035 · low · Document model and undo · A text opened and closed with nothing typed jumps above what was drawn over it, and the saved document becomes "changed"
 
@@ -103,6 +104,7 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 - **Test to add**: the evidence test, in `tst_commands` next to `textIsOneUndoStep`.
 - **Related**: ADR 0016 says that selecting and letting go is a change that puts elements on top; it says nothing of the kind for text. `MainWindow::pageSettingsOf` (`mainwindow.cpp:2528`) likewise pushes a "Page Settings" macro when OK is pressed with nothing changed (read only, not run).
 - **Format impact**: no.
+- **Verification**: holds, severity kept. Read `TextTool::startEditing` and `finish` (`texttool.cpp:197`–`199`, `:142`–`:150`): remove + add-at-end in a macro, closed unconditionally, no comparison with the old text. ADR 0016 accepts a new order only for selections ("selecting and letting go is a change"), and ADRs 0010 and 0014 say nothing about text changing its place. Rebuilt and re-ran the evidence test (real `Widget`, real taps): order `TS` -> `ST`, undo steps 2 -> 3, `isModified()` true after a saved state. What the user sees is small (a text hidden under an opaque shape or picture comes to the front; a save prompt for nothing), so low is right.
 
 ### F-036 · low · Document model and undo · Redoing a cut puts the cut elements back on QInk's clipboard, over what was copied since
 

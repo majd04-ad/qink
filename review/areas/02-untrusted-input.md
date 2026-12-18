@@ -68,6 +68,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the two evidence tests (core half in `tst_fileformat`, window half in `tst_commands`), plus rows for the clipboard formats in `tst_fileformat` and for a PDF with a 300000-point MediaBox in `tst_pdf`.
 - **Related**: ADR 0036 (the estimate does not see page sizes), ADR 0031, F-005; Canvas area (whole-page buffers: an ordinary A4 page at zoom 10 on a 2x display is already about 800 MB a buffer).
 - **Format impact**: yes, small: the format notes should state the allowed range of `width` and `height` (and that numbers are finite decimals) before 1.0 freezes them. See FZ-1 below.
+- **Verification**: holds, severity kept (high), one finding is the right shape. Re-ran every part. Core test: all 10 rows fail; `.qink`, `.xoj` and `.xopp` all take `inf`/`1e300`/`300000` as a page height. Window test under a memory cap: a 188-byte `.qink` and a 677-byte PDF each made the window reach ~1.1-1.3 GiB (the memory grows with the height; the reviewer's 5.4 GB at 300000 is consistent). Dotted-paper row under `ulimit -v 1500000`: `terminate called after throwing an instance of 'std::bad_alloc'`, SIGABRT (exit 134) in ~4 s. UBSan: `page.cpp:105:29 inf is outside the range of representable values of type 'int'`, and an inf page in a real window also gave `pagelayout.cpp:31:26` and several `qrect.h` signed-integer overflows (so the UB spreads past `page.cpp`). The three effects share one root cause -- a page's size is taken from the file with only `> 0` -- and a single `Page::validSize()` bound closes all three (the dotted abort too: the whole-page draw passes no clip region, so clipping does not help a genuinely huge page; the bound does). Keep as one finding; the `pixelWidth/Height` clamp and a per-page dot/line cap are cheap extra guards, not separate findings. Reachable from File > Open and Import (`mainwindow.cpp:1270`) and from any PDF's MediaBox.
 
 ### F-016 · medium · Untrusted input · A picture of more than 64 megapixels is saved into a .qink that cannot be opened again
 
@@ -81,6 +82,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_fileformat`; in `tst_commands`, pasting an image past the limit either scales it or tells the user, and what is saved opens.
 - **Related**: F-005, F-025 (saving writes what opening refuses), F-020, F-021, ADR 0031.
 - **Format impact**: yes, small: the format notes should say how large a picture may be.
+- **Verification**: holds for the main case, severity kept (medium); one claim corrected. Re-ran the evidence test: an 8200x8200 picture in a document saves to a 217 KB `.qink` that `loadQInk` then refuses ("Rejecting image as it exceeds the current allocation limit of 256 megabytes"). The refusal path is the container-entry picture (`readPagePart`, `document.cpp:429`: `!newImage.loadFromData(*data)` returns false for the whole file), which is what `saveQInk` writes today (docversion 7). CORRECTION: the "old .moj is refused" claim is wrong -- I tested the inline base64 path (`Image::fromXml`, docversion <= 5) with the limit lowered to 1 MB: the file OPENS and the oversized picture is silently dropped (`fromXml` ignores `loadFromData`'s result, the empty picture is then left out on save), so a `.moj`/old `.qink` with a scan past the limit loses the scan without warning rather than refusing to open. Both are bugs; the fixer should handle both the entry path (refuses the file) and the inline path (silent loss). Reachable via paste/drop of image data (`widget.cpp:2364`, `:2541`) which bypass the reader entirely, as the finding says. Relates to F-040 (SVG is another way past the reader and makes an over-limit picture from a tiny file).
 
 ### F-017 · medium · Untrusted input · Pictures in a file are decoded by every image plugin Qt has, not only PNG and JPEG
 
@@ -94,6 +96,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_fileformat`, and the same rows for `.xopp` pictures in `tst_xopp`.
 - **Related**: ADR 0031, F-021; `docs/` has no statement of the picture formats (see F-027).
 - **Format impact**: yes: the format must say "PNG or JPEG" before 1.0, or every format any Qt can decode is part of `.qink` for good.
+- **Verification**: holds, severity kept (medium); the package question is now answered and the SVG case produced a new finding. Re-ran the evidence test: BMP, PPM, XPM and SVG in `images/a.png` all decode and the file opens. Packages (`release.yml`): `QInkApp` links `Qt6::Svg` (`CMakeLists.txt:268`), so `qtsvg` is present and `linuxdeploy-plugin-qt`/`windeployqt`/`macdeployqt` bundle `plugins/imageformats` including `libqsvg`; `install-qt-action` is called with no `modules`, so the `qtimageformats` add-on is NOT installed and `tiff`, `webp`, `tga`, `wbmp`, `icns` plugins do NOT ship, while `svg`, `bmp`, `gif`, `ico`, `xpm`, `pbm/pgm/ppm`, `xbm` (qtbase + qtsvg) DO. So the portability trap is real and concrete: a `.qink` with a WebP or TIFF picture opens on a dev machine (or a KDE desktop) and is "Couldn't open file" in the shipped package, and after the freeze such files must keep their behaviour. The SVG case the reviewer flagged as most important: I tested an SVG that refers to another file and it reads that local file -- see new finding F-040. F-017's fix (read only PNG/JPEG by signature) also closes F-040.
 
 ### F-021 · medium · Untrusted input · A .qink of a few KB opens into gigabytes of pixels, and no limit counts them
 
@@ -107,6 +110,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_fileformat` (with the limit lowered through `setAskAboveForTests`, it needs no large pictures at all).
 - **Related**: ADR 0031, ADR 0036, ADR 0039, F-006, F-016.
 - **Format impact**: no.
+- **Verification**: holds, severity kept (medium). Re-ran the evidence test: a 8,925-byte `.qink` with four 7900x7900 single-colour PNGs opens with no question into 952 MiB of pixels; each further picture is ~2 KB in the file and ~238 MiB decoded, and the archive may hold up to 10,000 entries (`container.cpp:149`). ADR 0031 line 107 names "the pixels of many different pictures" as explicitly NOT limited yet, so this is a known gap, not an overlooked guard; the reviewer's suggested `QImageReader::size()` running sum fits ADR 0036's model. Reachable from File > Open.
 
 ### F-028 · medium · Untrusted input · A custom dash pattern imported from Xournal++ becomes a solid line when the document is saved
 
@@ -120,6 +124,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_xopp` (import, save, open, compare), and a `tst_fileformat` test that every pattern a stroke can hold survives `toXml`/`fromXml`.
 - **Related**: ADR 0009, F-005 (the importer and the saver disagree about what a stroke may be), CLAUDE.md section 7 (a schema change needs confirmation).
 - **Format impact**: yes.
+- **Verification**: holds, severity kept (medium). Re-ran the evidence test: a custom dash imported from `.xopp` as `QList(2, 1.5, 0.25, 1)` becomes `QList(1, 0)` (solid) after save-and-open. TWIN: a01's F-013 (`review/areas/01-saving-loading.md`) reports the same silent custom-dash-to-solid loss; noted here, not merged (the main session decides). `toXml`'s `else { patternString = "solid"; }` (`stroke.cpp`) is the cause. The need for a new attribute or value before the freeze (FZ-5) is why this is worth fixing now.
 
 ### F-018 · low · Untrusted input · Numbers in a file are not checked: "nan", "inf" and 1e308 become widths, pressures and coordinates
 
@@ -133,6 +138,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_fileformat`; the same values through `.xoj` and the clipboard.
 - **Related**: F-006 (page sizes are the same problem with worse effects), F-005, FZ-1.
 - **Format impact**: yes, small (FZ-1).
+- **Verification**: holds, severity kept (low). Re-ran plain (5 rows fail: inf/nan/1e308 bounds in strokes, text and picture matrices from `.qink`/`.xoj`) and ASan/UBSan (confirmed `strokeoutline.cpp:57:51 inf is outside the range of representable values of type 'int'` and `qrect.h` signed-integer overflows). Low is right: no crash or hang was produced, only currently-harmless UB and non-finite bounds that persist through a save. NOTE: the `strokeoutline.cpp:57` UB is the same location as F-039 (area 04, model-undo); the two overlap -- cross-referenced for the main session.
 
 ### F-007 · low · Untrusted input · A .xopp can keep its PDF out of the size check that ADR 0036 promises
 
@@ -160,6 +166,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_fileformat`.
 - **Related**: ADR 0036, F-021 (pictures on the clipboard are pixels too), F-006 (a pasted page has a size).
 - **Format impact**: no.
+- **Verification**: holds, severity kept (low). Re-ran the evidence test: with the limit lowered to 1 KiB, 12 KiB of `application/x-qink-*` clipboard XML is still parsed whole on the GUI thread (`fromQInkXml` has no `SizeLimit::Gate`). ADR 0036 line 66-67 states the clipboard "stays within 1 GiB", which is not enforced, so this is a real gap against the ADR; low because it needs a hostile clipboard producer and the pasted content is still bounded by what fits on the clipboard.
 
 ### F-020 · low · Untrusted input · Dropping a file that cannot be read as a picture adds an empty picture and an undo step, and says nothing
 
@@ -173,6 +180,7 @@ on Xournal++, PDFs and large documents).
 - **Test to add**: the evidence test in `tst_commands`, beside `droppedPhotoLiesUpright`.
 - **Related**: F-016, F-017.
 - **Format impact**: no.
+- **Verification**: holds, severity kept (low). Re-ran the evidence test: dropping a file that is not a picture leaves one "Drop image" undo step and a 10x10 empty selection, with no message; the empty picture is left out on save so nothing wrong reaches the file (confirmed: elements on page 0). `widget.cpp:2547` ignores `loadDropped`'s bool. Low is right (cosmetic/UX plus an unneeded whole-file `readAll()` on the GUI thread).
 
 ## Format freeze candidates
 
