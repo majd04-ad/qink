@@ -1,0 +1,7 @@
+Qt 6.11.0
+toString: DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1,,0,0 | fields: 19
+default : Sans Serif,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0 | fields: 19
+fromString(16 fields) -> True : DejaVu Serif 24.0 w700
+fromString(19 fields) -> True : DejaVu Serif 24.0 w700
+fromString(10 fields) -> True : DejaVu Serif 24.0 w700
+fromString(11 fields) -> True : DejaVu Serif 24.0 w700

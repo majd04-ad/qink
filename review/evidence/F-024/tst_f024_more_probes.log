@@ -1,0 +1,9 @@
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+QINFO  : T::probe(text with a child element (rich text)) opened false pages 0 QList() "" "" newer false
+QINFO  : T::probe(svg text with tspan in unknown wrapper) opened false pages 0 QList() "" "" newer false
+QINFO  : T::probe(stroke with a child element) opened false pages 0 QList() "" "" newer false
+QINFO  : T::probe(background nested in unknown) opened true pages 1 QList("stroke") "#ff000000" "graph" newer true
+QINFO  : T::probe(second hidden layer) opened true pages 1 QList("stroke", "stroke") "#ffffffff" "plain" newer true
+QINFO  : T::probe(default namespace on root) opened true pages 1 QList("stroke") "#ffffffff" "plain" newer false
+QINFO  : T::probe(title holding text element) opened false pages 0 QList() "" "" newer false
+Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 8ms

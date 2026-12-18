@@ -27,3 +27,30 @@ what it returns, and the text keeps a default `QFont`. Saving then writes the de
 
 Not run here: a QInk built with Qt 6.11 (not installed on the review machine). With one, the check is
 `QFont("DejaVu Serif", 24).toString()` in any test, or the `font=` attribute of a text in a file it saves.
+
+## Added by the verifier (v14): Qt 6.11.0 was run
+
+`qt611_fontstring.py` prints `QFont::toString()` and the result of `fromString()` for four strings.
+It needs only a Qt 6.11 with Python bindings, not QInk:
+
+    python3 -m venv venv && venv/bin/pip install "PySide6-Essentials==6.11.0"
+    QT_QPA_PLATFORM=offscreen venv/bin/python qt611_fontstring.py
+
+Observed with PySide6-Essentials 6.11.0, which carries Qt 6.11.0 (`qt611_fontstring.log`):
+
+    Qt 6.11.0
+    toString: DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1,,0,0 | fields: 19
+    default : Sans Serif,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0 | fields: 19
+
+That is, character for character, the string the C++ test feeds to Qt 6.8.3. So both halves were
+run: Qt 6.11.0 writes it, Qt 6.8.3 refuses it. Qt 6.11.0 reads the 10, 11, 16 and 19 field forms.
+
+Read in Qt's sources (github.com/qt/qtbase, `src/gui/text/qfont.cpp` at each tag):
+
+- `toString()` writes 16 fields, or 17 with a style name, in v6.8.3, v6.8.6-lts-lgpl, v6.9.0,
+  v6.9.3, v6.10.0 and v6.10.3; it writes 19 or more in v6.11.0, v6.11.3 and v6.12.1.
+- `fromString()` has `count > 17` among its reasons to return false, before it sets anything, in
+  v6.8.3, v6.8.6-lts-lgpl, v6.9.0, v6.9.3, v6.10.0 and v6.10.3 (so no later patch release of
+  these lines reads the new form); from v6.11.0 the test is `count > 2 && count < 10`.
+- Qt 6.11.0's release notes list the change as QTBUG-141412, "QFont::toString() doesn't include
+  font features and variable axes".

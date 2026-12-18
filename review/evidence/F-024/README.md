@@ -17,3 +17,19 @@ add, inside an element today's reader does not know. Observed at the reviewed co
 
 The only notice is the log line "has document version 8 but this build knows 7" (the window shows one
 box when the file opens, F-012). Saving writes what was read as the page's own ink.
+
+## Added by the verifier (v14)
+
+`tst_f024_more_probes.cpp` (same way to build; it prints, it asserts nothing) and its log show three
+more things the reader does with a `docversion="8"` page:
+
+    text with a child element (rich text)       opened false   <text>a<span>b</span></text>: the whole file is refused
+    svg text with tspan in unknown wrapper      opened false   the same for a <text> of SVG anywhere in the file
+    stroke with a child element                 opened false   <stroke ...>1 1 2 2<time>5</time></stroke>
+    background nested in unknown                opened true    "#ff000000" "graph": <theme><background/></theme> set the page's colour and paper
+    second hidden layer                         opened true    ("stroke", "stroke"): <layer hidden="true"> is shown
+    default namespace on root                   opened true    a root with xmlns="..." reads as before
+    title holding text element                  opened false   <title><text>x</text></title> before the first page: refused
+
+The refusals come from `QXmlStreamReader::readElementText()` (`text.cpp:76`, `stroke.cpp:397`), which
+by default raises an error at a child element, and from `document.cpp:339-341`.

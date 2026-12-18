@@ -56,6 +56,7 @@ given `VERIFY.md`) are listed here as they are started:
 |---|---|---|
 | `02-untrusted-input.md` | a640f591c50eeb001 (tag v02) | started 22:10 UTC |
 | `14-format-freeze.md` | a762dd1c517321b31 (tag v14) | started 22:25 UTC |
+| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | started 22:20 UTC |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
 

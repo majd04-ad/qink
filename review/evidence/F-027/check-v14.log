@@ -1,0 +1,43 @@
+# Added by the verifier (v14): one check for each difference the finding lists. Run in a checkout of the reviewed commit.
+
+$ grep -rn 'MrDoc\|doc-version' src tests | wc -l    # the line-based format: read or written nowhere
+0
+
+$ sed -n 5p docs/adr/0036-very-large-documents.md; grep -c '0036\|Amended' docs/adr/0031-zip-container.md    # 0036 amends 0031; 0031 does not say so
+- Amends: ADR 0031 (the fixed 1 GiB limit)
+0
+
+$ sed -n 109p src/core/model/image.cpp    # a picture that is not PNG or JPEG does not keep its bytes (it is written as PNG, image.cpp:63-78)
+    m_data = format == "png" || format == "jpeg" || format == "jpg" ? data : QByteArray();
+
+$ grep -n 'kept exactly as it came in' docs/QInkDoc.md | cut -c1-40
+133:QInk saves your documents as `.qink`
+
+$ sed -n 20,21p docs/adr/0024-fill-and-line-ends.md    # what fill means IS said, here
+flat or square; round for everything drawn in QInk) and `fill` (-1 for none,
+otherwise 0 to 255: how opaque the inside is, in the stroke's colour).
+
+$ sed -n 8,9p docs/adr/0010-text-sizes-in-page-points.md    # the unit IS said, in passing, here
+A page is measured in points (an A4 page is 595 by 842), and strokes are drawn
+in those units. Text was not: Qt turns a font's point size into pixels with
+
+$ grep -rn '10,000 entries' docs/adr | cut -c1-120    # the entry limit IS said, in two ADRs
+docs/adr/0036-very-large-documents.md:86:- Container limit of 10,000 entries (ADR 0031) stays.
+docs/adr/0031-zip-container.md:55:files (`QInkDoc::Container::Reader`): at most 10,000 entries; each entry
+
+$ grep -rn -i 'RRGGBB\|exif\|m11\|m31' docs/*.md docs/adr/*.md | wc -l    # the colour form, the EXIF turn, the order of a matrix: nowhere
+0
+
+$ sed -n 33,35p docs/adr/0009-xournalpp-import-and-export.md    # that pressures are relative to the width IS said, here
+- Pressures: Xournal++ stores the width at every point but the last; QInk
+  stores pressures relative to the pen width. The import divides by the pen
+  width and gives the last point the pressure before it, so an export and
+
+$ grep -rn -i 'mean of' docs/*.md docs/adr/*.md | wc -l; sed -n 66,67p src/core/model/stroke.cpp    # how wide a segment is: only in the code
+0
+                    // Each segment as wide as the mean of its ends, as always.
+                    widths.append(zoom * penWidth * (pressureAt(i - 1) + pressureAt(i)) / 2.0);
+
+$ grep -n 'counted from 0' src/version.h docs/adr/*.md | cut -c1-120    # pdfpage from 0: only in version.h
+src/version.h:40://    pdfs/, named by its SHA-256, as it came) and pdfpage (counted from 0). Older builds ignore both
+

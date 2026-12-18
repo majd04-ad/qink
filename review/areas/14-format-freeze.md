@@ -84,22 +84,33 @@ nothing). The format side of it is freeze candidate 4 below.
 - **What is wrong**: the `font` attribute of `<text>` is whatever `QFont::toString()` of the Qt in
   use returns: a comma-separated list that belongs to Qt, not to QInk. Qt 6.11.0 made it longer
   (the style name always, then the number of font features and of variable axes: 19 fields or
-  more instead of 16 or 17). `QFont::fromString()` of Qt 6.8 to 6.10 refuses more than 17 fields.
+  more instead of 16 or 17; Qt's release notes for 6.11.0 list it as QTBUG-141412).
+  `QFont::fromString()` of Qt 6.8 to 6.10 refuses more than 17 fields: it returns false before it
+  sets anything, in every patch release of those lines (6.8.3, 6.8.6, 6.9.3 and 6.10.3 were read).
   So two builds of the same QInk, both writing `docversion` 7, do not read each other's text.
-- **How it fails**: the release packages carry Qt 6.8 (ADR 0012, ADR 0017); a QInk built on a
-  current distribution uses that distribution's Qt (ADR 0017 line 17: "its one user builds with a
-  current Arch Linux Qt"). Write a 24 point bold serif title in the Arch build and open the file
+- **How it fails**: the release packages carry Qt 6.8 (`.github/workflows/release.yml:94`, `:234`,
+  `:384`: `version: '6.8.*'` for the AppImage, Windows and macOS; ADR 0012, ADR 0017); a QInk built
+  on a current distribution uses that distribution's Qt (ADR 0017 line 17: "its one user builds with a
+  current Arch Linux Qt"; Qt 6.11.0 to 6.12.1 are released, so that build very likely writes the
+  long form already: inferred from the ADR and Qt's tags, its files were not seen). Write a 24 point bold serif title in the Arch build and open the file
   in the AppImage, the Windows zip or the macOS app: no warning (the version is the same), and
   the title shows in the application's default font, `Sans Serif` 9 point in the run here (box
   182 x 28 units becomes 57 x 10). Every text of the document is affected. Save, and the file
   says `font="Sans Serif,9,..."`: family, size, weight and slant are gone for the Arch build too.
-  The other direction works (Qt 6.11 reads 10 fields or more).
+  The words of the text are kept. The other direction works (Qt 6.11.0, run: it reads 10, 11, 16
+  and 19 fields). The clipboard (`application/x-qink-elements`) and saved drawings carry the same
+  attribute, so a paste from the one build into the other loses the font the same way.
 - **Evidence**: `review/evidence/F-023/` (`tst_f023_font_string.cpp`, its log, and
   `qt-qfont-excerpts.txt`: the two Qt functions with their URLs). Built with Qt 6.8.3:
   `QWARN QFont::fromString: Invalid description 'DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1,,0,0'`,
   then `Actual (qt611->m_font.family()): "Sans Serif"`, `Expected: "DejaVu Serif"`. The 19-field
-  string is what qtbase v6.11.0 `QFont::toString()` returns; a QInk built with Qt 6.11 was not run
-  (no such Qt on the review machine).
+  string is what Qt 6.11.0 returns: `qt611_fontstring.py` and its log, run by the verifier on
+  Qt 6.11.0 (PySide6-Essentials 6.11.0), print
+  `toString: DejaVu Serif,24,-1,5,700,1,0,0,0,0,0,0,0,0,0,1,,0,0 | fields: 19`.
+  **Proven by running**: Qt 6.11.0 writes that string; Qt 6.8.3 refuses it and `Text::fromXml`
+  keeps a default font. **Read in Qt's sources, not run**: 6.9, 6.10 and 6.8.4 to 6.8.6 refuse it
+  too; 6.11.3 and 6.12.1 write it too. **Not run**: a QInk built with Qt 6.11 (nothing in QInk
+  touches the string between `QFont` and the file, `text.cpp:68` and `:85`).
 - **Why it happens**: `writer.writeAttribute(QXmlStreamAttribute("font", m_font.toString()));` and
   `m_font.fromString(font.toString());`. The string also carries Qt's enum numbers (style hint
   `5`, style, capitalisation, spacing type, style strategy `1`) and, in MrWriter's files, Qt 5's
@@ -108,15 +119,24 @@ nothing). The format side of it is freeze candidate 4 below.
   `weight` (100 to 900), `italic`, `underline`, `strikeout`, and whatever else the font dialog can
   set that QInk means to keep; `docversion` 8. Keep reading `font` for files up to 7, but with a
   reader of QInk's own that takes the fields it knows by position and ignores any after them,
-  so that no Qt can refuse a file. If the attribute is to stay as it is for 1.0, the least is:
-  cut the string to its first 16 fields before `fromString`, and write a string QInk builds itself
-  from the font's values, never `toString()`.
+  so that no Qt can refuse a file; that reader must take the 10 and 11 field form of MrWriter
+  (weights 0 to 99), the 16 and 17 field form, and the 19 or more fields that builds with Qt 6.11
+  and 6.12 have already written. If the attribute is to stay as it is for 1.0, the least is:
+  cut the string to its first 17 fields before `fromString` (the 17th is the style name, which may
+  be empty), and write a string QInk builds itself from the font's values, never `toString()`.
 - **Test to add**: `tst_fileformat`: the two tests of the evidence (a text with the Qt 6.11 form
   keeps family, size and weight; what is written for a known font equals a literal string, so that
   a Qt upgrade cannot change the format unnoticed).
 - **Related**: area 01's freeze candidate FF-3 names the same attribute as a risk for the future;
   this shows it has happened with Qt 6.11. ADR 0010 (text sizes), ADR 0017, CLAUDE.md 6.4 and 7.
+  No ADR chose the attribute's form (searched `docs/adr/` for `QFont`, `toString`, "font").
 - **Format impact**: yes.
+- **Verification**: read `QFont::toString`/`fromString` in qtbase at v6.8.3 (local clone), v6.8.6-lts-lgpl,
+  v6.9.0, v6.9.3, v6.10.0, v6.10.3, v6.11.0, v6.11.3 and v6.12.1 and the 6.11.0 release notes;
+  rebuilt and re-ran the test on Qt 6.8.3 (same two failures); ran `QFont::toString()` on a real
+  Qt 6.11.0 and got the test's 19-field string; `text.cpp:85` and its only caller
+  (`document.cpp:445-453`) do not look at the result. Severity high holds: silent loss of every
+  text's font and size between builds that both exist today, and the attribute is about to be frozen.
 
 ### F-024 · high · Saving and loading · What a later version puts inside an element 1.0 does not know (deleted strokes, a page inside a template, the text of an embedded drawing) is shown and saved by 1.0 as the page's own ink
 
@@ -133,32 +153,57 @@ nothing). The format side of it is freeze candidate 4 below.
   a 1.x could make. 1.0 reads: `<deleted>` with two strokes: three strokes on the page;
   `<template>` holding a `<page>`: a second page in the document; an `<svg>` (SVG's namespace)
   with `<text>` and `<image>`: a text and a picture; `<x:stroke>` of another namespace: a second
-  stroke; `<comment><text>`: a text. From the code, a `<background>` anywhere inside a page also
-  sets that page's colour and paper. The user sees one box when the file opens (F-012), then
-  ink that was deleted or hidden in 1.x, and Ctrl+S writes it as ordinary ink.
+  stroke; `<comment><text>`: a text. A `<background>` anywhere inside a page also sets that
+  page's colour and paper (`<theme><background color="#000000ff" style="graph"/></theme>` made
+  the page black graph paper), and a second `<layer hidden="true">` is shown. The user sees one
+  box when the file opens (F-012), then ink that was deleted or hidden in 1.x, and Ctrl+S writes
+  it as ordinary ink. The other face of the same reader: a `text` or `stroke` element that has a
+  child element, at any depth and in any namespace (`<text>a<span>b</span></text>`, SVG's
+  `<text><tspan>`, `<stroke>1 1 2 2<time>5</time></stroke>`), or one of the four names inside
+  `<title>` before the first page, makes 1.0 refuse the whole file ("could not be opened").
 - **Evidence**: `review/evidence/F-024/` (`tst_f024_unknown_elements.cpp`, 5 of 5 rows fail; the
-  log shows what each page holds).
+  log shows what each page holds; `tst_f024_more_probes.cpp` and its log, added by the verifier,
+  show the nested background, the hidden layer and the three refusals).
 - **Why it happens**: `readPagePart` is called for every start element (`document.cpp:618`) and
   asks only `reader.name() == name`; `QXmlStreamReader::name()` is the name without its prefix.
+  The refusals: `readElementText()` (`text.cpp:76`, `stroke.cpp:397`) is called with its default,
+  `ErrorOnUnexpectedElement`, and `document.cpp:339-341` refuses a known name before any page.
 - **Why it cannot wait**: it is the 1.0 reader's behaviour toward files that do not exist yet. Once
   1.0 is out, every later version must avoid these six names everywhere in `document.xml`, also
-  inside foreign markup (SVG has `text` and `image`), and can never hide or set aside content by
-  wrapping it. Layers that can be hidden, a bin, groups, alternative content: all closed.
+  inside foreign markup (SVG has `text` and `image`), can never hide or set aside content by
+  wrapping it, and can never give a `text` or `stroke` a child element. Layers that can be
+  hidden, a bin, groups, alternative content: possible only with a second set of element names
+  for strokes, texts and pictures that 1.0 must not show (or in another ZIP entry, which 1.0
+  drops on save). That is the price, paid in every later version; it is not a wall.
 - **Suggested fix**: read as a tree, in the reader 1.0 ships. Root `QInk` or `MrWriter`; in it
   `title`, `pdf`, `page`; in a page `background` and `layer`; in a layer `stroke`, `image`,
   `text`; anything else, and any element with a namespace, is skipped with all it holds
   (`skipCurrentElement()`), and the document remembers that something was skipped. What QInk
   writes today and `tests/data/MrWriter.moj` have exactly this nesting; whether an older QInk or
   MrWriter ever wrote elements straight under `page` needs one look at their sources before the
-  rule is made strict (if so, the three element names are taken under `page` too). `XmlPieces::cut` already cuts pages only as children of the
-  root. Then write the rule down (freeze candidate 1): ODF had `office:process-content` for the
-  same question, whether a reader looks inside a foreign element.
+  rule is made strict (if so, the three element names are taken under `page` too); the project's
+  own tests hold strokes straight under `page` (`tests/tst_fileformat.cpp:913`, `:916`), so the
+  simplest rule accepts the three names under `page` and under `layer`. Decide also what a child
+  element inside `text` and `stroke` means to 1.0 and call `readElementText` accordingly
+  (`IncludeChildElements` keeps the words of a later rich text, `SkipChildElements` fits a
+  stroke). `XmlPieces::cut` already cuts pages only as children of the root. Then write the rule
+  down (freeze candidate 1): ODF had `office:process-content` for the same question, whether a
+  reader looks inside a foreign element.
 - **Test to add**: `tst_fileformat`: the rows of the evidence test; plus one that the files in
   `tests/data` read as before.
-- **Related**: F-012 (area 01: the newer file is saved over, unknown content stripped), F-026,
-  freeze candidate 1, CLAUDE.md 6.4.
+- **Related**: F-012 (area 01: the newer file is saved over, unknown content stripped; area 01
+  calls F-024 "the same finding", but the two have different causes and fixes: F-012 is the Save
+  path and what the model keeps, F-024 is the grammar the reader accepts; fixing either leaves the
+  other), F-026, freeze candidate 1, area 01's FF-1, CLAUDE.md 6.4. No ADR chose the flat reading.
 - **Format impact**: yes (no change to what is written; the grammar readers accept is part of
   what is frozen).
+- **Verification**: read `document.cpp:61-64`, `:328-456`, `:459-492`, `:565-643` and the two
+  `fromXml`; rebuilt and re-ran the test (5 of 5 rows fail as described); added probes for the
+  nested `<background>`, a hidden second layer and child elements inside `text` and `stroke`
+  (the last refuse the whole file). It is a defect of its own beside F-012. Severity high kept
+  under the clause "a file-format mistake that cannot be fixed after the 1.0 freeze": no file
+  that exists today is harmed, and a later version can route around it with new element names,
+  so by harm to today's user alone it would be medium (a judgement the main session may revisit).
 
 ### F-025 · medium · Saving and loading · A document with more than 9,998 different pictures is saved without a word and can never be opened again
 
@@ -169,19 +214,29 @@ nothing). The format side of it is freeze candidate 4 below.
 - **What is wrong**: the reader refuses an archive of more than 10,000 entries; the writer writes
   any number. Each different picture and each PDF is one entry, beside `mimetype` and
   `document.xml`.
-- **How it fails**: a scanned notebook or a long import where each page is a picture, grown past
-  9,998 different pictures: Save works. Opening says only that the
-  file could not be opened; the log has "A ZIP archive with more than 10000 entries is not read".
-  The work is in the file but QInk will not read it. In the test, 100 pages with 9,999 pictures of
-  2 x 2 pixels (3.7 MB) do this; with 9,998 the file opens.
+- **How it fails**: a document grown past 9,998 different pictures: Save works. Opening says only
+  that the file could not be opened; the log has "A ZIP archive with more than 10000 entries is
+  not read". The work is in the file but QInk will not read it. In the test, 100 pages with 9,999
+  pictures of 2 x 2 pixels (3.7 MB) do this; with 9,998 the file opens.
+  How an honest user gets there: QInk takes pictures one at a time (a paste,
+  `widget.cpp:2363`, or one dropped file, `:2497`; several files dropped together are not taken),
+  the same picture used twice is one entry, and a PDF is one entry however many pages it has. So
+  it takes 9,999 separate pastes or drops into one document (a notebook of pasted screenshots or
+  phone scans kept for years in one file), or one imported `.xopp` that holds as many. Rare. But
+  nothing warns on the way, there is no way back once it is saved except a later QInk with a
+  higher limit, and (from the code) copies of unsaved work are read by the same reader
+  (`document.cpp:234` is its only caller), so they cannot be restored either.
 - **Evidence**: `review/evidence/F-025/` (`tst_f025_entry_limit.cpp` and its log).
-- **Why it happens**: the limit was set against crafted files (ADR 0031, kept by ADR 0036 line 86)
-  and only on the reading side. For bytes the writer does measure "as opening will measure it"
+- **Why it happens**: the limit was set against crafted files (ADR 0031 lines 54-55, "Against
+  crafted files ...: at most 10,000 entries", with no reason given for the number; kept by
+  ADR 0036 line 86) and only on the reading side. Neither ADR says that QInk may write what it
+  will not read: the limit is a decision, the missing check on the writing side is not. For bytes the writer does measure "as opening will measure it"
   (`document.cpp:666-682`); the entry count was left out.
 - **Why it matters for the freeze**: the limit is part of the format. A later version that keeps
-  one entry per page (a thumbnail, a recording, XML per page: ADR 0031 names these as reasons for
-  the container) must stay under what 1.0 accepts, or 1.0 cannot open the file at all; ADR 0034
-  already speaks of a document of 17,150 pages.
+  one entry per page (ADR 0031 lines 12-13 name "a thumbnail, recordings, attachments" as content
+  to come) must stay under what 1.0 accepts, or 1.0 cannot open the file at all; ADR 0034 line 59
+  already speaks of a PDF of 17,150 pages (one entry today, more than 10,000 with anything kept
+  per page).
 - **Suggested fix**: one rule for both sides. Raise the reader's limit to a number no honest
   document reaches (libzip keeps the archive's directory in memory, so the cost grows with the
   number of entries, not with what they hold; not measured here), or count while saving and refuse with a reason, as the size check does. State the number in the
@@ -191,6 +246,11 @@ nothing). The format side of it is freeze candidate 4 below.
 - **Related**: ADR 0031 ("at most 10,000 entries"), ADR 0036, F-016 (area 02, the same shape of
   defect for the picture size limit).
 - **Format impact**: yes (the number of entries a reader accepts).
+- **Verification**: read `container.cpp:47-114` and `:135-175`, `container.h:31`,
+  `document.cpp:645-694`, ADR 0031 and ADR 0036 line 86; rebuilt and re-ran the test (9,998
+  pictures open, 9,999 are saved and refused). Medium kept: the way there is long (pictures come
+  in one at a time, checked in `widget.cpp`), the effect is the whole document, and the fix is a
+  few lines; the freeze side is candidate 5.
 
 ### F-026 · low · Saving and loading · A `docversion` that is missing or not a whole number is taken for MrWriter's 0: every text grows by a third and nothing is said
 
@@ -218,14 +278,20 @@ nothing). The format side of it is freeze candidate 4 below.
   evidence test.
 - **Related**: F-012, F-024, ADR 0010, freeze candidate 1.
 - **Format impact**: no (a sentence in the description; no file QInk writes changes).
+- **Verification**: read `document.cpp:525`, `:592-599`, `:450-452` and `version.h:24-42`; rebuilt
+  and re-ran the test (`7.1`, `8-beta` and a `QInk` root without the attribute give 16 points and
+  no notice; `" 8 "` reads as 8). ADR 0010 gives 0 and 1 to MrWriter only; nothing chose 0 for an
+  unreadable value. No file that exists is read wrongly, so low holds.
 
 ### F-027 · low · Saving and loading · There is no description of the `.qink` format, and the file named as its notes describes a format that was never built
 
 - **Where**: `docs/line-based-file-format.md` (all of it), `CLAUDE.md:45` and `:108`,
   `src/version.h:24-42`
 - **Status**: proven (test)
-- **What is wrong**: the format about to be frozen is defined only by the code and by the comment
-  in `version.h`. `docs/line-based-file-format.md`, which CLAUDE.md lists as "the line-based file
+- **What is wrong**: the format about to be frozen is defined only by the code, by the comment
+  in `version.h`, and piecemeal by the ADRs that changed it (0008, 0009, 0010, 0024, 0028, 0031,
+  0034, 0036: each records one change, none describes the whole).
+  `docs/line-based-file-format.md`, which CLAUDE.md lists as "the line-based file
   format notes", is upstream's draft of a different, line-based format
   (`MrDoc; doc-version:1; app-version:0.0.1`) that nothing reads or writes. A third party cannot
   write a reader from `docs/`, and neither can a later maintainer check a change against
@@ -234,7 +300,9 @@ nothing). The format side of it is freeze candidate 4 below.
   which characters, what an old reader does with new content) had to be answered by running the
   code. After 1.0, "what the code happens to accept" is the format, including its accidents
   (F-024, F-026, `nan`).
-- **Evidence**: `review/evidence/F-027/` (`check.log`: the commands and their output).
+- **Evidence**: `review/evidence/F-027/` (`check.log`: the commands and their output, for the
+  first two differences below; `check-v14.log`, added by the verifier: one command for each of
+  the others).
 - **Differences between `docs/` and the code**:
   - `docs/line-based-file-format.md:1-49`: not the format (above).
   - `CLAUDE.md:108` names `src/xopp.cpp`; the file is `src/core/formats/xopp.cpp`.
@@ -244,15 +312,19 @@ nothing). The format side of it is freeze candidate 4 below.
   - `docs/QInkDoc.md:133` ("each picture ... kept exactly as it came in"): true for PNG and JPEG
     files only; any other picture file and every pasted picture is encoded as PNG
     (`image.cpp:109`, `:63-78`).
-  - `src/version.h:32-33` says a stroke "may have capStyle (butt or square; round when left out)
-    and fill (0 to 255)"; nowhere is it said that `fill` is the fill's opacity relative to the
-    stroke's colour (`stroke.cpp:238`), that `pressures` are factors of `width`, or that a
-    segment is as wide as the mean of its two ends (`stroke.cpp:67`).
-  - Nothing in `docs/` says: one unit is 1/72 inch; a matrix is nine numbers
-    `m11 m12 m13 m21 m22 m23 m31 m32 m33` with the move in `m31 m32` (`geometry.cpp:109-151`); a
-    colour is `#RRGGBBAA` (`qinkdoc.cpp:9-39`); a picture is as large as its pixels, one pixel one
-    unit, before its matrix, and its EXIF turn is not applied (`image.cpp:31`, `:113-139`);
-    `pdfpage` counts from 0; the limits (10,000 entries; the size question of ADR 0036).
+  - Said, but only in the ADR of one change, where nobody looking for the format finds it:
+    `fill` is how opaque the inside is, in the stroke's colour (ADR 0024 lines 20-21; the code,
+    `stroke.cpp:238`, multiplies it with the colour's own alpha); `pressures` are relative to
+    the pen width (ADR 0009 lines 33-34); a page is measured in points (ADR 0010 lines 8-9); at
+    most 10,000 entries and the size question (ADR 0031 line 55, ADR 0036); `pdfpage` counts
+    from 0 (only `src/version.h:40`). (The reviewer's draft said these were written nowhere;
+    corrected by the verifier.)
+  - Said nowhere in `docs/` (searched for `RRGGBB`, `exif`, `m11`, `m31`, "mean of"): a segment
+    of a stroke is as wide as the mean of its two ends (`stroke.cpp:66-67`); a matrix is nine
+    numbers `m11 m12 m13 m21 m22 m23 m31 m32 m33` with the move in `m31 m32`
+    (`geometry.cpp:109-151`); a colour is `#RRGGBBAA` (`qinkdoc.cpp:9-39`); a picture is as large
+    as its pixels, one pixel one unit, before its matrix, and its EXIF turn is not applied
+    (`image.cpp:31`, `:113-139`).
 - **Suggested fix**: one file, `docs/file-format.md`, that says what a `.qink` of docversion 7 (or
   8, after the changes chosen here) is and what a reader does with what it does not know;
   remove or clearly mark the old draft; correct CLAUDE.md. Add files written by the 1.0 release
@@ -261,6 +333,12 @@ nothing). The format side of it is freeze candidate 4 below.
 - **Test to add**: `tst_fileformat`: golden files, see candidate 3.
 - **Related**: CLAUDE.md 6.4, 6.5; area 11 (manual and docs).
 - **Format impact**: no.
+- **Verification**: checked every listed difference against the files (commands and output in
+  `check-v14.log`). The main claim holds: no file describes the format, and
+  `docs/line-based-file-format.md` is a draft nothing reads or writes. Three "said nowhere"
+  items were wrong (fill, pressures and the unit are in ADRs 0024, 0009 and 0010; the limits are
+  in ADRs 0031 and 0036) and are corrected above. `proven (test)` kept: the two logs show each
+  check; low holds (a documentation gap, though the one that matters most at a freeze).
 
 ## Format freeze candidates
 

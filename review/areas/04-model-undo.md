@@ -9,11 +9,12 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 *"Does every command undo and redo exactly? What about undo after a page is deleted, after a
 selection moves across pages, or when commands are merged?"*
 
-- **Undo is exact for every command.** A random test (see "How this was checked") ran 20,000
-  steps of all commands in `commands.h`, as the canvas pushes them, with random undo and redo
-  depth, under ASan and UBSan: after every undo and redo the document and the shown selection
-  were compared with the state recorded when the stack was last at that index. No mismatch, no
-  crash, no sanitizer report. Without selection transforms every state was bit-identical.
+- **Undo is exact for every command.** A random test (see "How this was checked") ran 32,000
+  steps under ASan and UBSan, and 64,000 more on the plain build, of all commands in
+  `commands.h`, as the canvas pushes them, with random undo and redo depth: after every undo and
+  redo the document and the shown selection were compared with the state recorded when the stack
+  was last at that index. No mismatch, no crash, no sanitizer report. Without selection
+  transforms every state was bit-identical.
 - **Undo after a page is deleted, added, moved, duplicated or resized**: exact. The commands keep
   page and element indexes, which is safe because every page operation first calls
   `Widget::finishEditing()` and the history is linear; a removed page is kept whole
@@ -64,9 +65,16 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
   bounds equal real bounds, strokes have as many pressures as points and a finite positive
   width, a shown selection is not empty and is on an existing page, unmodified means equal to
   the saved state, held copies unchanged, `Page::appendedSince` truthful.
-  Runs: 30 seeds x 400 steps, 40 seeds x 500 steps (14,780 operations after skips), and 15 seeds
-  x 500 steps without transforms (0 states not bit-exact). All passed, no sanitizer report.
-- Six small tests, one per finding below, in `review/evidence/F-034` to `F-039`.
+  Runs under ASan+UBSan: 30 seeds x 400 steps, 40 seeds x 500 steps (14,780 operations after
+  skips), and 15 seeds x 500 steps without transforms (0 states not bit-exact). On the plain
+  build: 80 further seeds x 800 steps (47,521 operations). All passed, no sanitizer report;
+  largest difference between a state and its record 3.4e-13. (The `appendedSince` check was
+  added after the first run of 30 seeds; the later runs have it.)
+- A probe on a real `Widget` with pen events (`/opt/qink-review/scratch/a04/src/a04_midgesture.cpp`,
+  ASan build): `Widget::undo()` called in the middle of a pen stroke, of a lasso and of a drag of
+  the selection is refused each time (the stack index does not move), and after undoing and
+  redoing everything the canvas state follows the editor's (selected or idle).
+- Seven small tests for the six findings below, in `review/evidence/F-034` to `F-039`.
 
 ## Findings
 

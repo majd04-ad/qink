@@ -17,3 +17,12 @@ four ADRs, each for the one change it made; the attributes of a stroke (`pressur
 
 What a `.qink` holds today, as written by the reviewed commit, is in the area file
 (`review/areas/14-format-freeze.md`, "What 1.0 writes today").
+
+## Added by the verifier (v14)
+
+`check-v14.log` has one command for each difference the finding lists (the first log covers only
+the first two). Three of the reviewer's "said nowhere" items were wrong and are corrected in the
+finding: what `fill` means is in ADR 0024 lines 20-21, that pressures are relative to the pen
+width is in ADR 0009 lines 33-34, and the unit (a point) is in ADR 0010 lines 8-9; the entry limit
+is in ADR 0031 and ADR 0036. They are said in the record of a decision each, not in a description
+of the format, which is what the finding is about.
