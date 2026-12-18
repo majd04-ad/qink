@@ -9,6 +9,7 @@
 #include "app/canvas/tools/shapegeometry.h"
 #include "app/canvas/widget.h"
 #include "app/panels/pagelist.h"
+#include "app/panels/sidepanel.h"
 #include "core/editing/commands.h"
 #include "core/editing/editor.h"
 #include "core/model/document.h"
@@ -444,6 +445,7 @@ private slots:
     void thumbnailShowsTheSelection();
     void penIsNotHeldByAThumbnail();
     void thumbnailOverAStretchedPdfPictureIsDrawnAgain();
+    void pageListSettlesAtEveryWidth();
     void strokesWrittenWhileARegionIsRedrawnStay();
     void regionResultAfterAnEraseIsShownAndAskedAgain();
     void olderRegionNeverCoversANewerOne();
@@ -1669,6 +1671,39 @@ void TestDrawing::thumbnailOverAStretchedPdfPictureIsDrawnAgain()
     QTRY_VERIFY(thumbnails.list->thumbnail(0).size() != firstSize || !thumbnails.list->isThumbnailCurrent(0));
     QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0) && thumbnails.list->thumbnail(0).size() != firstSize, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0) && colour() == QColor(Qt::green).rgb(), 10000);
+}
+
+// The page list in the side panel settles at every width: a scroll bar that comes as its
+// thumbnails outgrow the view, and makes them small enough to fit without it, never resizes it on
+// and on (its thumbnails would never be drawn, waiting for it to keep still).
+void TestDrawing::pageListSettlesAtEveryWidth()
+{
+    Canvas canvas(documentOf(1, 0));
+    SidePanel panel;
+    auto *list = new PageList(canvas.widget->editor());
+    panel.addTab(list, QStringLiteral("Pages"));
+    panel.resize(200, 600);
+    panel.show();
+    struct Resizes : QObject {
+        int count = 0;
+        bool eventFilter(QObject *, QEvent *event) override
+        {
+            count += event->type() == QEvent::Resize;
+            return false;
+        }
+    } resizes;
+    list->installEventFilter(&resizes);
+    for (int width = 150; width <= 600; width += 2) {
+        panel.resize(width, 600);
+        for (int i = 0; i < 10; ++i) {
+            QCoreApplication::processEvents();
+        }
+        resizes.count = 0;
+        for (int i = 0; i < 10; ++i) {
+            QCoreApplication::processEvents();
+        }
+        QVERIFY2(resizes.count == 0, qPrintable(QStringLiteral("panel %1 px wide: resized %2 times more").arg(width).arg(resizes.count)));
+    }
 }
 
 QTEST_MAIN(TestDrawing)

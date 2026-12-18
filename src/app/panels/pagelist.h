@@ -64,6 +64,11 @@ public:
     PageDrawQueue &drawQueue();
 
     QSize sizeHint() const override;
+    // As tall as its pages at this width: the scroll area showing it decides by this whether it
+    // needs a scroll bar, and settles, rather than resizing it on and on as the thumbnails it
+    // narrows fit without it.
+    bool hasHeightForWidth() const override;
+    int heightForWidth(int width) const override;
     void canvasSettled() override;
 
 Q_SIGNALS:

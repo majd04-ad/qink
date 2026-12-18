@@ -19,6 +19,9 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     : PanelList(parent)
     , m_editor(editor)
 {
+    QSizePolicy policy = sizePolicy();
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
     m_refreshTimer.setSingleShot(true);
     m_refreshTimer.setInterval(RefreshDelay);
     connect(&m_refreshTimer, &QTimer::timeout, this, &PageList::refresh);
@@ -142,7 +145,24 @@ bool PageList::refreshScheduled() const
 
 QSize PageList::sizeHint() const
 {
-    return QSize(180, minimumHeight());
+    return QSize(180, heightForWidth(180));
+}
+
+bool PageList::hasHeightForWidth() const
+{
+    return true;
+}
+
+int PageList::heightForWidth(int width) const
+{
+    const auto &pages = m_editor.document().pages;
+    const qreal thumbnailWidth = std::max(1, width - 2 * Margin);
+    const int labelHeight = fontMetrics().height() + 2;
+    qreal y = Margin;
+    for (size_t i = 0; i < pages.size(); ++i) {
+        y += thumbnailWidth * pages.at(i).height() / pages.at(i).width() + labelHeight + Margin;
+    }
+    return qCeil(y);
 }
 
 void PageList::menuAt(QPointF globalPos)
@@ -262,7 +282,7 @@ void PageList::layOut()
         m_rects[i] = QRectF(Margin, y, width, height);
         y += height + labelHeight() + Margin;
     }
-    setMinimumHeight(qCeil(y));
+    updateGeometry(); // heightForWidth()
     m_currentPage = std::min(m_currentPage, pages.empty() ? size_t(0) : pages.size() - 1);
     update();
 }
