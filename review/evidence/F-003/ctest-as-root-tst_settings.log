@@ -1,0 +1,9 @@
+PASS   : TestSettings::snippetsKeptAtOnceStayInOrder()
+PASS   : TestSettings::snippetKeptAfterAClockSetBackIsNewest()
+PASS   : TestSettings::anotherStoreSeesChanges()
+PASS   : TestSettings::storeOnAMissingFolderSeesAnothersFirstDrawing()
+PASS   : TestSettings::damagedSnippetSkipped()
+FAIL!  : TestSettings::unwritableFolderAddFails() '!store.add(strokeSelection(100, 100))' returned FALSE. ()
+   Loc: [/home/user/qink/tests/tst_settings.cpp(404)]
+PASS   : TestSettings::savedItemOpensAsADocument()
+PASS   : TestSettings::savedItemIsAContainer()

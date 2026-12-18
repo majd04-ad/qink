@@ -1,0 +1,33 @@
+99-In file included from /home/user/qink/tests/tst_xopp.cpp:20:
+100:/home/user/qink/tests/pagesummary.h:24:54: warning: expression with side effects will be evaluated despite being used as an operand to 'typeid' [-Wpotentially-evaluated-expression]
+101-   24 |                      .arg(QString::fromLatin1(typeid(*element).name()))
+102-      |                                                      ^
+103-1 warning generated.
+104-[98/131] Linking CXX executable bin/tst_xopp
+--
+111-In file included from /home/user/qink/tests/tst_fileformat.cpp:26:
+112:/home/user/qink/tests/pagesummary.h:24:54: warning: expression with side effects will be evaluated despite being used as an operand to 'typeid' [-Wpotentially-evaluated-expression]
+113-   24 |                      .arg(QString::fromLatin1(typeid(*element).name()))
+114-      |                                                      ^
+115:/home/user/qink/tests/tst_fileformat.cpp:1478:25: warning: expression with side effects will be evaluated despite being used as an operand to 'typeid' [-Wpotentially-evaluated-expression]
+116- 1478 |         QCOMPARE(typeid(*read->elements().at(i)), typeid(*selection.elements().at(i)));
+117-      |                         ^
+118:/home/user/qink/tests/tst_fileformat.cpp:1478:58: warning: expression with side effects will be evaluated despite being used as an operand to 'typeid' [-Wpotentially-evaluated-expression]
+119- 1478 |         QCOMPARE(typeid(*read->elements().at(i)), typeid(*selection.elements().at(i)));
+120-      |                                                          ^
+121-3 warnings generated.
+122-[105/131] Linking CXX executable bin/tst_fileformat
+--
+138-[121/131] Building CXX object tests/CMakeFiles/tst_ruler.dir/tst_ruler.cpp.o
+139:/home/user/qink/tests/tst_ruler.cpp:230:25: warning: lambda capture 'top' is not required to be captured for this use [-Wunused-lambda-capture]
+140-  230 |     const auto label = [top](qreal x) {
+141-      |                         ^~~
+142-1 warning generated.
+143-[122/131] Linking CXX executable bin/tst_ruler
+--
+152-In file included from /home/user/qink/tests/tst_commands.cpp:34:
+153:/home/user/qink/tests/pagesummary.h:24:54: warning: expression with side effects will be evaluated despite being used as an operand to 'typeid' [-Wpotentially-evaluated-expression]
+154-   24 |                      .arg(QString::fromLatin1(typeid(*element).name()))
+155-      |                                                      ^
+156-1 warning generated.
+157-[131/131] Linking CXX executable bin/tst_commands

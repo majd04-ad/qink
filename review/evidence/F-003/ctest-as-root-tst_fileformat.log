@@ -1,0 +1,18 @@
+PASS   : TestFileFormat::malformedFilesAreRefused(Xournal: stroke before a page)
+PASS   : TestFileFormat::malformedFilesAreRefused(Xournal: background before a page)
+PASS   : TestFileFormat::copyKeepsDocumentState()
+PASS   : TestFileFormat::picturesStayAsTheyWere(opaque)
+PASS   : TestFileFormat::picturesStayAsTheyWere(see-through)
+PASS   : TestFileFormat::picturesKeepTheirFileData()
+FAIL!  : TestFileFormat::failedSaveKeepsTheFile() '!doc.saveQInk(QStringLiteral("/dev/full"))' returned FALSE. ()
+   Loc: [/home/user/qink/tests/tst_fileformat.cpp(1037)]
+PASS   : TestFileFormat::exportPdfWritesEveryPage()
+PASS   : TestFileFormat::pdfStrokesKeepTheirSegments()
+PASS   : TestFileFormat::exportedNotesAreCompressedOnce()
+PASS   : TestFileFormat::exportedPdfPagesLookTheSame()
+PASS   : TestFileFormat::pdfExportOnThreadsMatchesOneThread()
+PASS   : TestFileFormat::pdfExportCancelsWithoutAFile()
+PASS   : TestFileFormat::pdfExportReportsProgress()
+FAIL!  : TestFileFormat::pdfExportFailureLeavesNoFile() '!QInkDoc::PdfExport::write(doc, locked + QStringLiteral("/out.pdf"), &error)' returned FALSE. ()
+   Loc: [/home/user/qink/tests/tst_fileformat.cpp(3105)]
+PASS   : TestFileFormat::exportedPicturesAreStoredOnce()
