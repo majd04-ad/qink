@@ -17,6 +17,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -107,6 +108,18 @@ std::unique_ptr<QInkDoc::Element> strokeAt(qreal x, qreal y)
         } else if (auto dialog = qobject_cast<QDialog *>(modal)) {
             texts << QStringLiteral("dialog: ") + dialog->windowTitle();
             dialog->reject();
+        }
+    };
+}
+
+// Types a name into the Save dialog (Qt's own dialog, as shown where the desktop gives none)
+// and accepts it.
+[[maybe_unused]] std::function<void(QWidget *)> typeFileName(const QString &path)
+{
+    return [path](QWidget *modal) {
+        if (auto dialog = qobject_cast<QFileDialog *>(modal)) {
+            dialog->selectFile(path);
+            static_cast<QDialog *>(dialog)->accept();
         }
     };
 }
@@ -226,6 +239,7 @@ private Q_SLOTS:
     void initTestCase();
     void mojBesideAQinkOfTheSameName();
     void saveAsWithoutSuffixThenSave();
+    void chapterNamesTypedInTheSaveDialogCollide();
 };
 
 void TestF009::initTestCase()
@@ -291,6 +305,56 @@ void TestF009::saveAsWithoutSuffixThenSave()
     w.window.close();
     QVERIFY2(!replaced || !told.isEmpty(), "'lecture 1.qink', another document, was replaced without a question");
     QCOMPARE(elementsInFile(typed), size_t(2)); // Save writes the file that was chosen
+}
+
+// The same through the Save dialog itself: two lectures named as chapters, "Math 1.1" and
+// "Math 1.2", each named with Save (the dialog), then saved again with Ctrl+S.
+void TestF009::chapterNamesTypedInTheSaveDialogCollide()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    {
+        Window first;
+        first.draw(100);
+        {
+            const auto typing = answerModals({typeFileName(dir.filePath(QStringLiteral("Math 1.1")))});
+            QVERIFY(first.window.saveFile()); // untitled: the dialog asks for the name
+            first.window.autosave().finishSaves();
+        }
+        for (int i = 1; i < 5; ++i) {
+            first.draw(100 + 40 * i); // the lecture: five strokes in all
+        }
+        QVERIFY(first.window.saveFile()); // Ctrl+S
+        first.window.autosave().finishSaves();
+        QVERIFY(!first.widget->editor().isModified());
+        QVERIFY(first.window.close());
+    }
+    qInfo() << "after the first lecture:" << QDir(dir.path()).entryList(QDir::Files);
+    QStringList told;
+    {
+        Window second;
+        second.draw(100);
+        {
+            const auto typing = answerModals({typeFileName(dir.filePath(QStringLiteral("Math 1.2")))});
+            QVERIFY(second.window.saveFile());
+            second.window.autosave().finishSaves();
+        }
+        second.draw(200);
+        const auto answering = answerModals({record(told, QMessageBox::Cancel)});
+        second.window.saveFile(); // Ctrl+S
+        second.window.autosave().finishSaves();
+        QTest::qWait(100);
+        const auto closing = answerModals({clickButton(QMessageBox::Discard)});
+        second.window.close();
+    }
+    bool firstLectureKept = false;
+    for (const QString &name : QDir(dir.path()).entryList(QDir::Files)) {
+        const size_t elements = elementsInFile(dir.filePath(name));
+        qInfo().noquote() << QStringLiteral("file \"%1\": %2 elements").arg(name).arg(elements);
+        firstLectureKept = firstLectureKept || elements == 5;
+    }
+    qInfo() << "asked on the second lecture's Ctrl+S:" << told;
+    QVERIFY2(firstLectureKept || !told.isEmpty(), "the five strokes of the first lecture are in no file any more, and nothing was asked");
 }
 
 QTEST_MAIN(TestF009)

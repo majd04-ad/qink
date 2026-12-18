@@ -4,45 +4,232 @@ Status: DRAFT (unverified)
 Reviewer: a04
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
-(Work in progress: this file is rewritten as the review goes on. Findings appear below once each
-has an ID and, where possible, a proof.)
+## Summary for the owner's questions
+
+*"Does every command undo and redo exactly? What about undo after a page is deleted, after a
+selection moves across pages, or when commands are merged?"*
+
+- **Undo is exact for every command.** A random test (see "How this was checked") ran 20,000
+  steps of all commands in `commands.h`, as the canvas pushes them, with random undo and redo
+  depth, under ASan and UBSan: after every undo and redo the document and the shown selection
+  were compared with the state recorded when the stack was last at that index. No mismatch, no
+  crash, no sanitizer report. Without selection transforms every state was bit-identical.
+- **Undo after a page is deleted, added, moved, duplicated or resized**: exact. The commands keep
+  page and element indexes, which is safe because every page operation first calls
+  `Widget::finishEditing()` and the history is linear; a removed page is kept whole
+  (`RemovePageCommand`) and comes back with its elements, size, colour, paper and PDF page.
+- **A selection moved across pages**: exact, undo and redo, also merged with other moves.
+- **Merged commands**: the merge itself is sound (undo restores the selection as it was before
+  the first merged transform; a move that ends where it began is dropped, as ADR 0030 says; Qt
+  does not merge across the saved state, so "unsaved changes" stays right). Two things are less
+  good: it merges **too much** (F-034: separate gestures become one undo step), and **redo** of a
+  merged transform applies the product of the matrices once, which lands within rounding of
+  where the gestures ended (largest difference measured 3.4e-13 page units), not bit-exactly.
+- **Unsaved changes (ADR 0016)**: in the random test, whenever `Editor::isModified()` was false
+  the state equalled the state at the last `setSaved()` (to the rounding above).
+- **Copies of the document (ADR 0040)**: copies held while editing went on never changed.
+- `Page::appendedSince()` never claimed "only appended" for a page that had changed otherwise.
 
 ## Files read
-- src/core/editing/commands.h (274), commands.cpp (543): fully
-- src/core/editing/editor.h (94), editor.cpp (189): fully
-- src/core/model/pagelist.h (195), pagelist.cpp (112): fully
-- src/core/model/page.h (143), page.cpp (432): fully
-- src/core/model/selection.h (95), selection.cpp (329): fully
-- src/core/model/document.h (113), document.cpp (837): fully
-- src/core/model/element.h (38), element.cpp (13): fully
-- src/core/model/stroke.h (57), stroke.cpp (495): fully
-- src/core/model/strokeoutline.h (40), strokeoutline.cpp (334): fully
-- src/core/model/text.h (41), text.cpp (160): fully
-- src/core/model/image.h (71), image.cpp (197): fully
-- src/core/model/pagebackground.h (96), pagebackground.cpp (565): fully
-- src/core/model/pdfsource.h (39), pdfsource.cpp (27): fully
-- src/core/geometry.h (40), geometry.cpp (176): fully
-- src/core/view/pagelayout.h (53), pagelayout.cpp (81): fully
-- src/app/canvas/tools/erasertool.cpp (204), selecttool.cpp (378), texttool.cpp (211), pentool.cpp (244): fully
-- src/app/canvas/widget.cpp: lines 180-1570 and 1830-2585 so far
-- docs/adr/0006, 0010, 0011, 0016, 0024, 0028, 0029, 0033, 0034, 0040: fully
+
+Read in full: `src/core/editing/commands.{h,cpp}`, `editor.{h,cpp}`; `src/core/model/pagelist.{h,cpp}`,
+`page.{h,cpp}`, `selection.{h,cpp}`, `document.{h,cpp}`, `element.{h,cpp}`, `stroke.{h,cpp}`,
+`strokeoutline.{h,cpp}`, `text.{h,cpp}`, `image.{h,cpp}`, `pagebackground.{h,cpp}`,
+`pdfsource.{h,cpp}`; `src/core/geometry.{h,cpp}`; `src/core/view/pagelayout.{h,cpp}`;
+`src/app/canvas/tools/erasertool.{h,cpp}`, `selecttool.{h,cpp}`, `texttool.{h,cpp}`,
+`pentool.cpp`, `canvastool.h`; `src/app/canvas/widget.cpp`; `src/app/ui/autosave.cpp`.
+
+Read in part: `src/app/ui/mainwindow.cpp` (385–430, 1020–1350, 1424–1500, 1680–1750, 1955–2312,
+2495–2574), `src/app/canvas/pagerenderer.cpp` (660–787), `tests/tst_editor.cpp`,
+`tests/tst_commands.cpp` (fixtures, text and merge tests), `tests/pagesummary.h`.
+Searched only (for pushes on the undo stack): `src/app/panels/*.cpp`, `shapetool.cpp`,
+`highlightertool.cpp`, `handtool.cpp`.
+
+ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves), 0033, 0034, 0040.
+`CLAUDE.md`. The manual only for what it says about undo.
+
+## How this was checked
+
+- `tst_editor` (31 passed) and `tst_model` (144 passed) from the sanitizer build: no report.
+- A random test on `QInkDoc::Editor` (`QInkCore` only), built against the ASan+UBSan build. It is
+  not evidence of a finding, so it is not under `review/evidence/`; it is kept at
+  `/opt/qink-review/scratch/a04/src/a04_fuzz.cpp` (about 690 lines) and would make a good
+  `tst_editor` case. Operations: add stroke, text, picture; an eraser gesture (macro of
+  remove + two inserts at the index, and removals); lasso select (both directions), select all;
+  drags of several merged moves, onto other pages, put back (obsolete); turn, resize; colour,
+  pen width, pattern, font of the selection; let go, send to back; cut, delete, paste; add,
+  remove, move, duplicate page, page settings (one or all pages, macro); undo and redo of random
+  depth; `setSaved()`; copies of the document held for a while. Checks after every step: state
+  at each undo index (exact dump with 17 digits, numbers compared within 1e-6), kept element
+  bounds equal real bounds, strokes have as many pressures as points and a finite positive
+  width, a shown selection is not empty and is on an existing page, unmodified means equal to
+  the saved state, held copies unchanged, `Page::appendedSince` truthful.
+  Runs: 30 seeds x 400 steps, 40 seeds x 500 steps (14,780 operations after skips), and 15 seeds
+  x 500 steps without transforms (0 states not bit-exact). All passed, no sanitizer report.
+- Six small tests, one per finding below, in `review/evidence/F-034` to `F-039`.
 
 ## Findings
 
-(none written up yet)
+### F-034 · medium · Document model and undo · One Undo takes back every move, turn and resize of a selection, not only the last one
+
+- **Where**: `src/core/editing/commands.cpp:209` (`TransformSelectionCommand::mergeWith`), `src/core/editing/commands.h:90` (`id()` is always 1); pushed from `src/app/canvas/tools/selecttool.cpp:194`, `:272`, `:375` and `src/app/canvas/widget.cpp:2481`
+- **Status**: proven (test)
+- **What is wrong**: every `TransformSelectionCommand` merges with the one before it, whatever it does and whichever gesture it belongs to. All moves, turns and resizes of a selection made one after another therefore become a single undo step.
+- **How it fails**: select some writing, drag it into place, lift the pen, then turn it with the handle (or resize it) and get that wrong. Ctrl+Z: the selection is back where it was before the drag, not only unturned. Redo brings back everything, the wrong turn included; there is no way to take back the last gesture alone, the earlier ones must be done again by hand. (Gestures are separate steps only if the document was saved between them, because Qt does not merge at the clean index, or if the selection was let go and taken again.)
+- **Evidence**: `review/evidence/F-034/` (`tst_f034_merged_gestures`, core only): three gestures give 1 undo step, and after one Undo the stroke starts at (100,100), where it began, instead of (300,100).
+- **Why it happens**: `mergeWith` only checks the id: `transform *= other.transform; pageNum = other.pageNum; setObsolete(transform.isIdentity() && ...)`. Merging is what makes one drag (a command per pen move) one step and what drops a move that ends where it began (ADR 0030), but nothing tells one gesture from the next: the tool pushes nothing at release.
+- **Suggested fix**: merge only within a gesture. For instance give the command a gesture number that the select tool takes at press (`Widget::rotateSelection` takes a new one each time) and let `mergeWith` return false when the numbers differ. The put-back of ADR 0030 stays as it is, since it happens inside the gesture. Pushing one command at release instead would lose that put-back; a macro per gesture would leave an empty macro when the move is dropped.
+- **Test to add**: the evidence test in `tst_editor` (adapted to how gestures are told apart), and in `tst_commands` with real pen events: drag, lift, drag again gives two undo steps; a drag moved back to its start still gives none.
+- **Related**: ADR 0030 (merge and obsolete are described for one drag), ADR 0011. Design note 1.
+- **Format impact**: no.
+
+### F-035 · low · Document model and undo · A text opened and closed with nothing typed jumps above what was drawn over it, and the saved document becomes "changed"
+
+- **Where**: `src/app/canvas/tools/texttool.cpp:197` (macro and removal when a text is opened), `:143` and `:149` (added at the end, macro closed)
+- **Status**: proven (test)
+- **What is wrong**: editing a text is "remove it, add it again at the end of the page" in a macro. The text always moves to the top of its page, and the macro is kept even when nothing was typed.
+- **How it fails**: a page with a text and something put over it later (a filled shape, a stroke, a highlighter line, a picture). Tap the text with the text tool, then tap beside it. The text now lies above what covered it, the title shows unsaved changes and closing asks to save, and Undo has an "Edit text" step. When the text was really edited the order changes in the same way and stays so in the file.
+- **Evidence**: `review/evidence/F-035/` (`tst_f035_text_reopened`, on a real `Widget`): order `TS` becomes `ST`, undo steps 2 -> 3, `isModified()` true.
+- **Why it happens**: `startEditing`: `beginMacro("Edit text"); push(new RemoveElementCommand(&editor, pageNum, index));` and `finish`: `push(new AddElementCommand(&editor, m_pageNum, m_text.clone()));` (`atEnd` defaults to true) `... endMacro();` with no comparison with the text as it was.
+- **Suggested fix**: put the text back at its index (`AddElementCommand(..., false, index)`, as the eraser does for the pieces of a stroke), and when text, font and colour are unchanged leave no step. One way: keep the stack untouched while the text is open (the canvas hides the element instead) and push one "replace element" command at the end only if something changed; `Widget::snapshot()` already has a special case for the text being typed.
+- **Test to add**: the evidence test, in `tst_commands` next to `textIsOneUndoStep`.
+- **Related**: ADR 0016 says that selecting and letting go is a change that puts elements on top; it says nothing of the kind for text. `MainWindow::pageSettingsOf` (`mainwindow.cpp:2528`) likewise pushes a "Page Settings" macro when OK is pressed with nothing changed (read only, not run).
+- **Format impact**: no.
+
+### F-036 · low · Document model and undo · Redoing a cut puts the cut elements back on QInk's clipboard, over what was copied since
+
+- **Where**: `src/core/editing/commands.cpp:475` (`CutCommand::redo`); `src/app/canvas/widget.cpp:2376` (`Widget::cut`), `:2253` (`Widget::paste`)
+- **Status**: proven (test) for the editor; the effect on Paste follows from `Widget::paste` as read
+- **What is wrong**: the cut command writes the clipboard object each time it is redone. The system clipboard is written once, by `Widget::cut`, so after a redo the two can differ.
+- **How it fails**: cut A, undo. Copy B without touching this window's history: in another QInk window (all windows of a process share one clipboard object) or with Copy in the Saved list. Back in the first window, redo. Paste in QInk now pastes A (it prefers its own copy while it owns the system clipboard), other programs and another QInk process paste B.
+- **Evidence**: `review/evidence/F-036/` (`tst_f036_cut_redo_clipboard`, core only): after the redo the clipboard holds 1 element (the cut one), not the 2 copied last.
+- **Why it happens**: `CutCommand::redo()`: `m_clipboard = previousSelection;` on every redo; `Widget::cut()` calls `putOnSystemClipboard(m_clipboard)` only when the user cuts.
+- **Suggested fix**: copying is not part of the undoable change. Let `Editor::cut` copy to the clipboard once, before pushing, and let the command only take the selection away (what `DeleteCommand` does).
+- **Test to add**: the evidence test, in `tst_editor`.
+- **Related**: none.
+- **Format impact**: no.
+
+### F-037 · low · Document model and undo · `Page::operator=` empties a page (or selection) assigned to itself
+
+- **Where**: `src/core/model/page.cpp:51`
+- **Status**: proven (test)
+- **What is wrong**: the assignment has no check for self-assignment: it clears its elements, then clones them from the source, which is the same, now empty, page.
+- **How it fails**: no caller at this commit assigns a page or a selection to itself (searched: the commands assign copies they keep, `Widget::copyElements` is called with the editor's selection or a kept drawing). It is a trap for the next caller, for example `copyElements(m_clipboard)`: the elements are gone without any message.
+- **Evidence**: `review/evidence/F-037/` (`tst_f037_page_self_assignment`, core only): a page with 2 elements and a selection with 1 have 0 after `x = x`.
+- **Why it happens**: `Page::operator=` starts with `m_elements.clear(); size_t numElements = page.m_elements.size();` and then clones `page.m_elements[i]`; there is no `if (this == &page) return *this;`.
+- **Suggested fix**: return early on self-assignment, or copy and swap. The copy constructor and the assignment also leave `m_dirtyRect` out, which is harmless today (the renderer clears every page's rectangle after drawing) but worth a comment.
+- **Test to add**: the evidence test, in `tst_model`.
+- **Related**: CLAUDE.md §4 (value semantics for model objects).
+- **Format impact**: no.
+
+### F-038 · low · Document model and undo · A mirrored stroke gets a pen width that is not a number
+
+- **Where**: `src/core/model/stroke.cpp:446` (`Stroke::transform`)
+- **Status**: proven (test)
+- **What is wrong**: the pen width is scaled by `sqrt(_transform.determinant())`. For a transform that mirrors, the determinant is negative and the width becomes NaN.
+- **How it fails**: not from the window today: resizing keeps both factors above 0.01 (`selecttool.cpp:357`), turning and moving have determinant 1. Any later "flip" action, or a resize allowed to cross over, would give strokes a NaN width, which the file then keeps (`width="nan"`).
+- **Evidence**: `review/evidence/F-038/` (`tst_f038_mirrored_stroke`, core only): pen width `nan` after `QTransform::fromScale(-1, 1)`, alone and through `Selection::transform`.
+- **Why it happens**: `qreal s = sqrt(_transform.determinant()); ... this->penWidth = this->penWidth * s;` (`stroke.cpp:448`–`451`).
+- **Suggested fix**: `sqrt(std::abs(determinant))`.
+- **Test to add**: the evidence test, in `tst_model`.
+- **Related**: F-018 (numbers that are not finite entering the model).
+- **Format impact**: no.
+
+### F-039 · low · Document model and undo · Undefined float-to-int conversion in the outline of a very wide stroke
+
+- **Where**: `src/core/model/strokeoutline.cpp:57` (`addArc`)
+- **Status**: proven (ASan) (UBSan report of the sanitizer build)
+- **What is wrong**: for a radius above about 1e15 times the tolerance, `1 - tolerance / radius` is 1, the step is 0, and `static_cast<int>(std::ceil(std::abs(sweep) / step))` converts infinity to `int`, which is undefined behaviour. The `std::clamp` around it comes too late.
+- **How it fails**: a stroke whose width in a file is absurd (the width is read without bounds, `document.cpp:178`) is drawn. On x86-64 the conversion gives `INT_MIN` and the clamp makes it 1 point; on ARM64 (the macOS build) it saturates and the clamp makes it 256. Nothing visible in either case, but it is undefined behaviour reachable from a file.
+- **Evidence**: `review/evidence/F-039/` (`tst_f039_outline_cast`, core only, sanitizer build): `strokeoutline.cpp:57:51: runtime error: inf is outside the range of representable values of type 'int'`.
+- **Why it happens**: `const qreal step = radius > tolerance ? 2 * std::acos(1 - tolerance / radius) : M_PI / 2; const int count = std::clamp(static_cast<int>(std::ceil(std::abs(sweep) / step)), 1, 256);`.
+- **Suggested fix**: clamp as a floating-point number before converting (`std::clamp(std::ceil(...), 1.0, 256.0)`, with a guard for `step == 0`), and bound the pen width when reading files (F-018).
+- **Test to add**: the evidence test, in `tst_model` (it shows only in a sanitizer run), or a direct check that a huge width gives a finite outline.
+- **Related**: F-018 (unchecked numbers from files), which may absorb this one.
+- **Format impact**: no.
 
 ## Format freeze candidates
 
-(to come)
+- No ID taken (read only, for the file-format area to judge). `Text` and `Image` matrices
+  (`geometry.cpp:109` `transformToString`), page sizes (`document.cpp:744`) and stroke points and
+  pressures (`stroke.cpp:329`, `:347`, `NumberText::write(..., 6)`) are written with 6 significant
+  digits. Below 1,000 points that is a thousandth of a point; on a page taller than 10,000 points
+  a coordinate keeps one decimal only. So a document is never exactly what was saved (the model
+  keeps full precision until it is read again). Readers take numbers of any precision, so writing
+  more digits is possible after 1.0 as well; it is listed here because every 1.0 file will carry
+  the rounding.
 
 ## Design notes
 
-(to come)
+1. **Redo of a merged move is not bit-exact.** `TransformSelectionCommand::undo` restores a kept
+   copy (exact); `redo` applies the product of the merged matrices once, which differs from the
+   gestures as first applied by rounding (up to 3.4e-13 measured). Likewise a move that is merged
+   away as obsolete leaves the selection within rounding of where it was, and that difference
+   has no undo step. Invisible, but "undo back to the saved state" can then differ from the file
+   in the last digits. Keeping the transformed selection for redo would make it exact.
+2. **The undo history has no limit** (`setUndoLimit` is never called) and each selection step
+   keeps a copy of the whole selection: `CreateSelectionCommand`, `TransformSelectionCommand`
+   (made for every pen move of a drag, then merged away), `ReleaseSelectionCommand`, each
+   `Change...OfSelectionCommand`, `CutCommand`, `DeleteCommand`, `PasteCommand`. Points and
+   pictures are implicitly shared until changed, so this is mostly cheap, but a long session on a
+   big document only ever grows. A limit, or one stated in an ADR as deliberate, would be good.
+3. **Commands keep indexes and trust the history to be linear.** That holds today because every
+   change goes through the stack and every page operation calls `Widget::finishEditing()` first.
+   The checks behind it are `Q_ASSERT` only (`Page::insertElements`) or missing
+   (`pages[pageNum]` in `RemoveElementCommand`'s and `AddPageCommand`'s code, `PageList::insert`,
+   `erase`, `move`). A caller that forgets `finishEditing()` gets undefined behaviour, not a
+   refusal. State also changes outside the stack in three places, all found harmless:
+   `SelectTool::press` overwrites the hidden selection, `selection.finalize()` runs after a turn
+   or resize is pushed (`selecttool.cpp:195`, `:204`), and the text being typed lives in the tool.
+4. **`Editor::setDocument` clears the history but not the selection** or its shown flag; it relies
+   on `Widget::setDocument` having called `finishEditing()`. `Widget::letGoSelection()` goes by
+   the canvas state (`SELECTED`), not by `Editor::isSelectionShown()`. `Widget::snapshot()`
+   checks the page index for the text being typed but not for the shown selection
+   (`PageList::edit` would throw `std::out_of_range`). None is reachable wrongly today; one
+   source of truth for "a selection is shown" would be sturdier.
+5. **ADR 0016: "selecting and letting go is a change".** I agree it must be honest about the
+   order changing. An alternative: when a selection is let go untouched, put its elements back
+   at the positions `CreateSelectionCommand` took them from, so that looking at a selection
+   neither reorders the page nor makes the document unsaved. The same idea as F-035.
+6. **`ReleaseSelectionCommand::redo` reads the page from the editor's selection into a local
+   `pageNum` that hides the member** `undo` uses (`commands.cpp:149–182`). Both are equal on every
+   path, so it is only confusing.
 
 ## Notes for other areas
 
-(to come)
+- **Tools (06)**, read only, not proven:
+  - Eraser: the two pieces of a cut stroke get the neighbouring point's pressure at the cut, not
+    an interpolated one (`erasertool.cpp`, the block that builds `splitStrokeA`/`B`).
+  - Eraser: after a cut both pieces are examined again and a new cut is refused only if the
+    crossing equals the piece's first or last point by `QPointF`'s fuzzy `==`. For coordinates
+    very near 0 (a stroke at the page's edge) that comparison is relative and can fail, which
+    would cut again and leave tiny pieces. I did not manage to construct a case.
+  - The eraser's and the text tool's macros are closed on every path I followed (`cancel` is
+    `release`; `finishEditing` ends the gesture and the text).
+- **Canvas (05)**, read only: `Widget::undo()`/`redo()` call `selection().updateBuffer(zoom)`
+  whether or not a selection is shown; the buffer is `2*zoom*width x 2*zoom*height` of the
+  selection (`selection.cpp`).
+- **Windows (08)**, read only: `MainWindow::cloneWindow` (`mainwindow.cpp:2131`) does not call
+  `finishEditing()`: a text being typed, or an existing text that is open (removed from its page
+  while the macro is open), is missing in the cloned window. The comment in `Widget::cloneFrom`
+  accepts that for new text. `pageSettingsOf` adds an undo step when nothing changed (see F-035).
+- **Untrusted input**: F-039 is one place where F-018's unchecked numbers end in undefined
+  behaviour; `PageLayout::canvasSize()` adds page heights into an `int`.
+- **Tests**: no existing test runs sequences of commands with undo and redo; the random test
+  described above could be added to `tst_editor` with a fixed list of seeds (it runs 500 steps
+  in about 2 s under ASan).
 
 ## Not covered
 
-(to come)
+- Real tool gestures on a canvas (lasso geometry, eraser geometry, the select tool's grab zones,
+  pen strokes split at page edges) were read, not driven; only F-035 uses a real `Widget`. The
+  random test pushes the same commands the tools push, on an `Editor` alone.
+- PDF pages in the random test (pages with a `PdfSource`, Insert PDF's macro): read only.
+- When copies of unsaved work are written and `Autosave::finishSave` (ADR 0033): read only; the
+  random test checks `setSaved()`/`isModified()` on the editor, not the background save.
+- What the page buffers show after undo and redo (the renderer), and anything on threads.
+- `src/app/panels/pagelist.cpp`, `shapetool.cpp`, `highlightertool.cpp`: searched for pushes on
+  the undo stack (the two tools push one `AddElementCommand` at the end of a gesture; the panel
+  pushes nothing itself), not read through.
+- `geometry.cpp` was read for NaN and zero-length cases (none crashes), not fuzzed.
+- No static checker and no TSan run by me (other areas own those).
