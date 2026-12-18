@@ -1,0 +1,54 @@
+## How to resume (for a session picking this up after a cut-off)
+
+State at 2026-12-18 15:05 UTC: the three builds exist and their test runs are done (see
+`review/tools.md`); findings F-001 to F-003 are verified (`review/areas/00-baseline.md`). Fifteen
+area reviewers were started at about 14:45 UTC; twelve were stopped after about seven minutes by the
+account's 5-hour usage limit (HTTP 429) and were resumed from their saved conversations with
+`SendMessage` between 14:56 and 15:02 UTC, a few at a time. If they are stopped again, resume them
+the same way (agent ids below); do not start new reviewers for areas that have one.
+
+1. Read this file and everything in `review/areas/`. An area file whose status line says
+   `DRAFT (unverified)` was written by its reviewer and not yet checked; `VERIFIED` means a second
+   reviewer tried to disprove each finding and the file holds only what survived.
+2. Carry on with the first unticked area in the checklist. Do not start over.
+3. `FINDINGS.md` and `findings.json` are **generated**: `python3 review/helpers/merge/build_findings.py`
+   builds them from the VERIFIED area files, `review/helpers/merge/meta.json` (fix groups, duplicates,
+   severity and area corrections by the main session) and the hand-written sections in
+   `review/helpers/merge/parts/`. To change a finding, change its area file or `meta.json` and run the
+   script again; to change the summary, fix order, format freeze, design notes or "not covered",
+   change the part.
+4. The review machine is set up as `review/tools.md` says. If the machine is still the same one,
+   everything is under `/opt` (`/opt/qink-env.sh`, `/opt/qink-review/`), and the builds are
+   `build/`, `build-asan/`, `build-tsan/` in the checkout. If it is a new machine, rebuild the
+   environment from `review/tools.md` and copy `review/helpers/` to `/opt/qink-review/`
+   (`BRIEF.md`, `VERIFY.md`, `as-user.sh`, `next-id.sh`, `kit/`; `qink-env.sh` and `build-deps.sh`
+   go to `/opt/`), and set `/opt/qink-review/id.counter` to the highest ID in `review/helpers/id.log`.
+5. `review/helpers/BRIEF.md` is what every reviewer is given (ground rules, machine, severity scale,
+   finding format); `review/helpers/VERIFY.md` is the verifiers' brief. Finding IDs come from
+   `next-id.sh` and are never reused.
+
+Helpers and the files they write (tag, area file, agent id for `SendMessage`):
+
+| Tag | Area file | Agent id |
+|---|---|---|
+| a01 | `01-saving-loading.md` | a4d04c998d50cfa14 |
+| a02 | `02-untrusted-input.md` | aee4c91da8cd9ffa7 |
+| a02fuzz | `02-untrusted-input-fuzzing.md` (build folder `build-fuzz`) | a7501b7dfbe30fe8d |
+| a03 | `03-threads.md` | ae234e21b21cdd51f |
+| a04 | `04-model-undo.md` | ab24a4357e19e5d01 |
+| a05 | `05-canvas-drawing.md` | acc6f0269095ba6bb |
+| a06 | `06-tools.md` | a41a4bb7fa871110c |
+| a07 | `07-input.md` | aea55985de6e972bb |
+| a08a | `08-ui-windows.md` | a9c7563586bd89edc |
+| a08b | `08-ui-panels.md` | aa53599fd13e26ae2 |
+| a09 | `09-build-ci-packaging.md` (build folders `build-a09-*`) | a9959da8ff4e17d05 |
+| a10a | `10-tests-core.md` | ac9cc6df2565cdb4a |
+| a10b | `10-tests-app.md` | a4848f5379a316f6f |
+| a11 | `11-manual-docs.md` | a093db97b4a31315e |
+| a13 | `13-static-analysis.md` (clang-tidy, clazy, cppcheck, leaks) | a10c192a8f4317245 |
+
+Area 12 (across areas) starts when the others are done. Verifiers (one per area file, a fresh agent
+given `VERIFY.md`) are listed here as they are started:
+
+| Area file | Verifier agent id | State |
+|---|---|---|

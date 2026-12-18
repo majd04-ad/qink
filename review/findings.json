@@ -1,0 +1,59 @@
+[
+  {
+    "id": "F-001",
+    "severity": "medium",
+    "area": "Tests",
+    "title": "Running the tests as root replaces the `/dev/full` device with a regular file",
+    "where": [
+      "tests/tst_fileformat.cpp:1029-1041",
+      "src/core/formats/gzip.cpp:141"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-001/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-003",
+      "CLAUDE.md section 6.3"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-002",
+    "severity": "low",
+    "area": "Tests",
+    "title": "The tests do not compile without warnings under Clang (6 warnings), which the macOS job uses",
+    "where": [
+      "tests/pagesummary.h:24",
+      "tests/tst_fileformat.cpp:1478",
+      "tests/tst_ruler.cpp:230"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-002/clang-18-warnings.log",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "CLAUDE.md"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-003",
+    "severity": "low",
+    "area": "Tests",
+    "title": "Three tests fail when the suite is run as root",
+    "where": [
+      "tests/tst_fileformat.cpp:1037",
+      "tests/tst_fileformat.cpp:3105",
+      "tests/tst_settings.cpp:404"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-003/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-001"
+    ],
+    "format_impact": false
+  }
+]
