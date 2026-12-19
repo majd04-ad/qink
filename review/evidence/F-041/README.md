@@ -13,6 +13,12 @@ Reviewed commit `263abef`. Two Qt Test programs, both linking `QInkCore` only.
 - `tst_torn_stroke_copy.cpp`: a stress test of the same two calls (page copy against
   `toQInkXml()` of the snapshot). It stops at the first copied stroke whose list has the header
   of one buffer and the data pointer of another, frees the other holders and reads the copy.
+- `tst_two_windows_write.cpp`: two snapshots of one document (two windows after File > Clone
+  Window share their pages) written by two threads at once, as each window's writer does.
+- `asan-report-two-writers.txt`, `plain-run-two-writers.txt`: its AddressSanitizer report
+  (heap-use-after-free; the buffer was freed by the other writing thread in
+  `Stroke::toXml`, `stroke.cpp:347`) and four runs without a sanitizer (SIGABRT from the
+  allocator twice, SIGSEGV twice).
 - `tsan-report.txt`: the first reports of the TSan run (Qt 6.8.3 itself built with
   `-fsanitize=thread`, so Qt's own locks are seen), and the summary lines of all 25.
 - `asan-report.txt`: the AddressSanitizer run of the stress test (heap-use-after-free).
@@ -24,6 +30,7 @@ Copy both `.cpp` files into `tests/` and add to `tests/CMakeLists.txt`:
 ```cmake
 qink_add_test(tst_save_races_with_editing QInkCore)
 qink_add_test(tst_torn_stroke_copy QInkCore)
+qink_add_test(tst_two_windows_write QInkCore)
 ```
 
 1. Any build (`cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build`):
@@ -62,5 +69,12 @@ qink_add_test(tst_torn_stroke_copy QInkCore)
    the block was `allocated by thread T2` (the writing thread, in the detach) and freed with
    another stroke.
 
-After the fix all three test functions pass with no TSan report, and the stress test runs its
-time and finds nothing.
+   ```
+   QT_QPA_PLATFORM=offscreen build-asan/bin/tst_two_windows_write
+   ```
+   Expected: `ERROR: AddressSanitizer: heap-use-after-free`, `freed by thread T..` in
+   `QInkDoc::Stroke::toXml ... stroke.cpp:347` under `Document::toQInkXml`. Without a
+   sanitizer the same program ends with SIGABRT or SIGSEGV in the first round.
+
+After the fix all three test functions pass with no TSan report, and both stress tests run
+their time and find nothing.

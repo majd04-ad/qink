@@ -11,7 +11,7 @@
 
 Ticked once the area's findings have been verified by a second reviewer and merged below.
 
-- [ ] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`; `14-format-freeze.md` is verified and merged)
+- [x] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`, `14-format-freeze.md`)
 - [ ] 2. Untrusted input (`review/areas/02-untrusted-input.md`, `02-untrusted-input-fuzzing.md`)
 - [ ] 3. Threads (`review/areas/03-threads.md`)
 - [x] 4. Document model and undo (`review/areas/04-model-undo.md`)
@@ -82,7 +82,7 @@ given `VERIFY.md`) are listed here as they are started:
 |---|---|---|
 | `02-untrusted-input.md` | a640f591c50eeb001 (tag v02) | done, merged |
 | `14-format-freeze.md` | a762dd1c517321b31 (tag v14) | done, merged |
-| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | running (6 of 13 findings done at the second cut-off) |
+| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | done, merged |
 | `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
@@ -105,8 +105,8 @@ area 2; (2) a03 (give it the TSan-with-instrumented-Qt log), a02fuzz (give it th
 |---|---|
 | critical | 2 |
 | high | 8 |
-| medium | 9 |
-| low | 18 |
+| medium | 8 |
+| low | 19 |
 | **all** | **37** |
 
 _Not written yet._
@@ -588,6 +588,7 @@ the root may get one), is skipped with all it holds
   `style="cust: ..."` only, which Xournal++'s menus do not make either; the fix of F-031 would
   make such patterns common. Re-ran both tests (GCC Debug build): `{3, 1.5}` comes back as
   `{1, 0}`.
+- **Merged here**: F-028 (the same defect found by another area; see `review/areas/`)
 
 ### F-025 · medium · Saving and loading · A document with more than 9,998 different pictures is saved without a word and can never be opened again
 
@@ -677,20 +678,6 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0031, ADR 0036, ADR 0039, F-006, F-016.
 - **Format impact**: no.
 - **Verification**: holds, severity kept (medium). Re-ran the evidence test: a 8,925-byte `.qink` with four 7900x7900 single-colour PNGs opens with no question into 952 MiB of pixels; each further picture is ~2 KB in the file and ~238 MiB decoded, and the archive may hold up to 10,000 entries (`container.cpp:149`). ADR 0031 line 107 names "the pixels of many different pictures" as explicitly NOT limited yet, so this is a known gap, not an overlooked guard; the reviewer's suggested `QImageReader::size()` running sum fits ADR 0036's model. Reachable from File > Open.
-
-### F-028 · medium · Untrusted input · A custom dash pattern imported from Xournal++ becomes a solid line when the document is saved
-
-- **Where**: `src/core/model/stroke.cpp:306-318` (`toXml`), `:374-377` (`fromXml`); the importer that makes such strokes: `src/core/formats/xopp.cpp:126`
-- **Status**: proven (test)
-- **What is wrong**: the `.xopp` importer reads `style="cust: …"` into a stroke's dash pattern (and `tst_xopp` tests that), the canvas draws it, the `.xopp` and PDF exports write it. The `.qink` writer knows four names (`solid`, `dash`, `dashdot`, `dot`) and writes `solid` for every other pattern. The format has no way to say anything else.
-- **How it fails**: import a Xournal++ document with a custom dash, save as `.qink`, open it: the line is solid. Nothing is reported, at import (it looked right) or at save. Xournal++'s own menus offer only its named styles, so such files are rare, which is why the severity is not higher; but it is silent loss in QInk's own format of something QInk shows on screen.
-- **Evidence**: `review/evidence/F-028/` (`tst_f028_custom_dash_lost.cpp`: imported `QList(2, 1.5, 0.25, 1)`, after save and open `QList(1, 0)`).
-- **Why it happens**: `} else { patternString = "solid"; }` at the end of the chain of names.
-- **Suggested fix**: decide before the freeze. Either the format gets a way to write a pattern (for example `style="custom"` plus `dashes="2 1.5 0.25 1"`, read by 1.0 and ignored by nothing older, with the docversion raised), or the importer maps custom styles to the nearest named one and reports it as a loss, like the other `XoppLoss` kinds. The first keeps what the user sees.
-- **Test to add**: the evidence test in `tst_xopp` (import, save, open, compare), and a `tst_fileformat` test that every pattern a stroke can hold survives `toXml`/`fromXml`.
-- **Related**: ADR 0009, F-005 (the importer and the saver disagree about what a stroke may be), CLAUDE.md section 7 (a schema change needs confirmation).
-- **Format impact**: yes.
-- **Verification**: holds, severity kept (medium). Re-ran the evidence test: a custom dash imported from `.xopp` as `QList(2, 1.5, 0.25, 1)` becomes `QList(1, 0)` (solid) after save-and-open. TWIN: a01's F-013 (`review/areas/01-saving-loading.md`) reports the same silent custom-dash-to-solid loss; noted here, not merged (the main session decides). `toXml`'s `else { patternString = "solid"; }` (`stroke.cpp`) is the cause. The need for a new attribute or value before the freeze (FZ-5) is why this is worth fixing now.
 
 ### F-034 · medium · Document model and undo · One Undo takes back every move, turn and resize of a selection, not only the last one
 
@@ -993,6 +980,20 @@ the root may get one), is skipped with all it holds
   New and Saved only); no ADR chooses the one message, the code comment does. The window test
   of F-008, re-run, prints one `failed` signal, no copy and the status bar line.
 
+### F-042 · low · Saving and loading · A Xournal++ file whose text holds a control character cannot be imported at all
+
+- **Where**: `src/core/formats/xopp.cpp:217` (`readText`) and `:372` (a page with a reader error ends the import); the reader is `QXmlStreamReader`
+- **Status**: proven (test)
+- **What is wrong**: Xournal++ writes a text's characters raw, replacing only `&`, `<` and `>`, so a text into which a vertical tab, a form feed or another C0 control character was pasted is in the `.xopp` as it is, and Xournal++ reads it back. QInk reads the file with a strict XML 1.0 reader, which stops at such a character: the whole file is refused, every page of it.
+- **How it fails**: in Xournal++, paste a slide's text (PowerPoint puts U+000B on the clipboard for a line break inside a text box) into a text field and save. In QInk, File > Import (or opening the `.xopp`): "could not be opened". Nothing says which text is the cause; the user's notes stay in Xournal++ only.
+- **Evidence**: `review/evidence/F-042/` (`tst_xopp_control_character.cpp`, a probe that prints `loadXopp: false` for a raw U+000B, U+000C and U+0001 and for the character reference `&#xb;`, and `loadXopp: true` for U+0085 and U+007F).
+- **Why it happens**: XML 1.0 allows only tab, line feed and carriage return below U+0020, in raw form or as a character reference, and `QXmlStreamReader` reports a well-formedness error for anything else; `xopp.cpp:372` then gives the import up. Xournal++'s own writer (`XmlTextNode::writeOut`, read by the verifier at commit 3d18ea0) does not remove them, and its reader (GLib's markup parser) does not mind.
+- **Suggested fix**: before parsing a `.xopp` or `.xoj`, replace the bytes XML 1.0 cannot hold (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and their character references): U+000B and U+000C by a line break, the others by nothing; add an entry to `XoppLosses` so that the import says a text was cleaned. This is the reading side of F-008's rule on which characters a text may hold (FF-04).
+- **Test to add**: in `tst_xopp`: a `.xopp` with a text `a\vb` imports, the text is `a\nb`, and the losses name it. Fails today (the import is refused).
+- **Related**: F-008 (the same characters, pasted inside QInk, make a document impossible to save), FF-04. Found by the verifier v01 while checking F-008's routes and written up by the main session.
+- **Format impact**: no
+- **Verification**: the finder was the verifier of this area, so the second check is the main session's: the probe was built with the kit on the GCC Debug build and run again; rows "raw VT", "char ref VT", "raw FF" and "raw U+0001" print `loadXopp: false`, "C1 U+0085" and "DEL" print `loadXopp: true`. What Xournal++ writes rests on the verifier's reading of its source; no Xournal++ was run.
+
 ### F-007 · low · Untrusted input · A .xopp can keep its PDF out of the size check that ADR 0036 promises
 
 - **Where**: `src/core/formats/xopp.cpp:766-807` (`pdfBackgroundSize`), used at `:820`; `src/core/formats/pdfreader.cpp` `openFile` (reads the file whole, no check of its own)
@@ -1138,6 +1139,7 @@ the root may get one), is skipped with all it holds
 
 IDs are never reused. These were given out and are not findings of their own:
 
+- F-028 · A custom dash pattern imported from Xournal++ becomes a solid line when the document is saved · same as F-013, merged into it
 - F-039 · Undefined float-to-int conversion in the outline of a very wide stroke · same as F-018, merged into it
 
 ## Format freeze

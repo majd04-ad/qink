@@ -56,7 +56,7 @@ given `VERIFY.md`) are listed here as they are started:
 |---|---|---|
 | `02-untrusted-input.md` | a640f591c50eeb001 (tag v02) | done, merged |
 | `14-format-freeze.md` | a762dd1c517321b31 (tag v14) | done, merged |
-| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | running (6 of 13 findings done at the second cut-off) |
+| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | done, merged |
 | `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):

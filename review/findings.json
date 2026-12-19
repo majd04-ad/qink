@@ -355,26 +355,6 @@
     "format_impact": false
   },
   {
-    "id": "F-028",
-    "severity": "medium",
-    "area": "Untrusted input",
-    "title": "A custom dash pattern imported from Xournal++ becomes a solid line when the document is saved",
-    "where": [
-      "src/core/model/stroke.cpp:306-318",
-      "src/core/formats/xopp.cpp:126"
-    ],
-    "status": "proven (test)",
-    "evidence": "review/evidence/F-028/",
-    "fix_group": "",
-    "depends_on": [],
-    "related": [
-      "F-005",
-      "ADR 0009",
-      "CLAUDE.md section 7"
-    ],
-    "format_impact": true
-  },
-  {
     "id": "F-034",
     "severity": "medium",
     "area": "Document model and undo",
@@ -564,6 +544,23 @@
       "F-030",
       "ADR 0025",
       "ADR 0032"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-042",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "A Xournal++ file whose text holds a control character cannot be imported at all",
+    "where": [
+      "src/core/formats/xopp.cpp:217"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-042/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-008"
     ],
     "format_impact": false
   },

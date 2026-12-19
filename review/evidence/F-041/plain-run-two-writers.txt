@@ -1,0 +1,15 @@
+Four runs of tst_two_windows_write in a plain Debug build (GCC, no sanitizer):
+--- run 1
+FAIL!  : TestTwoWindowsWrite::bothWindowsWriteTheSharedPages() Received a fatal error.
+Received signal 6 (SIGABRT)
+Aborted
+--- run 2
+FAIL!  : TestTwoWindowsWrite::bothWindowsWriteTheSharedPages() Received a fatal error.
+Received signal 6 (SIGABRT)
+Aborted
+--- run 3
+Received signal 11 (SIGSEGV), code 1, for address 0x000055b27b837960
+Segmentation fault
+--- run 4
+Received signal 11 (SIGSEGV), code 1, for address 0x0000557b291fbea0
+Segmentation fault

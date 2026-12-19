@@ -544,6 +544,20 @@ Checked and found right (by test where a test is named, otherwise by reading):
   `.xopp` fails (`failedExportLeavesThePdfBesideAsItWas`). A crash between the two leaves the new
   PDF beside the old `.xopp`.
 
+### F-042 · low · Saving and loading · A Xournal++ file whose text holds a control character cannot be imported at all
+
+- **Where**: `src/core/formats/xopp.cpp:217` (`readText`) and `:372` (a page with a reader error ends the import); the reader is `QXmlStreamReader`
+- **Status**: proven (test)
+- **What is wrong**: Xournal++ writes a text's characters raw, replacing only `&`, `<` and `>`, so a text into which a vertical tab, a form feed or another C0 control character was pasted is in the `.xopp` as it is, and Xournal++ reads it back. QInk reads the file with a strict XML 1.0 reader, which stops at such a character: the whole file is refused, every page of it.
+- **How it fails**: in Xournal++, paste a slide's text (PowerPoint puts U+000B on the clipboard for a line break inside a text box) into a text field and save. In QInk, File > Import (or opening the `.xopp`): "could not be opened". Nothing says which text is the cause; the user's notes stay in Xournal++ only.
+- **Evidence**: `review/evidence/F-042/` (`tst_xopp_control_character.cpp`, a probe that prints `loadXopp: false` for a raw U+000B, U+000C and U+0001 and for the character reference `&#xb;`, and `loadXopp: true` for U+0085 and U+007F).
+- **Why it happens**: XML 1.0 allows only tab, line feed and carriage return below U+0020, in raw form or as a character reference, and `QXmlStreamReader` reports a well-formedness error for anything else; `xopp.cpp:372` then gives the import up. Xournal++'s own writer (`XmlTextNode::writeOut`, read by the verifier at commit 3d18ea0) does not remove them, and its reader (GLib's markup parser) does not mind.
+- **Suggested fix**: before parsing a `.xopp` or `.xoj`, replace the bytes XML 1.0 cannot hold (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, and their character references): U+000B and U+000C by a line break, the others by nothing; add an entry to `XoppLosses` so that the import says a text was cleaned. This is the reading side of F-008's rule on which characters a text may hold (FF-04).
+- **Test to add**: in `tst_xopp`: a `.xopp` with a text `a\vb` imports, the text is `a\nb`, and the losses name it. Fails today (the import is refused).
+- **Related**: F-008 (the same characters, pasted inside QInk, make a document impossible to save), FF-04. Found by the verifier v01 while checking F-008's routes and written up by the main session.
+- **Format impact**: no
+- **Verification**: the finder was the verifier of this area, so the second check is the main session's: the probe was built with the kit on the GCC Debug build and run again; rows "raw VT", "char ref VT", "raw FF" and "raw U+0001" print `loadXopp: false`, "C1 U+0085" and "DEL" print `loadXopp: true`. What Xournal++ writes rests on the verifier's reading of its source; no Xournal++ was run.
+
 ## Format freeze candidates
 
 (local numbers; the main session gives the final IDs)

@@ -1,0 +1,105 @@
+Detected locale "C" with character encoding "ANSI_X3.4-1968", which is not UTF-8.
+Qt depends on a UTF-8 locale, and has switched to "C.UTF-8" instead.
+If this causes problems, reconfigure your locale. See the locale(1) manual
+for more information.
+********* Start testing of TestTwoWindowsWrite *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TestTwoWindowsWrite::initTestCase()
+=================================================================
+==7087==ERROR: AddressSanitizer: heap-use-after-free on address 0x507000002160 at pc 0x55ac5c0c4d75 bp 0x7ffd6ae183f0 sp 0x7ffd6ae183e8
+WRITE of size 4 at 0x507000002160 thread T0
+    #0 0x55ac5c0c4d74 in std::__atomic_base<int>::fetch_sub(int, std::memory_order) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/atomic_base.h:645:16
+    #1 0x55ac5c0c4d74 in bool QAtomicOps<int>::deref<int>(std::atomic<int>&) /opt/mm/root/envs/qink/include/qt6/QtCore/qatomic_cxx11.h:266:25
+    #2 0x55ac5c0c4d74 in QBasicAtomicInteger<int>::deref() /opt/mm/root/envs/qink/include/qt6/QtCore/qbasicatomic.h:48:36
+    #3 0x55ac5c0c4d74 in QArrayData::deref() /opt/mm/root/envs/qink/include/qt6/QtCore/qarraydata.h:66:21
+    #4 0x55ac5c0c4d74 in QArrayDataPointer<QPointF>::deref() /opt/mm/root/envs/qink/include/qt6/QtCore/qarraydatapointer.h:439:45
+    #5 0x55ac5c0c4d74 in QArrayDataPointer<QPointF>::~QArrayDataPointer() /opt/mm/root/envs/qink/include/qt6/QtCore/qarraydatapointer.h:108:14
+    #6 0x55ac5c0c4d74 in QList<QPointF>::~QList() /opt/mm/root/envs/qink/include/qt6/QtCore/qlist.h:75:7
+    #7 0x55ac5c0c4d74 in QInkDoc::Stroke::~Stroke() /home/user/qink/src/core/model/stroke.h:23:8
+    #8 0x55ac5c15e1cd in QInkDoc::Stroke::~Stroke() /home/user/qink/src/core/model/stroke.h:23:8
+    #9 0x55ac5c0c8c23 in std::default_delete<QInkDoc::Element>::operator()(QInkDoc::Element*) const /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:99:2
+    #10 0x55ac5c0c8c23 in std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>::~unique_ptr() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:404:4
+    #11 0x55ac5c0c8c23 in void std::destroy_at<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:88:15
+    #12 0x55ac5c0c8c23 in void std::_Destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:149:7
+    #13 0x55ac5c0c8c23 in void std::_Destroy_aux<false>::__destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin
+    #14 0x55ac5c0c295d in void std::_Destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/../lib/gcc/x86_64-lin
+    #15 0x55ac5c0c295d in void std::_Destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Elemen
+    #16 0x55ac5c0c295d in std::vector<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>, std::allocator<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>>::~vector() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:73
+    #17 0x55ac5c0c295d in TestTwoWindowsWrite::bothWindowsWriteTheSharedPages() /opt/qink-review/scratch/a03/src/tst_two_windows_write.cpp:78:5
+    #18 0x7f9d70fc0a00 in QMetaMethodInvoker::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c0a00)
+    #19 0x7f9d70fc1469 in QMetaMethod::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c1469)
+    #20 0x7f9d726d2d6a in QTest::invokeTestMethodIfValid(QMetaMethod, QObject*) unity_0_cxx.cxx
+    #21 0x7f9d72707b70 in QTest::TestMethods::invokeTestOnData(int) const (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x4fb70)
+    #22 0x7f9d72708b80 in QTest::TestMethods::invokeTest(int, QLatin1String, std::optional<QTest::WatchDog>&) const (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x50b80)
+    #23 0x7f9d72709677 in QTest::TestMethods::invokeTests(QObject*) const (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x51677)
+    #24 0x7f9d72711e52 in QTest::qRun() (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x59e52)
+    #25 0x7f9d72712020 in QTest::qExec(QObject*, int, char**) (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x5a020)
+    #26 0x55ac5c0c3606 in main /opt/qink-review/scratch/a03/src/tst_two_windows_write.cpp:82:1
+    #27 0x7f9d7042a1c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #28 0x7f9d7042a28a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #29 0x55ac5bfe5c74 in _start (/opt/qink-review/scratch/a03/evA2-asan/bin/tst_two_windows_write+0x9dc74)
+
+0x507000002160 is located 0 bytes inside of 80-byte region [0x507000002160,0x5070000021b0)
+freed by thread T3 here:
+    #0 0x55ac5c08082a in free (/opt/qink-review/scratch/a03/evA2-asan/bin/tst_two_windows_write+0x13882a)
+    #1 0x55ac5c0d4437 in QArrayDataPointer<QPointF>::~QArrayDataPointer() /opt/mm/root/envs/qink/include/qt6/QtCore/qarraydatapointer.h:110:13
+    #2 0x55ac5c0d4437 in QArrayDataPointer<QPointF>::reallocateAndGrow(QArrayData::GrowthPosition, long long, QArrayDataPointer<QPointF>*) /opt/mm/root/envs/qink/include/qt6/QtCore/qarraydatapointer.h:250:5
+    #3 0x55ac5c15d682 in QArrayDataPointer<QPointF>::detach(QArrayDataPointer<QPointF>*) /opt/mm/root/envs/qink/include/qt6/QtCore/qarraydatapointer.h:145:13
+    #4 0x55ac5c15d682 in QList<QPointF>::detach() /opt/mm/root/envs/qink/include/qt6/QtCore/qlist.h:431:23
+    #5 0x55ac5c15d682 in QList<QPointF>::data() /opt/mm/root/envs/qink/include/qt6/QtCore/qlist.h:436:22
+    #6 0x55ac5c15d682 in QList<QPointF>::operator[](long long) /opt/mm/root/envs/qink/include/qt6/QtCore/qlist.h:460:16
+    #7 0x55ac5c156a9b in QInkDoc::Stroke::toXml(QXmlStreamWriter&) /home/user/qink/src/core/model/stroke.cpp:347:45
+    #8 0x55ac5c0ec9c7 in QInkDoc::Document::toQInkXml(std::map<QString, QByteArray, std::less<QString>, std::allocator<std::pair<QString const, QByteArray>>>*, std::map<QString, std::shared_ptr<QInkDoc::PdfSource const>, std::less<QString>, std::allocator<std::pair<QString const, std::shared_ptr<QIn
+    #9 0x55ac5c0c40bc in TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0::operator()(QInkDoc::Document const&, QByteArray&) const /opt/qink-review/scratch/a03/src/tst_two_windows_write.cpp:69:28
+    #10 0x55ac5c0c40bc in void std::__invoke_impl<void, TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0, std::reference_wrapper<QInkDoc::Document const>, std::reference_wrapper<QByteArray>>(std::__invoke_other, TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0&&, std::reference_w
+    #11 0x55ac5c0c40bc in std::__invoke_result<TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0, std::reference_wrapper<QInkDoc::Document const>, std::reference_wrapper<QByteArray>>::type std::__invoke<TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0, std::reference_wrapper<QInkD
+    #12 0x55ac5c0c40bc in void std::thread::_Invoker<std::tuple<TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0, std::reference_wrapper<QInkDoc::Document const>, std::reference_wrapper<QByteArray>>>::_M_invoke<0ul, 1ul, 2ul>(std::_Index_tuple<0ul, 1ul, 2ul>) /usr/bin/../lib/gcc/x86_64-lin
+    #13 0x55ac5c0c40bc in std::thread::_Invoker<std::tuple<TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0, std::reference_wrapper<QInkDoc::Document const>, std::reference_wrapper<QByteArray>>>::operator()() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/std_threa
+    #14 0x55ac5c0c40bc in std::thread::_State_impl<std::thread::_Invoker<std::tuple<TestTwoWindowsWrite::bothWindowsWriteTheSharedPages()::$_0, std::reference_wrapper<QInkDoc::Document const>, std::reference_wrapper<QByteArray>>>>::_M_run() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include
+    #15 0x7f9d708f5b85 in execute_native_thread_routine /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/src/c++11/../../../../../libstdc++-v3/src/c++11/thread.cc:105:18
+
+previously allocated by thread T0 here:
+    #0 0x55ac5c080ac3 in malloc (/opt/qink-review/scratch/a03/evA2-asan/bin/tst_two_windows_write+0x138ac3)
+    #1 0x7f9d70ea1be9 in QArrayData::allocate(QArrayData**, long long, long long, long long, QArrayData::AllocationOption) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x2a1be9)
+
+Thread T3 created by T0 here:
+    #0 0x55ac5c066435 in pthread_create (/opt/qink-review/scratch/a03/evA2-asan/bin/tst_two_windows_write+0x11e435)
+    #1 0x7f9d708f5c6e in __gthread_create(unsigned long*, void* (*)(void*), void*) /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/include/x86_64-conda-linux-gnu/bits/gthr-default.h:709:35
+    #2 0x7f9d708f5c6e in std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State>>, void (*)()) /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/src/c++11/../../../../../libstdc++-v
+    #3 0x55ac5c0c24b8 in TestTwoWindowsWrite::bothWindowsWriteTheSharedPages() /opt/qink-review/scratch/a03/src/tst_two_windows_write.cpp:72:21
+    #4 0x7f9d70fc0a00 in QMetaMethodInvoker::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c0a00)
+    #5 0x7f9d70fc1469 in QMetaMethod::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c1469)
+
+SUMMARY: AddressSanitizer: heap-use-after-free /opt/mm/root/envs/qink/include/qt6/QtCore/qatomic_cxx11.h:266:25 in bool QAtomicOps<int>::deref<int>(std::atomic<int>&)
+Shadow bytes around the buggy address:
+  0x507000001e80: fd fd fd fd fa fa fa fa fd fd fd fd fd fd fd fd
+  0x507000001f00: fd fd fa fa fa fa fd fd fd fd fd fd fd fd fd fd
+  0x507000001f80: fa fa fa fa fd fd fd fd fd fd fd fd fd fd fa fa
+  0x507000002000: fa fa fd fd fd fd fd fd fd fd fd fd fa fa fa fa
+  0x507000002080: fd fd fd fd fd fd fd fd fd fd fa fa fa fa fd fd
+=>0x507000002100: fd fd fd fd fd fd fd fd fa fa fa fa[fd]fd fd fd
+  0x507000002180: fd fd fd fd fd fd fa fa fa fa 00 00 00 00 00 00
+  0x507000002200: 00 00 00 00 fa fa fa fa 00 00 00 00 00 00 00 00
+  0x507000002280: 00 00 fa fa fa fa 00 00 00 00 00 00 00 00 00 00
+  0x507000002300: fa fa fa fa 00 00 00 00 00 00 00 00 00 00 fa fa
+  0x507000002380: fa fa 00 00 00 00 00 00 00 00 00 00 fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==7087==ABORTING

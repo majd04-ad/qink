@@ -13,5 +13,8 @@
   },
   "F-039": {
     "duplicate_of": "F-018"
+  },
+  "F-028": {
+    "duplicate_of": "F-013"
   }
 }
