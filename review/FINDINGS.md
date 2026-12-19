@@ -113,7 +113,22 @@ _Not written yet._
 
 ## Fix order
 
-_Not written yet._
+_Draft: groups are added as areas are verified; the order and the text are settled at the end._
+
+Fix one group on one small branch at a time, in this order. Inside a group, fix in the order given.
+"after" names what must be merged first.
+
+| Group | What | Findings, in order | After |
+|---|---|---|---|
+| G-01 | Characters a text may hold: a pasted control character must never make a document impossible to save | F-008, F-042 | |
+| G-02 | Which file Save writes, and what it may overwrite | F-009, F-010, F-012, F-011 | F-012 after G-05's F-024 |
+| G-03 | What a document may pull in: local files by path, picture formats and sizes | F-004, F-017, F-040, F-016, F-021, F-020 | |
+| G-04 | Bounds on numbers and sizes read from files and the clipboard | F-006, F-018, F-005, F-007, F-019 | |
+| G-05 | The format step before the freeze (`docversion` 8): strict reader and rule for newer files, font attributes, line patterns, entry limit, description and golden files | F-024, F-026, F-023, F-013, F-025, F-027 | G-01, G-03 and G-04 decide rules the description states |
+| G-06 | Recovery copies: gaps and silent failures | F-014, F-015, F-030, F-033 | |
+| G-07 | Xournal++ export fidelity | F-031, F-032 | |
+| G-08 | Undo steps and the model's traps | F-034, F-035, F-036, F-037, F-038 | |
+| G-20 | The tests themselves | F-001, F-003, F-002 | |
 
 ## Findings
 
@@ -183,6 +198,7 @@ _Not written yet._
   on this reasoning: the trigger is one paste of ordinary-looking text, and from then on no
   route to disk works (Save, Save As, recovery copy, `.xopp`), with a message that names no
   cause; it is not silent, which is the argument for high.
+- **Fix group**: G-01
 
 ### F-009 · critical · Saving and loading · Save writes `<name up to the last dot>.qink`, not the file that was chosen or opened: notes named "Math 1.1" and "Math 1.2" overwrite each other, and `X.moj` overwrites `X.qink`
 
@@ -256,6 +272,7 @@ _Not written yet._
   "typing" depended on timing, so I changed it to key clicks in the name field (three runs,
   same failure each time; see the README). The dialog analysis above is from Qt's and
   linuxdeploy-plugin-qt's sources; GTK, KDE, Windows and macOS dialogs were not run.
+- **Fix group**: G-02
 
 <!-- ===== high ===== -->
 
@@ -294,6 +311,7 @@ _Not written yet._
   overwrites a newer file"; here the file checked is the `.xopp` and the file written is
   another one. Re-ran the test (GCC Debug build): `maths.qink` 9 elements, then 2, nothing
   asked. High, not more: it needs a crash, and a `.qink` of the same name beside the `.xopp`.
+- **Fix group**: G-02 (after F-009)
 
 ### F-011 · high · Saving and loading · With one file open in two windows (or changed on disk by another program), the later Save silently throws away what the other saved
 
@@ -333,6 +351,7 @@ _Not written yet._
   it too. High is kept because the loss is silent and the situation is ordinary for a notes
   app: a forgotten window and a second double-click, or a synced folder. Re-ran the test (GCC
   Debug build): 4 elements after A saved, 2 after B, nothing asked, A shows "Saved".
+- **Fix group**: G-02
 
 ### F-023 · high · Saving and loading · Text written by a QInk built with Qt 6.11 or newer loses its font and size in the release packages (Qt 6.8), without a word, and saving there makes it permanent
 
@@ -396,6 +415,7 @@ _Not written yet._
   Qt 6.11.0 and got the test's 19-field string; `text.cpp:85` and its only caller
   (`document.cpp:445-453`) do not look at the result. Severity high holds: silent loss of every
   text's font and size between builds that both exist today, and the attribute is about to be frozen.
+- **Fix group**: G-05
 
 ### F-024 · high · Saving and loading · What a later version puts inside an element 1.0 does not know (deleted strokes, a page inside a template, the text of an embedded drawing) is shown and saved by 1.0 as the page's own ink
 
@@ -464,6 +484,7 @@ the root may get one), is skipped with all it holds
   under the clause "a file-format mistake that cannot be fixed after the 1.0 freeze": no file
   that exists today is harmed, and a later version can route around it with new element names,
   so by harm to today's user alone it would be medium (a judgement the main session may revisit).
+- **Fix group**: G-05
 
 ### F-004 · high · Untrusted input · A crafted .xopp makes QInk read any PDF on the disk and put it into what the user saves and sends back
 
@@ -478,6 +499,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0034, ADR 0009, F-007, manual line 153 ("opens with its PDF if the PDF is where the document says" does not say the PDF is copied in).
 - **Format impact**: no.
 - **Verification**: holds, severity kept. Read `xopp.cpp:447-497` and the import path (`mainwindow.cpp:1259-1279`: no question, no notice when the PDF is found); rebuilt and re-ran the evidence test: both rows fail as described (the PDF's bytes are in `pdfs/<sha256>.pdf` of the saved `.qink` and in `<name>.xopp.bg.pdf` of the export, zero notices). ADR 0034 line 67 and the manual do choose "where the `.xopp` names it", so following the path is decided behaviour; what no ADR weighs is that QInk then copies the whole PDF into the document. Compared with Xournal++'s source (xournalpp master `3d18ea0`, `LoadHandler::getAbsoluteFilepath` and `SaveHandler.cpp:313-352`): it resolves absolute and relative names exactly as QInk does, but on saving writes the path back and copies the PDF only for `domain="attach"`; so honest files name PDFs anywhere on the disk as a matter of course, and the question in the suggested fix will be an ordinary step of many imports, not a rare warning: word it so. High is kept because a crafted file that takes a private document out of the machine is no milder than the crafted-file crash the scale puts at high, but it needs a known path, a PDF without a password, a page the victim overlooks and a file sent back: the main session may reasonably settle on medium. The Windows UNC variant is reasoning only (see Evidence); Export PDF was not tested either.
+- **Fix group**: G-03
 
 ### F-005 · high · Untrusted input · An imported .xoj can be saved as a .qink that QInk then refuses to open
 
@@ -492,6 +514,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-016 and F-025 (the same pattern: saving writes what opening refuses), F-006, CLAUDE.md section 6 rule 4 (file format stability).
 - **Format impact**: no (the format already says one pressure per point; the readers and writers must hold to it).
 - **Verification**: holds, severity kept. Read `document.cpp:167-190` and `:402-407`: the importer only pads, nothing between import and save repairs the stroke, and the reader refuses the file at line 405; File > Import reaches it directly (`mainwindow.cpp:1270`). Rebuilt and re-ran the evidence test: both rows fail as described. Honest files are safe by the arithmetic (a nominal width plus one width for each further point gives exactly one pressure a point), but Xournal++'s own reader carries code for "wrong count of points/pressures", so such files do exist; with one of them the user's work after the import is in a file QInk will not open, which is data loss in an unusual but realistic situation.
+- **Fix group**: G-04
 
 ### F-006 · high · Untrusted input · A file of 200 bytes can ask for a page of any size: gigabytes of memory, or the program ends
 
@@ -506,6 +529,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0036 (the estimate does not see page sizes), ADR 0031, F-005; Canvas area (whole-page buffers: an ordinary A4 page at zoom 10 on a 2x display is already about 800 MB a buffer).
 - **Format impact**: yes, small: the format notes should state the allowed range of `width` and `height` (and that numbers are finite decimals) before 1.0 freezes them. See FZ-1 below.
 - **Verification**: holds, severity kept (high), one finding is the right shape. Re-ran every part. Core test: all 10 rows fail; `.qink`, `.xoj` and `.xopp` all take `inf`/`1e300`/`300000` as a page height. Window test under a memory cap: a 188-byte `.qink` and a 677-byte PDF each made the window reach ~1.1-1.3 GiB (the memory grows with the height; the reviewer's 5.4 GB at 300000 is consistent). Dotted-paper row under `ulimit -v 1500000`: `terminate called after throwing an instance of 'std::bad_alloc'`, SIGABRT (exit 134) in ~4 s. UBSan: `page.cpp:105:29 inf is outside the range of representable values of type 'int'`, and an inf page in a real window also gave `pagelayout.cpp:31:26` and several `qrect.h` signed-integer overflows (so the UB spreads past `page.cpp`). The three effects share one root cause -- a page's size is taken from the file with only `> 0` -- and a single `Page::validSize()` bound closes all three (the dotted abort too: the whole-page draw passes no clip region, so clipping does not help a genuinely huge page; the bound does). Keep as one finding; the `pixelWidth/Height` clamp and a per-page dot/line cap are cheap extra guards, not separate findings. Reachable from File > Open and Import (`mainwindow.cpp:1270`) and from any PDF's MediaBox.
+- **Fix group**: G-04
 
 ### F-040 · high · Untrusted input · A crafted file's embedded SVG reads a local image by path into what the user saves and sends back
 
@@ -520,6 +544,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-017 (same root cause: documents are decoded by any installed plugin; its fix closes this), F-004 (same exfiltration shape, via a PDF path; rated high), F-021 and F-016 (an SVG is also a pixel bomb: 627 bytes decode to a 244 MiB picture here), ADR 0031.
 - **Format impact**: yes (part of FZ-2: "PNG or JPEG only").
 - **Verification**: found by verifier v02 while checking F-017's untested SVG case; proven by the evidence test on the prebuilt GCC build. Rated medium (below F-004's high) because it exfiltrates only image files and F-017's one-line fix removes it; the main session may align it with F-004 at high, since it is the same "a crafted file takes a private file off the disk into what the user sends back" and needs no save-side trick beyond the victim returning the file. Second check (main session, since the finder was the verifier): the evidence test was built and run again by the main session on the GCC Debug build; both rows fail as the README shows, and `Image::loadFromData` (`src/core/model/image.cpp:96-103`) sets no format on its `QImageReader`. Severity raised to high by the main session to match F-004: the same reach (a file the victim opens, saves and sends back carries a local file out), and the picture can be put where the victim does not see it.
+- **Fix group**: G-03 (after F-017)
 
 <!-- ===== medium ===== -->
 
@@ -559,6 +584,7 @@ the root may get one), is skipped with all it holds
   this is a protection that is too weak, not one that is missing: medium, with Save As as the
   workaround. Re-ran the test (GCC Debug build): one box at open, none at Save, the file
   replaced, 2 elements left, no longer marked as newer.
+- **Fix group**: G-02 (after F-024)
 
 ### F-013 · medium · Saving and loading · Custom dash patterns are saved as solid lines in `.qink`
 
@@ -588,6 +614,7 @@ the root may get one), is skipped with all it holds
   `style="cust: ..."` only, which Xournal++'s menus do not make either; the fix of F-031 would
   make such patterns common. Re-ran both tests (GCC Debug build): `{3, 1.5}` comes back as
   `{1, 0}`.
+- **Fix group**: G-05
 - **Merged here**: F-028 (the same defect found by another area; see `review/areas/`)
 
 ### F-025 · medium · Saving and loading · A document with more than 9,998 different pictures is saved without a word and can never be opened again
@@ -636,6 +663,7 @@ the root may get one), is skipped with all it holds
   pictures open, 9,999 are saved and refused). Medium kept: the way there is long (pictures come
   in one at a time, checked in `widget.cpp`), the effect is the whole document, and the fix is a
   few lines; the freeze side is candidate 5.
+- **Fix group**: G-05
 
 ### F-016 · medium · Untrusted input · A picture of more than 64 megapixels is saved into a .qink that cannot be opened again
 
@@ -650,6 +678,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-005, F-025 (saving writes what opening refuses), F-020, F-021, ADR 0031.
 - **Format impact**: yes, small: the format notes should say how large a picture may be.
 - **Verification**: holds for the main case, severity kept (medium); one claim corrected. Re-ran the evidence test: an 8200x8200 picture in a document saves to a 217 KB `.qink` that `loadQInk` then refuses ("Rejecting image as it exceeds the current allocation limit of 256 megabytes"). The refusal path is the container-entry picture (`readPagePart`, `document.cpp:429`: `!newImage.loadFromData(*data)` returns false for the whole file), which is what `saveQInk` writes today (docversion 7). CORRECTION: the "old .moj is refused" claim is wrong -- I tested the inline base64 path (`Image::fromXml`, docversion <= 5) with the limit lowered to 1 MB: the file OPENS and the oversized picture is silently dropped (`fromXml` ignores `loadFromData`'s result, the empty picture is then left out on save), so a `.moj`/old `.qink` with a scan past the limit loses the scan without warning rather than refusing to open. Both are bugs; the fixer should handle both the entry path (refuses the file) and the inline path (silent loss). Reachable via paste/drop of image data (`widget.cpp:2364`, `:2541`) which bypass the reader entirely, as the finding says. Relates to F-040 (SVG is another way past the reader and makes an over-limit picture from a tiny file).
+- **Fix group**: G-03 (after F-017)
 
 ### F-017 · medium · Untrusted input · Pictures in a file are decoded by every image plugin Qt has, not only PNG and JPEG
 
@@ -664,6 +693,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0031, F-021; `docs/` has no statement of the picture formats (see F-027).
 - **Format impact**: yes: the format must say "PNG or JPEG" before 1.0, or every format any Qt can decode is part of `.qink` for good.
 - **Verification**: holds, severity kept (medium); the package question is now answered and the SVG case produced a new finding. Re-ran the evidence test: BMP, PPM, XPM and SVG in `images/a.png` all decode and the file opens. Packages (`release.yml`): `QInkApp` links `Qt6::Svg` (`CMakeLists.txt:268`), so `qtsvg` is present and `linuxdeploy-plugin-qt`/`windeployqt`/`macdeployqt` bundle `plugins/imageformats` including `libqsvg`; `install-qt-action` is called with no `modules`, so the `qtimageformats` add-on is NOT installed and `tiff`, `webp`, `tga`, `wbmp`, `icns` plugins do NOT ship, while `svg`, `bmp`, `gif`, `ico`, `xpm`, `pbm/pgm/ppm`, `xbm` (qtbase + qtsvg) DO. So the portability trap is real and concrete: a `.qink` with a WebP or TIFF picture opens on a dev machine (or a KDE desktop) and is "Couldn't open file" in the shipped package, and after the freeze such files must keep their behaviour. The SVG case the reviewer flagged as most important: I tested an SVG that refers to another file and it reads that local file -- see new finding F-040. F-017's fix (read only PNG/JPEG by signature) also closes F-040.
+- **Fix group**: G-03
 
 ### F-021 · medium · Untrusted input · A .qink of a few KB opens into gigabytes of pixels, and no limit counts them
 
@@ -678,6 +708,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0031, ADR 0036, ADR 0039, F-006, F-016.
 - **Format impact**: no.
 - **Verification**: holds, severity kept (medium). Re-ran the evidence test: a 8,925-byte `.qink` with four 7900x7900 single-colour PNGs opens with no question into 952 MiB of pixels; each further picture is ~2 KB in the file and ~238 MiB decoded, and the archive may hold up to 10,000 entries (`container.cpp:149`). ADR 0031 line 107 names "the pixels of many different pictures" as explicitly NOT limited yet, so this is a known gap, not an overlooked guard; the reviewer's suggested `QImageReader::size()` running sum fits ADR 0036's model. Reachable from File > Open.
+- **Fix group**: G-03 (after F-017)
 
 ### F-034 · medium · Document model and undo · One Undo takes back every move, turn and resize of a selection, not only the last one
 
@@ -692,6 +723,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0030 (merge and obsolete are described for one drag), ADR 0011. Design note 1.
 - **Format impact**: no.
 - **Verification**: holds, severity kept. Read `mergeWith`, `id()` and all five pushes (`selecttool.cpp:194`, `:230`, `:272`, `:375`, `widget.cpp:2481`): nothing is pushed at pen release and nothing separates gestures; any other command in between (a colour change, say) also ends the merge. No ADR and no line of the manual asks for the merge across gestures: ADR 0030 and the project's own test (`tst_commands.cpp:825`, "Consecutive transforms (as while dragging) merge into one undo step") describe it for one drag. Rebuilt and re-ran both evidence tests on the plain build: 1 undo step for three gestures (core) and for two drags with the pen lifted in between (real `Widget`, real press/move/release events), and one Undo goes back to the start. The same holds for Rotate from the menu (`Widget::rotateSelection`) pressed twice.
+- **Fix group**: G-08
 
 ### F-001 · medium · Tests · Running the tests as root replaces the `/dev/full` device with a regular file
 
@@ -706,6 +738,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-003 (the same three tests fail as root). CLAUDE.md section 6.3 (build and test gate).
 - **Format impact**: no
 - **Verification**: observed during the first test run (as root), `/dev/full` restored with `mknod`, cause confirmed by reading `writeFileSafely` and by the same test passing, and the device staying a device, when run as an unprivileged user.
+- **Fix group**: G-20
 
 <!-- ===== low ===== -->
 
@@ -746,6 +779,7 @@ the root may get one), is skipped with all it holds
   that ADR 0032 (lines 56-57 and 94) and the manual promise more; the fix may be on either
   side. Re-ran both tests (GCC Debug build): `discarded/` empty after a restore, and 1 of 3
   strokes in the discarded copy.
+- **Fix group**: G-06
 
 ### F-015 · low · Saving and loading · After a failed save, the recovery copy that was waiting is not written until the next edit
 
@@ -774,6 +808,7 @@ the root may get one), is skipped with all it holds
   disk stays; what is unprotected is the work since that copy, until the next change. Re-ran
   the test (GCC Debug build): 1.5 s after the failed save the document is modified, not
   protected, and no copy exists.
+- **Fix group**: G-06
 
 ### F-026 · low · Saving and loading · A `docversion` that is missing or not a whole number is taken for MrWriter's 0: every text grows by a third and nothing is said
 
@@ -805,6 +840,7 @@ the root may get one), is skipped with all it holds
   and re-ran the test (`7.1`, `8-beta` and a `QInk` root without the attribute give 16 points and
   no notice; `" 8 "` reads as 8). ADR 0010 gives 0 and 1 to MrWriter only; nothing chose 0 for an
   unreadable value. No file that exists is read wrongly, so low holds.
+- **Fix group**: G-05
 
 ### F-027 · low · Saving and loading · There is no description of the `.qink` format, and the file named as its notes describes a format that was never built
 
@@ -865,6 +901,7 @@ the root may get one), is skipped with all it holds
   items were wrong (fill, pressures and the unit are in ADRs 0024, 0009 and 0010; the limits are
   in ADRs 0031 and 0036) and are corrected above. `proven (test)` kept: the two logs show each
   check; low holds (a documentation gap, though the one that matters most at a freeze).
+- **Fix group**: G-05
 
 ### F-030 · low · Saving and loading · A document whose name is longer than about 214 bytes never gets a recovery copy
 
@@ -891,6 +928,7 @@ the root may get one), is skipped with all it holds
   name, a space and 8 hex digits, so the copy's name is the document's plus 34 bytes and its
   temporary file's plus 41. Re-ran the test (GCC Debug build): a name of 225 bytes, copy name
   259 bytes, no copy written.
+- **Fix group**: G-06
 
 ### F-031 · low · Saving and loading · A Xournal++ file comes back from QInk with other dashes: `style="dash"` becomes `cust: 12 6` at width 2
 
@@ -923,6 +961,7 @@ the root may get one), is skipped with all it holds
   Evidence, so the claim about what Xournal++ means is exact. Read `linePattern`
   (`xopp.cpp:112-136`) and the style writer (`:556-570`). Re-ran the test (GCC Debug build):
   `style="dash"` and `"dot"` at width 2 are exported as `cust: 12 6` and `cust: 1 6`.
+- **Fix group**: G-07
 
 ### F-032 · low · Saving and loading · Export to Xournal++ changes text style and see-through colours without telling
 
@@ -955,6 +994,7 @@ the root may get one), is skipped with all it holds
   told. Read `writeText` (`xopp.cpp:632-663`) and `XoppLoss` (`xopp.h:22-33`). Re-ran the test
   (GCC Debug build): no loss told; stroke `#28ff0000` becomes `#7fff0000`, text `#800000ff`
   becomes `#ff0000ff`, underline lost, DemiBold becomes Bold.
+- **Fix group**: G-07
 
 ### F-033 · low · Saving and loading · When recovery copies cannot be written, the user is told once, in the status bar only
 
@@ -979,6 +1019,7 @@ the root may get one), is skipped with all it holds
   flag cleared when a copy is written) and `:2088-2096` (the lasting mark knows Saving, Unsaved,
   New and Saved only); no ADR chooses the one message, the code comment does. The window test
   of F-008, re-run, prints one `failed` signal, no copy and the status bar line.
+- **Fix group**: G-06
 
 ### F-042 · low · Saving and loading · A Xournal++ file whose text holds a control character cannot be imported at all
 
@@ -993,6 +1034,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-008 (the same characters, pasted inside QInk, make a document impossible to save), FF-04. Found by the verifier v01 while checking F-008's routes and written up by the main session.
 - **Format impact**: no
 - **Verification**: the finder was the verifier of this area, so the second check is the main session's: the probe was built with the kit on the GCC Debug build and run again; rows "raw VT", "char ref VT", "raw FF" and "raw U+0001" print `loadXopp: false`, "C1 U+0085" and "DEL" print `loadXopp: true`. What Xournal++ writes rests on the verifier's reading of its source; no Xournal++ was run.
+- **Fix group**: G-01 (after F-008)
 
 ### F-007 · low · Untrusted input · A .xopp can keep its PDF out of the size check that ADR 0036 promises
 
@@ -1007,6 +1049,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0036, F-004.
 - **Format impact**: no.
 - **Verification**: holds, severity kept (low). Read `xopp.cpp:766-806` and `:811-822`, and `pdfreader.cpp:113-120` (`readAll()` with no check of its own); rebuilt and re-ran the evidence test: the honest spelling is refused at the lowered limit, the two other spellings open with the PDF in memory, as described. What the bypass costs is only the question and the refusal of ADR 0036 for a PDF (or, with F-004, any regular file) that is already on the victim's disk and whose path the sender knows, so it stays low; the `std::bad_alloc` for a file larger than memory is by reading (`QFile::readAll()` on the open thread, nothing catches it), not run.
+- **Fix group**: G-04
 
 ### F-018 · low · Untrusted input · Numbers in a file are not checked: "nan", "inf" and 1e308 become widths, pressures and coordinates
 
@@ -1021,6 +1064,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-006 (page sizes are the same problem with worse effects), F-005, FZ-1.
 - **Format impact**: yes, small (FZ-1).
 - **Verification**: holds, severity kept (low). Re-ran plain (5 rows fail: inf/nan/1e308 bounds in strokes, text and picture matrices from `.qink`/`.xoj`) and ASan/UBSan (confirmed `strokeoutline.cpp:57:51 inf is outside the range of representable values of type 'int'` and `qrect.h` signed-integer overflows). Low is right: no crash or hang was produced, only currently-harmless UB and non-finite bounds that persist through a save. NOTE: the `strokeoutline.cpp:57` UB is the same location as F-039 (area 04, model-undo); the two overlap -- cross-referenced for the main session.
+- **Fix group**: G-04
 - **Merged here**: F-039 (the same defect found by another area; see `review/areas/`)
 
 ### F-019 · low · Untrusted input · The clipboard has no size limit, though ADR 0036 says it stays within 1 GiB
@@ -1036,6 +1080,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0036, F-021 (pictures on the clipboard are pixels too), F-006 (a pasted page has a size).
 - **Format impact**: no.
 - **Verification**: holds, severity kept (low). Re-ran the evidence test: with the limit lowered to 1 KiB, 12 KiB of `application/x-qink-*` clipboard XML is still parsed whole on the GUI thread (`fromQInkXml` has no `SizeLimit::Gate`). ADR 0036 line 66-67 states the clipboard "stays within 1 GiB", which is not enforced, so this is a real gap against the ADR; low because it needs a hostile clipboard producer and the pasted content is still bounded by what fits on the clipboard.
+- **Fix group**: G-04
 
 ### F-020 · low · Untrusted input · Dropping a file that cannot be read as a picture adds an empty picture and an undo step, and says nothing
 
@@ -1050,6 +1095,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-016, F-017.
 - **Format impact**: no.
 - **Verification**: holds, severity kept (low). Re-ran the evidence test: dropping a file that is not a picture leaves one "Drop image" undo step and a 10x10 empty selection, with no message; the empty picture is left out on save so nothing wrong reaches the file (confirmed: elements on page 0). `widget.cpp:2547` ignores `loadDropped`'s bool. Low is right (cosmetic/UX plus an unneeded whole-file `readAll()` on the GUI thread).
+- **Fix group**: G-03
 
 ### F-035 · low · Document model and undo · A text opened and closed with nothing typed jumps above what was drawn over it, and the saved document becomes "changed"
 
@@ -1064,6 +1110,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0016 says that selecting and letting go is a change that puts elements on top; it says nothing of the kind for text. `MainWindow::pageSettingsOf` (`mainwindow.cpp:2528`) likewise pushes a "Page Settings" macro when OK is pressed with nothing changed (read only, not run).
 - **Format impact**: no.
 - **Verification**: holds, severity kept. Read `TextTool::startEditing` and `finish` (`texttool.cpp:197`–`199`, `:142`–`:150`): remove + add-at-end in a macro, closed unconditionally, no comparison with the old text. ADR 0016 accepts a new order only for selections ("selecting and letting go is a change"), and ADRs 0010 and 0014 say nothing about text changing its place. Rebuilt and re-ran the evidence test (real `Widget`, real taps): order `TS` -> `ST`, undo steps 2 -> 3, `isModified()` true after a saved state. What the user sees is small (a text hidden under an opaque shape or picture comes to the front; a save prompt for nothing), so low is right.
+- **Fix group**: G-08
 
 ### F-036 · low · Document model and undo · Redoing a cut puts the cut elements back on QInk's clipboard, over what was copied since
 
@@ -1078,6 +1125,7 @@ the root may get one), is skipped with all it holds
 - **Related**: none.
 - **Format impact**: no.
 - **Verification**: holds, severity kept; status raised from "for the editor only" to proven on a real canvas. Read `CutCommand::redo` (`commands.cpp:475`), `Widget::cut`, `copyElements`, `copyPage`, `paste` and the Saved list's Copy; rebuilt and re-ran the core test, and wrote and ran `tst_f036_paste_after_redo` on real `Widget`s (see Evidence). Limit of the proof: the offscreen platform never reports `ownsClipboard()`, so for the Saved-list form the wrong Paste itself could not be run there (the two clipboards differing is shown; which one Paste takes on a real desktop is read from `widget.cpp:2253`); for the Copy Page form the wrong Paste is shown directly. Low: it needs a redo of a cut after copying something elsewhere, and nothing is lost.
+- **Fix group**: G-08
 
 ### F-037 · low · Document model and undo · A page or selection assigned to itself loses all its elements (latent: no caller does it today)
 
@@ -1092,6 +1140,7 @@ the root may get one), is skipped with all it holds
 - **Related**: CLAUDE.md §4 (value semantics for model objects).
 - **Format impact**: no.
 - **Verification**: the code is as described and the evidence test fails as claimed (page 2 -> 0 elements, selection 1 -> 0; rebuilt and re-run, plain build). Not reachable from the application at this commit: I searched every assignment of a `Page` or `Selection` in `src/` (the commands assign between the editor's selection and a copy they keep; `Widget::copyElements` is called with the editor's selection or a kept drawing, never with `Widget::clipboard()`; `SelectTool` assigns a local; `Widget::cloneFrom` assigns from another widget; the move assignment is defaulted, so standard algorithms on pages do not go through this operator). Kept as a low, latent defect rather than dropped: a value type that silently destroys its content on `x = x` breaks the value semantics CLAUDE.md §4 asks for, the fix is one line, and the fixer should know. It is not a 1.0 blocker.
+- **Fix group**: G-08
 
 ### F-038 · low · Document model and undo · A mirrored stroke would get a pen width that is not a number (latent: nothing in the application mirrors today)
 
@@ -1106,6 +1155,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-018 (numbers that are not finite entering the model).
 - **Format impact**: no.
 - **Verification**: the code is as described (`stroke.cpp:446`–`452`) and the evidence test fails as claimed (width `nan`; rebuilt and re-run, plain build). Not reachable from the application at this commit: `Element::transform` is called only from `Selection::transform` and `Selection::finalize` (`selection.cpp:286`, `:311`), and every transform that reaches them is a move, a turn, a resize with both factors above 0.01 (`selecttool.cpp:357`–`367`; the box is padded to at least 10 points by `Selection::finalize`, so the factors cannot be NaN either) or the fixed 0.5 of a pasted picture (`widget.cpp:2565`): the determinant is always positive. No file format carries a transform for strokes. Kept as a low, latent defect rather than dropped, because the fix is one word and a NaN width would be written to the file by the first feature that mirrors; it is not a 1.0 blocker and may be left out of the fix list without risk.
+- **Fix group**: G-08
 
 ### F-002 · low · Tests · The tests do not compile without warnings under Clang (6 warnings), which the macOS job uses
 
@@ -1120,6 +1170,7 @@ the root may get one), is skipped with all it holds
 - **Related**: CLAUDE.md sections 4 ("Zero Warning Suppression") and 6.3.
 - **Format impact**: no
 - **Verification**: both builds were made twice (ASan and TSan configurations) with the same six warnings; the GCC 13 build log has none.
+- **Fix group**: G-20
 
 ### F-003 · low · Tests · Three tests fail when the suite is run as root
 
@@ -1134,6 +1185,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-001.
 - **Format impact**: no
 - **Verification**: the three failures are in the root run's log; the same binaries pass when run through an unprivileged user.
+- **Fix group**: G-20 (after F-001)
 
 ### IDs not in the list above
 

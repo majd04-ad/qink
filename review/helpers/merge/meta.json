@@ -1,20 +1,170 @@
 {
   "F-001": {
-    "fix_group": "",
-    "depends_on": []
+    "depends_on": [],
+    "fix_group": "G-20"
   },
   "F-002": {
-    "fix_group": "",
-    "depends_on": []
+    "depends_on": [],
+    "fix_group": "G-20"
   },
   "F-003": {
-    "fix_group": "",
-    "depends_on": []
+    "depends_on": [
+      "F-001"
+    ],
+    "fix_group": "G-20"
+  },
+  "F-004": {
+    "depends_on": [],
+    "fix_group": "G-03"
+  },
+  "F-005": {
+    "depends_on": [],
+    "fix_group": "G-04"
+  },
+  "F-006": {
+    "depends_on": [],
+    "fix_group": "G-04"
+  },
+  "F-007": {
+    "depends_on": [],
+    "fix_group": "G-04"
+  },
+  "F-008": {
+    "depends_on": [],
+    "fix_group": "G-01"
+  },
+  "F-009": {
+    "depends_on": [],
+    "fix_group": "G-02"
+  },
+  "F-010": {
+    "depends_on": [
+      "F-009"
+    ],
+    "fix_group": "G-02"
+  },
+  "F-011": {
+    "depends_on": [],
+    "fix_group": "G-02"
+  },
+  "F-012": {
+    "depends_on": [
+      "F-024"
+    ],
+    "fix_group": "G-02"
+  },
+  "F-013": {
+    "depends_on": [],
+    "fix_group": "G-05"
+  },
+  "F-014": {
+    "depends_on": [],
+    "fix_group": "G-06"
+  },
+  "F-015": {
+    "depends_on": [],
+    "fix_group": "G-06"
+  },
+  "F-016": {
+    "depends_on": [
+      "F-017"
+    ],
+    "fix_group": "G-03"
+  },
+  "F-017": {
+    "depends_on": [],
+    "fix_group": "G-03"
+  },
+  "F-018": {
+    "depends_on": [],
+    "fix_group": "G-04"
+  },
+  "F-019": {
+    "depends_on": [],
+    "fix_group": "G-04"
+  },
+  "F-020": {
+    "depends_on": [],
+    "fix_group": "G-03"
+  },
+  "F-021": {
+    "depends_on": [
+      "F-017"
+    ],
+    "fix_group": "G-03"
+  },
+  "F-023": {
+    "depends_on": [],
+    "fix_group": "G-05"
+  },
+  "F-024": {
+    "depends_on": [],
+    "fix_group": "G-05"
+  },
+  "F-025": {
+    "depends_on": [],
+    "fix_group": "G-05"
+  },
+  "F-026": {
+    "depends_on": [],
+    "fix_group": "G-05"
+  },
+  "F-027": {
+    "depends_on": [],
+    "fix_group": "G-05"
+  },
+  "F-028": {
+    "duplicate_of": "F-013"
+  },
+  "F-030": {
+    "depends_on": [],
+    "fix_group": "G-06"
+  },
+  "F-031": {
+    "depends_on": [],
+    "fix_group": "G-07"
+  },
+  "F-032": {
+    "depends_on": [],
+    "fix_group": "G-07"
+  },
+  "F-033": {
+    "depends_on": [],
+    "fix_group": "G-06"
+  },
+  "F-034": {
+    "depends_on": [],
+    "fix_group": "G-08"
+  },
+  "F-035": {
+    "depends_on": [],
+    "fix_group": "G-08"
+  },
+  "F-036": {
+    "depends_on": [],
+    "fix_group": "G-08"
+  },
+  "F-037": {
+    "depends_on": [],
+    "fix_group": "G-08"
+  },
+  "F-038": {
+    "depends_on": [],
+    "fix_group": "G-08"
   },
   "F-039": {
     "duplicate_of": "F-018"
   },
-  "F-028": {
-    "duplicate_of": "F-013"
+  "F-040": {
+    "depends_on": [
+      "F-017"
+    ],
+    "fix_group": "G-03"
+  },
+  "F-042": {
+    "depends_on": [
+      "F-008"
+    ],
+    "fix_group": "G-01"
   }
 }

@@ -14,7 +14,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-008/",
-    "fix_group": "",
+    "fix_group": "G-01",
     "depends_on": [],
     "related": [
       "F-015",
@@ -36,7 +36,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-009/",
-    "fix_group": "",
+    "fix_group": "G-02",
     "depends_on": [],
     "related": [
       "F-010",
@@ -59,8 +59,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-010/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-02",
+    "depends_on": [
+      "F-009"
+    ],
     "related": [
       "F-009",
       "ADR 0032"
@@ -79,7 +81,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-011/",
-    "fix_group": "",
+    "fix_group": "G-02",
     "depends_on": [],
     "related": [
       "ADR 0032",
@@ -99,7 +101,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-023/",
-    "fix_group": "",
+    "fix_group": "G-05",
     "depends_on": [],
     "related": [
       "ADR 0010",
@@ -118,7 +120,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-024/",
-    "fix_group": "",
+    "fix_group": "G-05",
     "depends_on": [],
     "related": [
       "F-012",
@@ -138,7 +140,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-004/",
-    "fix_group": "",
+    "fix_group": "G-03",
     "depends_on": [],
     "related": [
       "F-007",
@@ -158,7 +160,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-005/",
-    "fix_group": "",
+    "fix_group": "G-04",
     "depends_on": [],
     "related": [
       "F-006",
@@ -187,7 +189,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-006/",
-    "fix_group": "",
+    "fix_group": "G-04",
     "depends_on": [],
     "related": [
       "F-005",
@@ -210,8 +212,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-040/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-03",
+    "depends_on": [
+      "F-017"
+    ],
     "related": [
       "F-004",
       "F-016",
@@ -232,8 +236,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-012/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-02",
+    "depends_on": [
+      "F-024"
+    ],
     "related": [
       "F-024",
       "ADR 0031",
@@ -253,7 +259,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-013/",
-    "fix_group": "",
+    "fix_group": "G-05",
     "depends_on": [],
     "related": [
       "F-028",
@@ -275,7 +281,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-025/",
-    "fix_group": "",
+    "fix_group": "G-05",
     "depends_on": [],
     "related": [
       "F-016",
@@ -297,8 +303,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-016/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-03",
+    "depends_on": [
+      "F-017"
+    ],
     "related": [
       "F-005",
       "F-020",
@@ -322,7 +330,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-017/",
-    "fix_group": "",
+    "fix_group": "G-03",
     "depends_on": [],
     "related": [
       "F-021",
@@ -343,8 +351,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-021/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-03",
+    "depends_on": [
+      "F-017"
+    ],
     "related": [
       "F-006",
       "F-016",
@@ -367,7 +377,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-034/",
-    "fix_group": "",
+    "fix_group": "G-08",
     "depends_on": [],
     "related": [
       "ADR 0011",
@@ -386,7 +396,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-001/",
-    "fix_group": "",
+    "fix_group": "G-20",
     "depends_on": [],
     "related": [
       "F-003",
@@ -407,7 +417,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-014/",
-    "fix_group": "",
+    "fix_group": "G-06",
     "depends_on": [],
     "related": [
       "ADR 0032"
@@ -425,7 +435,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-015/",
-    "fix_group": "",
+    "fix_group": "G-06",
     "depends_on": [],
     "related": [
       "F-008",
@@ -444,7 +454,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-026/",
-    "fix_group": "",
+    "fix_group": "G-05",
     "depends_on": [],
     "related": [
       "F-012",
@@ -465,7 +475,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-027/",
-    "fix_group": "",
+    "fix_group": "G-05",
     "depends_on": [],
     "related": [
       "CLAUDE.md"
@@ -482,7 +492,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-030/",
-    "fix_group": "",
+    "fix_group": "G-06",
     "depends_on": [],
     "related": [
       "F-033",
@@ -500,7 +510,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-031/",
-    "fix_group": "",
+    "fix_group": "G-07",
     "depends_on": [],
     "related": [
       "F-013",
@@ -519,7 +529,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-032/",
-    "fix_group": "",
+    "fix_group": "G-07",
     "depends_on": [],
     "related": [
       "ADR 0009"
@@ -536,7 +546,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-033/README.md",
-    "fix_group": "",
+    "fix_group": "G-06",
     "depends_on": [],
     "related": [
       "F-008",
@@ -557,8 +567,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-042/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-01",
+    "depends_on": [
+      "F-008"
+    ],
     "related": [
       "F-008"
     ],
@@ -575,7 +587,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-007/",
-    "fix_group": "",
+    "fix_group": "G-04",
     "depends_on": [],
     "related": [
       "F-004",
@@ -597,7 +609,7 @@
     ],
     "status": "proven (ASan)",
     "evidence": "review/evidence/F-018/",
-    "fix_group": "",
+    "fix_group": "G-04",
     "depends_on": [],
     "related": [
       "F-005",
@@ -618,7 +630,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-019/",
-    "fix_group": "",
+    "fix_group": "G-04",
     "depends_on": [],
     "related": [
       "F-006",
@@ -637,7 +649,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-020/",
-    "fix_group": "",
+    "fix_group": "G-03",
     "depends_on": [],
     "related": [
       "F-016",
@@ -655,7 +667,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-035/",
-    "fix_group": "",
+    "fix_group": "G-08",
     "depends_on": [],
     "related": [
       "ADR 0016"
@@ -673,7 +685,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-036/",
-    "fix_group": "",
+    "fix_group": "G-08",
     "depends_on": [],
     "related": [],
     "format_impact": false
@@ -688,7 +700,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-037/",
-    "fix_group": "",
+    "fix_group": "G-08",
     "depends_on": [],
     "related": [
       "CLAUDE.md §4"
@@ -705,7 +717,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-038/",
-    "fix_group": "",
+    "fix_group": "G-08",
     "depends_on": [],
     "related": [
       "F-018"
@@ -724,7 +736,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-002/clang-18-warnings.log",
-    "fix_group": "",
+    "fix_group": "G-20",
     "depends_on": [],
     "related": [
       "CLAUDE.md"
@@ -743,8 +755,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-003/",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-20",
+    "depends_on": [
+      "F-001"
+    ],
     "related": [
       "F-001"
     ],
