@@ -1372,8 +1372,238 @@ FF-02, FF-07 and the parts of FF-06, FF-08 and FF-10 that change what is written
 
 ## Design notes
 
-_Not written yet._
+
+
+### What each area wrote, word for word
+
+#### From `review/areas/01-saving-loading.md`
+
+- **ADR 0031, all or nothing**: one damaged picture or PDF entry refuses the whole file. For
+  notes, opening the ink and telling which picture is missing would lose less.
+- **ADR 0032, description after the copy**: a copy whose `.json` is missing or unreadable is
+  never offered (`Recovery::leftovers` skips it) and is pruned after a week. Offering it under
+  the name in its file name would cost little. The crash window exists only at the first copy.
+- **ADR 0032, Discard**: see F-014; the ADR and the test `closeDoesNotWaitForACopy` disagree.
+- **No single instance, no "changed on disk" check** (F-011): a design gap more than a bug.
+- **Writing in place where no temporary file can be made** (was F-029, dropped as a finding
+  because ADR 0031, "Saving", and ADR 0041 choose it: "written in place where no file can be
+  made beside it"). What the ADRs do not say is what it costs: such a save is not atomic.
+  `writeFileSafely` (`src/core/formats/gzip.cpp:141-149`) and Export PDF
+  (`src/core/formats/pdfexport.cpp:361-362`) set `QSaveFile::setDirectWriteFallback(true)`;
+  Qt 6.8.3 (`qsavefile.cpp:246`) takes the fallback on Unix only, and only when making the
+  temporary file fails with EACCES: a folder the user may not write to that holds a file they
+  may write (a shared folder with rights per file, a share whose server refuses new files, a
+  single file handed into a sandbox or container, a device in `/dev`). Not on a read-only
+  mount (EROFS), a full disk (ENOSPC) or FAT, and not on Windows. There the file is truncated
+  when it is opened and written in place; if the write stops part way (the share goes away, a
+  crash, kill or power cut, or a full disk when the document grew by more than the space the
+  truncation freed) the old document is gone and the new one incomplete.
+  `review/evidence/F-029/` shows it (folder of mode 0555 with a writable `notes.qink`, the write
+  cut at 4096 bytes with `RLIMIT_FSIZE`, which is a fair stand-in for any short write since
+  `QSaveFile` treats them alike: `saveQInk` returns false, 547 good bytes became 4096 that
+  cannot be opened; re-run by the verifier). After a failed write the document is still in
+  memory and modified, so the user can save elsewhere; after a crash what remains is the last
+  recovery copy, or nothing if none had been written yet. Proposals: keep the old bytes until
+  the in-place write is flushed (in memory, or as a copy in the recovery folder) and put them
+  back when it fails; write the recovery copy before an in-place save starts; say in the
+  manual and in ADR 0031 that these saves are not atomic. Test to add beside
+  `tst_fileformat::failedSaveKeepsTheFile`: the evidence test.
+- **`Writer::save` starts a new generation before the save is known to work** (F-015).
+
+#### From `review/areas/02-untrusted-input.md`
+
+- **ADR 0034 and `.xopp` paths**: following a path written in somebody else's file was copied from Xournal++, where it only shows a PDF. Combined with "the PDF is kept inside the document" it copies files (F-004). The ADR should record the rule that replaces it.
+- **Refusing a whole file for one bad element** (`document.cpp:405` for a stroke, `:429` for a picture): for a notes program the safer default is to open what can be opened and say what was left out, as the `.xopp` importer already does with its list of losses. Refusal protects the model's invariants at the price of the user's access to everything else in the file. F-005 and F-016 are both cases where QInk itself wrote the file it then refuses; a01's F-025 is a third.
+- **ADR 0036 measures bytes, the costs are elsewhere**: the estimate (7 x XML + attachments) is a good model for honest documents and no model for hostile ones: page sizes (F-006) and pixels (F-021) cost memory without costing bytes. A second, cheap line of defence would be hard caps on the few quantities that turn into allocations: page size, pixels a picture, pixels a document.
+- **`std::bad_alloc` ends the program**: only PDF export catches it (`pdfexport.cpp`, inside its `try`). Everywhere else an allocation that fails (F-006's dotted page, a huge local file under F-007) is `std::terminate`, in a program whose other windows may hold unsaved work. Opening a file runs on its own thread (ADR 0035): catching `std::bad_alloc` at the top of that thread's work and reporting "not enough memory to open this file" would turn several of these into a message.
+- **Picture decoding is the widest untrusted surface (v02)**: documents are decoded by whatever image plugins are installed (F-017), the `qsvg` plugin ships (F-040), and an SVG both reads local files by path (F-040) and is a cheap pixel bomb (F-021). The single rule "a document's pictures are PNG or JPEG, told by signature, and nothing else" (F-017's fix) closes F-017, F-040, and the SVG arm of F-021 at once, and is the most valuable single change in this area.
+- **Two parsers for one question** (`pdfBackgroundSize`, F-007; and the byte-level cutting of ADR 0039's `XmlPieces`): wherever raw bytes are searched to predict what the XML reader will see, a crafted file can make the two disagree. The `XmlPieces` cut falls back to the single-thread reader in the cases I tried by reading (`<pdf`, non-UTF-8, content in the head), and a02fuzz compares the two readers by fuzzing; I found no disagreement there, but the pattern deserves a comment in the ADR.
+
+#### From `review/areas/04-model-undo.md`
+
+1. **Redo of a merged move is not bit-exact.** `TransformSelectionCommand::undo` restores a kept
+   copy (exact); `redo` applies the product of the merged matrices once, which differs from the
+   gestures as first applied by rounding (up to 3.4e-13 measured). Likewise a move that is merged
+   away as obsolete leaves the selection within rounding of where it was, and that difference
+   has no undo step. Invisible, but "undo back to the saved state" can then differ from the file
+   in the last digits. Keeping the transformed selection for redo would make it exact.
+2. **The undo history has no limit** (`setUndoLimit` is never called) and each selection step
+   keeps a copy of the whole selection: `CreateSelectionCommand`, `TransformSelectionCommand`
+   (made for every pen move of a drag, then merged away), `ReleaseSelectionCommand`, each
+   `Change...OfSelectionCommand`, `CutCommand`, `DeleteCommand`, `PasteCommand`. Points and
+   pictures are implicitly shared until changed, so this is mostly cheap, but a long session on a
+   big document only ever grows. A limit, or one stated in an ADR as deliberate, would be good.
+3. **Commands keep indexes and trust the history to be linear.** That holds today because every
+   change goes through the stack and every page operation calls `Widget::finishEditing()` first.
+   The checks behind it are `Q_ASSERT` only (`Page::insertElements`) or missing
+   (`pages[pageNum]` in `RemoveElementCommand`'s and `AddPageCommand`'s code, `PageList::insert`,
+   `erase`, `move`). A caller that forgets `finishEditing()` gets undefined behaviour, not a
+   refusal. State also changes outside the stack in three places, all found harmless:
+   `SelectTool::press` overwrites the hidden selection, `selection.finalize()` runs after a turn
+   or resize is pushed (`selecttool.cpp:195`, `:204`), and the text being typed lives in the tool.
+4. **`Editor::setDocument` clears the history but not the selection** or its shown flag; it relies
+   on `Widget::setDocument` having called `finishEditing()`. `Widget::letGoSelection()` goes by
+   the canvas state (`SELECTED`), not by `Editor::isSelectionShown()`. `Widget::snapshot()`
+   checks the page index for the text being typed but not for the shown selection
+   (`PageList::edit` would throw `std::out_of_range`). None is reachable wrongly today; one
+   source of truth for "a selection is shown" would be sturdier.
+5. **ADR 0016: "selecting and letting go is a change".** I agree it must be honest about the
+   order changing. An alternative: when a selection is let go untouched, put its elements back
+   at the positions `CreateSelectionCommand` took them from, so that looking at a selection
+   neither reorders the page nor makes the document unsaved. The same idea as F-035.
+6. **`ReleaseSelectionCommand::redo` reads the page from the editor's selection into a local
+   `pageNum` that hides the member** `undo` uses (`commands.cpp:149–182`). Both are equal on every
+   path, so it is only confusing.
+
+#### From `review/areas/14-format-freeze.md`
+
+- **ZIP time stamps.** Every entry carries the moment of saving (in the probe's first bytes: DOS
+  time 21:57:44, 2026-12-18), so saving an unchanged document twice gives different bytes. A fixed
+  stamp would make saves reproducible, which helps sync tools, backups that compare content, and
+  byte-for-byte tests. Not a freeze matter: readers ignore the stamps.
+- **Pictures keep their metadata.** A dropped JPEG is stored as it came (ADR 0031), with its EXIF
+  data: a photo's place and time travel inside the `.qink` to whoever gets it. Worth a line in
+  the manual, or a choice when the picture comes in.
+- **`application/x-qink`.** The `x-` form is what Krita uses too (`application/x-krita`, from
+  memory), and Xournal++ for its file type (`application/x-xopp`, as QInk's own `.desktop` file
+  names it; the `mimetype` entry inside a zipped `.xopp` is `application/xournal++`,
+  `LoadHandler.cpp`); it is in every file from 1.0 on. If a registered `application/vnd.…+zip` name is ever wanted, now is the last cheap
+  moment.
+- **ADR 0010's 96/72** assumes the old file was written on Linux or Windows; a MrWriter file from
+  macOS (72 DPI) gets its text enlarged by a third. The ADR knows it and says so (lines 34-36:
+  "Text in old documents made on macOS grows by a third ... the file does not say where it was
+  made"); nothing to change now, but the description should say it.
+- **6 significant digits** rather than a fixed number of decimals makes precision depend on
+  position. It is enough for any page a person writes on; a fixed 4 decimals would be simpler to
+  explain. Can change later without a version step.
 
 ## Not covered
 
-_Not written yet._
+
+
+### What each area left out, word for word
+
+#### From `review/areas/00-baseline.md`
+
+Nothing of its own; see `review/tools.md` for the builds and runs.
+
+#### From `review/areas/01-saving-loading.md`
+
+- `tests/tst_recovery.cpp` was not read; the recovery tests in `tst_commands.cpp` only in part.
+- `pdfreader` beyond `openFile`, and the inside of `pdfexport` beyond `write()` and its file
+  handling; Export PDF's in-place fallback (F-029) was read, not run.
+- Windows and macOS: behaviour of QSaveFile and of the native Save dialogs (whether they add
+  `.qink`, F-009) is from reading and memory of Qt, not from a run. Here Qt's own dialog was run.
+- A really full disk, a power cut, FAT and network folders: a write cut short was simulated with
+  `RLIMIT_FSIZE`; fsync behaviour is from reading Qt's QSaveFile.
+- Xournal++'s source was not fetched by the reviewer; the verifier fetched it (commit 3d18ea0)
+  and checked F-031 and F-032 against it. Xournal++ itself was not run, and real Xournal++
+  files beyond `tests/data/strokes.xoj` were not tried.
+- Saved drawings (`snippetstore`): read only. Clipboard format: read; only the failure of F-008
+  follows from it, not run.
+- Recovery with two running processes, pruning after a week and the generation logic: read, not
+  run beyond the tests above.
+
+- Verifier: the evidence READMEs were checked by reading against `tests/CMakeLists.txt`
+  (`qink_add_test`, the library named, no path outside the repository), not by a build from a
+  clean checkout; the tests themselves were built with the review's kit, which also adds
+  `tests/cursors.qrc`. The GTK, KDE, Windows and macOS Save dialogs (F-009) and PowerPoint's
+  and Word's clipboard (F-008) were not run. Three of the claims under "Questions asked" were
+  spot-checked (marked there); the others were not checked again.
+
+#### From `review/areas/02-untrusted-input.md`
+
+- **Fuzzing**: none here by design; see `02-untrusted-input-fuzzing.md` (a02fuzz).
+- **ZIP edge cases, by reading only**: encrypted entries, entries with bzip2/zstd/other methods, duplicate entry names, a wrong or missing `mimetype`, sizes that lie in either direction, more than 10,000 entries. By the code (`container.cpp`: `ZIP_RDONLY|ZIP_CHECKCONS`, sizes held to while unpacking, entry names never used as paths, nothing unpacked to disk) these end in "not opened" and the promises of ADR 0031 hold. I did not build crafted archives for them.
+- **poppler against qpdf**: a PDF that poppler opens and qpdf refuses, or in which the two count pages differently. By the code, Export PDF then fails with "The PDF could not be made: …" and nothing is lost (`pdfexport.cpp`, `try`/`catch` around `processMemoryFile` and `pages.at`). Not proven: it needs a crafted PDF.
+- **PDF content**: hostile PDFs inside poppler and qpdf themselves (their CVEs, JavaScript, embedded files, huge page counts) were not examined beyond page size (F-006) and the password prompt (the loop is the user's own: each wrong password asks again until Cancel).
+- **SVG** (now tested by v02): an SVG that refers to a local file by absolute path reads and embeds it (F-040); an 8000x8000 SVG canvas is a pixel bomb (244 MiB from 627 bytes). A `file://` URL href was not followed by this Qt's plugin; a remote `http(s)://` href (a possible on-open network callout / SSRF) could not be tested here for lack of network and is the one SVG question left open. Deeply nested `<use>` doubling costs CPU (depth 18 ~ 1.1 s) but the raster is clamped to the picture size, so it is not a memory bomb.
+- **Windows and macOS**: nothing here ran on them. The UNC path in F-004 and the clipboard routes in F-016 are reasoning from Qt's sources as I remember them, and are marked so.
+- **Settings and recovery descriptions**: `appsettings.cpp`, `penpresets.cpp` and `recovery.cpp` were read; they parse the user's own files in the user's own folders, which I did not treat as hostile. I did not test out-of-range values in the settings file (`mainwindow.cpp:639`, `690`, `1924`, `2553-2568` read them).
+- **EXIF**: `loadDropped` takes the orientation from `QImageReader::transformation()`, which only yields Qt's eight values; read, not tested with out-of-range tags.
+- **Deep XML nesting and quadratic inputs**: entity expansion is refused by `QXmlStreamReader` (tested: a billion-laughs `.qink` is refused in 54 ms). Deeply nested elements and very long attribute lists were not timed.
+- **Not read**: `recoverywriter`, the rest of `mainwindow.cpp` and `widget.cpp` outside the lines listed under "Files read", `docs/line-based-file-format.md` (a01's F-027 covers it).
+
+#### From `review/areas/04-model-undo.md`
+
+**What the claim "undo is exact" rests on, and what it does not** (corrected by the verifier after
+reading `a04_fuzz.cpp`):
+
+- It rests on commands pushed on an `Editor` alone. All 17 command classes of `commands.h` are
+  reached: 13 pushed directly, `ReleaseSelectionCommand`, `PasteCommand`, `CutCommand` and
+  `DeleteCommand` through `Editor::releaseSelection`, `sendSelectionToBack`, `paste`, `cut`,
+  `deleteSelection`. The order of the pushes is the one the reviewer read from the tools and the
+  canvas; **no tool is driven**. Real gestures on a `Widget` were run only for F-034 (two drags),
+  F-035 (a text opened and closed), F-036 (cut, undo, redo, paste) and the mid-gesture probe.
+  Lasso geometry, eraser geometry, the select tool's grab zones and pen strokes split at page
+  edges were read, not run.
+- **Strokes**: 1 to 6 points, random colour, width, solid or dashed, sometimes filled; the cap
+  style is always the default. Compared in full (points, pressures, pattern, width, colour, cap,
+  fill).
+- **Text**: added with `AddElementCommand`, then moved, turned, resized, recoloured and given
+  fonts inside selections. The text tool's own "Edit text" macro (remove, add again) is not in the
+  random test (the eraser's macro, of the same shape, is); see F-035 for what that macro does.
+- **Pictures**: only small pictures made in memory and pasted through `Editor::paste`
+  (`Editor::imageSelection`), so always inside a selection first. No picture with file bytes
+  (`Image::m_data`, as a picture read from a file or inserted from one has); the comparison
+  looks at a picture's size, cache key and matrix, not at its pixels or bytes.
+- **The selection**: taken from one page (as in the application), moved within and across pages,
+  put back, turned, resized. The comparison covers its page and its elements, **not its box**
+  (`m_boxAngle`, the lasso polygon, the buffer): that undoing a turn also puts the drawn frame
+  back was not checked by anyone.
+- **PDF pages**: none in the reviewer's test. The verifier's `v04_pdf_undo` covers page add,
+  remove, move, duplicate and settings, strokes and a selection moved between pages on a
+  document with PDF pages (see "How this was checked"). Still read only: Insert PDF's macro as
+  `MainWindow` builds it (`mainwindow.cpp:1333`; the project's `insertPdfIsOneUndo` tests one
+  undo of it) and Paste Page (`widget.cpp:2150`).
+- **Numbers** are compared within 1e-6; states that differ only in the last digits are counted
+  (they occur only after merged transforms, largest 3.4e-13), not failed.
+- Not in either random test: `Editor::setDocument`, a failed background save
+  (`QUndoStack::resetClean`, ADR 0033), undo asked for while a macro is open, the eraser's or
+  text tool's macro left open by an interrupted gesture.
+
+Otherwise not covered:
+
+- When copies of unsaved work are written and `Autosave::finishSave` (ADR 0033): read only; the
+  random test checks `setSaved()`/`isModified()` on the editor, not the background save.
+- What the page buffers show after undo and redo (the renderer), and anything on threads.
+- `src/app/panels/pagelist.cpp`, `shapetool.cpp`, `highlightertool.cpp`: searched for pushes on
+  the undo stack (the two tools push one `AddElementCommand` at the end of a gesture; the panel
+  pushes nothing itself), not read through.
+- `geometry.cpp` was read for NaN and zero-length cases (none crashes), not fuzzed.
+- No static checker and no TSan run by me (other areas own those).
+- By the verifier: F-036's wrong Paste after a Saved-list Copy could not be run, because the
+  offscreen platform never reports that QInk owns the clipboard (the Copy Page form was run).
+  The files in "Files read" were not all read again; the verifier read the lines each finding
+  names, their callers, and the random test.
+
+#### From `review/areas/14-format-freeze.md`
+
+- `src/core/formats/xopp.*` and `tests/tst_xopp.cpp`: the Xournal++ mapping was not read (areas 01
+  and 02 read it). `gzip.*`, `readthreads.*`, `loadprogress.*`, `recoverywriter.*`, `page.cpp`,
+  `pagelist.*`, `selection.*`: not read; `pagebackground.cpp` and `recovery.cpp` only in the
+  parts listed above. ADRs 0009, 0024, 0028, 0030, 0033, 0035, 0038, 0039, 0040 were searched,
+  not read through.
+  The verifier read ADRs 0009, 0024, 0028 and 0038 through, ADR 0030's and 0039's parts about
+  files (lines 17-31 and 20-58), and searched 0033, 0035 and 0040 for anything about the format
+  (nothing); of `xopp.cpp` only how fonts are read and written (`:139-156`, `:224`, `:646-653`),
+  of `gzip.cpp` only how the three forms are told apart (`:153`, `:172`), of `readthreads.cpp`
+  and `page.cpp` only that they decide nothing about the format (threads and piece size; a
+  page's default size 595 x 842). What changed in the text because of it: F-027 (three items),
+  candidates 5 (ADR 0039), 9 (ADR 0028), 3 and 12.
+- A QInk built with Qt 6.11 was not run. Since verification, `QFont::toString()` of Qt 6.11.0
+  itself was run (F-023), so only the step "QInk passes that string on unchanged" rests on
+  reading (`text.cpp:68`).
+- The verifier's probes are not evidence of a finding and lie outside the repository
+  (`/opt/qink-review/scratch/v14/src/`: `tst_v14_probe.cpp`, `tst_v14_open.cpp`, the reviewer's
+  `probe2.cpp`; `rezip/` holds the archives made with Info-ZIP and Python). What they showed is
+  written into the candidates' "Verified" lines.
+- Archives past 4 GiB or 65,535 entries (ZIP64) were not made: from the code, libzip writes them
+  and the reader's entry limit refuses the second kind (F-025).
+- What `ZIP_CHECKCONS` refuses of archives rewritten by other tools was not tried beyond the
+  project's own test of a re-zipped container.
+- Windows and macOS (default fonts, the registry and plist forms of the settings) were not run.
+- Krita and OpenRaster practice was not looked up; the EBML and PNG statements are from memory.
+- The review was cut off once (usage limit) and restarted from nothing; the time went to the
+  questions ranked highest, so the settings file's keys across versions got only a glance
+  (no version key; `migrateFromMrWriter` copies every old key).

@@ -105,11 +105,13 @@ def main():
     parts = REVIEW / "helpers/merge/parts"
     all_findings = {}
     merged_files, draft_files = [], []
+    area_texts = {}
     for path in sorted((REVIEW / "areas").glob("*.md")):
-        verified, findings, _ = parse_area_file(path, problems)
+        verified, findings, text = parse_area_file(path, problems)
         (merged_files if verified else draft_files).append(path.name)
         if not verified and not drafts:
             continue
+        area_texts[path.name] = text
         for f in findings:
             if f["id"] in all_findings:
                 problems.append(f"{f['id']} appears twice: {all_findings[f['id']]['file']} and {f['file']}")
@@ -186,6 +188,18 @@ def main():
         p = parts / name
         return p.read_text().strip("\n") if p.exists() else default
 
+    def collected(section, intro):
+        # the named "## section" of every merged area file, under one sub-heading per file
+        res = []
+        for name, text in area_texts.items():
+            m = re.search(r"^## " + re.escape(section) + r"\s*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+            body = m.group(1).strip("\n") if m else ""
+            if not body or re.fullmatch(r"\s*(_?none\.?_?|-|n/a|nothing\.?)\s*", body, re.I):
+                continue
+            body = re.sub(r"^(#{3,})", r"#\1", body, flags=re.M)   # keep sub-headings below ours
+            res += [f"#### From `review/areas/{name}`", "", body, ""]
+        return ([f"### {intro}", ""] + res) if res else []
+
     out = [part("header.md"), ""]
     if (parts / "resume.md").exists():
         out += [part("resume.md"), ""]
@@ -216,8 +230,10 @@ def main():
                 "IDs are never reused. These were given out and are not findings of their own:", ""]
         out += [f"- {fid} · {title} · {why}" for fid, title, why in left_out] + [""]
     out += ["## Format freeze", "", part("format-freeze.md"), ""]
-    out += ["## Design notes", "", part("design-notes.md"), ""]
-    out += ["## Not covered", "", part("not-covered.md"), ""]
+    out += ["## Design notes", "", part("design-notes.md", ""), ""]
+    out += collected("Design notes", "What each area wrote, word for word")
+    out += ["## Not covered", "", part("not-covered.md", ""), ""]
+    out += collected("Not covered", "What each area left out, word for word")
     (REVIEW / "FINDINGS.md").write_text("\n".join(out))
 
     print(f"merged area files: {', '.join(merged_files) or 'none'}")

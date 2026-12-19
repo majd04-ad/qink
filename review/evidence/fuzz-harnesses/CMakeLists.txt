@@ -36,3 +36,13 @@ endforeach()
 qink_fuzzer(fuzz_roundtrip_qink fuzz_roundtrip.cpp KIND_QINK)
 qink_fuzzer(fuzz_roundtrip_xoj fuzz_roundtrip.cpp KIND_XOJ)
 qink_fuzzer(fuzz_roundtrip_xopp fuzz_roundtrip.cpp KIND_XOPP)
+
+# Seed inputs for the corpora: make_seeds <folder>. Uses the fixtures of the project's tests
+# (tests/pdffixtures.h and tests/photofixture.h, header only).
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/seedgen/make_seeds.cpp)
+  add_executable(make_seeds seedgen/make_seeds.cpp)
+  target_include_directories(make_seeds PRIVATE ${QINK_SRC}/tests)
+  target_compile_options(make_seeds PRIVATE -fPIC -fsanitize=address,undefined -g)
+  target_link_options(make_seeds PRIVATE -fsanitize=address,undefined)
+  target_link_libraries(make_seeds PRIVATE QInkCore)
+endif()
