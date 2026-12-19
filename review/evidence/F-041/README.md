@@ -1,6 +1,6 @@
 # F-041: writing a document on the writer thread changes strokes the window is using
 
-Reviewed commit `263abef`. Two Qt Test programs, both linking `QInkCore` only.
+Reviewed commit `263abef`. Four Qt Test programs, all linking `QInkCore` only.
 
 ## Files
 
@@ -15,6 +15,15 @@ Reviewed commit `263abef`. Two Qt Test programs, both linking `QInkCore` only.
   of one buffer and the data pointer of another, frees the other holders and reads the copy.
 - `tst_two_windows_write.cpp`: two snapshots of one document (two windows after File > Clone
   Window share their pages) written by two threads at once, as each window's writer does.
+- `tst_one_write_one_edit.cpp` (added by the verifier): the race in the application's own order
+  and count. Each round is one page of 200 strokes as drawing leaves them, one snapshot, ONE
+  `qinkFileData()` on the writer thread and ONE `PageList::edit()` on the other thread while it
+  runs; then the snapshot is freed and the writer thread writes the document again, as the next
+  recovery copy does. `one-write-one-edit-runs.txt`: about 1 round in 2,000 to 6,000 leaves a
+  torn stroke in the window's page (1 in 1,400 to 3,300 with the quicker variant), and in one run
+  the following write stopped in `Stroke::toXml` (`stroke.cpp:329`) inside the detach: Qt's
+  assertion `this->isMutable() || b == e` (SIGABRT); a Qt without assertions copies to a null
+  pointer there.
 - `asan-report-two-writers.txt`, `plain-run-two-writers.txt`: its AddressSanitizer report
   (heap-use-after-free; the buffer was freed by the other writing thread in
   `Stroke::toXml`, `stroke.cpp:347`) and four runs without a sanitizer (SIGABRT from the
@@ -31,6 +40,7 @@ Copy the three `.cpp` files into `tests/` and add to `tests/CMakeLists.txt`:
 qink_add_test(tst_save_races_with_editing QInkCore)
 qink_add_test(tst_torn_stroke_copy QInkCore)
 qink_add_test(tst_two_windows_write QInkCore)
+qink_add_test(tst_one_write_one_edit QInkCore)
 ```
 
 1. Any build (`cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build`):
@@ -47,6 +57,15 @@ qink_add_test(tst_two_windows_write QInkCore)
    147 to 9008 page copies, 1 to 96 ms):
    `QWARN ... a stroke's list has the header of one buffer and the data of another` and
    `FAIL! ... the copied page kept a pointer into the snapshot's freed stroke`.
+
+   ```
+   QT_QPA_PLATFORM=offscreen QINK_STRESS_SECONDS=120 build/bin/tst_one_write_one_edit
+   ```
+   Expected wrong output (not in every run: the race is lost in about one round of a few
+   thousand): `QINFO ... round N lost: a stroke of the window's page has the header of ... and
+   the data of another`, then either `FAIL! ... Actual (lost): 1` or, when the torn stroke has
+   the header of its undo command's buffer, `QFATAL ... ASSERT: "this->isMutable() || b == e"`
+   under `Stroke::toXml` in the following write.
 
 2. ThreadSanitizer (`-DCMAKE_CXX_FLAGS="-fsanitize=thread -O1 -fno-omit-frame-pointer"
    -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread`, Clang):
@@ -76,5 +95,10 @@ qink_add_test(tst_two_windows_write QInkCore)
    `QInkDoc::Stroke::toXml ... stroke.cpp:347` under `Document::toQInkXml`. Without a
    sanitizer the same program ends with SIGABRT or SIGSEGV in the first round.
 
-After the fix all three test functions pass with no TSan report, and both stress tests run
+After the fix all three test functions pass with no TSan report, and the three stress tests run
 their time and find nothing.
+
+Verified by v03 on the reviewed commit: all of the above rebuilt and rerun (the no-thread test
+fails at line 84; the stress test tore a stroke after 59 page copies without a sanitizer and
+gave the heap-use-after-free under ASan; the two-writers test gave the heap-use-after-free,
+freed in `Stroke::toXml stroke.cpp:329`; TSan with the instrumented Qt gave 25 reports).

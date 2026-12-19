@@ -1,0 +1,6 @@
+QINFO  : Evidence::eraserReach(25%) zoom 0.25 display scale 1.25 : the eraser reaches 0 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+QINFO  : Evidence::eraserReach(50%) zoom 0.5 display scale 1.25 : the eraser reaches 1 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+QINFO  : Evidence::eraserReach(100%) zoom 1 display scale 1.25 : the eraser reaches 6 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+QINFO  : Evidence::eraserReach(200%) zoom 2 display scale 1.25 : the eraser reaches 24 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+QINFO  : Evidence::eraserReach(400%) zoom 4 display scale 1.25 : the eraser reaches 99 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+Totals: 3 passed, 4 failed, 0 skipped, 0 blacklisted, 132ms

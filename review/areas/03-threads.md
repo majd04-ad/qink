@@ -49,21 +49,47 @@ Fully, unless a line range is given.
   shares its lists with the copy its undo command keeps (`commands.cpp:67` appends a clone), so the
   writer is detaching exactly those. If the copy of a stroke's list falls between the two pointer
   writes of the detach, the window's new page gets a stroke with the header of one buffer and the
-  data pointer of another. When the buffer's real owner goes (the snapshot is freed after the
-  write), that stroke points into freed memory: the next paint draws garbage or crashes, and the
-  next save writes whatever is there into the file. Each single write has a small chance of this
-  (the window is a few nanoseconds per stroke, and the pen must lift while the writer is on the
-  page being written on); the stress test, where both sides do nothing else, loses the race
-  within 147 to 9008 page copies (1 to 96 ms). It happens in the background of ordinary writing,
-  with nothing the user can do to avoid it. (2) Two windows of one document (File > Clone Window,
+  data pointer of another. What the user then sees depends on which way it tore (both seen in
+  the evidence): (a) header of the undo command's buffer, data in the buffer the writer just
+  made for the snapshot's stroke. The stroke looks right until the snapshot is freed after the
+  write; from then on it points into freed memory, and painting it draws whatever the allocator
+  put there. At the next recovery copy or save the writer detaches it again, and Qt works out
+  the new buffer's size from the distance between the two unrelated blocks: the allocation
+  fails or has a negative size, and QInk **crashes while writing** (a copy to a null pointer; in
+  a build with assertions Qt's `this->isMutable() || b == e`, seen in the evidence). The file is
+  not touched by that crash (the data is made before the file is replaced), so what is lost is
+  the work since the last recovery copy. If the two blocks happen to lie close together, the
+  allocation succeeds instead and the freed memory's content is copied into the stroke and
+  **written into the recovery copy and the saved file** as its coordinates; the reader takes
+  any numbers (`Stroke::fromXml` checks nothing, F-018), so the stroke the user drew is replaced
+  by garbage for good. (b) header of the writer's new buffer, data in the undo command's
+  buffer: nothing shows while the undo command lives (the undo stack has no limit and is
+  cleared only with the document), but the stroke stays torn through every later page copy, and
+  the first write that finds it shared crashes as in (a). The odds: the window for the tear is
+  a few nanoseconds per stroke, and the pen must lift while the writer is on the page being
+  written on. Measured with one write and one edit per round, the edit falling into the write
+  of a page of 200 shared strokes: one round in about 1,400 to 6,000 is lost
+  (`tst_one_write_one_edit`). In the application the pen lift must also fall into the
+  milliseconds the writer spends on that page, so one write in something like a million; over
+  months of daily use by many users it will happen to some of them, with nothing they can do to
+  avoid it, and it cannot be reproduced afterwards. The reviewer's stress test, where both
+  sides do nothing else, loses the race within 59 to 50,719 page copies (under 1 ms to 406 ms).
+  (2) Two windows of one document (File > Clone Window,
   Ctrl+Shift+C): both documents hold the same pages, and each window has its own writer thread.
   When both write the same not-yet-detached strokes at once, two threads detach one list: the
   evidence program ends with a heap-use-after-free under ASan and with SIGABRT or SIGSEGV
   without a sanitizer, in its first round, every run. In the application the two writes must
   reach the same stroke at the same moment, which the windows' separate idle timers make rare.
-  (3) Milder: draw workers and the PDF and Xournal++ exports paint these strokes while the writer
-  swaps their pointers (TSan reports `Stroke::paint` against `Stroke::toXml`); they read the old
-  or the new buffer, both alive, so this alone shows nothing on the screen. (4) Without any
+  (3) Draw workers, the window's own painting and the PDF and Xournal++ exports read these
+  strokes while the writer swaps their pointers (TSan reports `Stroke::paint` against
+  `Stroke::toXml`); no pen lift is needed for this one, only a page being drawn while it is
+  written. Where `paint` reads the pointer once per point (`points.at(i)`) it gets the old or
+  the new buffer, both alive, and nothing shows. Where it takes begin and end separately
+  (`stroke.cpp:42` `pressures.cbegin(), pressures.cend()`, and the range-for loops over `points`
+  at `:104`, `:149`, `:284`: see-through, flat-ended and filled strokes) a build that loads the
+  pointer twice can pair the begin of one buffer with the end of the other and run through
+  foreign memory. By reading only; not seen in a run.
+  (4) Without any
   thread: every write gives each stroke drawn since the last one a second copy of its points
   (the sharing with the undo stack is lost), so memory for the session's ink doubles.
 - **Evidence**: `review/evidence/F-041/`. `tst_save_races_with_editing.cpp`: a test without
@@ -74,7 +100,10 @@ Fully, unless a line range is given.
   Page &)` under `PageList::edit pagelist.cpp:36` on the main thread).
   `tst_torn_stroke_copy.cpp`: the stress test; `asan-report.txt` is its heap-use-after-free.
   `tst_two_windows_write.cpp` with `asan-report-two-writers.txt` and
-  `plain-run-two-writers.txt`. Commands in the README.
+  `plain-run-two-writers.txt`. `tst_one_write_one_edit.cpp` with `one-write-one-edit-runs.txt`
+  (added by the verifier): one write and one edit per round, as the application does them, then
+  the next write; torn strokes in about one round of a few thousand, and the crash in the write
+  that follows. Commands in the README.
 - **Why it happens**: `at = QInkDoc::NumberText::write(at, this->pressures[k], 6);` and
   `this->points[k].x()` in a member function that is not `const`: `QList::operator[](qsizetype)`
   calls `detach()`. `Document::toQInkXml() const` reaches it with
@@ -87,7 +116,15 @@ Fully, unless a line range is given.
   out only `const Element` (an accessor returning `const Element &` per index or a range of
   `const Element *`, with the non-const one kept for `Page`'s own editing functions), and make
   `Element::containedInPolygon` `const` too (it only reads). Other option, weaker: have the writer
-  work on a deep copy; it costs the memory and time ADR 0040 was written to save.
+  work on a deep copy; it costs the memory and time ADR 0040 was written to save. Checked by the
+  verifier: `toXml` is called only from `Document::toQInkXml` (`document.cpp:773`, `:777`), and
+  `Text::toXml` and `Image::toXml` compile as `const` unchanged (they call only `const`
+  functions; `Image::fileData()` is `const` and locks its cache). No second detaching read was
+  found: every other `[]`, `first()`, `last()` on a stroke's `points` and `pressures` in `src/`
+  is in a `const` function (`stroke.cpp:27`, `:43`, `:118`), through a `const Stroke`
+  (`erasertool.cpp:92`, `pagerenderer.cpp:717`, `xopp.cpp:572`) or on a tool's own or a local
+  stroke, and the only non-const casts of a shared page's elements are `document.cpp:765` (an
+  `Image`, read only) and `texttool.cpp:73` (a type test).
 - **Test to add**: `writingADocumentLeavesItsStrokesAlone` from the evidence in `tst_model` (or
   `tst_fileformat`): after `toQInkXml()` on a copy of a document whose strokes share their lists,
   each stroke's `points.constData()` and `pressures.constData()` are what they were. It fails now
@@ -96,8 +133,23 @@ Fully, unless a line range is given.
 - **Related**: ADR 0040 (its two guarantees: "nothing but the dirty rect is written through a
   shared page" and "the compiler makes every change go through `edit`"), ADR 0032 and 0033 (the
   snapshot is "the cost of a copy of the page list"), CLAUDE.md section 4 (value semantics for
-  model objects).
+  model objects). F-018 (the reader accepts any number, so a torn stroke's garbage is read back
+  as it was written). No duplicate in the other area files.
 - **Format impact**: no
+- **Verification**: holds, severity kept (high: a data race and use-after-free in normal use,
+  with small odds per write). Read `stroke.cpp`, `element.h`, `page.h`, `pagelist.cpp`,
+  `document.cpp:763-778`, `recoverywriter.cpp`, `recovery.cpp:288-310`, `widget.cpp:238` and Qt's
+  `QArrayDataPointer` (copy, `swap`, `allocateGrow`): the detach is on the `Stroke` the window's
+  page holds, not on a private copy, because the snapshot shares the `Page` object. Rebuilt and
+  re-ran all three evidence programs (no-thread test fails at line 84; torn copy after 59 page
+  copies without a sanitizer and heap-use-after-free under ASan; two writers:
+  heap-use-after-free freed in `Stroke::toXml`; 25 TSan reports with the instrumented Qt). The
+  stress tests call only what the application calls but repeat it and, for the two writers,
+  start both in the same instant; so I added `tst_one_write_one_edit` (one write, one edit per
+  round), which also loses the race and showed the crash in the following write. Corrected:
+  what a tear leads to (mostly a crash at the next write, a garbage stroke in the file only when
+  the blocks lie close), the odds, and effect (3). Not shown in a run: garbage actually written
+  to a file, and effect (3)'s torn begin/end.
 
 ### F-043 · low · Threads · A closed window is never deleted: its document, its page pictures and its PDF threads stay until QInk quits
 

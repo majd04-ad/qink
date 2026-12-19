@@ -130,6 +130,73 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 - **Related**: ADR 0018 (pressure switch), ADR 0042 (drawing without waiting: regions drawn again on threads).
 - **Format impact**: no
 
+### F-050 · medium · Tools · The eraser erases far beyond its cursor when zoomed in, and next to nothing when zoomed out
+
+- **Where**: `src/app/canvas/tools/erasertool.cpp:77`
+- **Status**: proven (test)
+- **What is wrong**: The eraser's square is sized in page units as `10 * zoom * devicePixelRatio`. The page is then
+  shown scaled by the zoom again, so on the screen the eraser's reach goes with the square of the zoom, and with
+  the display scale, while its cursor is a fixed 32 x 32 picture.
+- **How it fails**: At 400% a tap of the eraser removes (or cuts) every stroke within 79 logical pixels of the pen,
+  five times the cursor's half-width: ink the user never touched disappears around the pen. At 200% it is 19 px.
+  At 50% it is 1 px and at 25% 0 px: the eraser only works where the pen's middle crosses a stroke's centre line.
+  On a 125% display the same taps reach a quarter further (99 px at 400%). Both erasers and the pen's eraser end
+  are affected.
+- **Evidence**: `review/evidence/F-050/` (`tst_f050.cpp`, `observed.log`, `observed-scale-1.25.log`).
+- **Why it happens**: `qreal eraserWidth = 10 * m_host.zoom() * m_host.renderSettings().devicePixelRatio;` and then
+  `pagePos + QPointF(-eraserWidth, -eraserWidth) / 2.0` etc.: `pagePos` is in page units (canvas position divided
+  by the zoom), so a size meant in screen pixels would have to be divided by the zoom, not multiplied; the display
+  scale has no place in logical coordinates at all (CLAUDE.md section 5: geometry in logical coordinates).
+- **Suggested fix**: Decide the size on the screen (for example the cursor's: about 10 to 16 logical pixels across)
+  and use `size / m_host.zoom()` in page units, without the device pixel ratio. If a size on the page is wanted
+  instead (as the comment's "10 points" suggests), use a constant in page units and draw the cursor to match.
+- **Test to add**: `tst_commands` or `tst_input`: `eraserReach` of `tst_f050.cpp` at several zooms (and in the
+  `_scaled` runs): the reach stays within the cursor.
+- **Related**: CLAUDE.md section 5 (fractional HiDPI); ADR 0014.
+- **Format impact**: no
+
+### F-051 · medium · Tools · The word an input method is still composing is lost when the pen ends the text
+
+- **Where**: `src/app/canvas/tools/texttool.cpp:140` (`finish`)
+- **Status**: proven (test)
+- **What is wrong**: `TextTool::finish()` reads the editor's text and adds it to the page before the editor is
+  hidden. Text an input method is still composing (the underlined word of an on-screen keyboard with suggestions,
+  or of a Chinese, Japanese or Korean input method) is not part of `toPlainText()` until it is committed, and
+  nothing commits it before the text is read.
+- **How it fails**: With the Text tool, type with an on-screen keyboard that composes words (ADR 0022 is about
+  just these keyboards) and, without pressing space, lift the pen elsewhere on the page to finish. The last word is
+  missing from the text on the page. On most platforms Qt commits the composing text when the editor loses the
+  focus; here that happens in `m_edit->hide()`, after the element was added, so the word lands in the hidden editor.
+- **Evidence**: `review/evidence/F-051/` (`tst_f051.cpp`): "hello " typed, "world" composing (a `QInputMethodEvent`
+  with a preedit string, standing in for an input method, which the offscreen platform lacks): the page gets
+  "hello ". Not tried with a real input method: say so if one behaves differently.
+- **Why it happens**: `m_text.m_text = m_edit->toPlainText(); if (m_text.m_text.size() != 0) { ... push(addElem) }`
+  comes first, `m_edit->hide(); QGuiApplication::inputMethod()->hide();` after. The same holds for
+  `openText()`, from which a recovery copy takes the text being written.
+- **Suggested fix**: At the start of `finish()`, if the editor has the focus, call
+  `QGuiApplication::inputMethod()->commit()` and then read the text. (For `openText()` the composing text can be
+  left out: it is not typed yet.)
+- **Test to add**: `tst_commands`: `composedTextAtFinish` of `tst_f051.cpp`, with a test input context if the
+  preedit event alone cannot be committed.
+- **Related**: ADR 0022 (on-screen keyboard and finger taps), ADR 0032 (the text being typed is in the recovery copy).
+- **Format impact**: no
+
+### F-052 · low · Tools · A text of only spaces or line breaks is added as an element nobody can see
+
+- **Where**: `src/app/canvas/tools/texttool.cpp:142`
+- **Status**: proven (test)
+- **What is wrong**: `finish()` adds the text unless it has no characters at all. A text of spaces, tabs or line
+  breaks is added: it paints nothing, its box is 0 wide, and it is one undo step that marks the document changed.
+- **How it fails**: Open the text editor, press Return or space by mistake, tap elsewhere. Nothing shows, but the
+  page has a text element; Undo then seems to do nothing, and Select All's box reaches to the unseen text.
+- **Evidence**: `review/evidence/F-052/` (`tst_f052.cpp`): element `"  \n"` with box `QRectF(200,195.5 0x21.48)`.
+- **Why it happens**: `if (m_text.m_text.size() != 0) { auto addElem = new AddElementCommand(...); ... }`.
+- **Suggested fix**: Add the text only when `!m_text.m_text.trimmed().isEmpty()`; when an existing text was edited
+  down to white space, treat it as emptied (removed), as an empty one is today.
+- **Test to add**: `tst_commands`: `whitespaceText` of `tst_f052.cpp`.
+- **Related**: F-008 (what the editor lets into a text), F-035, F-046 (the same kind of unseen element).
+- **Format impact**: no
+
 ## Format freeze candidates
 (to come)
 

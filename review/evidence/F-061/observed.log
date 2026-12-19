@@ -1,0 +1,21 @@
+********* Start testing of TstF061 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF061::initTestCase()
+QINFO  : TstF061::attributesOfOneElement() attributes: 40000, file of 90257 bytes (XML 318781 bytes): opened after 2324 ms
+QINFO  : TstF061::attributesOfOneElement() attributes: 80000, file of 180718 bytes (XML 672125 bytes): opened after 13429 ms
+FAIL!  : TstF061::attributesOfOneElement() 'times[1] < 3 * std::max<qint64>(times[0], 50)' returned FALSE. (2324 ms for 40000, 13429 ms for twice as many)
+   Loc: [tests/tst_f061_attribute_time.cpp(101)]
+QINFO  : TstF061::namespacesOfTheRoot() namespaces: 20000, file of 49816 bytes (XML 378787 bytes): opened after 318 ms
+QINFO  : TstF061::namespacesOfTheRoot() namespaces: 40000, file of 100143 bytes (XML 758787 bytes): opened after 1634 ms
+FAIL!  : TstF061::namespacesOfTheRoot() 'times[1] < 3 * std::max<qint64>(times[0], 50)' returned FALSE. (318 ms for 20000, 1634 ms for twice as many)
+   Loc: [tests/tst_f061_attribute_time.cpp(101)]
+QINFO  : TstF061::attributesInAXournalFile() attributes (.xopp): 40000, file of 90306 bytes (XML 318840 bytes): opened after 3631 ms
+QINFO  : TstF061::attributesInAXournalFile() attributes (.xopp): 80000, file of 180774 bytes (XML 672184 bytes): opened after 15314 ms
+FAIL!  : TstF061::attributesInAXournalFile() 'times[1] < 3 * std::max<qint64>(times[0], 50)' returned FALSE. (3631 ms for 40000, 15314 ms for twice as many)
+   Loc: [tests/tst_f061_attribute_time.cpp(101)]
+QINFO  : TstF061::cancelWaitsForTheTag() Cancel after 205 ms, reading came back after 8393 ms (not opened)
+FAIL!  : TstF061::cancelWaitsForTheTag() 'returnedAt - cancelledAt < 1000' returned FALSE. (reading went on for 8188 ms after Cancel)
+   Loc: [tests/tst_f061_attribute_time.cpp(148)]
+PASS   : TstF061::cleanupTestCase()
+Totals: 2 passed, 4 failed, 0 skipped, 0 blacklisted, 45326ms
+********* Finished testing of TstF061 *********

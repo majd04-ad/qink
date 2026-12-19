@@ -1,0 +1,7 @@
+QINFO  : Evidence::composedTextAtFinish() editor shows committed "hello " and composing QVariant(QString, "hello ")
+QINFO  : Evidence::composedTextAtFinish() text on the page: "hello "
+FAIL!  : Evidence::composedTextAtFinish() Compared values are not the same
+   Actual   (t->m_text)                    : "hello "
+   Expected (QStringLiteral("hello world")): "hello world"
+   Loc: [tst_f051.cpp(104)]
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 29ms

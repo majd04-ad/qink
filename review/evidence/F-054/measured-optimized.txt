@@ -1,0 +1,21 @@
+# Output of `tst_penpathcost bench` (GCC 13 RelWithDebInfo, Qt 6.8.3, offscreen platform), GUI thread CPU time.
+# "paints flushed: 0": pen moves sent back to back, no repaint between them (the pen event alone).
+# "paints flushed: 1": the event loop runs after every move, so each move is followed by its repaint;
+#   "with repaint" is then the pen event plus that repaint. These runs use 200 moves instead of
+#   2,000 for 300 pages and more and for the 8,000-move row.
+# "first tenth" / "last tenth": mean over the first and the last tenth of the stroke's moves.
+1 blank page | paints flushed: 0 | per event: first tenth 0.0066 ms, last tenth 0.0352 ms, mean 0.0221 ms | with repaint 0.0221 ms | paints 0, mean area 0 px, largest 0 px
+1 blank page | paints flushed: 1 | per event: first tenth 0.0056 ms, last tenth 0.0295 ms, mean 0.0179 ms | with repaint 0.0259 ms | paints 2000, mean area 45 px, largest 88 px
+1 page, 3000 strokes | paints flushed: 0 | per event: first tenth 0.0061 ms, last tenth 0.0340 ms, mean 0.0214 ms | with repaint 0.0214 ms | paints 0, mean area 0 px, largest 0 px
+1 page, 3000 strokes | paints flushed: 1 | per event: first tenth 0.0058 ms, last tenth 0.0298 ms, mean 0.0183 ms | with repaint 0.0265 ms | paints 2000, mean area 45 px, largest 88 px
+300 pages, pen on first | paints flushed: 0 | per event: first tenth 0.0078 ms, last tenth 0.0363 ms, mean 0.0226 ms | with repaint 0.0226 ms | paints 0, mean area 0 px, largest 0 px
+300 pages, pen on first | paints flushed: 1 | per event: first tenth 0.0132 ms, last tenth 0.0098 ms, mean 0.0089 ms | with repaint 0.1927 ms | paints 200, mean area 41 px, largest 88 px
+3000 pages, pen on first | paints flushed: 0 | per event: first tenth 0.0268 ms, last tenth 0.0460 ms, mean 0.0346 ms | with repaint 0.0346 ms | paints 0, mean area 0 px, largest 0 px
+3000 pages, pen on first | paints flushed: 1 | per event: first tenth 0.0491 ms, last tenth 0.0350 ms, mean 0.0427 ms | with repaint 19.4566 ms | paints 200, mean area 41 px, largest 88 px
+3000 pages, pen on 1500 | paints flushed: 0 | per event: first tenth 0.0237 ms, last tenth 0.0263 ms, mean 0.0262 ms | with repaint 0.0262 ms | paints 0, mean area 0 px, largest 0 px
+3000 pages, pen on 1500 | paints flushed: 1 | per event: first tenth 0.0468 ms, last tenth 0.0413 ms, mean 0.0385 ms | with repaint 19.5968 ms | paints 200, mean area 41 px, largest 88 px
+5421 pages, pen on 2700 | paints flushed: 0 | per event: first tenth 0.0423 ms, last tenth 0.0481 ms, mean 0.0441 ms | with repaint 0.0441 ms | paints 0, mean area 0 px, largest 0 px
+5421 pages, pen on 2700 | paints flushed: 1 | per event: first tenth 0.0970 ms, last tenth 0.0899 ms, mean 0.0925 ms | with repaint 62.6884 ms | paints 200, mean area 41 px, largest 88 px
+1 blank page, 8000 moves | paints flushed: 0 | per event: first tenth 0.0120 ms, last tenth 0.1117 ms, mean 0.0622 ms | with repaint 0.0622 ms | paints 0, mean area 0 px, largest 0 px
+1 blank page, 8000 moves | paints flushed: 1 | per event: first tenth 0.0064 ms, last tenth 0.0063 ms, mean 0.0053 ms | with repaint 0.0130 ms | paints 200, mean area 41 px, largest 88 px
+Totals: 9 passed, 0 failed, 0 skipped, 0 blacklisted, 22574ms

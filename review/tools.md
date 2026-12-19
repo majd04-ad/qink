@@ -79,6 +79,12 @@ Two runs. **Only the second one counts.**
 
    Total time for the 15 tests: 1,262 s.
 
+   `tst_input` run again alone (`TSAN_OPTIONS="halt_on_error=0:history_size=1:flush_memory_ms=2000:memory_limit_mb=7000"`,
+   peak 8.9 GB): 339 test functions pass, `emptyOverlayIsQuickToMake` fails on timing as before, 5 more
+   TSan reports, all of the first group. So **22 reports in 4 groups** in all. Each group was read by the
+   threads reviewer and again by its verifier; the verdicts are in `review/areas/03-threads.md` under
+   "TSan triage". The four timing-dependent test functions are passed on to the tests area.
+
 ```bash
 # Qt with TSan (qtbase; qtsvg is configured the same way against the result)
 git clone --depth 1 --branch v6.8.3 https://github.com/qt/qtbase.git

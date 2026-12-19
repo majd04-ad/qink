@@ -1,0 +1,14 @@
+QINFO  : Evidence::eraserReach(25%) zoom 0.25 display scale 1 : the eraser reaches 0 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+FAIL!  : Evidence::eraserReach(25%) 'reach >= 2 && reach <= 16' returned FALSE. (the eraser's reach does not match its cursor)
+   Loc: [tst_f050.cpp(119)]
+QINFO  : Evidence::eraserReach(50%) zoom 0.5 display scale 1 : the eraser reaches 1 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+FAIL!  : Evidence::eraserReach(50%) 'reach >= 2 && reach <= 16' returned FALSE. (the eraser's reach does not match its cursor)
+   Loc: [tst_f050.cpp(119)]
+QINFO  : Evidence::eraserReach(100%) zoom 1 display scale 1 : the eraser reaches 4 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+QINFO  : Evidence::eraserReach(200%) zoom 2 display scale 1 : the eraser reaches 19 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+FAIL!  : Evidence::eraserReach(200%) 'reach >= 2 && reach <= 16' returned FALSE. (the eraser's reach does not match its cursor)
+   Loc: [tst_f050.cpp(119)]
+QINFO  : Evidence::eraserReach(400%) zoom 4 display scale 1 : the eraser reaches 79 logical pixels from its middle (its cursor is a 32 x 32 picture at every zoom)
+FAIL!  : Evidence::eraserReach(400%) 'reach >= 2 && reach <= 16' returned FALSE. (the eraser's reach does not match its cursor)
+   Loc: [tst_f050.cpp(119)]
+Totals: 3 passed, 4 failed, 0 skipped, 0 blacklisted, 97ms

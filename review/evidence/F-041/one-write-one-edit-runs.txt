@@ -1,0 +1,31 @@
+tst_one_write_one_edit, GCC Debug build (no sanitizer), QINK_STRESS_SECONDS=30, three runs one after the other
+(4 cores shared with other jobs; a round is one write and one edit).
+
+== run 1 ==
+QINFO  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() round 2007 lost: a stroke of the window's page has the header of its undo command's buffer and the data of another; writing the document again
+QFATAL : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() ASSERT: "this->isMutable() || b == e" in file <Qt>/QtCore/qarraydataops.h, line 57
+FAIL!  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() Received a fatal error.
+Totals: 1 passed, 1 failed, 0 skipped, 0 blacklisted, 14729ms
+Received signal 6 (SIGABRT)
+#13 0x0000561e5f14ca01 in QtPrivate::QPodArrayOps<double>::copyAppend (this=0x7fa462ffd7c0, b=0x7fa45408dc90, e=0x7fa45408ddd8) at <Qt>/QtCore/qarraydataops.h:57
+#14 0x0000561e5f151807 in QArrayDataPointer<double>::reallocateAndGrow (this=0x561e7ec8ffb0, where=QArrayData::GrowsAtEnd, n=0, old=0x0) at <Qt>/QtCore/qarraydatapointer.h:241
+#15 0x0000561e5f15193d in QArrayDataPointer<double>::detach (this=0x561e7ec8ffb0, old=0x0) at <Qt>/QtCore/qarraydatapointer.h:145
+#16 0x0000561e5f15013b in QList<double>::detach (this=0x561e7ec8ffb0) at <Qt>/QtCore/qlist.h:431
+#17 0x0000561e5f1a3948 in QList<double>::data (this=0x561e7ec8ffb0) at <Qt>/QtCore/qlist.h:436
+#18 0x0000561e5f1a2c00 in QList<double>::operator[] (this=0x561e7ec8ffb0, i=0) at <Qt>/QtCore/qlist.h:460
+#19 0x0000561e5f19e033 in QInkDoc::Stroke::toXml (this=0x561e7ec8ff90, writer=...) at /home/user/qink/src/core/model/stroke.cpp:329
+#20 0x0000561e5f160373 in QInkDoc::Document::toQInkXml (this=0x561e7ec7e870, pictures=0x0, pdfs=0x0, progress=0x0) at /home/user/qink/src/core/model/document.cpp:777
+
+== run 2 ==
+QINFO  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() round 3493 lost: a stroke of the window's page has the header of the snapshot's new buffer and the data of another; writing the document again
+QINFO  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() 3762 rounds (one write, one edit each) in 30006 ms: 1 lost the race (a stroke of the window's page torn), 0 of those then saved other numbers than were drawn
+FAIL!  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() Compared values are not the same
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 30007ms
+
+== run 3 ==
+QINFO  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() 3434 rounds (one write, one edit each) in 30005 ms: 0 lost the race (a stroke of the window's page torn), 0 of those then saved other numbers than were drawn
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 30006ms
+
+== earlier variant of the test: both writes Document::toQInkXml() alone (no archive), so rounds are quicker ==
+QINFO  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() 15576 rounds (one write, one edit each) in 40000 ms: 11 lost the race (a stroke of the window's page torn), 0 of those then saved other numbers than were drawn
+QINFO  : TestOneWriteOneEdit::oneWriteAndOneEditPerRound() 9833 rounds (one write, one edit each) in 40002 ms: 3 lost the race (a stroke of the window's page torn), 0 of those then saved other numbers than were drawn

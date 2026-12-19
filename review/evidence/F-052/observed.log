@@ -1,0 +1,7 @@
+QINFO  : Evidence::whitespaceText() elements 1 undo steps 1
+QINFO  : Evidence::whitespaceText() text "  \n" box QRectF(200,195.5 0x21.4844)
+FAIL!  : Evidence::whitespaceText() Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f052.cpp(101)]
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 30ms
