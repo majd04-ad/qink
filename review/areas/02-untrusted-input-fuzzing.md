@@ -313,9 +313,26 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
 - **Test to add**: `tst_xopp`: export a 100 x 100 picture as a 100:1 strip turned 45 degrees and
   check the written picture has at most 4 times 10,000 pixels (fails now with 511,225); export one
   with `matrix` determinant 0 and check the export succeeds and UBSan stays quiet.
-- **Related**: F-018 (numbers not checked: the non-finite matrix), F-021 (no limit counts
-  pixels), F-006, ADR 0036 (size limits), ADR 0031.
+- **Related**: F-018 (numbers not checked), F-021 (no limit counts pixels), F-006, ADR 0036
+  (size limits), ADR 0031. What is F-018's and what is this finding's: the conversion of `inf`
+  or `nan` to `int` at `xopp.cpp:691` for a matrix that is not finite or has determinant 0 is
+  F-018's defect at one more line, and F-018 as merged already names it ("exporting a picture
+  with a matrix of no area to `.xopp` reports the same in `qmath.h:39`"); it is fixed there, by
+  not letting such numbers in. This finding is the rest and stands with correct, finite
+  numbers, also ones the select tool makes: the pixel count taken from the determinant, no
+  bound on it, and no check that the image exists, so that the picture can go missing from the
+  export with no loss reported. Not merged.
 - **Format impact**: no
+- **Verification**: re-ran both tests in the ASan+UBSan build: the same sizes (715 x 715 for
+  the 100:1 strip, 2831 x 2831 and 3985 x 352 for 1600:1), `4 passed, 3 failed`; the flat matrix
+  gives `qmath.h:39:16: runtime error: inf is outside the range of representable values of type
+  'int'`, `QPainter::begin: Paint device returned engine == 0`, no picture in the export and no
+  loss reported. Read `drawingOf` and `writeImage` (no bound, no `isNull()` check) and
+  `selecttool.cpp:356-366`: one drag may scale a direction down to just above 0.01 and drags add
+  up, so a 100:1 strip is one gesture; for a 12-megapixel photo turned 45 degrees that is 51
+  times its pixels, 2.4 GB (computed). Severity kept at low: it takes a picture squeezed on
+  purpose and turned, or a crafted file followed by Export Xournal++. The gigabyte cases were
+  not run.
 
 ### F-049 · low · Untrusted input · The same document is read differently on threads than on one thread: other text size, or refused
 
@@ -362,8 +379,22 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
 - **Test to add**: `tst_fileformat`: the two crafted documents read with
   `ReadThreads::setPieceBytes(1)` and with `ReadThreads::setEnabled(false)` must give the same
   result and the same `PageSummary` (fails now for both).
-- **Related**: ADR 0039, F-026 (`docversion` missing or not a number is taken for 0), F-024.
+- **Related**: ADR 0039, F-026 (`docversion` missing or not a number is taken for 0), F-024
+  (the reader acts on elements by local name, at any depth and in any namespace: the same
+  root cause seen from another side. Reading a tree, as F-024 asks, removes both differences in
+  the one-thread reader; this finding adds that the two readers must then decide by the same
+  test, and should be fixed with F-024). A separate finding: F-024 is about what 1.0 does with
+  a later version's elements, this one about ADR 0039's promise.
 - **Format impact**: no
+- **Verification**: re-ran the evidence (GCC build): 16 against 12 points on one thread and in
+  pieces, 16 against 12 for the same content small and large with no test hook, the prefixed
+  `pdf` read on one thread and refused in pieces; `2 passed, 3 failed`. Read both readers at the
+  lines named and ADR 0039 ("What is read must not change: every file QInk opened before opens
+  to the same pages, and one it refused is refused"). No file QInk writes can meet either
+  difference: it writes no element named `QInk` or `MrWriter` below the root and no prefixed
+  element at all, and neither did MrWriter; only a hand-made file or one from another program
+  can. Severity kept at low for that reason.
+
 
 ## Format freeze candidates
 
