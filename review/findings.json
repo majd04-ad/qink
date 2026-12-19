@@ -1,5 +1,93 @@
 [
   {
+    "id": "F-008",
+    "severity": "critical",
+    "area": "Saving and loading",
+    "title": "One pasted control character in a text box makes the whole document impossible to save, and its recovery copies fail too",
+    "where": [
+      "src/core/model/document.cpp:786",
+      "src/core/model/text.cpp:69",
+      "src/app/canvas/tools/texttool.cpp:33",
+      "src/app/canvas/widget.cpp:2368-2374",
+      "src/core/formats/xopp.cpp:661",
+      "src/app/ui/mainwindow.cpp:252-257"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-008/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-015",
+      "F-022",
+      "F-033",
+      "ADR 0031",
+      "ADR 0032"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-009",
+    "severity": "critical",
+    "area": "Saving and loading",
+    "title": "Save writes `<name up to the last dot>.qink`, not the file that was chosen or opened: notes named \"Math 1.1\" and \"Math 1.2\" overwrite each other, and `X.moj` overwrites `X.qink`",
+    "where": [
+      "src/app/ui/mainwindow.cpp:1162-1181",
+      "src/core/model/document.cpp:805-816"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-009/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-010",
+      "ADR 0012",
+      "CLAUDE.md"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-010",
+    "severity": "high",
+    "area": "Saving and loading",
+    "title": "After a crash, the restored copy of an imported `X.xopp` is named `X`, and Save silently overwrites an existing `X.qink`",
+    "where": [
+      "src/app/ui/mainwindow.cpp:2158-2223",
+      ".xopp",
+      ".xoj",
+      "src/app/ui/autosave.cpp:60-61",
+      "src/app/ui/mainwindow.cpp:2225-2245"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-010/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-009",
+      "ADR 0032"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-011",
+    "severity": "high",
+    "area": "Saving and loading",
+    "title": "With one file open in two windows (or changed on disk by another program), the later Save silently throws away what the other saved",
+    "where": [
+      "src/app/ui/mainwindow.cpp:1162-1181",
+      "src/main.cpp",
+      "src/core/formats/recoverywriter.cpp:159-188"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-011/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "ADR 0032",
+      "ADR 0033"
+    ],
+    "format_impact": false
+  },
+  {
     "id": "F-023",
     "severity": "high",
     "area": "Saving and loading",
@@ -134,6 +222,47 @@
     "format_impact": true
   },
   {
+    "id": "F-012",
+    "severity": "medium",
+    "area": "Saving and loading",
+    "title": "A file from a newer QInk is saved over without a question at save time, what this version does not know is stripped, and the format has no rule for it",
+    "where": [
+      "src/app/ui/mainwindow.cpp:2313-2319",
+      "src/core/model/document.cpp:328-456"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-012/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-024",
+      "ADR 0031",
+      "ADR 0034",
+      "CLAUDE.md"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-013",
+    "severity": "medium",
+    "area": "Saving and loading",
+    "title": "Custom dash patterns are saved as solid lines in `.qink`",
+    "where": [
+      "src/core/model/stroke.cpp:306-318",
+      "src/core/formats/xopp.cpp:115-136"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-013/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-028",
+      "F-031",
+      "ADR 0009"
+    ],
+    "format_impact": true
+  },
+  {
     "id": "F-025",
     "severity": "medium",
     "area": "Saving and loading",
@@ -246,6 +375,27 @@
     "format_impact": true
   },
   {
+    "id": "F-034",
+    "severity": "medium",
+    "area": "Document model and undo",
+    "title": "One Undo takes back every move, turn and resize of a selection, not only the last one",
+    "where": [
+      "src/core/editing/commands.cpp:209",
+      "src/core/editing/commands.h:90",
+      "src/app/canvas/tools/selecttool.cpp:194",
+      "src/app/canvas/widget.cpp:2481"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-034/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "ADR 0011",
+      "ADR 0030"
+    ],
+    "format_impact": false
+  },
+  {
     "id": "F-001",
     "severity": "medium",
     "area": "Tests",
@@ -261,6 +411,45 @@
     "related": [
       "F-003",
       "CLAUDE.md section 6.3"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-014",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "Discard does not bring the copy up to date as ADR 0032 and the manual say: with a busy writer a just restored copy, or the last strokes, are not in `discarded/`",
+    "where": [
+      "src/core/formats/recoverywriter.cpp:142-150",
+      "src/app/ui/autosave.cpp:73-83",
+      "src/app/ui/mainwindow.cpp:2018-2025",
+      "tests/tst_commands.cpp:5386"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-014/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "ADR 0032"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-015",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "After a failed save, the recovery copy that was waiting is not written until the next edit",
+    "where": [
+      "src/core/formats/recoverywriter.cpp:159-161",
+      "src/app/ui/autosave.cpp:281-303"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-015/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-008",
+      "ADR 0032"
     ],
     "format_impact": false
   },
@@ -304,6 +493,81 @@
     "format_impact": false
   },
   {
+    "id": "F-030",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "A document whose name is longer than about 214 bytes never gets a recovery copy",
+    "where": [
+      "src/core/formats/recovery.cpp:278-284"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-030/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-033",
+      "ADR 0032"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-031",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "A Xournal++ file comes back from QInk with other dashes: `style=\"dash\"` becomes `cust: 12 6` at width 2",
+    "where": [
+      "src/core/formats/xopp.cpp:112-136"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-031/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-013",
+      "ADR 0009"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-032",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "Export to Xournal++ changes text style and see-through colours without telling",
+    "where": [
+      "src/core/formats/xopp.cpp:632-663",
+      "src/core/formats/xopp.h:22-33"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-032/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "ADR 0009"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-033",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "When recovery copies cannot be written, the user is told once, in the status bar only",
+    "where": [
+      "src/app/ui/mainwindow.cpp:252-257"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-033/README.md",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-008",
+      "F-015",
+      "F-030",
+      "ADR 0025",
+      "ADR 0032"
+    ],
+    "format_impact": false
+  },
+  {
     "id": "F-007",
     "severity": "low",
     "area": "Untrusted input",
@@ -340,7 +604,8 @@
     "depends_on": [],
     "related": [
       "F-005",
-      "F-006"
+      "F-006",
+      "F-039"
     ],
     "format_impact": true
   },
@@ -380,6 +645,73 @@
     "related": [
       "F-016",
       "F-017"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-035",
+    "severity": "low",
+    "area": "Document model and undo",
+    "title": "A text opened and closed with nothing typed jumps above what was drawn over it, and the saved document becomes \"changed\"",
+    "where": [
+      "src/app/canvas/tools/texttool.cpp:197"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-035/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "ADR 0016"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-036",
+    "severity": "low",
+    "area": "Document model and undo",
+    "title": "Redoing a cut puts the cut elements back on QInk's clipboard, over what was copied since",
+    "where": [
+      "src/core/editing/commands.cpp:475",
+      "src/app/canvas/widget.cpp:2376"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-036/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [],
+    "format_impact": false
+  },
+  {
+    "id": "F-037",
+    "severity": "low",
+    "area": "Document model and undo",
+    "title": "A page or selection assigned to itself loses all its elements (latent: no caller does it today)",
+    "where": [
+      "src/core/model/page.cpp:51"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-037/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "CLAUDE.md §4"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-038",
+    "severity": "low",
+    "area": "Document model and undo",
+    "title": "A mirrored stroke would get a pen width that is not a number (latent: nothing in the application mirrors today)",
+    "where": [
+      "src/core/model/stroke.cpp:446"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-038/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-018"
     ],
     "format_impact": false
   },

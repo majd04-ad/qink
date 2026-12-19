@@ -11,10 +11,10 @@
 
 Ticked once the area's findings have been verified by a second reviewer and merged below.
 
-- [ ] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`)
+- [ ] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`; `14-format-freeze.md` is verified and merged)
 - [ ] 2. Untrusted input (`review/areas/02-untrusted-input.md`, `02-untrusted-input-fuzzing.md`)
 - [ ] 3. Threads (`review/areas/03-threads.md`)
-- [ ] 4. Document model and undo (`review/areas/04-model-undo.md`)
+- [x] 4. Document model and undo (`review/areas/04-model-undo.md`)
 - [ ] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
 - [ ] 6. Tools (`review/areas/06-tools.md`)
 - [ ] 7. Input (`review/areas/07-input.md`)

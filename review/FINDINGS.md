@@ -11,10 +11,10 @@
 
 Ticked once the area's findings have been verified by a second reviewer and merged below.
 
-- [ ] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`)
+- [ ] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`; `14-format-freeze.md` is verified and merged)
 - [ ] 2. Untrusted input (`review/areas/02-untrusted-input.md`, `02-untrusted-input-fuzzing.md`)
 - [ ] 3. Threads (`review/areas/03-threads.md`)
-- [ ] 4. Document model and undo (`review/areas/04-model-undo.md`)
+- [x] 4. Document model and undo (`review/areas/04-model-undo.md`)
 - [ ] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
 - [ ] 6. Tools (`review/areas/06-tools.md`)
 - [ ] 7. Input (`review/areas/07-input.md`)
@@ -80,10 +80,10 @@ given `VERIFY.md`) are listed here as they are started:
 
 | Area file | Verifier agent id | State |
 |---|---|---|
-| `02-untrusted-input.md` | a640f591c50eeb001 (tag v02) | started 22:10 UTC |
-| `14-format-freeze.md` | a762dd1c517321b31 (tag v14) | started 22:25 UTC |
-| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | started 22:20 UTC |
-| `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | started 22:23 UTC |
+| `02-untrusted-input.md` | a640f591c50eeb001 (tag v02) | done, merged |
+| `14-format-freeze.md` | a762dd1c517321b31 (tag v14) | done, merged |
+| `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | running (6 of 13 findings done at the second cut-off) |
+| `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
 
@@ -103,11 +103,11 @@ area 2; (2) a03 (give it the TSan-with-instrumented-Qt log), a02fuzz (give it th
 
 | Severity | Findings |
 |---|---|
-| critical | 0 |
-| high | 6 |
-| medium | 6 |
-| low | 8 |
-| **all** | **20** |
+| critical | 2 |
+| high | 8 |
+| medium | 9 |
+| low | 18 |
+| **all** | **37** |
 
 _Not written yet._
 
@@ -117,7 +117,222 @@ _Not written yet._
 
 ## Findings
 
+<!-- ===== critical ===== -->
+
+### F-008 · critical · Saving and loading · One pasted control character in a text box makes the whole document impossible to save, and its recovery copies fail too
+
+- **Where**: `src/core/model/document.cpp:786` (also `src/core/model/text.cpp:69`,
+  `src/app/canvas/tools/texttool.cpp:33` and `:140`, `src/app/canvas/widget.cpp:2368-2374`
+  (`pasteText`), `src/core/formats/xopp.cpp:661` and `:987`, `src/app/ui/mainwindow.cpp:252-257`)
+- **Status**: proven (test)
+- **What is wrong**: a text element may hold any character the text box accepts, but
+  `QXmlStreamWriter` refuses characters XML 1.0 cannot hold (U+0000-U+0008, U+000B vertical tab,
+  U+000C form feed, U+000E-U+001F, U+FFFE, U+FFFF, a lone surrogate). One such character anywhere
+  makes `toQInkXml()` return nothing, so Save, Save As, every recovery copy, Export to Xournal++,
+  the clipboard XML and saved drawings all fail for the whole document, from then on.
+- **How it fails**: copy text from a slide (PowerPoint keeps a Shift+Enter line break as U+000B
+  and copies it so, see pptfaq.com FAQ00992 and python-pptx's change log; Word is said to do the
+  same, neither was run here) or from a PDF whose fonts lack a Unicode table (old TeX fonts have
+  the ligatures ff, fi, fl at 0x0B-0x0F), then Ctrl+V in a text box or Edit > Paste Text, and
+  go on writing. Ctrl+S answers "Couldn't save <file>." with no reason; the file on disk keeps
+  its old contents. The recovery copy fails as well: the only sign is one status bar line
+  ("Could not keep a copy of unsaved changes in ..."), and no copy exists. Everything written
+  after the paste exists only in memory; a crash, a power cut or giving up and closing loses it.
+  Nothing tells the user that the text is the cause. Ways out, for a user who guesses it: delete
+  that text or undo back past it (the writer keeps no state, the next save works), or Export
+  PDF, which does not go through XML.
+- **Routes in** (checked by the verifier): paste or drop into the text box (`QPlainTextEdit`
+  keeps the character; `toPlainText()` returns it) and Edit > Paste Text
+  (`Widget::pasteText` makes a text of `QMimeData::text()` as it is). Not by typing (Qt's text
+  control inserts only printable characters and tab) and not through a file: Qt's reader refuses
+  a `.qink`, `.xopp` or `.xoj` that holds such a character, raw or as `&#xb;`
+  (`tst_v01_f008_routes.cpp`). U+007F-U+009F are harmless.
+- **Evidence**: `review/evidence/F-008/` (`tst_f008_control_character.cpp`). Core rows: each of
+  `\f`, `\v`, U+0001, ESC, NUL, U+FFFE, U+FFFF and a lone surrogate makes `toQInkXml()` empty and
+  `saveQInk` and `saveXopp` false. Window test: paste "first line\vsecond line" into the text
+  tool's editor, draw two more strokes, Save: warning box, file still has 1 of 4 elements,
+  `Autosave::failed` emitted, no recovery copy.
+- **Why it happens**: `Text::toXml` does `writer.writeCharacters(m_text)`; Qt's writer sets its
+  error flag for a character it cannot encode; `Document::toQInkXml` ends with
+  `if (writer.hasError() || ...) return QByteArray();` and `saveQInk`/`Copy::write` report plain
+  failure. Nothing between the text box (`m_text.m_text = m_edit->toPlainText()`) and the writer
+  removes such characters, and nothing names the cause.
+- **Suggested fix**: never let one text fail the document. (1) Clean the text where it enters the
+  model (the text tool when it takes the editor's text, and `Editor::textSelection` for Paste
+  Text): drop or replace what XML 1.0 cannot hold, turning U+000B/U+000C into a line break.
+  (2) Clean again in `Text::toXml` and `writeText` of `xopp.cpp` as the last line of defence, so
+  that a document that somehow holds one still saves. (3) When writing does fail, say why. Other
+  option: keep the characters by escaping them in a QInk-specific way, which changes the format.
+- **Test to add**: `tst_fileformat`: a data-driven test, one row per character class, that a
+  document with such a text saves and reads back (with the character replaced). `tst_commands`:
+  paste into the text box, Save succeeds, a recovery copy is written. Today the only text
+  round trip tested is `Hello <MrWriter> & "friends"`.
+- **Related**: F-022 (an ID taken for the same defect by another reviewer and left unused; not
+  in any area file), F-015, F-033, ADR 0032, ADR 0031. Reader side: `\r` and `\r\n` in a text
+  are written and come back as `\n` (XML line-end rule); harmless, but a text is not
+  byte-stable. Import side (not this finding, see "Notes for other areas"): a `.xopp` in which
+  Xournal++ wrote such a character cannot be opened at all.
+- **Format impact**: no (cleaning); yes only if the characters were to be kept by escaping.
+- **Verification**: confirmed, severity kept. Read Qt 6.8.3's
+  `QXmlStreamWriterPrivate::writeEscaped` (`qxmlstream.cpp:3031-3041`): `\v`, `\f`, every other
+  character up to U+001F but tab, LF and CR, U+FFFE, U+FFFF and a lone surrogate (decoded as 0)
+  set `hasEncodingError`, nothing else does, and `toQInkXml` (`document.cpp:786`) and `saveXopp`
+  (`xopp.cpp:987`) return nothing for the whole document on `hasError()`. Rebuilt and re-ran both
+  evidence tests (GCC Debug build: 9 of 12 fail as the README shows; the window test pastes with
+  `QPlainTextEdit::paste()`, the real route). Added a probe for the routes in. Critical is kept
+  on this reasoning: the trigger is one paste of ordinary-looking text, and from then on no
+  route to disk works (Save, Save As, recovery copy, `.xopp`), with a message that names no
+  cause; it is not silent, which is the argument for high.
+
+### F-009 · critical · Saving and loading · Save writes `<name up to the last dot>.qink`, not the file that was chosen or opened: notes named "Math 1.1" and "Math 1.2" overwrite each other, and `X.moj` overwrites `X.qink`
+
+- **Where**: `src/app/ui/mainwindow.cpp:1162-1181` (`saveFile`), `:1096-1112` (`saveAs`),
+  `:1082-1094` (`askForFileName`), `src/core/model/document.cpp:805-816` (`setFileName`)
+- **Status**: proven (test)
+- **What is wrong**: a document remembers only a folder and `completeBaseName()` of its file, and
+  Save always writes `<folder>/<that name>.qink`. Whenever the file chosen or opened is not
+  exactly `<name>.qink`, the first save goes to one file and every later Ctrl+S to another, and
+  an existing file of that other name is replaced without a question.
+- **How it fails**: (a) Where the Save dialog returns the name without `.qink` (see "Which
+  dialogs" below): the user names the notes of the first lecture "Math 1.1". The file
+  `Math 1.1` is written, the document is now called "Math 1" and every Ctrl+S writes
+  `Math 1.qink`. Next lecture, a new document named "Math 1.2": the file `Math 1.2` is written
+  at naming time, and the first Ctrl+S replaces `Math 1.qink`, the whole first lecture, without
+  a word. What is left of lecture one is the file `Math 1.1` as it was at the moment it was
+  named (in the proof: 1 of 5 strokes), which QInk cannot even open (`loadFile` goes by the
+  suffix). "notes v1.1"/"notes v1.2" and "Kapitel 2.1"/"Kapitel 2.2" collide the same way. A
+  name without a dot does not collide, but is split too: "Math" writes the file `Math` once and
+  `Math.qink` from then on, and an existing `Math.qink` is replaced without a question.
+  (b) A folder holds `notes.moj` (an old MrWriter file, still read per CLAUDE.md 6.4) and a
+  different `notes.qink`: the state every MrWriter user is in after the first save of a `.moj`,
+  since that save makes `notes.qink` beside it and the Open dialog lists both. Open `notes.moj`
+  again, draw, Ctrl+S: `notes.qink` is replaced by the `.moj`'s contents plus the new stroke; no
+  question, the title says "notes". (`NOTES.QINK` is opened as a QInk file and saved as
+  `NOTES.qink`, another file where names are case sensitive.)
+- **Which dialogs, and when a question is asked** (verifier; from Qt 6.8.3's sources for what
+  Qt does, from memory of GTK, KDE, Windows and macOS for what their dialogs do with a name;
+  only Qt's own dialog was run): the dialog's own overwrite question is about the name it returns, so it never
+  covers the file Ctrl+S writes later. `askForFileName` proposes
+  `<home>/<date>-Note-<time>.qink` and sets no default suffix.
+  - Qt's own dialog: opens with the whole proposed name selected, `.qink` included
+    (`QFileDialogPrivate::init`: `lineEdit()->selectAll()`), and adds nothing
+    (`addDefaultSuffixToFiles` needs a default suffix). Typing a name removes the suffix: (a)
+    happens in the ordinary flow (proven). This is the dialog of the released Linux AppImage on
+    every desktop: linuxdeploy-plugin-qt bundles only `libqxdgdesktopportal.so` of the platform
+    themes unless `DEPLOY_PLATFORM_THEMES` is set (`release.yml` does not set it), Qt uses that
+    one only inside Flatpak or Snap, and Qt's built-in KDE and GNOME themes have no file dialog.
+  - GTK 3 dialog (distribution packages on GNOME, Xfce, Cinnamon ...) and the GTK portal: add
+    nothing either, but select the proposed name only up to the last dot, so `.qink` stays
+    unless the user clears the field.
+  - Windows: Qt gives the dialog `qink` as default extension from the filter
+    (`QWindowsNativeSaveFileDialog::setNameFilters`); Windows adds it unless the name ends in an
+    extension it knows as a file type ("Math 1.1" becomes `Math 1.1.qink`; "notes.txt" stays and
+    Save then writes `notes.qink`). macOS: the panel is given `qink` as allowed type and adds
+    it. KDE's own dialog adds it (its "automatically select filename extension" is on by
+    default). On these three (a) is an edge case; (b) is the same everywhere.
+- **Evidence**: `review/evidence/F-009/` (`tst_f009_save_other_file.cpp`, three tests; the third
+  types the names into the real Save dialog with key clicks). Output: `Save dialog proposes
+  2026-12-18-Note-22-21.qink | selected: 2026-12-18-Note-22-21.qink`, then `file "Math 1.1": 1
+  elements`, `file "Math 1.2": 1 elements`, `file "Math 1.qink": 2 elements`, nothing asked.
+- **Why it happens**: `Document::setFileName` keeps `absolutePath()` and `completeBaseName()`;
+  `MainWindow::saveFile` builds `path + '/' + docName + ".qink"`; `saveAs` writes the name as
+  given and then calls `setFileName`, which drops what follows the last dot.
+  `QFileDialog::getSaveFileName` is called without a default suffix.
+- **Suggested fix**: keep the full file name (in the document or the window) and write that
+  file. Give the Save dialog `.qink` as default suffix (a `QFileDialog` object with
+  `setDefaultSuffix`), and append `.qink` in `saveAs` when the name lacks it, before the
+  overwrite question. A document opened from anything but a `.qink` (`.moj`, no suffix) should
+  get Save As on its first save.
+- **Test to add**: `tst_commands`: the three evidence tests. `tst_fileformat`'s
+  `setFileNameSetsPathAndName` has to follow the new rule.
+- **Related**: F-010 (the same overwrite through a restored copy), CLAUDE.md 6.4, ADR 0012 (the
+  AppImage and what it bundles).
+- **Format impact**: no.
+- **Verification**: confirmed, severity kept; (a) alone is critical where Qt's own dialog shows
+  (the released AppImage), (b) alone would be high. Read `askForFileName`, `saveAs`, `saveFile`
+  and `Document::setFileName`: no suffix is added and none is checked anywhere, and no ADR or
+  manual text chooses "the file is `<name>.qink`". Re-ran the three tests (GCC Debug build): the
+  first two fail as described; the third passed in my first run because its `selectFile()`
+  "typing" depended on timing, so I changed it to key clicks in the name field (three runs,
+  same failure each time; see the README). The dialog analysis above is from Qt's and
+  linuxdeploy-plugin-qt's sources; GTK, KDE, Windows and macOS dialogs were not run.
+
 <!-- ===== high ===== -->
+
+### F-010 · high · Saving and loading · After a crash, the restored copy of an imported `X.xopp` is named `X`, and Save silently overwrites an existing `X.qink`
+
+- **Where**: `src/app/ui/mainwindow.cpp:2158-2223` (`loadFile` passes the `.xopp`/`.xoj` name to
+  `showDocument`), `src/app/ui/autosave.cpp:60-61` (`begin` records it as the original),
+  `src/app/ui/mainwindow.cpp:2225-2245` (`restore`), `:1162-1181` (`saveFile`)
+- **Status**: proven (test)
+- **What is wrong**: a `.xopp` or `.xoj` opened from the command line or "Open with" becomes an
+  untitled document, so that the first Save asks for a name. Its recovery copy however records
+  the `.xopp` as the original file, and restoring that copy names the document after it. Save
+  then writes `<folder>/X.qink` without asking.
+- **How it fails**: `maths.qink` holds the user's notes (typically an earlier import of
+  `maths.xopp`, worked on since). The user opens `maths.xopp` again, writes, QInk crashes. At
+  the next start the copy is offered and restored; the title is "maths". Ctrl+S replaces
+  `maths.qink` (9 elements became 2 in the proof), no question, no message.
+- **Evidence**: `review/evidence/F-010/` (`tst_f010_restored_import.cpp`). The description of
+  the copy shows `"original": ".../maths.xopp"` although the document was untitled.
+- **Why it happens**: the name given to `showDocument` is meant for the leftover check, but
+  `Autosave::begin` stores it as `original`, and `restore` binds the document to the original
+  when its fingerprint still matches. The `.xopp` has not changed, so it matches.
+- **Suggested fix**: record no original for an imported document (or a separate "imported
+  from" field), so that a restored import is untitled like the import was. The fix of F-009
+  (write the file that was opened, Save As for anything not opened as `.qink`) covers it too.
+- **Test to add**: `tst_commands`: the evidence test: import beside a `.qink` of the same name,
+  restore the copy in a new window, the document is untitled and Save asks.
+- **Related**: F-009, ADR 0032 (binding a restored copy to its file).
+- **Format impact**: no (the recovery description may gain a field).
+- **Verification**: confirmed, severity kept. Read `loadFile` (`mainwindow.cpp:2221`, passes the
+  `.xopp` name to `showDocument`), `Autosave::documentShown` (`autosave.cpp:61`, records it as
+  the original), `restore` (`:2236-2238`, names the document after it) and `saveFile`; File >
+  Import (`:1274`) passes no name and is not affected, so the routes are the ones that reach
+  `loadFile`: the command line, "Open with" (the `.desktop` file claims the `.xopp`/`.xoj`
+  types) and `openFromSystem`. ADR 0032 binds a restored copy to its file "so that Save never
+  overwrites a newer file"; here the file checked is the `.xopp` and the file written is
+  another one. Re-ran the test (GCC Debug build): `maths.qink` 9 elements, then 2, nothing
+  asked. High, not more: it needs a crash, and a `.qink` of the same name beside the `.xopp`.
+
+### F-011 · high · Saving and loading · With one file open in two windows (or changed on disk by another program), the later Save silently throws away what the other saved
+
+- **Where**: `src/app/ui/mainwindow.cpp:1162-1181` (`saveFile`), `:2158-2223` (`loadFile`),
+  `src/main.cpp` (no check for a running instance), `src/core/formats/recoverywriter.cpp:159-188`
+- **Status**: proven (test)
+- **What is wrong**: nothing notices that the file on disk is no longer the one that was opened.
+  QInk has several windows, every start from the file manager is a new process, and a note file
+  in a synced folder changes under the app; in each case Save replaces the newer file.
+- **How it fails**: open `shared.qink` in window A and again in window B (double-click twice, or
+  File > Open in a second window). Draw three strokes in A, save: the file has 4 elements. Draw
+  one in B, save: the file has 2. No question in B; A still shows "Saved" for work that is no
+  longer on disk, and closing A does not ask. The same when Syncthing or Nextcloud brings a
+  newer version of the file while it is open (a tablet that keeps the document open for days
+  and a laptop; ADR 0032 itself counts on "folders that sync tools watch"): the sync tool sees
+  an ordinary local change and uploads it, so no conflict copy is made either.
+- **Evidence**: `review/evidence/F-011/` (`tst_f011_two_windows.cpp`).
+- **Why it happens**: the writer already keeps a fingerprint of the original (size, time,
+  SHA-256; `Recovery::fingerprint`), used only to decide whether a restored copy may be bound to
+  its file. `saveFile` never compares it with the file before replacing it, and opening a file
+  that another window shows neither raises that window nor warns.
+- **Suggested fix**: before replacing an existing file compare its size and time (then its
+  hash) with what was read or last written; if they differ ask "The file has changed since it
+  was opened: overwrite, save as, cancel". Refresh the fingerprint after each save. Separately,
+  opening a file that a window of this process shows should raise that window; across processes
+  the recovery lock (or a lock beside the file) can tell that it is open elsewhere.
+- **Test to add**: `tst_commands`: the evidence test, and one that rewrites the file behind the
+  window and expects the question.
+- **Related**: ADR 0032 (fingerprint), ADR 0033 (saving on the writer thread).
+- **Format impact**: no.
+- **Verification**: confirmed, severity kept. Searched `src/` for any guard: `QLockFile` is used
+  for recovery copies only (`recovery.cpp`), the only `QFileSystemWatcher` watches the saved
+  drawings, `fingerprint()` is called by the writer (`recoverywriter.cpp:61`, `:70`) and by
+  `restore` and never before a save, and `main.cpp` and `openFromSystem` open a new window for
+  the same file without looking. Neither the manual nor an ADR promises anything about one file
+  in two windows, so this is a missing protection and not a broken promise; many editors lack
+  it too. High is kept because the loss is silent and the situation is ordinary for a notes
+  app: a forgotten window and a second double-click, or a synced folder. Re-ran the test (GCC
+  Debug build): 4 elements after A saved, 2 after B, nothing asked, A shows "Saved".
 
 ### F-023 · high · Saving and loading · Text written by a QInk built with Qt 6.11 or newer loses its font and size in the release packages (Qt 6.8), without a word, and saving there makes it permanent
 
@@ -308,6 +523,72 @@ the root may get one), is skipped with all it holds
 
 <!-- ===== medium ===== -->
 
+### F-012 · medium · Saving and loading · A file from a newer QInk is saved over without a question at save time, what this version does not know is stripped, and the format has no rule for it
+
+- **Where**: `src/app/ui/mainwindow.cpp:2313-2319` (`warnAboutNewerVersion`), `:1162-1181`
+  (`saveFile`), `src/core/model/document.cpp:328-456` (`readPagePart`), `:565-643`
+- **Status**: proven (test)
+- **What is wrong**: the only protection for a file written by a later version is one message at
+  open ("... saving it with this version may remove them"). After it Ctrl+S (a reflex) replaces
+  the file; unknown elements, unknown attributes, further layers, strokes whose `tool` is not
+  `pen`, and unknown ZIP entries are gone, and the file is stamped with this version's
+  `docversion`, so nothing tells later that something was removed.
+- **How it fails**: a `docversion="8"` file with an `<audio>` element, a second `<layer>` and a
+  `tool="marker"` stroke: one box at open, then Save rewrites it; read again it has 2 elements
+  and `isFromNewerVersion()` is false. Once 1.1 exists, anyone with 1.0 on a second machine does
+  this to their own notes.
+- **Evidence**: `review/evidence/F-012/` (`tst_f012_newer_version.cpp`).
+- **Why it happens**: `readPagePart` skips what it does not know (and drops `stroke` elements
+  with another `tool` without a word), the model keeps nothing of it, and `saveFile` does not
+  look at `isFromNewerVersion()`.
+- **Suggested fix**: (1) make Save on such a document a Save As (or ask each time), so that the
+  original stays. (2) Decide the rule before the freeze, see FF-1: keep unknown elements and
+  ZIP entries and write them back, or give the format a "needs at least version N to write"
+  mark that 1.0 obeys.
+- **Test to add**: `tst_commands`: open a `docversion` 8 file, Save does not replace it without
+  a question. `tst_fileformat`: unknown elements survive load and save, if that rule is chosen.
+- **Related**: F-024 in `review/areas/14-format-freeze.md` (its twin on the format side, rated
+  high there: what is inside an unknown element is read as the page's own ink; not merged
+  here), CLAUDE.md 6.4, ADR 0031, ADR 0034 (which counts on the warning at open for
+  `docversion` 7 read by older versions), FF-1.
+- **Format impact**: yes (if the forward-compatibility rule is added).
+- **Verification**: confirmed, severity kept. Read `saveFile`/`saveAs` (no look at
+  `isFromNewerVersion()`; its only reader is `showDocument`, `mainwindow.cpp:2302`),
+  `readPagePart` and the writer (`document.cpp:720` stamps this version's `docversion`). The
+  warning at open is the designed protection and does say that saving may remove things, so
+  this is a protection that is too weak, not one that is missing: medium, with Save As as the
+  workaround. Re-ran the test (GCC Debug build): one box at open, none at Save, the file
+  replaced, 2 elements left, no longer marked as newer.
+
+### F-013 · medium · Saving and loading · Custom dash patterns are saved as solid lines in `.qink`
+
+- **Where**: `src/core/model/stroke.cpp:306-318` (`toXml`), `src/core/formats/xopp.cpp:115-136`
+  (`linePattern` builds them on import)
+- **Status**: proven (test)
+- **What is wrong**: a stroke's pattern is a free list of dash lengths in the model (the
+  Xournal++ import fills it from `style="cust: ..."`), but `.qink` can name only `solid`, `dash`,
+  `dashdot` and `dot`; any other pattern is written as `solid`.
+- **How it fails**: import a `.xopp` with a custom dash style; it shows dashed. Save as `.qink`
+  and open again: the line is solid. Nothing is said, and the import reports no loss.
+- **Evidence**: `review/evidence/F-013/` (`tst_f013_custom_dash.cpp`): `{3, 1.5}` comes back as
+  `{1, 0}`, directly and through a `.xopp` with `cust: 6 3`.
+- **Why it happens**: `Stroke::toXml` compares the pattern with the four known ones and falls
+  back to `"solid"`.
+- **Suggested fix**: write an unknown pattern as its numbers (for example `style="custom"` with
+  `dashes="3 1.5"`) and read it; raise `docversion`. Now is the time, see FF-2.
+- **Test to add**: `tst_fileformat`: a stroke with a custom pattern survives save and load;
+  `tst_xopp`: a `cust:` style survives `.xopp` → `.qink` → `.xopp`.
+- **Related**: F-028 in `review/areas/02-untrusted-input.md` (the same defect, found from the
+  import side and verified there as medium; not merged here), F-031, FF-2, ADR 0009.
+- **Format impact**: yes.
+- **Verification**: confirmed, severity kept (the same as its twin F-028). Read
+  `Stroke::toXml` (`stroke.cpp:306-318`: any pattern but the four named ones is written
+  `solid`) and `linePattern` (`xopp.cpp:125-133`). QInk's own menus offer only the four named
+  patterns (`penpresets.cpp:56-59`), so today a custom pattern comes from a `.xopp` with
+  `style="cust: ..."` only, which Xournal++'s menus do not make either; the fix of F-031 would
+  make such patterns common. Re-ran both tests (GCC Debug build): `{3, 1.5}` comes back as
+  `{1, 0}`.
+
 ### F-025 · medium · Saving and loading · A document with more than 9,998 different pictures is saved without a word and can never be opened again
 
 - **Where**: `src/core/formats/container.cpp:149-152` and `container.h:31` (the reader's
@@ -411,6 +692,20 @@ the root may get one), is skipped with all it holds
 - **Format impact**: yes.
 - **Verification**: holds, severity kept (medium). Re-ran the evidence test: a custom dash imported from `.xopp` as `QList(2, 1.5, 0.25, 1)` becomes `QList(1, 0)` (solid) after save-and-open. TWIN: a01's F-013 (`review/areas/01-saving-loading.md`) reports the same silent custom-dash-to-solid loss; noted here, not merged (the main session decides). `toXml`'s `else { patternString = "solid"; }` (`stroke.cpp`) is the cause. The need for a new attribute or value before the freeze (FZ-5) is why this is worth fixing now.
 
+### F-034 · medium · Document model and undo · One Undo takes back every move, turn and resize of a selection, not only the last one
+
+- **Where**: `src/core/editing/commands.cpp:209` (`TransformSelectionCommand::mergeWith`), `src/core/editing/commands.h:90` (`id()` is always 1); pushed from `src/app/canvas/tools/selecttool.cpp:194`, `:272`, `:375` and `src/app/canvas/widget.cpp:2481`
+- **Status**: proven (test)
+- **What is wrong**: every `TransformSelectionCommand` merges with the one before it, whatever it does and whichever gesture it belongs to. All moves, turns and resizes of a selection made one after another therefore become a single undo step.
+- **How it fails**: select some writing, drag it into place, lift the pen, then turn it with the handle (or resize it) and get that wrong. Ctrl+Z: the selection is back where it was before the drag, not only unturned. Redo brings back everything, the wrong turn included; there is no way to take back the last gesture alone, the earlier ones must be done again by hand. (Gestures are separate steps only if the document was saved between them, because Qt does not merge at the clean index, or if the selection was let go and taken again.)
+- **Evidence**: `review/evidence/F-034/`. `tst_f034_merged_gestures` (core only): a drag, a turn and a resize give 1 undo step, and after one Undo the stroke starts at (100,100), where it began, instead of (300,100). `tst_f034_gestures_on_canvas` (real `Widget`, real pen events): two drags with the pen lifted in between give 1 undo step, and one `Widget::undo()` puts the selection back at 98.59 instead of 198.59.
+- **Why it happens**: `mergeWith` only checks the id: `transform *= other.transform; pageNum = other.pageNum; setObsolete(transform.isIdentity() && ...)`. Merging is what makes one drag (a command per pen move) one step and what drops a move that ends where it began (ADR 0030), but nothing tells one gesture from the next: the tool pushes nothing at release.
+- **Suggested fix**: merge only within a gesture. For instance give the command a gesture number that the select tool takes at press (`Widget::rotateSelection` takes a new one each time) and let `mergeWith` return false when the numbers differ. The put-back of ADR 0030 stays as it is, since it happens inside the gesture. Pushing one command at release instead would lose that put-back; a macro per gesture would leave an empty macro when the move is dropped.
+- **Test to add**: the first evidence test in `tst_editor` (adapted to how gestures are told apart) and the second in `tst_commands`; and one more there: a drag moved back to its start within the gesture still leaves no undo step (ADR 0030).
+- **Related**: ADR 0030 (merge and obsolete are described for one drag), ADR 0011. Design note 1.
+- **Format impact**: no.
+- **Verification**: holds, severity kept. Read `mergeWith`, `id()` and all five pushes (`selecttool.cpp:194`, `:230`, `:272`, `:375`, `widget.cpp:2481`): nothing is pushed at pen release and nothing separates gestures; any other command in between (a colour change, say) also ends the merge. No ADR and no line of the manual asks for the merge across gestures: ADR 0030 and the project's own test (`tst_commands.cpp:825`, "Consecutive transforms (as while dragging) merge into one undo step") describe it for one drag. Rebuilt and re-ran both evidence tests on the plain build: 1 undo step for three gestures (core) and for two drags with the pen lifted in between (real `Widget`, real press/move/release events), and one Undo goes back to the start. The same holds for Rotate from the menu (`Widget::rotateSelection`) pressed twice.
+
 ### F-001 · medium · Tests · Running the tests as root replaces the `/dev/full` device with a regular file
 
 - **Where**: `tests/tst_fileformat.cpp:1029-1041` (`TestFileFormat::failedSaveKeepsTheFile`); the save it calls is `src/core/formats/gzip.cpp:141` (`writeFileSafely`)
@@ -426,6 +721,72 @@ the root may get one), is skipped with all it holds
 - **Verification**: observed during the first test run (as root), `/dev/full` restored with `mknod`, cause confirmed by reading `writeFileSafely` and by the same test passing, and the device staying a device, when run as an unprivileged user.
 
 <!-- ===== low ===== -->
+
+### F-014 · low · Saving and loading · Discard does not bring the copy up to date as ADR 0032 and the manual say: with a busy writer a just restored copy, or the last strokes, are not in `discarded/`
+
+- **Where**: `src/core/formats/recoverywriter.cpp:142-150` (`Writer::discard`),
+  `src/app/ui/autosave.cpp:73-83`, `src/app/ui/mainwindow.cpp:2018-2025` (`forgetRestored`),
+  `tests/tst_commands.cpp:5386` (`closeDoesNotWaitForACopy` pins it)
+- **Status**: proven (test)
+- **What is wrong**: ADR 0032 says "Discard moves it, brought up to date, to
+  `recovery/discarded/`" and "Closing with Discard waits for one write"; the manual
+  (`docs/QInkDoc.md:159`) says "if you discarded something by mistake, open it from there". In
+  the code a copy is asked for when the question appears (the window loses activation), but
+  Discard cancels a copy that is waiting or under way and moves whatever copy exists; and a
+  restored leftover is deleted outright.
+- **How it fails**: needs the writer to be busy when Discard is clicked (a large document, "about
+  a second for 30 pages", or a quick click). (a) Restore a copy offered at start, close with
+  Discard before the window's own copy is written: the leftover is removed, the own copy was
+  cancelled, `discarded/` is empty; the recovered work is gone. (b) Draw, close with Discard:
+  the copy in `discarded/` lacks the strokes since the last written copy (1 of 3 in the proof),
+  or does not exist. With a small document and an idle writer the copy is complete.
+- **Evidence**: `review/evidence/F-014/` (`tst_f014_discard.cpp`, two tests).
+- **Why it happens**: `Writer::discard()` starts with `newGeneration()`, which drops the waiting
+  copy and cancels the one under way; `MainWindow::forgetRestored` calls
+  `Recovery::removeLeftover` instead of moving the leftover to `discarded/`.
+- **Suggested fix**: do what the ADR says (let the copy asked for at the question finish, then
+  move it; move a restored leftover to `discarded/` when no own copy holds it), or change ADR
+  0032 and the manual to say what a discarded copy may lack.
+- **Test to add**: `tst_commands`: the two evidence tests; `closeDoesNotWaitForACopy` changes.
+- **Related**: ADR 0032, `docs/QInkDoc.md:159`.
+- **Format impact**: no.
+- **Verification**: confirmed as narrowed, severity kept. Read `Writer::discard`
+  (`recoverywriter.cpp:142-150`: `newGeneration()` first, then the move), `Autosave::discard`
+  and `forgetRestored` (`mainwindow.cpp:2018-2025`: `removeLeftover`, no move). Both evidence
+  tests hold the writer busy with a blocker, which is exactly the narrowed claim; with an idle
+  writer the copy is complete. The behaviour is wanted by the project's own test
+  (`tst_commands.cpp:5381-5384`: "the copy not yet written is let go of"), so what is wrong is
+  that ADR 0032 (lines 56-57 and 94) and the manual promise more; the fix may be on either
+  side. Re-ran both tests (GCC Debug build): `discarded/` empty after a restore, and 1 of 3
+  strokes in the discarded copy.
+
+### F-015 · low · Saving and loading · After a failed save, the recovery copy that was waiting is not written until the next edit
+
+- **Where**: `src/core/formats/recoverywriter.cpp:159-161` (`save` begins a new generation),
+  `src/app/ui/autosave.cpp:281-303` (`finishSave`), `:355-364` (`writeIfDue`)
+- **Status**: proven (test)
+- **What is wrong**: asking for a save drops the copy that was waiting (right, if the save
+  works). When the save fails the copy is not asked for again: `m_asked == m_changes`, so
+  `writeIfDue` has nothing to do until the document changes once more.
+- **How it fails**: draw, press Ctrl+S while the copy of the last strokes is still waiting; the
+  save fails (stick pulled, full disk, folder gone). The user reads the warning and goes to free
+  space. Until the next stroke there is no copy of what was drawn since the last written copy; a
+  crash in that time loses it. In the proof, 1.5 s after the failure (delays 50 ms and 500 ms)
+  the document is modified, not protected, and the recovery folder is empty.
+- **Evidence**: `review/evidence/F-015/` (`tst_f015_failed_save_copy.cpp`).
+- **Why it happens**: `Writer::save` calls `newGeneration()` before it knows how the save ends;
+  `Autosave::finishSave` with `ok == false` gives the name back but does not mark a copy as due.
+- **Suggested fix**: in `finishSave`, when the save failed (or was stopped for its size) and the
+  document is still modified, ask for the copy again at once.
+- **Test to add**: `tst_commands`: the evidence test.
+- **Related**: F-008, ADR 0032.
+- **Format impact**: no.
+- **Verification**: confirmed, severity kept. Read `Writer::save` (`recoverywriter.cpp:159-161`,
+  a new generation before the result is known), `Autosave::finishSave` (`autosave.cpp:281-303`,
+  nothing is asked again when `ok` is false) and `writeIfDue` (`:355-364`). A copy already on
+  disk stays; what is unprotected is the work since that copy, until the next change. Re-ran
+  the test (GCC Debug build): 1.5 s after the failed save the document is modified, not
+  protected, and no copy exists.
 
 ### F-026 · low · Saving and loading · A `docversion` that is missing or not a whole number is taken for MrWriter's 0: every text grows by a third and nothing is said
 
@@ -518,6 +879,120 @@ the root may get one), is skipped with all it holds
   in ADRs 0031 and 0036) and are corrected above. `proven (test)` kept: the two logs show each
   check; low holds (a documentation gap, though the one that matters most at a freeze).
 
+### F-030 · low · Saving and loading · A document whose name is longer than about 214 bytes never gets a recovery copy
+
+- **Where**: `src/core/formats/recovery.cpp:278-284` (`Copy::Copy`)
+- **Status**: proven (test)
+- **What is wrong**: the copy is named `<start time> <document name> <8 hex digits>` plus
+  `.qink`, `.json`, `.lock`, `.pdfs`, and QSaveFile adds seven characters for its temporary file.
+  With a document name over 214 bytes (72 CJK characters, 108 Cyrillic or Arabic letters) the
+  names pass the 255-byte limit of ext4 and the like, and every copy fails. The document itself
+  can be saved up to 243 bytes of name (`.qink` and the seven characters), so names of 215 to
+  243 bytes are the ones that save and get no copy.
+- **How it fails**: a document named with 75 CJK characters saves normally, but `Copy::write`
+  fails ("Could not lock ..."); the user sees the one status bar line of F-033, and has no copy
+  of unsaved work for as long as the document has that name.
+- **Evidence**: `review/evidence/F-030/` (`tst_f030_long_name.cpp`).
+- **Why it happens**: the whole document name goes into the file name, uncut.
+- **Suggested fix**: cut the name to a safe number of bytes at a character boundary (the full
+  name is in the `.json` description already).
+- **Test to add**: `tst_recovery`: the evidence test.
+- **Related**: F-033, ADR 0032.
+- **Format impact**: no.
+- **Verification**: confirmed, severity kept; the numbers corrected. Read `Copy::Copy`
+  (`recovery.cpp:278-284`): the base name is 19 characters of time, a space, the whole document
+  name, a space and 8 hex digits, so the copy's name is the document's plus 34 bytes and its
+  temporary file's plus 41. Re-ran the test (GCC Debug build): a name of 225 bytes, copy name
+  259 bytes, no copy written.
+
+### F-031 · low · Saving and loading · A Xournal++ file comes back from QInk with other dashes: `style="dash"` becomes `cust: 12 6` at width 2
+
+- **Where**: `src/core/formats/xopp.cpp:112-136` (`linePattern`), `:560-570` (the style written)
+- **Status**: proven (test)
+- **What is wrong**: Xournal++'s dash lengths are in points; QInk's patterns are multiples of
+  the pen width. The import divides `cust:` lengths by the width but takes the named styles as
+  QInk's named patterns unchanged; the export multiplies every pattern by the width. So a named
+  style changes its length on the way in (unless the width is 1) and cannot be written back as
+  the name on the way out.
+- **How it fails**: a `.xopp` with strokes of width 2 and `style="dash"` and `style="dot"`,
+  imported and exported: they are written as `cust: 12 6` and `cust: 1 6`. In QInk the dashes
+  already show twice as long as in Xournal++. Nothing is reported.
+- **Evidence**: `review/evidence/F-031/` (`tst_f031_xopp_dash.cpp`). Xournal++'s own source
+  (commit 3d18ea0 of 2026-12-17) agrees: `src/core/model/StrokeStyle.cpp:17-18` defines `dash`
+  as `{6, 3}`, `dashdot` as `{6, 3, 0.5, 3}` and `dot` as `{0.5, 3}`, and
+  `src/core/view/StrokeViewHelper.cpp:22-25` hands them to `cairo_set_dash` as they are, in
+  points, whatever the pen width. QInk's named patterns are the same numbers taken as
+  multiples of the width, so they agree only at width 1; Xournal++'s medium pen is 1.41.
+- **Why it happens**: see `linePattern`: "Xournal++'s named dash styles become QInk's named
+  patterns. Its custom styles are lengths in points ...: they are divided by it".
+- **Suggested fix**: on import divide the named styles by the pen width too (they then show as
+  in Xournal++, and the export writes the name back when pattern × width equals the named
+  lengths). This needs F-013 fixed, since such patterns are custom ones for `.qink`.
+- **Test to add**: `tst_xopp`: the evidence test (`importReadsLineStyles` pins today's mapping).
+- **Related**: F-013, ADR 0009 (which records that Xournal++'s dash lengths are in points and
+  fixed the export and the custom styles, not the named ones).
+- **Format impact**: no for `.qink` (yes together with F-013).
+- **Verification**: confirmed, severity kept; checked against Xournal++'s source as said under
+  Evidence, so the claim about what Xournal++ means is exact. Read `linePattern`
+  (`xopp.cpp:112-136`) and the style writer (`:556-570`). Re-ran the test (GCC Debug build):
+  `style="dash"` and `"dot"` at width 2 are exported as `cust: 12 6` and `cust: 1 6`.
+
+### F-032 · low · Saving and loading · Export to Xournal++ changes text style and see-through colours without telling
+
+- **Where**: `src/core/formats/xopp.cpp:632-663` (`writeText`), `:572-630` (`writeStroke`),
+  `src/core/formats/xopp.h:22-33` (`XoppLoss` has no entry for it)
+- **Status**: proven (test)
+- **What is wrong**: the export tells the user about turned text and second PDFs, but not that
+  it writes only a text's family, size, bold and italic and its colour without transparency, and
+  that every see-through stroke gets the highlighter's alpha (0x7f).
+- **How it fails**: a text set underlined or demi-bold in QInk's font dialog
+  (`mainwindow.cpp:1725`) is plain or bold after export and import; a half see-through text is
+  opaque; a stroke of alpha 40 has alpha 127. `XoppLosses` is empty, so no message. (The last
+  point's pressure also changes, 0.9 to 0.5 in the probe: the format holds one width fewer than
+  points.)
+- **Evidence**: `review/evidence/F-032/` (`tst_f032_xopp_silent.cpp`).
+- **Why it happens**: `writeText` writes `font`, `size`, `color` and a bold/italic name only;
+  `writeStroke` treats `alpha < 255` as highlighter.
+- **Suggested fix**: add `XoppLoss` entries (text style, see-through colours) and report them as
+  the others are. Xournal++ cannot hold most of it (its source, commit 3d18ea0): a stroke is
+  saved opaque or, as highlighter, with alpha 0x7f and drawn at opacity 0.47
+  (`SaveHandler.cpp:111-126`, `StrokeView.h:39`); a text's colour is drawn without its alpha
+  (`TextView.cpp:44`); its `font` is a Pango font description (`Text.cpp:139`), which can hold
+  a weight such as "Semi-Bold" (so QInk could write it) but no underline. So the weight can be
+  kept, the rest can only be told.
+- **Test to add**: `tst_xopp`: the evidence test.
+- **Related**: ADR 0009; `exportKeepsText` tests family, size, bold and italic only.
+- **Format impact**: no.
+- **Verification**: confirmed, severity kept; checked against Xournal++'s source as said under
+  the fix: what QInk writes is what Xournal++ can hold, the defect is only that nothing is
+  told. Read `writeText` (`xopp.cpp:632-663`) and `XoppLoss` (`xopp.h:22-33`). Re-ran the test
+  (GCC Debug build): no loss told; stroke `#28ff0000` becomes `#7fff0000`, text `#800000ff`
+  becomes `#ff0000ff`, underline lost, DemiBold becomes Bold.
+
+### F-033 · low · Saving and loading · When recovery copies cannot be written, the user is told once, in the status bar only
+
+- **Where**: `src/app/ui/mainwindow.cpp:252-257`
+- **Status**: proven (test)
+- **What is wrong**: `Autosave::failed` leads to one `statusBar()->showMessage(...)`, shown only
+  for the first failure until a copy succeeds again. The message is replaced by the next status
+  text and is never seen if the status bar is hidden or the user looks at the page.
+- **How it fails**: full data partition, unwritable data folder, F-008, F-030: the user works
+  for hours believing that unsaved work is being kept (the manual says so), and it is not.
+- **Evidence**: `review/evidence/F-033/README.md` (the window test of F-008 prints the state:
+  no copy, one `failed`, the status bar text).
+- **Why it happens**: by design ("A failed copy is told once"), with the quietest channel.
+- **Suggested fix**: keep a lasting sign while copies fail (the Saved/Unsaved mark in the status
+  bar could say "no recovery copy"), and a message box the first time.
+- **Test to add**: `tst_commands`: copies fail, the lasting sign shows; it goes when one works.
+- **Related**: F-008, F-030, F-015, ADR 0032, ADR 0025 (the status bar's Saved/Unsaved mark).
+- **Format impact**: no.
+- **Verification**: confirmed and kept as a finding of its own: it has its own cause, fix and
+  test (how a failing safety net is told, whatever made it fail), while F-008, F-015 and F-030
+  are three reasons for copies to fail. Read `mainwindow.cpp:252-261` (one `showMessage`, the
+  flag cleared when a copy is written) and `:2088-2096` (the lasting mark knows Saving, Unsaved,
+  New and Saved only); no ADR chooses the one message, the code comment does. The window test
+  of F-008, re-run, prints one `failed` signal, no copy and the status bar line.
+
 ### F-007 · low · Untrusted input · A .xopp can keep its PDF out of the size check that ADR 0036 promises
 
 - **Where**: `src/core/formats/xopp.cpp:766-807` (`pdfBackgroundSize`), used at `:820`; `src/core/formats/pdfreader.cpp` `openFile` (reads the file whole, no check of its own)
@@ -545,6 +1020,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-006 (page sizes are the same problem with worse effects), F-005, FZ-1.
 - **Format impact**: yes, small (FZ-1).
 - **Verification**: holds, severity kept (low). Re-ran plain (5 rows fail: inf/nan/1e308 bounds in strokes, text and picture matrices from `.qink`/`.xoj`) and ASan/UBSan (confirmed `strokeoutline.cpp:57:51 inf is outside the range of representable values of type 'int'` and `qrect.h` signed-integer overflows). Low is right: no crash or hang was produced, only currently-harmless UB and non-finite bounds that persist through a save. NOTE: the `strokeoutline.cpp:57` UB is the same location as F-039 (area 04, model-undo); the two overlap -- cross-referenced for the main session.
+- **Merged here**: F-039 (the same defect found by another area; see `review/areas/`)
 
 ### F-019 · low · Untrusted input · The clipboard has no size limit, though ADR 0036 says it stays within 1 GiB
 
@@ -574,6 +1050,62 @@ the root may get one), is skipped with all it holds
 - **Format impact**: no.
 - **Verification**: holds, severity kept (low). Re-ran the evidence test: dropping a file that is not a picture leaves one "Drop image" undo step and a 10x10 empty selection, with no message; the empty picture is left out on save so nothing wrong reaches the file (confirmed: elements on page 0). `widget.cpp:2547` ignores `loadDropped`'s bool. Low is right (cosmetic/UX plus an unneeded whole-file `readAll()` on the GUI thread).
 
+### F-035 · low · Document model and undo · A text opened and closed with nothing typed jumps above what was drawn over it, and the saved document becomes "changed"
+
+- **Where**: `src/app/canvas/tools/texttool.cpp:197` (macro and removal when a text is opened), `:143` and `:149` (added at the end, macro closed)
+- **Status**: proven (test)
+- **What is wrong**: editing a text is "remove it, add it again at the end of the page" in a macro. The text always moves to the top of its page, and the macro is kept even when nothing was typed.
+- **How it fails**: a page with a text and something put over it later (a filled shape, a stroke, a highlighter line, a picture). Tap the text with the text tool, then tap beside it. The text now lies above what covered it, the title shows unsaved changes and closing asks to save, and Undo has an "Edit text" step. When the text was really edited the order changes in the same way and stays so in the file.
+- **Evidence**: `review/evidence/F-035/` (`tst_f035_text_reopened`, on a real `Widget`): order `TS` becomes `ST`, undo steps 2 -> 3, `isModified()` true.
+- **Why it happens**: `startEditing`: `beginMacro("Edit text"); push(new RemoveElementCommand(&editor, pageNum, index));` and `finish`: `push(new AddElementCommand(&editor, m_pageNum, m_text.clone()));` (`atEnd` defaults to true) `... endMacro();` with no comparison with the text as it was.
+- **Suggested fix**: put the text back at its index (`AddElementCommand(..., false, index)`, as the eraser does for the pieces of a stroke), and when text, font and colour are unchanged leave no step. One way: keep the stack untouched while the text is open (the canvas hides the element instead) and push one "replace element" command at the end only if something changed; `Widget::snapshot()` already has a special case for the text being typed.
+- **Test to add**: the evidence test, in `tst_commands` next to `textIsOneUndoStep`.
+- **Related**: ADR 0016 says that selecting and letting go is a change that puts elements on top; it says nothing of the kind for text. `MainWindow::pageSettingsOf` (`mainwindow.cpp:2528`) likewise pushes a "Page Settings" macro when OK is pressed with nothing changed (read only, not run).
+- **Format impact**: no.
+- **Verification**: holds, severity kept. Read `TextTool::startEditing` and `finish` (`texttool.cpp:197`–`199`, `:142`–`:150`): remove + add-at-end in a macro, closed unconditionally, no comparison with the old text. ADR 0016 accepts a new order only for selections ("selecting and letting go is a change"), and ADRs 0010 and 0014 say nothing about text changing its place. Rebuilt and re-ran the evidence test (real `Widget`, real taps): order `TS` -> `ST`, undo steps 2 -> 3, `isModified()` true after a saved state. What the user sees is small (a text hidden under an opaque shape or picture comes to the front; a save prompt for nothing), so low is right.
+
+### F-036 · low · Document model and undo · Redoing a cut puts the cut elements back on QInk's clipboard, over what was copied since
+
+- **Where**: `src/core/editing/commands.cpp:475` (`CutCommand::redo`); `src/app/canvas/widget.cpp:2376` (`Widget::cut`), `:2253` (`Widget::paste`)
+- **Status**: proven (test)
+- **What is wrong**: the cut command writes the clipboard object each time it is redone. The system clipboard is written once, by `Widget::cut`, so after a redo the two can differ.
+- **How it fails**: cut A, undo. Copy B without touching this window's history: in another QInk window (all windows of a process share one clipboard object, `Widget::clipboard()`) or with Copy in the Saved list (`mainwindow.cpp:2402`, `Widget::copyElements`, no undo step). Back in the first window, redo. Paste in QInk now pastes A (`Widget::paste` prefers its own copy while `QClipboard::ownsClipboard()` is true, as it is on a real desktop after QInk copied), other programs and another QInk process paste B. A second form, which needs no clipboard ownership: after the undo, Copy Page in another window (QInk's clipboard is emptied on purpose, `widget.cpp:2127`, "the clipboard holds a page now, not elements to paste"); redo in the first window, and Paste pastes A again.
+- **Evidence**: `review/evidence/F-036/`. `tst_f036_cut_redo_clipboard` (core only): after the redo the clipboard holds 1 element (the cut one), not the 2 copied last. `tst_f036_paste_after_redo` (real `Widget`s, added by the verifier): after Cut, Undo, Saved-list Copy, Redo, QInk's clipboard holds 1 element and the system clipboard 2; after Cut, Undo, Copy Page in a second window, Redo, `Widget::paste()` pastes the cut stroke (one new undo step) though a page was copied last.
+- **Why it happens**: `CutCommand::redo()`: `m_clipboard = previousSelection;` on every redo; `Widget::cut()` calls `putOnSystemClipboard(m_clipboard)` only when the user cuts.
+- **Suggested fix**: copying is not part of the undoable change. Let `Editor::cut` copy to the clipboard once, before pushing, and let the command only take the selection away (what `DeleteCommand` does).
+- **Test to add**: the first evidence test in `tst_editor`, the two functions of the second in `tst_commands` (next to `copiedPageIsNoElementsToPaste`).
+- **Related**: none.
+- **Format impact**: no.
+- **Verification**: holds, severity kept; status raised from "for the editor only" to proven on a real canvas. Read `CutCommand::redo` (`commands.cpp:475`), `Widget::cut`, `copyElements`, `copyPage`, `paste` and the Saved list's Copy; rebuilt and re-ran the core test, and wrote and ran `tst_f036_paste_after_redo` on real `Widget`s (see Evidence). Limit of the proof: the offscreen platform never reports `ownsClipboard()`, so for the Saved-list form the wrong Paste itself could not be run there (the two clipboards differing is shown; which one Paste takes on a real desktop is read from `widget.cpp:2253`); for the Copy Page form the wrong Paste is shown directly. Low: it needs a redo of a cut after copying something elsewhere, and nothing is lost.
+
+### F-037 · low · Document model and undo · A page or selection assigned to itself loses all its elements (latent: no caller does it today)
+
+- **Where**: `src/core/model/page.cpp:51`
+- **Status**: proven (test)
+- **What is wrong**: the assignment has no check for self-assignment: it clears its elements, then clones them from the source, which is the same, now empty, page.
+- **How it fails**: no caller at this commit assigns a page or a selection to itself (searched: the commands assign copies they keep, `Widget::copyElements` is called with the editor's selection or a kept drawing). It is a trap for the next caller, for example `copyElements(m_clipboard)`: the elements are gone without any message.
+- **Evidence**: `review/evidence/F-037/` (`tst_f037_page_self_assignment`, core only): a page with 2 elements and a selection with 1 have 0 after `x = x`.
+- **Why it happens**: `Page::operator=` starts with `m_elements.clear(); size_t numElements = page.m_elements.size();` and then clones `page.m_elements[i]`; there is no `if (this == &page) return *this;`.
+- **Suggested fix**: return early on self-assignment, or copy and swap. The copy constructor and the assignment also leave `m_dirtyRect` out, which is harmless today (the renderer clears every page's rectangle after drawing) but worth a comment.
+- **Test to add**: the evidence test, in `tst_model`.
+- **Related**: CLAUDE.md §4 (value semantics for model objects).
+- **Format impact**: no.
+- **Verification**: the code is as described and the evidence test fails as claimed (page 2 -> 0 elements, selection 1 -> 0; rebuilt and re-run, plain build). Not reachable from the application at this commit: I searched every assignment of a `Page` or `Selection` in `src/` (the commands assign between the editor's selection and a copy they keep; `Widget::copyElements` is called with the editor's selection or a kept drawing, never with `Widget::clipboard()`; `SelectTool` assigns a local; `Widget::cloneFrom` assigns from another widget; the move assignment is defaulted, so standard algorithms on pages do not go through this operator). Kept as a low, latent defect rather than dropped: a value type that silently destroys its content on `x = x` breaks the value semantics CLAUDE.md §4 asks for, the fix is one line, and the fixer should know. It is not a 1.0 blocker.
+
+### F-038 · low · Document model and undo · A mirrored stroke would get a pen width that is not a number (latent: nothing in the application mirrors today)
+
+- **Where**: `src/core/model/stroke.cpp:446` (`Stroke::transform`)
+- **Status**: proven (test)
+- **What is wrong**: the pen width is scaled by `sqrt(_transform.determinant())`. For a transform that mirrors, the determinant is negative and the width becomes NaN.
+- **How it fails**: not from the window today: resizing keeps both factors above 0.01 (`selecttool.cpp:357`), turning and moving have determinant 1. Any later "flip" action, or a resize allowed to cross over, would give strokes a NaN width, which the file then keeps (`width="nan"`).
+- **Evidence**: `review/evidence/F-038/` (`tst_f038_mirrored_stroke`, core only): pen width `nan` after `QTransform::fromScale(-1, 1)`, alone and through `Selection::transform`.
+- **Why it happens**: `qreal s = sqrt(_transform.determinant()); ... this->penWidth = this->penWidth * s;` (`stroke.cpp:448`–`451`).
+- **Suggested fix**: `sqrt(std::abs(determinant))`.
+- **Test to add**: the evidence test, in `tst_model`.
+- **Related**: F-018 (numbers that are not finite entering the model).
+- **Format impact**: no.
+- **Verification**: the code is as described (`stroke.cpp:446`–`452`) and the evidence test fails as claimed (width `nan`; rebuilt and re-run, plain build). Not reachable from the application at this commit: `Element::transform` is called only from `Selection::transform` and `Selection::finalize` (`selection.cpp:286`, `:311`), and every transform that reaches them is a move, a turn, a resize with both factors above 0.01 (`selecttool.cpp:357`–`367`; the box is padded to at least 10 points by `Selection::finalize`, so the factors cannot be NaN either) or the fixed 0.5 of a pasted picture (`widget.cpp:2565`): the determinant is always positive. No file format carries a transform for strokes. Kept as a low, latent defect rather than dropped, because the fix is one word and a NaN width would be written to the file by the first feature that mirrors; it is not a 1.0 blocker and may be left out of the fix list without risk.
+
 ### F-002 · low · Tests · The tests do not compile without warnings under Clang (6 warnings), which the macOS job uses
 
 - **Where**: `tests/pagesummary.h:24` (3 times, once per including test), `tests/tst_fileformat.cpp:1478` (2), `tests/tst_ruler.cpp:230` (1)
@@ -602,9 +1134,183 @@ the root may get one), is skipped with all it holds
 - **Format impact**: no
 - **Verification**: the three failures are in the root run's log; the same binaries pass when run through an unprivileged user.
 
+### IDs not in the list above
+
+IDs are never reused. These were given out and are not findings of their own:
+
+- F-039 · Undefined float-to-int conversion in the outline of a very wide stroke · same as F-018, merged into it
+
 ## Format freeze
 
-_Not written yet._
+What 1.0 would make permanent in `.qink` (and in the formats beside it), and should therefore be
+changed, or decided and written down, **before** the release. Ranked: FF-01 to FF-03 should not ship
+as they are; FF-04 to FF-09 need a decision that is cheap now and expensive later; the rest are small.
+Each entry is a summary: the full text, with the lines of writer and reader, samples of real output,
+what other formats do and what the verifier re-ran, is in the area file named under "Full text".
+IDs are never reused. Several entries can be done in **one** version step (`docversion` 8): FF-01,
+FF-02, FF-07 and the parts of FF-06, FF-08 and FF-10 that change what is written.
+
+### FF-01 · A rule for what an older QInk does with a newer file
+
+- **Today**: a `docversion` above 7 only sets a flag and shows one notice on opening. The reader then
+  takes `page`, `background`, `stroke`, `image` and `text` elements at any depth and in any namespace,
+  under any root element, drops every element, attribute, enum value and ZIP entry it does not know,
+  and Save writes the result over the file as `docversion="7"` without a question.
+- **Why now**: this is 1.0's own behaviour, so no later release can repair it. Without a rule there is
+  no way for 1.1 to add something that 1.0 must not show as ink, must not drop, or must not open.
+- **Change**: (a) read the tree strictly: an unknown element is skipped with all it holds, an unknown
+  attribute ignored, the root must be `QInk` (or `MrWriter`); (b) a second number beside `docversion`,
+  the lowest reader that may open the file (`readversion`), as Xournal++ (`current`/`min`) and
+  Matroska (`DocTypeVersion`/`DocTypeReadVersion`) have; 1.0 refuses a file whose `readversion` is above
+  its own with a clear message; (c) a file flagged as newer is never saved over: Save becomes Save As;
+  (d) `docversion` that is not a whole number counts as too new, not as 0; (e) say that unknown ZIP
+  entries are dropped; (f) say what a child element inside `text` or `stroke` means to an older reader
+  (today it makes 1.0 refuse the whole file).
+- **Findings**: F-012, F-024, F-026.
+- **Full text**: `review/areas/14-format-freeze.md` candidate 1; `01-saving-loading.md` FF-1; `02-untrusted-input.md` FZ-6.
+
+### FF-02 · A text's font is Qt's private string
+
+- **Today**: `<text font="...">` is `QFont::toString()`: 16 or 17 fields from Qt 6.8, 19 or more from
+  Qt 6.11 and later, and Qt 6.8 to 6.10 refuse the longer form, so the text falls back to the default
+  font with no warning (the release packages use Qt 6.8).
+- **Why now**: every 1.0 file with text would carry it, and every later reader would have to parse
+  whatever each Qt version wrote.
+- **Change**: attributes of the format's own (family, size, weight, slant, underline), in `docversion` 8;
+  the old string is read by a parser of QInk's own that takes every length Qt has written (10, 11, 16,
+  17, 19 fields). The clipboard and saved drawings carry the same attribute.
+- **Findings**: F-023.
+- **Full text**: `14-format-freeze.md` candidate 2; `01-saving-loading.md` FF-3.
+
+### FF-03 · No description of the format, and no files kept from any release
+
+- **Today**: `docs/line-based-file-format.md` describes a format that was never built; nothing describes
+  the real one. Old versions are tested with a version number put on one MrWriter page; no file as QInk
+  0.1 to 0.4 wrote it is kept, and no test compares a whole written `document.xml` with a kept one.
+- **Why now**: a frozen format needs something to be frozen against; after 1.0 the only definition is
+  the code of 1.0, mistakes included.
+- **Change**: `docs/file-format.md` (the grammar, units, limits, what a reader does with what it does
+  not know, when old versions may be dropped); `tests/data/format/` with one real file per released
+  `docversion` and two or three written by the release candidate, read in a test; one test that writes a
+  fixed document and compares `document.xml` byte for byte.
+- **Findings**: F-027.
+- **Full text**: `14-format-freeze.md` candidate 3.
+
+### FF-04 · Which characters a text may hold
+
+- **Today**: a text goes into the XML as it is; a character XML 1.0 cannot hold (form feed, vertical
+  tab, other control characters, a lone surrogate) makes the writer fail and the whole document
+  impossible to save. `\r\n` and `\r` come back as `\n`.
+- **Change**: say that a text is XML 1.0 character data with `\n` as its only line break, and remove
+  what does not fit where text comes in (typing, paste, import, clipboard). No escape scheme.
+- **Findings**: F-008.
+- **Full text**: `14-format-freeze.md` candidate 4; `01-saving-loading.md` FF-6.
+
+### FF-05 · The entry limit, and which entries a reader unpacks
+
+- **Today**: the reader refuses an archive with more than 10,000 entries; the writer has no such limit,
+  so a document with more than 9,998 pictures saves and never opens. The reader also unpacks every
+  entry into memory, known or not, and counts them all against the size question of ADR 0036.
+- **Change**: one limit, known to writer and reader, stated in the description; unpack and count only
+  the folders 1.0 knows (`images/`, `pdfs/`), which keeps ADR 0039's choice to free the archive early.
+- **Findings**: F-025.
+- **Full text**: `14-format-freeze.md` candidate 5.
+
+### FF-06 · Numbers: what is a valid one, in which range and unit, and what separates them
+
+- **Today**: `nan`, `inf` and `1e300` are valid file content and are written back; a page may have any
+  size; numbers are split at the space character only (points separated by a line break make 1.0 refuse
+  the file, a six-number matrix is silently read as none); any nine numbers are a matrix, a perspective
+  included. Units are stated nowhere. Six significant digits are written (stable after the first save).
+- **Change**: the description gives the grammar (a finite decimal, optional exponent), the units (1/72
+  inch; pressures are factors), the range of a page's size and of widths, and that a reader repairs or
+  refuses what is outside; split at any XML white space; require the matrix's third column to be `0 0 1`.
+  More digits can be written later without breaking a reader, so the precision itself is not frozen.
+- **Findings**: F-006, F-018, F-039.
+- **Full text**: `14-format-freeze.md` candidate 6; `02-untrusted-input.md` FZ-1; `01-saving-loading.md` FF-4; `04-model-undo.md` (format freeze candidates).
+
+### FF-07 · Line patterns
+
+- **Today**: only four names can be written (`solid`, `dash`, `dashdot`, `dot`); any other pattern, such
+  as a custom one imported from Xournal++, is saved as solid.
+- **Change**: a way to write a custom pattern (an attribute holding the dash lengths), in the same
+  version step as FF-02; a reader that does not know a name keeps the stroke and draws it solid.
+- **Findings**: F-013, F-028.
+- **Full text**: `14-format-freeze.md` candidate 7; `02-untrusted-input.md` FZ-5; `01-saving-loading.md` FF-2.
+
+### FF-08 · What a stroke must hold
+
+- **Today**: the reader refuses the whole file for a stroke with no point or with a number of pressures
+  other than its number of points, and the writer writes such strokes if the model holds them (an
+  imported `.xoj` can put them there).
+- **Change**: state the rule (at least one point, one pressure a point), make a reader repair or leave
+  out a stroke that breaks it instead of refusing the file, and hold writer and reader together with a
+  test: the writer never writes what the reader refuses.
+- **Findings**: F-005.
+- **Full text**: `02-untrusted-input.md` FZ-4.
+
+### FF-09 · Pictures and PDFs: formats, sizes, names and places
+
+- **Today**: a picture is "whatever the reader's Qt can decode" (BMP, GIF, XPM, PPM and SVG with the
+  packages' plugins; an SVG can read local files); no limit counts pixels; one picture that cannot be
+  decoded makes the container refuse the whole file; a name need not be a hash nor lie in `images/`; a
+  PDF missing from the archive is taken from a folder `<name>.pdfs/` beside any `.qink`; a picture may
+  still stand inside the XML as base64.
+- **Change**: write down PNG and JPEG only, told by their signature; the largest picture in pixels; a
+  reader leaves out a picture it cannot decode and says so; pictures lie in `images/`, PDFs in `pdfs/`;
+  the sidecar folder and the inline form are either part of the description or not read.
+- **Findings**: F-016, F-017, F-021, F-040.
+- **Full text**: `14-format-freeze.md` candidate 10; `02-untrusted-input.md` FZ-2, FZ-3.
+
+### FF-10 · Markup that is written and means nothing
+
+- **Today**: `<title>` holds a fixed sentence with the project's URL, not the document's title (a later
+  real title cannot use the name, since 1.0 rewrites it); `<layer>` is written once a page and never
+  read (several layers are merged); `type="solid"` on `<background>` is never read; `tool="pen"` is the
+  only value and a stroke with another is dropped silently; `capStyle` is the one attribute in camel case.
+- **Change**: drop `title` and `type` in the version step of FF-02, or state in the description that
+  they are fixed text; say that a page has exactly one layer in this version.
+- **Full text**: `14-format-freeze.md` candidate 8.
+
+### FF-11 · Colours
+
+- **Today**: `#RRGGBBAA` everywhere, which is good; `#ff0000` is read as an invalid colour and drawn
+  black; Xournal's eleven colour names are taken; the paper's `style` and `config` are Xournal++'s on
+  purpose (ADR 0028).
+- **Change**: write the form down; accept `#RRGGBB` as opaque or refuse it; point to Xournal++ for the
+  paper's keys, or list them.
+- **Full text**: `14-format-freeze.md` candidate 9.
+
+### FF-12 · Which ZIP features a `.qink` may use
+
+- **Today**: QInk writes stored and deflated entries only, but reads whatever its libzip can unpack. The
+  release packages' libzip has deflate only; a distribution's has more, so a file with a bzip2 or LZMA
+  entry opens in one build of QInk and is refused by another.
+- **Change**: say "stored or deflate, no encryption" in the description, and check an entry's method
+  in the reader so that every build agrees.
+- **Full text**: `14-format-freeze.md` candidate 13 (added by its verifier; checked by nobody else).
+
+### FF-13 · The formats beside `.qink`: clipboard, saved drawings, recovery descriptions
+
+- **Today**: a paste from a newer QInk, and a saved drawing from one, drop what is unknown without the
+  notice a file gets; a recovery description with a higher `version` is not read, so its copy is neither
+  offered nor ever removed, and the user is not told that unsaved work lies there; pruning deletes every
+  old file in `recovery/` whose kind it does not know, so a later version that keeps another kind of file
+  there loses it to a 1.0 started on the same data folder. The settings file has no version key.
+- **Change**: paste and saved drawings follow FF-01's rule; pruning leaves what it does not know; a
+  description from a newer version is told to the user.
+- **Full text**: `14-format-freeze.md` candidate 11 (verified by reading only).
+
+### FF-14 · Identification (in good shape; small open points)
+
+- **Today**: `mimetype` first and stored, as ODF and EPUB have it, and the MIME file matches it there;
+  the root records the writing version (without `-beta.1`). Open: the root has no XML namespace; the
+  MIME file knows the two older forms by extension only and calls `*.moj` a kind of ZIP; a `.qink`
+  without `mimetype` is accepted, one whose `mimetype` ends in a line break is refused.
+- **Change**: decide on a namespace now (adding one costs today's reader nothing; FF-01's reader must
+  then skip elements of other namespaces); correct the MIME file; state what a reader requires of
+  `mimetype`.
+- **Full text**: `14-format-freeze.md` candidate 12.
 
 ## Design notes
 

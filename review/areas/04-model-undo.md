@@ -1,7 +1,8 @@
 # Area 04: Document model and undo
 
-Status: DRAFT (unverified)
+Status: VERIFIED
 Reviewer: a04
+Verifier: v04
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
 ## Summary for the owner's questions
@@ -9,16 +10,22 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 *"Does every command undo and redo exactly? What about undo after a page is deleted, after a
 selection moves across pages, or when commands are merged?"*
 
-- **Undo is exact for every command.** A random test (see "How this was checked") ran 32,000
-  steps under ASan and UBSan, and 64,000 more on the plain build, of all commands in
-  `commands.h`, as the canvas pushes them, with random undo and redo depth: after every undo and
-  redo the document and the shown selection were compared with the state recorded when the stack
-  was last at that index. No mismatch, no crash, no sanitizer report. Without selection
-  transforms every state was bit-identical.
+- **Undo is exact for every command class, as far as a random test on the editing model can show.**
+  A random test (see "How this was checked") ran 32,000 steps under ASan and UBSan, and 64,000
+  more on the plain build, reaching all 17 commands of `commands.h`, pushed on an `Editor` alone
+  in the order the reviewer read from the canvas and its tools (not by the tools themselves), with
+  random undo and redo depth: after every undo and redo the document and the shown selection were
+  compared with the state recorded when the stack was last at that index. No mismatch, no crash, no
+  sanitizer report. Without selection transforms every state was bit-identical. The verifier ran it
+  again with other seeds, with the same result. **What the claim does not rest on** is listed
+  under "Not covered": real tool gestures, pictures with file bytes, the selection's box, and
+  (in the reviewer's test) PDF pages.
 - **Undo after a page is deleted, added, moved, duplicated or resized**: exact. The commands keep
   page and element indexes, which is safe because every page operation first calls
   `Widget::finishEditing()` and the history is linear; a removed page is kept whole
-  (`RemovePageCommand`) and comes back with its elements, size, colour, paper and PDF page.
+  (`RemovePageCommand`) and comes back with its elements, size, colour, paper and PDF page. (The
+  PDF part was from reading only; the verifier added a random test on a document with PDF pages
+  of two sources, see "How this was checked": no mismatch.)
 - **A selection moved across pages**: exact, undo and redo, also merged with other moves.
 - **Merged commands**: the merge itself is sound (undo restores the selection as it was before
   the first merged transform; a move that ends where it began is dropped, as ADR 0030 says; Qt
@@ -75,6 +82,24 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
   the selection is refused each time (the stack index does not move), and after undoing and
   redoing everything the canvas state follows the editor's (selected or idle).
 - Seven small tests for the six findings below, in `review/evidence/F-034` to `F-039`.
+- **Verifier (v04)**: read the random test (`a04_fuzz.cpp`, 725 lines) critically; what it does
+  and does not exercise is under "Not covered". Built it against the ASan+UBSan build and ran it
+  with seeds the reviewer did not use: seeds 770001–770020 x 500 steps (7,303 operations after
+  skips): 0 failed, no sanitizer report, 343 states not bit-exact, largest difference 1.1e-13;
+  seeds 880001–880010 x 500 steps without transforms (3,288 operations): 0 failed, 0 states not
+  bit-exact. That the comparison is live shows in the non-zero count of states that differ in
+  the last digits when transforms merge.
+- **Verifier (v04)**: a second random test for what the first leaves out,
+  `/opt/qink-review/scratch/v04/src/v04_pdf_undo.cpp` (`QInkCore` only, ASan+UBSan build): a
+  document of six pages, five of them showing pages of two PDF sources (one with a password),
+  with add, remove, move and duplicate page, Page Settings for one or all pages (macro), strokes,
+  select all and a move of the selection to another page, undo and redo of random depth, the
+  state compared at every undo index including which PDF source and which of its pages each page
+  shows. 30 seeds x 300 steps (9,000 operations, 416 PDF pages removed and brought back): no
+  mismatch, no sanitizer report.
+- Both random tests live outside the repository (`/opt/qink-review/scratch/a04/src/` and
+  `.../v04/src/`), so a session that has only the review branch does not have them; the main
+  session would have to copy them in if they are to become `tst_editor` cases.
 
 ## Findings
 
@@ -164,14 +189,38 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 
 ## Format freeze candidates
 
-- No ID taken (read only, for the file-format area to judge). `Text` and `Image` matrices
-  (`geometry.cpp:109` `transformToString`), page sizes (`document.cpp:744`) and stroke points and
-  pressures (`stroke.cpp:329`, `:347`, `NumberText::write(..., 6)`) are written with 6 significant
-  digits. Below 1,000 points that is a thousandth of a point; on a page taller than 10,000 points
-  a coordinate keeps one decimal only. So a document is never exactly what was saved (the model
-  keeps full precision until it is read again). Readers take numbers of any precision, so writing
-  more digits is possible after 1.0 as well; it is listed here because every 1.0 file will carry
-  the rounding.
+- No ID taken (for the file-format area to judge). **Checked by the verifier with a real file; the
+  facts hold, but it is not a freeze blocker.** Every number of a `.qink` file is written with
+  6 significant digits: stroke points and pressures (`stroke.cpp:329`, `:347`, `:349`,
+  `NumberText::write(..., 6)`), the pen width (`stroke.cpp:320`), page sizes (`document.cpp:744`,
+  `:745`) and the nine numbers of a text's or picture's matrix, its position included
+  (`geometry.cpp:112`–`128`); the last three through `QString::number(double)`, whose default is
+  `'g'` with 6 digits. This is as old as the format: ADR 0038 kept "the same characters as
+  `QString::number(value, 'g', precision)`", precision 6, on purpose when it made saving faster.
+  Written and read back through `Document::saveQInk` / `loadQInk`
+  (`/opt/qink-review/scratch/v04/src/v04_precision.cpp`): page height 14400.123456 -> `14400.1`;
+  point (1234.56789012, 12345.6789012) -> `1234.57 12345.7`; pressure 0.123456789 -> `0.123457`;
+  pen width 1.41421356 -> `1.41421`; a text at (1234.56789012, 12345.6789012) ->
+  `matrix="0.707107 0.707107 0 -0.707107 0.707107 0 1234.57 12345.7 1"`, a position error of
+  0.021 points.
+  What that means for a coordinate: below 1,000 points (an A4 page is 842 high) three decimals,
+  an error of at most 0.0005 points; from 1,000 to 10,000 points two decimals, at most 0.005
+  points; above 10,000 points (the Page Settings dialog allows up to 14,400,
+  `pagesettingsdialog.cpp:53`; pages from PDFs and imported files can be taller) one decimal, at most
+  0.05 points = 0.018 mm, which is 0.07 pixel at 100 % on a 96-dpi screen and reaches a pixel
+  only at about 15 times that zoom. So the error is not visible in normal use, even at the
+  bottom of the tallest page the dialog allows; on such a page the points of fine writing lie on
+  a grid of 0.1 points, which shows only at very high zoom. It is a rounding done once, not a
+  drift: a file read and saved again gives the same characters. The model keeps full precision
+  until the file is read again, so a document is not bit-for-bit what was saved (this is also
+  why "undo back to the saved state" is compared in the model, not with the file).
+  The readers take numbers of any precision (`toDouble`), so a later version can write more
+  digits and 1.0 will read them: nothing has to change before the freeze. If it is to be
+  improved, the cheap way is a fixed number of decimals for coordinates and matrix positions
+  (three or four) instead of significant digits, so that the precision no longer depends on how
+  far down the page a point lies.
+  Seen in the same run: a stroke whose width is not a number is written as `width="nan"` and
+  read back as NaN (F-018, F-038).
 
 ## Design notes
 
@@ -235,10 +284,44 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
 
 ## Not covered
 
-- Real tool gestures on a canvas (lasso geometry, eraser geometry, the select tool's grab zones,
-  pen strokes split at page edges) were read, not driven; only F-035 uses a real `Widget`. The
-  random test pushes the same commands the tools push, on an `Editor` alone.
-- PDF pages in the random test (pages with a `PdfSource`, Insert PDF's macro): read only.
+**What the claim "undo is exact" rests on, and what it does not** (corrected by the verifier after
+reading `a04_fuzz.cpp`):
+
+- It rests on commands pushed on an `Editor` alone. All 17 command classes of `commands.h` are
+  reached: 13 pushed directly, `ReleaseSelectionCommand`, `PasteCommand`, `CutCommand` and
+  `DeleteCommand` through `Editor::releaseSelection`, `sendSelectionToBack`, `paste`, `cut`,
+  `deleteSelection`. The order of the pushes is the one the reviewer read from the tools and the
+  canvas; **no tool is driven**. Real gestures on a `Widget` were run only for F-034 (two drags),
+  F-035 (a text opened and closed), F-036 (cut, undo, redo, paste) and the mid-gesture probe.
+  Lasso geometry, eraser geometry, the select tool's grab zones and pen strokes split at page
+  edges were read, not run.
+- **Strokes**: 1 to 6 points, random colour, width, solid or dashed, sometimes filled; the cap
+  style is always the default. Compared in full (points, pressures, pattern, width, colour, cap,
+  fill).
+- **Text**: added with `AddElementCommand`, then moved, turned, resized, recoloured and given
+  fonts inside selections. The text tool's own "Edit text" macro (remove, add again) is not in the
+  random test (the eraser's macro, of the same shape, is); see F-035 for what that macro does.
+- **Pictures**: only small pictures made in memory and pasted through `Editor::paste`
+  (`Editor::imageSelection`), so always inside a selection first. No picture with file bytes
+  (`Image::m_data`, as a picture read from a file or inserted from one has); the comparison
+  looks at a picture's size, cache key and matrix, not at its pixels or bytes.
+- **The selection**: taken from one page (as in the application), moved within and across pages,
+  put back, turned, resized. The comparison covers its page and its elements, **not its box**
+  (`m_boxAngle`, the lasso polygon, the buffer): that undoing a turn also puts the drawn frame
+  back was not checked by anyone.
+- **PDF pages**: none in the reviewer's test. The verifier's `v04_pdf_undo` covers page add,
+  remove, move, duplicate and settings, strokes and a selection moved between pages on a
+  document with PDF pages (see "How this was checked"). Still read only: Insert PDF's macro as
+  `MainWindow` builds it (`mainwindow.cpp:1333`; the project's `insertPdfIsOneUndo` tests one
+  undo of it) and Paste Page (`widget.cpp:2150`).
+- **Numbers** are compared within 1e-6; states that differ only in the last digits are counted
+  (they occur only after merged transforms, largest 3.4e-13), not failed.
+- Not in either random test: `Editor::setDocument`, a failed background save
+  (`QUndoStack::resetClean`, ADR 0033), undo asked for while a macro is open, the eraser's or
+  text tool's macro left open by an interrupted gesture.
+
+Otherwise not covered:
+
 - When copies of unsaved work are written and `Autosave::finishSave` (ADR 0033): read only; the
   random test checks `setSaved()`/`isModified()` on the editor, not the background save.
 - What the page buffers show after undo and redo (the renderer), and anything on threads.
@@ -247,3 +330,12 @@ ADRs: 0006, 0010, 0011, 0016, 0024, 0028, 0029, 0030 (the part on merged moves),
   pushes nothing itself), not read through.
 - `geometry.cpp` was read for NaN and zero-length cases (none crashes), not fuzzed.
 - No static checker and no TSan run by me (other areas own those).
+- By the verifier: F-036's wrong Paste after a Saved-list Copy could not be run, because the
+  offscreen platform never reports that QInk owns the clipboard (the Copy Page form was run).
+  The files in "Files read" were not all read again; the verifier read the lines each finding
+  names, their callers, and the random test.
+
+## Dropped after verification
+
+None. F-037 and F-038 are kept as latent defects that no caller reaches at this commit (their
+titles say so); F-039 is a duplicate of a part of F-018 and is for the main session to merge.

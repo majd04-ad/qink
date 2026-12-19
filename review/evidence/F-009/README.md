@@ -64,3 +64,5 @@ shows, since the AppImage bundles no GTK or KDE platform theme plugin); the GTK 
 GTK portal dialog when the user removes the suffix from the proposed name (GTK selects the name
 up to the last dot). The Windows and macOS dialogs and KDE's own dialog add `.qink` to a name
 whose ending they do not know as a file type.
+
+Note (verifier v01): the proof was built with `tests/cursors.qrc` among the sources, as `tst_commands` has it; if the cursor images are reported missing, add `target_sources(tst_f009_save_other_file PRIVATE cursors.qrc)` after the `qink_add_test` line.

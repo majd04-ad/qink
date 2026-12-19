@@ -33,3 +33,5 @@ Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 208ms
 ```
 
 Expected after a fix: Save asks (or becomes Save As) for a document from a newer version.
+
+Note (verifier v01): the proof was built with `tests/cursors.qrc` among the sources, as `tst_commands` has it; if the cursor images are reported missing, add `target_sources(tst_f012_newer_version PRIVATE cursors.qrc)` after the `qink_add_test` line.

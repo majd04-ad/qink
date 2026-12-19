@@ -88,3 +88,5 @@ reader refuses a file that holds one, raw or as `&#xb;`. That is a defect of its
 import side: Xournal++ writes a text's control characters raw (`XmlTextNode::writeOut` replaces
 only `&`, `<`, `>`) and reads them back, QInk cannot open such a `.xopp` at all. U+007F to
 U+009F are written and read without trouble.
+
+Note (verifier v01): the proof was built with `tests/cursors.qrc` among the sources, as `tst_commands` has it; if the cursor images are reported missing, add `target_sources(tst_f008_control_character PRIVATE cursors.qrc)` after the `qink_add_test` line.

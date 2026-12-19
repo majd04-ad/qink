@@ -37,3 +37,5 @@ Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted, 1715ms
 ```
 
 Expected after a fix: the work is in `discarded/`, up to date.
+
+Note (verifier v01): the proof was built with `tests/cursors.qrc` among the sources, as `tst_commands` has it; if the cursor images are reported missing, add `target_sources(tst_f014_discard PRIVATE cursors.qrc)` after the `qink_add_test` line.

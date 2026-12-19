@@ -1,17 +1,21 @@
 # Area 01: Saving and loading
 
-Status: DRAFT (unverified)
+Status: VERIFIED
 Reviewer: a01
+Verifier: v01
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
-13 findings: 2 critical (F-008, F-009), 2 high (F-010, F-011), 3 medium (F-012, F-013, F-029),
-6 low (F-014, F-015, F-030, F-031, F-032, F-033). All are proven by a test under
-`review/evidence/F-NNN/`; every test was built against the Clang ASan+UBSan build of the
-reviewed commit and run as an unprivileged user on the offscreen platform.
+12 findings: 2 critical (F-008, F-009), 2 high (F-010, F-011), 2 medium (F-012, F-013),
+6 low (F-014, F-015, F-030, F-031, F-032, F-033). One more, F-029 (medium), was dropped by the
+verifier as a recorded decision and is under "Design notes". All are proven by a test under
+`review/evidence/F-NNN/`; the reviewer built every test against the Clang ASan+UBSan build of
+the reviewed commit, the verifier rebuilt and re-ran every one against the GCC Debug build,
+as an unprivileged user on the offscreen platform. No severity was changed.
 
-Other reviewers reported three of these independently while this file was being written; the
-main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. F-023 (the
-`font` attribute) is FF-3 below, F-018 (numbers not checked) is FF-4.
+Twins in other files, for the main session to merge (not merged here): F-013 is F-028 in
+`02-untrusted-input.md`; F-012 and F-024 in `14-format-freeze.md` are two sides of one gap;
+F-022 was taken for F-008's defect and left unused. F-023 (the `font` attribute) is FF-3 below,
+F-018 (numbers not checked) is FF-4.
 
 ## Files read
 - `/opt/qink-review/BRIEF.md`, `CLAUDE.md`: fully
@@ -504,7 +508,9 @@ Checked and found right (by test where a test is named, otherwise by reading):
   intact and no temporary file left after a write that fails part way
   (`tst_f029_in_place_write.cpp`, first test, with `RLIMIT_FSIZE`). QSaveFile flushes the data to
   disk before the rename (it ignores an fsync error) and does not sync the folder: after a power
-  cut the file is the old or the new one. The exception is F-029.
+  cut the file is the old or the new one. The exception is the in-place write of ADR 0031 (was
+  F-029, see "Design notes"). *Spot-checked by the verifier*: that first test re-run, old file
+  intact and only `notes.qink` in the folder.
 - **Symlinks, read-only files, folders, devices**: QSaveFile follows a symlink and replaces its
   target (the link stays); an existing read-only file and a folder as target are refused with
   "Couldn't save". Network and FAT folders were not tried.
@@ -519,12 +525,21 @@ Checked and found right (by test where a test is named, otherwise by reading):
   caps and see-through colour; text with font, spaces, tabs and a turned, scaled matrix; picture
   with a matrix) comes back equal to 6 significant digits and is stable from the first save on.
 - **Locale, NaN, inf**: no number depends on the locale (checked with a German default locale).
+  *Spot-checked by the verifier*: with `QLocale::setDefault(German)` a stroke and a turned text
+  are written with points (`width="1.25"`, `10.5 20.25`) and read back to the same XML. The C
+  library has no German locale on this machine, so `LC_NUMERIC` could not be set by either of
+  us; by reading, `src/core` (PDF export aside) turns numbers into text and back only with
+  `QString::number`, `toDouble()` and `QLocale::c()`, none of which follows it.
   `nan`, `inf`, `-inf` are written and read as such (see FF-4, F-018).
 - **Recovery**: a copy is never bound to a file that changed (fingerprint); locks of a crashed
   process are judged by QLockFile (PID, host, boot), with the Flatpak limit ADR 0032 names;
   copies and descriptions are written atomically; a write carries its stamp, so a late write
   does not count newer work as kept (read, and `tst_commands`). What does not hold: F-010,
-  F-014, F-015, F-030, F-033.
+  F-014, F-015, F-030, F-033. *Spot-checked by the verifier* with a test of its own: a copy of
+  `notes.qink` restored after the file was rewritten, after one byte of it was changed with size
+  and time kept, and after it was deleted gives an untitled document each time, and Save asks
+  for a name; unchanged, it is "notes" again. The promise has the gap of F-010 and F-009 (b):
+  the file checked (`X.xopp`, `X.moj`) is not the file Save writes (`X.qink`).
 - **Export to `.xopp` and `<file>.bg.pdf`**: the PDF is written first and put back if the
   `.xopp` fails (`failedExportLeavesThePdfBesideAsItWas`). A crash between the two leaves the new
   PDF beside the old `.xopp`.
@@ -585,6 +600,15 @@ Checked and found right (by test where a test is named, otherwise by reading):
 
 ## Notes for other areas
 
+- Untrusted input (a02), found by the verifier and not numbered: a `.xopp` whose text holds a
+  control character (U+000B, U+000C, U+0001 ...) cannot be opened at all. Xournal++ writes such
+  characters raw (`XmlTextNode::writeOut` replaces only `&`, `<`, `>`) and reads them back;
+  QInk's reader refuses the file. Proof: `review/evidence/F-008/tst_v01_f008_routes.cpp`,
+  rows "raw VT", "raw FF", "raw U+0001" (`loadXopp: false`). Low: nothing is lost, the import
+  is refused. The fix of F-008 (clean the text) should cover reading too.
+- Release (a09 or whoever owns packaging): the AppImage bundles no GTK or KDE platform theme
+  plugin (`release.yml` does not set `DEPLOY_PLATFORM_THEMES`), so it shows Qt's own file
+  dialogs on every desktop; see F-009 for why that matters.
 - Untrusted input (a02): `readPagePart` drops `stroke` elements whose `tool` is not `pen`
   without a word; `.xopp` import drops strokes with fewer than two points or an odd number of
   coordinates silently.
@@ -608,12 +632,20 @@ Checked and found right (by test where a test is named, otherwise by reading):
   `.qink`, F-009) is from reading and memory of Qt, not from a run. Here Qt's own dialog was run.
 - A really full disk, a power cut, FAT and network folders: a write cut short was simulated with
   `RLIMIT_FSIZE`; fsync behaviour is from reading Qt's QSaveFile.
-- Xournal++'s source was not fetched; `.xopp` findings compare QInk with itself and with the
-  constants in `xopp.cpp`. Real Xournal++ files beyond `tests/data/strokes.xoj` were not tried.
+- Xournal++'s source was not fetched by the reviewer; the verifier fetched it (commit 3d18ea0)
+  and checked F-031 and F-032 against it. Xournal++ itself was not run, and real Xournal++
+  files beyond `tests/data/strokes.xoj` were not tried.
 - Saved drawings (`snippetstore`): read only. Clipboard format: read; only the failure of F-008
   follows from it, not run.
 - Recovery with two running processes, pruning after a week and the generation logic: read, not
   run beyond the tests above.
+
+- Verifier: the evidence READMEs were checked by reading against `tests/CMakeLists.txt`
+  (`qink_add_test`, the library named, no path outside the repository), not by a build from a
+  clean checkout; the tests themselves were built with the review's kit, which also adds
+  `tests/cursors.qrc`. The GTK, KDE, Windows and macOS Save dialogs (F-009) and PowerPoint's
+  and Word's clipboard (F-008) were not run. Three of the claims under "Questions asked" were
+  spot-checked (marked there); the others were not checked again.
 
 ## Dropped after verification
 

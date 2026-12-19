@@ -10,5 +10,8 @@
   "F-003": {
     "fix_group": "",
     "depends_on": []
+  },
+  "F-039": {
+    "duplicate_of": "F-018"
   }
 }

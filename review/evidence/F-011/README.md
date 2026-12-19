@@ -34,3 +34,5 @@ Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 281ms
 ```
 
 Expected after a fix: B is asked before it replaces a file that changed since it was opened (or the second window is refused).
+
+Note (verifier v01): the proof was built with `tests/cursors.qrc` among the sources, as `tst_commands` has it; if the cursor images are reported missing, add `target_sources(tst_f011_two_windows PRIVATE cursors.qrc)` after the `qink_add_test` line.
