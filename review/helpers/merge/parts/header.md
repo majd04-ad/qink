@@ -15,7 +15,7 @@ Ticked once the area's findings have been verified by a second reviewer and merg
 - [ ] 2. Untrusted input (`review/areas/02-untrusted-input.md`, `02-untrusted-input-fuzzing.md`)
 - [x] 3. Threads (`review/areas/03-threads.md`)
 - [x] 4. Document model and undo (`review/areas/04-model-undo.md`)
-- [ ] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
+- [x] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
 - [ ] 6. Tools (`review/areas/06-tools.md`)
 - [ ] 7. Input (`review/areas/07-input.md`)
 - [ ] 8. UI (`review/areas/08-ui-windows.md`, `08-ui-panels.md`)

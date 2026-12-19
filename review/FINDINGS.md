@@ -15,7 +15,7 @@ Ticked once the area's findings have been verified by a second reviewer and merg
 - [ ] 2. Untrusted input (`review/areas/02-untrusted-input.md`, `02-untrusted-input-fuzzing.md`)
 - [x] 3. Threads (`review/areas/03-threads.md`)
 - [x] 4. Document model and undo (`review/areas/04-model-undo.md`)
-- [ ] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
+- [x] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
 - [ ] 6. Tools (`review/areas/06-tools.md`)
 - [ ] 7. Input (`review/areas/07-input.md`)
 - [ ] 8. UI (`review/areas/08-ui-windows.md`, `08-ui-panels.md`)
@@ -28,7 +28,7 @@ Ticked once the area's findings have been verified by a second reviewer and merg
 
 State at 2026-12-19 08:05 UTC (fifth 5-hour window, begun 08:00 UTC; the fourth ended at about 03:37 UTC and stopped v03, v05, v06 and a02fuzz, all resumed at 08:03 UTC; the helpers were stopped by the usage limit at about
 14:52, 15:05 and 22:30 UTC on Dec 18 and the machine was restarted twice in between, keeping its disk).
-Done and merged: areas 1, 2 (reading half), 3, 4 and 14. Drafted, with their verifiers running: areas 2 (fuzzing), 5 and 6. Resumed 08:20 UTC: a07. Stopped and to be resumed with `SendMessage`: a08a, a08b, a09, a10a,
+Done and merged: areas 1, 2 (reading half), 3, 4, 5 and 14. Drafted, with their verifiers running: areas 2 (fuzzing) and 6. Resumed 08:20 UTC: a07; 08:30 UTC: a08a. Stopped and to be resumed with `SendMessage`: a08b, a09, a10a,
 a10b, a11, a13. Not started: area 12 and the verifiers of areas 7 to 11 and 13. Earlier: the three builds exist and their test runs are done (see
 `review/tools.md`); findings F-001 to F-003 are verified (`review/areas/00-baseline.md`). Fifteen
 area reviewers were started at about 14:45 UTC; twelve were stopped after about seven minutes by the
@@ -87,7 +87,7 @@ given `VERIFY.md`) are listed here as they are started:
 | `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | done, merged |
 | `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
 | `03-threads.md` | a0f4c272b863e6276 (tag v03) | done, merged |
-| `05-canvas-drawing.md` | a0b345a8e2f911902 (tag v05) | started 03:30 UTC Dec 19 |
+| `05-canvas-drawing.md` | a0b345a8e2f911902 (tag v05) | done, merged |
 | `06-tools.md` | a428f32fc8abf30cf (tag v06) | started 03:35 UTC Dec 19 |
 | `02-untrusted-input-fuzzing.md` | a46721a54173d1f4e (tag v02f) | started 08:10 UTC Dec 19 |
 
@@ -135,7 +135,10 @@ Fix one group on one small branch at a time, in this order. Inside a group, fix 
 | G-07 | Xournal++ export fidelity | F-031, F-032 | |
 | G-08 | Undo steps and the model's traps | F-034, F-035, F-036, F-037, F-038 | |
 | G-09 | Threads and the life of a window: writing a file must not change shared pages; a closed window is deleted | F-041, F-043 | |
-| G-20 | The tests themselves | F-001, F-003, F-002 | |
+| G-10 | What is painted while the pen is down: page pictures on whole device pixels at fractional scales, repaint rects large enough | F-053, F-055 | |
+| G-11 | Cost of the pen path in long documents and long strokes; the canvas height limit | F-054, F-056, F-062, F-057 | |
+| G-12 | Pixel budgets on the canvas (page pictures and the selection picture at high zoom); the canvas half of F-006's cure | F-059, F-058 | best together with G-04's F-006 |
+| G-20 | The tests themselves | F-001, F-003, F-002, F-060 | |
 
 ## Findings
 
@@ -883,6 +886,7 @@ the root may get one), is skipped with all it holds
 - **Related**: CLAUDE.md section 5 ("strokes remain crisp at arbitrary fractional display scales", and section 2's run at `QT_SCALE_FACTOR=1.25`): this is a breach of that rule with a visible, passing effect; ADR 0042 (pen path); F-055 (the rect itself too small); F-054 (same branch; one paint routine for both branches settles both); area 06 (the shape tools' several rects a move).
 - **Format impact**: no
 - **Verification**: confirmed in substance, corrected in figures, cause and fix. Rebuilt and re-ran the reviewer's test (same counts), found its reference (`update()` with the pen down) is itself displaced, wrote `tst_repaintvsidle.cpp` comparing with the idle picture on pixels the gesture does not touch, and a plain-Qt control that separates QInk's cut-out copy from Qt's own two clip paths and shows that placing the picture on whole device pixels gives 0. The reviewer's note about the shape tools at 1.5 is this defect and is now part of it. Severity kept at medium as a broken CLAUDE.md rule with a visible effect; nothing is lost and the screen is right after each gesture, so it is at the low end of medium.
+- **Fix group**: G-10
 
 ### F-058 · medium · Canvas and drawing · Select All at a high zoom takes hundreds of megabytes and stops the window for over a second; on a 250 % display the selected ink is blurred
 
@@ -897,6 +901,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0042 ("What is left", first item); CLAUDE.md section 5 (pixmaps scaled by `devicePixelRatioF()`); F-059 (the same missing bound on the page's picture; one pixel limit can serve both); F-006 (a separate defect, the page size taken from a file unchecked: Select All on such a page is one more place where its size becomes pixels, and the bound proposed here stops that too, so this is where the selection's half of F-006's cure belongs; F-006's own bound on the page size does not help here, where the page is an ordinary A4); F-021 (not related beyond the theme: it counts the pixels of pictures stored in a file, decoded when the file is read); area 06 (select tool).
 - **Format impact**: no
 - **Verification**: read `Selection::updateBuffer` and `Selection::paint` (fixed factor 2, no bound, drawn stretched to the selection's rect) and all its callers; re-ran `selectionPictureIsBounded` on the optimized build at zoom 4 (102 MB, 217 ms) and zoom 5 (160 MB, 338 ms), which fit the reviewer's 642 MB and 1.4 s at zoom 10 (not run at 10, to spare the shared machine), and `selectionPictureFollowsTheDisplayScale` at scale 2.5 (4 picture pixels a point where the screen has 5: FAIL). Reached from the interface without any crafted file. The 13.9 "real-size" zoom of the draft was dropped from the text: it needs a screen of 360 logical pixels an inch and the calibration at its limit. Separate from F-006 and F-021, see Related. Severity medium kept: a wait of over a second and hundreds of MB from Select All at a high zoom, and a breach of CLAUDE.md's rule on `devicePixelRatioF()` that shows on displays scaled above 200 %.
+- **Fix group**: G-12 (after F-059)
 
 ### F-059 · medium · Canvas and drawing · At the largest zoom one visible A4 page takes 800 MB on a 200 % display and 1.25 GB at 250 %: visible pages have no memory limit
 
@@ -911,6 +916,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-006 (a separate defect with the same end: there a page size from a file is not checked, here the page is ordinary and zoom times display scale make the pixels. F-006's proposed bound on the page size, 14,400 pt, does not bound the picture: 14,400 x 14,400 pt is 829 MB at zoom 1, and an A4 page is 800 MB at zoom 10 on a 200 % display. The pixel bound proposed here, in `PageRenderer`, is the place where the canvas half of F-006's cure belongs; F-006's text names this case in its Related line); F-021 (not the same: pixels of pictures stored in a file, counted when the file is read; nothing in its fix touches the canvas); F-018 (sizes from a file); F-058; ADR 0042 (256 MB budget, "up to 54 MB a page", which is an A4 page at zoom 2.6 on a 200 % display: the ADR did not look at the largest zoom); CLAUDE.md section 1 and 7 (double-buffered canvas).
 - **Format impact**: no
 - **Verification**: read `Page::pixelWidth/pixelHeight`, `PageRenderer::placeholder`, `emptyOverlay` and the kept-pages budget (it counts only pages beyond the view); re-ran the evidence function at scale 1, zoom 10 and at scale 2, zoom 5: both 5,950 x 8,420 = 200 MB (process peak 227 and 237 MB), so the size is the plain product and 801 MB at scale 2 and 1,252 MB at 2.5 follow; those two were not run, to spare the shared machine. Zoom 10 is reached through the interface. What happens when the picture cannot be made was checked by reading only: `placeholder()` stores the null pixmap, `bufferZoom()` gives 0 for it, `paintStroke` returns, both paint branches fill the page with its paper colour; no null picture is dereferenced, the stroke still goes into the document, the user writes without seeing ink. On Linux the more likely end is the system killing the process (memory is handed out before it is there). Separate from F-006 and F-021, see Related. Severity medium kept: gigabytes from zooming in on an ordinary page on any 200 % display (every Mac), without a crafted file.
+- **Fix group**: G-12
 
 ### F-001 · medium · Tests · Running the tests as root replaces the `/dev/full` device with a regular file
 
@@ -1424,6 +1430,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0042 (its "one pen event" row measures the event without the repaint that follows; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is true as written, it says nothing about the page count); ADRs 0039-0041 (the 5,421-page stress file); F-053 (same branch); F-056.
 - **Format impact**: no
 - **Verification**: read the loop and `PageLayout::pageLeft`/`widestPage` (as described: pages x pages steps a paint event in the pen's branch only), rebuilt the test against the optimized build and re-ran it with rows added for 100, 500, 1,000 and 2,000 pages (README); the reviewer's figures reproduce (19.6 against 19.5 ms, 65.6 against 62.7 ms). Severity lowered from medium to low: nothing is lost, and up to 1,000 pages, the long document one meets, the cost is 2.2 ms and cannot be seen; it is plain to see only in documents of 3,000 pages and more, which are rare, though the project's own stress file is one of them. If the owner counts that file as supported use, this is medium.
+- **Fix group**: G-11
 
 ### F-055 · low · Canvas and drawing · The edge of a thick stroke is cut off on the screen until the pen is lifted, and a stroke that left the page looks different until then
 
@@ -1438,6 +1445,7 @@ the root may get one), is skipped with all it holds
 - **Related**: F-053; ADR 0042.
 - **Format impact**: no
 - **Verification**: read `PenTool::move` and `finishStrokePart` (as quoted; `QRect::normalized()` does give up a pixel on each side when it swaps, and the pressure factor goes up to `m_maxWidthMultiplier = 1.25`); rebuilt and re-ran both functions at scale 1, where the comparison with `update()` is sound: 2,874 and 2,249 pixels, as claimed. Case (a) needs a thick pen, a high zoom and full pressure together, case (c) is the difference between the look segment by segment and the final look, which every stroke goes through at pen-up anyway; both heal at pen-up. Low kept.
+- **Fix group**: G-10
 
 ### F-056 · low · Canvas and drawing · A pen event costs more the longer the stroke already is: ten times ADR 0042's figure after 8,000 points
 
@@ -1452,6 +1460,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0042 (table row "One pen event 0.009-0.022 ms"; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is about the page and stays true; the stroke's own length is what it does not mention); F-054.
 - **Format impact**: no
 - **Verification**: read `Stroke::paint` (the loop sets the pen and sums the dash offset for every segment and draws only the last when `last` is true) and its only per-move caller `PageRenderer::paintStroke`; re-ran the evidence function on the optimized build: 0.0135 ms a move for the first 800 moves, 0.109 ms for the last 800 of 8,000, FAIL as claimed. Title corrected (the ADR is not contradicted). No effect a user can see; kept as low because the owner asked for per-event work to be flagged.
+- **Fix group**: G-11
 
 ### F-057 · low · Canvas and drawing · In a document of thousands of pages the last pages cannot be reached once the zoomed canvas is taller than 16,777,215 pixels
 
@@ -1466,20 +1475,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADRs 0039-0041 (long documents are a stated goal); F-054; F-006 (page sizes from a file: one very tall page passes the same limit).
 - **Format impact**: no
 - **Verification**: read `resize(getWidgetGeometry().size())` at the three places and `PageLayout::canvasSize`; re-ran the evidence function (widget 16,777,215 px high where 17,237,990 are needed; the scroll bar ends at 16,776,631, and Last Page and `scrollDocumentToPageNum(last)` both end on page 5,840 of 6,000). Checked that the zoom is reached through the interface and what the largest zoom is (10; real-size zoom can exceed it only on a screen reporting over 360 logical pixels an inch with the calibration at its limit of 2). Page counts added for zoom 1, fit-width and 10. Severity lowered from medium to low: it takes 2,000 pages at the largest zoom, or 4,700 and more at the opening zoom on a large screen; zooming out is the way round, and nothing is lost. If the owner counts the 5,421-page stress file as supported use, this is medium: that file loses its last pages at an everyday zoom.
-
-### F-060 · low · Canvas and drawing · UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)
-
-- **Where**: `src/app/canvas/widget.cpp:1495`, `:1499` (`Widget::eventFilter`), `:1552` (`Widget::viewEvent`); the fixture at `tests/tst_commands.cpp:143` (and the same in `tests/tst_drawing.cpp`)
-- **Status**: proven (ASan)
-- **What is wrong**: `Widget` filters the events of `m_scrollArea->viewport()` and, for every event, calls `m_scrollArea->viewport()` again to compare. When the scroll area is destroyed as a visible top-level window, `~QWidget` hides it, the hide sends events (`WindowDeactivate`, `Hide`) to the viewport, and the filter then makes a member call on an object whose `QAbstractScrollArea` part is already destroyed. That is undefined behaviour by the letter (in practice harmless: `viewport()` is not virtual and reads the d-pointer, which lives until `~QObject`).
-- **How it fails**: only where the scroll area is a visible top-level window when it dies, which is what the tests' `Canvas` fixture does (`QScrollArea area;` by value, `area.show()`): the ASan+UBSan run prints the three reports in `tst_commands`, `tst_drawing` and `tst_commands_scaled`. Judged by reading and by test for the real window: `MainWindow` makes the scroll area its central widget (`mainwindow.cpp:150-151`), so it is never a top-level window; when the main window is hidden or closed the events reach the viewport while the scroll area is whole, and when the main window is destroyed its children are already hidden and get no such event. The evidence test shows no report for that ownership, closed first or destroyed while shown. Today the question does not even arise, as a closed `MainWindow` is never deleted (F-043). So: no user-visible effect; the cost is noise that hides real UBSan reports, and a trap for whoever embeds the canvas otherwise.
-- **Evidence**: `review/evidence/F-060/` (`tst_canvasteardown.cpp`, README with the report and stack). `UBSAN_OPTIONS=print_stacktrace=1 build-asan/bin/tst_canvasteardown scrollAreaIsTheWindow` prints the reports; `... scrollAreaIsTheCentralWidget` prints none.
-- **Why it happens**: `if (watched == m_scrollArea->viewport() && event->type() == QEvent::Paint)` (1495), `if (watched == m_scrollArea->viewport() && viewEvent(event))` (1499), `QWidget *viewport = m_scrollArea->viewport();` (1552). The canvas is a child of the viewport, so it is deleted only in `~QObject` of the viewport's parent chain, after `~QWidget` of the scroll area has hidden the window; `~Widget` does not take the filter off.
-- **Suggested fix**: remember the viewport once (`QPointer<QWidget> m_viewport` set in the constructor) and compare `watched == m_viewport`; `viewEvent` can use `static_cast<QWidget *>(watched)`. Or make the tests' fixture own the scroll area as `MainWindow` does. Either removes the nine reports.
-- **Test to add**: none new; the ASan+UBSan run of `tst_commands`, `tst_drawing` and `tst_commands_scaled` is the test (it should print no `runtime error`), best made a CI job with `-fno-sanitize-recover=undefined` once the reports are gone.
-- **Related**: F-043 (area 03: closed windows are never deleted; if that is fixed with `WA_DeleteOnClose`, windows will be destroyed after `close()`, which the evidence test shows to be clean); area 12 (tests): **this finding belongs to the Tests area**, the application cannot reach it (see Verification); the main session may move it there.
-- **Format impact**: no
-- **Verification**: rebuilt the evidence with ASan+UBSan and re-ran it: `scrollAreaIsTheWindow` prints the three reports (`widget.cpp:1495:34`, `1499:34`, `1552:39`), `scrollAreaIsTheCentralWidget` (closed then deleted, and deleted while shown) prints none. Checked by reading that no ownership of the application reaches it: the scroll area is always `new QScrollArea(this)` of a `MainWindow` (`mainwindow.cpp:150`), also for New Window and Clone Window (`:2124`, `:2133`); a `MainWindow` is never deleted (F-043), a window closed during a gesture or a glide is only hidden, and at quit `~QApplication` destroys the windows' native parts without running any destructor, so the scroll area is whole whenever its viewport gets an event. In `~QWidget` (Qt 6.8.3 `qwidget.cpp:1505-1579`) the only events sent before the children are deleted go to a widget that is a visible window (`close()`), or come from `sendSyntheticEnterLeave` for a visible child; a `MainWindow` deleted while shown hides first, so its scroll area is no longer visible when its turn comes. One order would reach it and does not occur in the application: deleting the scroll area alone while its window stays shown with the pointer over the canvas. So it is test-only: low, and a matter for the tests' fixture (or the one-line change in `Widget`).
+- **Fix group**: G-11
 
 ### F-062 · low · Canvas and drawing · Every pen, mouse and touch event asks the window system for the keyboard state
 
@@ -1494,6 +1490,7 @@ the root may get one), is skipped with all it holds
 - **Related**: ADR 0042 (pen path); area 07 (input); F-056.
 - **Format impact**: no
 - **Verification**: decided by reading Qt 6.8.3's platform plugins, lines above: a synchronous round trip to the X server for every pen, mouse and touch event on xcb, cheap on Windows and macOS, Wayland not checked (sources absent). Real on xcb, so kept; it stays `unproven` because the cost can only be measured on an X11 session, which the review's rules exclude. On a local X server a round trip is of the order of the pen event itself or a few times it, so low is right.
+- **Fix group**: G-11
 
 ### F-002 · low · Tests · The tests do not compile without warnings under Clang (6 warnings), which the macOS job uses
 
@@ -1524,6 +1521,21 @@ the root may get one), is skipped with all it holds
 - **Format impact**: no
 - **Verification**: the three failures are in the root run's log; the same binaries pass when run through an unprivileged user.
 - **Fix group**: G-20 (after F-001)
+
+### F-060 · low · Tests · UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)
+
+- **Where**: `src/app/canvas/widget.cpp:1495`, `:1499` (`Widget::eventFilter`), `:1552` (`Widget::viewEvent`); the fixture at `tests/tst_commands.cpp:143` (and the same in `tests/tst_drawing.cpp`)
+- **Status**: proven (ASan)
+- **What is wrong**: `Widget` filters the events of `m_scrollArea->viewport()` and, for every event, calls `m_scrollArea->viewport()` again to compare. When the scroll area is destroyed as a visible top-level window, `~QWidget` hides it, the hide sends events (`WindowDeactivate`, `Hide`) to the viewport, and the filter then makes a member call on an object whose `QAbstractScrollArea` part is already destroyed. That is undefined behaviour by the letter (in practice harmless: `viewport()` is not virtual and reads the d-pointer, which lives until `~QObject`).
+- **How it fails**: only where the scroll area is a visible top-level window when it dies, which is what the tests' `Canvas` fixture does (`QScrollArea area;` by value, `area.show()`): the ASan+UBSan run prints the three reports in `tst_commands`, `tst_drawing` and `tst_commands_scaled`. Judged by reading and by test for the real window: `MainWindow` makes the scroll area its central widget (`mainwindow.cpp:150-151`), so it is never a top-level window; when the main window is hidden or closed the events reach the viewport while the scroll area is whole, and when the main window is destroyed its children are already hidden and get no such event. The evidence test shows no report for that ownership, closed first or destroyed while shown. Today the question does not even arise, as a closed `MainWindow` is never deleted (F-043). So: no user-visible effect; the cost is noise that hides real UBSan reports, and a trap for whoever embeds the canvas otherwise.
+- **Evidence**: `review/evidence/F-060/` (`tst_canvasteardown.cpp`, README with the report and stack). `UBSAN_OPTIONS=print_stacktrace=1 build-asan/bin/tst_canvasteardown scrollAreaIsTheWindow` prints the reports; `... scrollAreaIsTheCentralWidget` prints none.
+- **Why it happens**: `if (watched == m_scrollArea->viewport() && event->type() == QEvent::Paint)` (1495), `if (watched == m_scrollArea->viewport() && viewEvent(event))` (1499), `QWidget *viewport = m_scrollArea->viewport();` (1552). The canvas is a child of the viewport, so it is deleted only in `~QObject` of the viewport's parent chain, after `~QWidget` of the scroll area has hidden the window; `~Widget` does not take the filter off.
+- **Suggested fix**: remember the viewport once (`QPointer<QWidget> m_viewport` set in the constructor) and compare `watched == m_viewport`; `viewEvent` can use `static_cast<QWidget *>(watched)`. Or make the tests' fixture own the scroll area as `MainWindow` does. Either removes the nine reports.
+- **Test to add**: none new; the ASan+UBSan run of `tst_commands`, `tst_drawing` and `tst_commands_scaled` is the test (it should print no `runtime error`), best made a CI job with `-fno-sanitize-recover=undefined` once the reports are gone.
+- **Related**: F-043 (area 03: closed windows are never deleted; if that is fixed with `WA_DeleteOnClose`, windows will be destroyed after `close()`, which the evidence test shows to be clean); area 12 (tests): **this finding belongs to the Tests area**, the application cannot reach it (see Verification); the main session may move it there.
+- **Format impact**: no
+- **Verification**: rebuilt the evidence with ASan+UBSan and re-ran it: `scrollAreaIsTheWindow` prints the three reports (`widget.cpp:1495:34`, `1499:34`, `1552:39`), `scrollAreaIsTheCentralWidget` (closed then deleted, and deleted while shown) prints none. Checked by reading that no ownership of the application reaches it: the scroll area is always `new QScrollArea(this)` of a `MainWindow` (`mainwindow.cpp:150`), also for New Window and Clone Window (`:2124`, `:2133`); a `MainWindow` is never deleted (F-043), a window closed during a gesture or a glide is only hidden, and at quit `~QApplication` destroys the windows' native parts without running any destructor, so the scroll area is whole whenever its viewport gets an event. In `~QWidget` (Qt 6.8.3 `qwidget.cpp:1505-1579`) the only events sent before the children are deleted go to a widget that is a visible window (`close()`), or come from `sendSyntheticEnterLeave` for a visible child; a `MainWindow` deleted while shown hides first, so its scroll area is no longer visible when its turn comes. One order would reach it and does not occur in the application: deleting the scroll area alone while its window stays shown with the pointer over the canvas. So it is test-only: low, and a matter for the tests' fixture (or the one-line change in `Widget`).
+- **Fix group**: G-20
 
 ### IDs not in the list above
 

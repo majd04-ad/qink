@@ -424,7 +424,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-053/tst_repaintvsidle.cpp",
-    "fix_group": "",
+    "fix_group": "G-10",
     "depends_on": [],
     "related": [
       "F-054",
@@ -445,8 +445,10 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-058/README.md",
-    "fix_group": "",
-    "depends_on": [],
+    "fix_group": "G-12",
+    "depends_on": [
+      "F-059"
+    ],
     "related": [
       "F-006",
       "F-021",
@@ -471,7 +473,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-059/README.md",
-    "fix_group": "",
+    "fix_group": "G-12",
     "depends_on": [],
     "related": [
       "F-006",
@@ -853,7 +855,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-054/",
-    "fix_group": "",
+    "fix_group": "G-11",
     "depends_on": [],
     "related": [
       "F-053",
@@ -874,7 +876,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-055/README.md",
-    "fix_group": "",
+    "fix_group": "G-10",
     "depends_on": [],
     "related": [
       "F-053",
@@ -893,7 +895,7 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-056/README.md",
-    "fix_group": "",
+    "fix_group": "G-11",
     "depends_on": [],
     "related": [
       "F-054",
@@ -913,31 +915,12 @@
     ],
     "status": "proven (test)",
     "evidence": "review/evidence/F-057/",
-    "fix_group": "",
+    "fix_group": "G-11",
     "depends_on": [],
     "related": [
       "F-006",
       "F-054",
       "ADR 0039"
-    ],
-    "format_impact": false
-  },
-  {
-    "id": "F-060",
-    "severity": "low",
-    "area": "Canvas and drawing",
-    "title": "UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)",
-    "where": [
-      "src/app/canvas/widget.cpp:1495",
-      "tests/tst_commands.cpp:143",
-      "tests/tst_drawing.cpp"
-    ],
-    "status": "proven (ASan)",
-    "evidence": "review/evidence/F-060/",
-    "fix_group": "",
-    "depends_on": [],
-    "related": [
-      "F-043"
     ],
     "format_impact": false
   },
@@ -951,7 +934,7 @@
     ],
     "status": "unproven",
     "evidence": "review/evidence/F-054/tst_penpathcost.cpp",
-    "fix_group": "",
+    "fix_group": "G-11",
     "depends_on": [],
     "related": [
       "F-056",
@@ -996,6 +979,25 @@
     ],
     "related": [
       "F-001"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-060",
+    "severity": "low",
+    "area": "Tests",
+    "title": "UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)",
+    "where": [
+      "src/app/canvas/widget.cpp:1495",
+      "tests/tst_commands.cpp:143",
+      "tests/tst_drawing.cpp"
+    ],
+    "status": "proven (ASan)",
+    "evidence": "review/evidence/F-060/",
+    "fix_group": "G-20",
+    "depends_on": [],
+    "related": [
+      "F-043"
     ],
     "format_impact": false
   }

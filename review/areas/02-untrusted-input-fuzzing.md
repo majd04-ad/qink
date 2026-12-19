@@ -134,7 +134,7 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
 
 ### F-065 · medium · Untrusted input · A file of about 1 MB takes tens of gigabytes without a question: the memory estimate is several times too low for empty elements
 
-- **Where**: `src/core/formats/sizelimit.h:24` (`XmlFactor`, used at `sizelimit.h:40`); the elements are made at `src/core/model/document.cpp:440-442` (pictures), `document.cpp:444-453` (texts) and by `pageOf` (pages)
+- **Where**: `src/core/formats/sizelimit.h:24` (`XmlFactor`, used at `sizelimit.h:40`); the elements are made at `src/core/model/document.cpp:440-443` (pictures), `document.cpp:445-453` (texts) and by `pageOf` (pages, `document.cpp:603`)
 - **Status**: proven (test)
 - **What is wrong**: ADR 0036 decides whether to ask ("very large, open anyway?") or to stop by
   an estimate of the memory a document needs: 7 times its page XML. The factor was measured on
@@ -148,7 +148,9 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   repeated it takes 29 GB, from a file of 0.9 MB. On 16 GiB and more, 1 GiB of XML opens without
   a question and takes about 50 GB, from a file of 1.6 MB (both computed from the measured
   factor, not run). The system then kills QInk or swaps until it is unusable; unsaved work in
-  other windows is left to the recovery copies.
+  other windows is left to the recovery copies. "Opening ..." shows meanwhile, but its Cancel is
+  looked at between pages only (F-061), so for the shapes that sit inside one page it does not
+  stop the reading (from the code; not run at that size).
 - **Evidence**: `review/evidence/F-065/` (`tst_f065_memory_estimate.cpp`, `observed.log`). Add
   `qink_add_test(tst_f065_memory_estimate QInkCore)` to `tests/CMakeLists.txt`, copy the file
   into `tests/`, build without sanitizers, run
@@ -174,8 +176,21 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   test, with `mallinfo2` where there is glibc); and with the machine set to 1 GiB the open is
   stopped for size.
 - **Related**: ADR 0036, F-006 (a page of any size), F-021 (pixels are not counted), F-019,
-  F-020, F-052, ADR 0031 (pictures with no pixels are kept until the next save).
+  F-020, F-052, F-061 (Cancel between pages only), ADR 0031 (pictures with no pixels are kept
+  until the next save). A separate defect from F-021 and F-006, of the same class: memory that
+  ADR 0036's estimate does not count. There it is pixels (pictures, page buffers), here the
+  model's own objects, and the fix is in another place (a cost for each element and page in the
+  gate, where F-021 needs the pictures' pixel sizes and F-006 a bound on page sizes). The three
+  should be fixed with one idea of what the gate counts.
 - **Format impact**: no
+- **Verification**: re-ran the evidence with the GCC build, no sanitizer: the same numbers
+  (`<image/>` 480 MB taken for 70 MB estimated, 48.1 bytes for each byte of XML; `<text/>` 330 MB;
+  `<page/>` 365 MB; asked 0 times; strokes of one point 30 MB), `3 passed, 3 failed`. Read
+  `sizelimit.h`/`.cpp` (the stop is `7 * xml + other > memory / 2`, the question `xml + other >
+  1 GiB`), the reader (an element is made for every `<image>` and `<text>` tag, whatever it
+  holds) and ADR 0036 (the estimate is given as what the document needs, and the stop as what
+  holds a zip bomb back). The gigabyte figures follow from the measured factor and were not run.
+  Severity kept: resource exhaustion from hostile input, as F-021.
 
 ### F-048 · low · Untrusted input · Export Xournal++ draws a squeezed, turned picture with hundreds of times its own pixels, up to gigabytes
 

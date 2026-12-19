@@ -177,5 +177,44 @@
   "F-043": {
     "fix_group": "G-09",
     "depends_on": []
+  },
+  "F-053": {
+    "fix_group": "G-10",
+    "depends_on": []
+  },
+  "F-055": {
+    "fix_group": "G-10",
+    "depends_on": []
+  },
+  "F-054": {
+    "fix_group": "G-11",
+    "depends_on": []
+  },
+  "F-056": {
+    "fix_group": "G-11",
+    "depends_on": []
+  },
+  "F-062": {
+    "fix_group": "G-11",
+    "depends_on": []
+  },
+  "F-057": {
+    "fix_group": "G-11",
+    "depends_on": []
+  },
+  "F-059": {
+    "fix_group": "G-12",
+    "depends_on": []
+  },
+  "F-058": {
+    "fix_group": "G-12",
+    "depends_on": [
+      "F-059"
+    ]
+  },
+  "F-060": {
+    "fix_group": "G-20",
+    "depends_on": [],
+    "area": "Tests"
   }
 }

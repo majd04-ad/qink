@@ -14,4 +14,7 @@ Fix one group on one small branch at a time, in this order. Inside a group, fix 
 | G-07 | Xournal++ export fidelity | F-031, F-032 | |
 | G-08 | Undo steps and the model's traps | F-034, F-035, F-036, F-037, F-038 | |
 | G-09 | Threads and the life of a window: writing a file must not change shared pages; a closed window is deleted | F-041, F-043 | |
-| G-20 | The tests themselves | F-001, F-003, F-002 | |
+| G-10 | What is painted while the pen is down: page pictures on whole device pixels at fractional scales, repaint rects large enough | F-053, F-055 | |
+| G-11 | Cost of the pen path in long documents and long strokes; the canvas height limit | F-054, F-056, F-062, F-057 | |
+| G-12 | Pixel budgets on the canvas (page pictures and the selection picture at high zoom); the canvas half of F-006's cure | F-059, F-058 | best together with G-04's F-006 |
+| G-20 | The tests themselves | F-001, F-003, F-002, F-060 | |
