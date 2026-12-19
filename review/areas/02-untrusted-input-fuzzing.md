@@ -134,7 +134,7 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
 
 ### F-065 · medium · Untrusted input · A file of about 1 MB takes tens of gigabytes without a question: the memory estimate is several times too low for empty elements
 
-- **Where**: `src/core/formats/sizelimit.h:24` (`XmlFactor`, used at `sizelimit.h:40`); the elements are made at `src/core/model/document.cpp:440-443` (pictures), `document.cpp:445-453` (texts) and by `pageOf` (pages, `document.cpp:603`)
+- **Where**: `src/core/formats/sizelimit.h:24` (`XmlFactor`, used at `sizelimit.h:40`); the elements are made at `src/core/model/document.cpp:440-443` (pictures), `document.cpp:445-453` (texts) and by `pageOf` (pages, `document.cpp:605`)
 - **Status**: proven (test)
 - **What is wrong**: ADR 0036 decides whether to ask ("very large, open anyway?") or to stop by
   an estimate of the memory a document needs: 7 times its page XML. The factor was measured on
@@ -191,6 +191,78 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   holds) and ADR 0036 (the estimate is given as what the document needs, and the stop as what
   holds a zip bomb back). The gigabyte figures follow from the measured factor and were not run.
   Severity kept: resource exhaustion from hostile input, as F-021.
+
+### F-066 · medium · Untrusted input · An older file's picture that this build cannot decode is dropped without a word, and Save writes the file without it
+
+- **Where**: `src/core/model/image.cpp:54` (`Image::fromXml` does not look at what `loadFromData` returns), `src/core/model/document.cpp:440-443` (the picture is kept as an element with no pixels), `document.cpp:765-770` (left out when saving, with a log line only), `src/app/ui/mainwindow.cpp:1162-1178` (Save writes `<name>.qink`: over an older `.qink`, beside a `.moj`)
+- **Status**: proven (test)
+- **What is wrong**: files written before docversion 6 (every `.moj`, and every `.qink` from
+  before the ZIP container of ADR 0031, December 2026) hold their pictures inline as base64. If such a
+  picture does not decode in this build, the document opens all the same, the picture is not
+  there, nothing tells the user, and the next Save writes the file without the picture's bytes.
+  For a picture in a ZIP entry the same situation refuses the file, and ADR 0031 gives the
+  reason: "Opening a file without a picture it lacks: the next save would lose it for good."
+- **How it fails**: an older `.qink` with a sound PNG of 8200 x 8200 pixels inline (an A3 sheet
+  scanned at 600 dpi is larger): Qt 6's reader refuses any picture that needs more than 256 MB
+  (F-016), Qt 5, which MrWriter was built with, had no such limit, and `QT_IMAGEIO_MAXALLOC`
+  moves it. File > Open shows the page with its ink and without the picture; no message, an
+  empty status bar. File > Save writes the file again: 493
+  bytes where the picture's 216 KB were. The picture is gone for good. The same happens to a
+  picture whose data is damaged (a PNG cut to 70%: a JPEG cut short in a ZIP entry is shown as
+  far as it decodes and its bytes are written back; this one is dropped whole), and would
+  happen to an inline picture in a format this build has no plugin for. Opened from a `.moj`,
+  Save writes `<name>.qink` beside it, so the `.moj` keeps the picture; but nothing tells the
+  user that the new file lacks it, and the `.moj` is what one deletes after converting.
+- **Evidence**: `review/evidence/F-066/` (`tst_f066_inline_picture_lost.cpp`, links `QInkCore`;
+  `tst_f066_window_says_nothing.cpp`, links `QInkApp`; `observed.log`). Add
+  `qink_add_test(tst_f066_inline_picture_lost QInkCore)` and
+  `qink_add_test(tst_f066_window_says_nothing QInkApp)` to `tests/CMakeLists.txt`, copy the files
+  into `tests/`, build, run both on the offscreen platform (a few seconds; 270 MB for a moment).
+  Observed (GCC build): `picture of 216428 bytes in a file of 288840: opened with 1 stroke(s),
+  1 picture(s), 0 with pixels; saved over the file: 493 bytes, 0 of them picture; opened again:
+  0 picture(s)`, the same for the cut PNG, `Totals: 5 passed, 2 failed`; in the window: `message
+  boxes shown: 0; status bar after opening: ""; file after Save: 493 bytes, 0 of them picture`,
+  `Totals: 2 passed, 1 failed`. The controls pass: a ZIP entry that does not decode is refused
+  and the file unchanged; a JPEG entry cut short is opened and written back byte for byte.
+- **Why it happens**: `Image::fromXml` is
+  `loadFromData(QByteArray::fromBase64(elementText.toUtf8())); readPlacement(attributes);` and
+  `readPagePart` appends the element whatever came of it (`newImage.fromXml(reader); ...
+  appendElement(newImage.clone());`). The bytes that did not decode are not kept (`m_data` is set
+  only after a successful decode), so `entryName()` is empty and `toQInkXml` does
+  `qCWarning(lcDocument) << "A picture with no pixels is left out"; continue;`. `loadQInk` has no
+  way to report a loss, as `loadXopp` has (`XoppLosses`).
+  ADR 0031 states this behaviour for one case: "A picture with no pixels, as an
+  older file with broken base64 opens with, is left out when saving." What it weighed is data
+  that was never a picture. It did not weigh a picture that is sound, or mostly sound, and that
+  only this build cannot decode (the size limit of F-016, a missing plugin, a damaged tail); for
+  those the ADR's own reason for refusing a named picture applies word for word. And also for
+  broken data the user is told nothing, though the picture was on the page when the file was
+  written.
+- **Suggested fix**: at the least, tell the user when a document opens with pictures that could
+  not be read (how many, on which pages), before anything can be saved over the file; `loadQInk`
+  needs a list of losses for that, as the Xournal++ import has. To lose nothing: keep the bytes
+  that did not decode with the element, show a placeholder in the picture's place, and write the
+  bytes back on Save; the reader then has to accept an entry it cannot decode as such a
+  placeholder instead of refusing the file (the merged design note "Refusing a whole file for
+  one bad element" asks for the same, and F-016's fix needs it). The plain option, refusing the
+  older file as a named picture is refused, loses nothing either but locks the whole notebook for
+  one picture. An `<image>` with no data at all can be dropped as today (F-065 asks for that).
+- **Test to add**: the evidence tests: `tst_fileformat` (an older document whose inline picture
+  does not decode either reports the loss or still holds the picture's bytes after `saveQInk`),
+  `tst_commands` (the window says so when it opens such a file).
+- **Related**: (found by verifier) ADR 0031; F-016 (its verification already noted that an
+  inline picture past the size limit "is silently dropped", without an ID, a test or the Save
+  step; F-016 itself is the refusal of a file QInk wrote); F-017 (which decoders a build has);
+  F-020 (a dropped file that is not a picture adds an empty picture); F-065 (empty pictures as
+  elements); CLAUDE.md section 6 rule 4 (older `.qink` and `.moj` keep opening). The main session
+  may prefer to merge this into F-016's fix group; it is a separate failure (silent loss, not a
+  refusal) on a separate path (inline, not entries).
+- **Format impact**: no for telling the user or refusing; yes, small, if bytes that do not decode
+  are written back as entries (1.0's reader must then accept such an entry, which it refuses
+  today).
+- **Verification**: found and proven by the verifier (v02f); nobody else has checked it. The
+  fuzzers' "element count 3 -> 2" inputs led here: the reviewer explained them by ADR 0031 and
+  proposed a design note.
 
 ### F-048 · low · Untrusted input · Export Xournal++ draws a squeezed, turned picture with hundreds of times its own pixels, up to gigabytes
 
@@ -424,14 +496,34 @@ fails any more (161 of 161 from the first runs: 98 `roundtrip_xoj`, 47 `roundtri
   and `clipboard`, 1 input, `[clipboard-roundtrip]`: each input has one `<image>` whose
   attribute `src` was mutated away (`srC=`, `{rc=`), so that it is read as a picture written
   inline, with no data. A picture that does not decode is kept with no pixels and left out when
-  saving or copying. ADR 0031 decides exactly this ("A picture with no pixels, as an older file
-  with broken base64 opens with, is left out when saving"), so the property the harness checked,
-  as many elements after saving as before, asks for more than the project promises: the
-  harness's doing, not a defect by the project's own decision. I disagree with the decision; see
-  "Design notes".
+  saving or copying. ADR 0031 states this for one case ("A picture with no pixels, as an older
+  file with broken base64 opens with, is left out when saving"), and for these inputs, where
+  there was never a picture, nothing is lost. The same path loses a real picture of an older
+  file without a word: that is **F-066**, found by the verifier from these inputs.
 - `render`, 3 inputs, UBSan `inf is outside the range of representable values of type 'int'` at
   `src/core/model/strokeoutline.cpp:57` (`addArc`): a stroke with a huge width. This is
   **F-039**, reached from a file (F-018).
+
+**Checked again by the verifier (v02f).** All 162 kept inputs of the four round-trip and render
+folders were replayed in the ASan+UBSan build through a driver with no filter and no stop at a
+broken property (load, draw the first pages as `fuzz_render` does, `PdfExport::notesOf`, save,
+open again, Export Xournal++, import again; only F-048's drawings past 16 megapixels and pages
+past 20,000 points were left out, for memory). The groups are as stated: `roundtrip_xoj` 98 of 98
+are refused when opened again and all 98 hold a stroke with other pressures than points (5 also
+a stroke with no points); `roundtrip_xopp` 47 of 47 differ in a line pattern only;
+`roundtrip_qink` 7 lose a picture with no pixels and 7 reach the conversion of `drawingOf`;
+`render` 3 reach `strokeoutline.cpp:57`. **No AddressSanitizer report in any of them**, also not
+after the first failure of each input, and none in the reviewer's run logs; the folders of the
+second runs are empty. The `clipboard` input was read, not replayed: three inline pictures, one
+of which does not decode.
+
+One correction to "none fails any more": the filters in `fuzz_roundtrip.cpp` leave an input at
+once (`return 0`) when its document holds a stroke with other pressures than points or a picture
+with no pixels. In the second runs such documents were therefore never saved, exported or opened
+again, and `fuzz_render` reads `.qink` only, whose reader refuses such strokes. So a document as
+the `.xoj` import lets it in (F-005) was never drawn or exported by a fuzzer; the replay above
+did that for the 98 kept inputs and found nothing, which is a sample, not a search (see "What
+fuzzing here cannot show").
 
 Beside the fuzzers, four checks by program (sources in the scratch folder, not kept, each a few
 dozen lines):
@@ -479,6 +571,12 @@ dozen lines):
   `recoverywriter` were not fuzzed or read.
 - **Leaks**: `detect_leaks=0` in every run (fork mode with a `QGuiApplication` kept for the
   process reports Qt's own globals). A leak per opened file would not have been seen.
+- **Documents the `.qink` reader refuses but the `.xoj` import lets in** (strokes with other
+  pressures than points, or with no points: F-005) were not drawn, saved twice or exported under
+  a fuzzer: `fuzz_xoj` only imports, `fuzz_render` reads `.qink` only, and the round-trip
+  harnesses leave such a document at once in the filtered runs. The verifier replayed the 98
+  kept inputs through drawing, PDF notes and export with ASan and UBSan quiet; a `fuzz_render`
+  that also takes `.xoj` and `.xopp` input would search it. Likewise pictures with no pixels.
 - **No dictionary and no custom mutator** were used: the XML harnesses rely on the seeds for
   element and attribute names. A dictionary of QInk's and Xournal++'s names would reach rare
   attributes faster.

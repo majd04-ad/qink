@@ -255,6 +255,29 @@
     "format_impact": false
   },
   {
+    "id": "F-044",
+    "severity": "high",
+    "area": "Tools",
+    "title": "Select All or Paste pressed while the pen is down makes the page's ink vanish, and the next lasso (or Select All) throws it away",
+    "where": [
+      "src/app/canvas/widget.cpp:2211",
+      "src/app/canvas/tools/pentool.cpp:175",
+      "src/app/canvas/tools/selecttool.cpp:33",
+      "src/core/editing/commands.cpp:141"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-044/",
+    "fix_group": "G-13",
+    "depends_on": [],
+    "related": [
+      "F-045",
+      "F-064",
+      "ADR 0011",
+      "ADR 0014"
+    ],
+    "format_impact": false
+  },
+  {
     "id": "F-012",
     "severity": "medium",
     "area": "Saving and loading",
@@ -482,6 +505,80 @@
       "F-058",
       "ADR 0042",
       "CLAUDE.md section 1"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-045",
+    "severity": "medium",
+    "area": "Tools",
+    "title": "With something selected, writing at the same place of another page drags the selection onto that page",
+    "where": [
+      "src/app/canvas/tools/selecttool.cpp:110",
+      "src/app/canvas/widget.cpp:1213"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-045/",
+    "fix_group": "G-13",
+    "depends_on": [],
+    "related": [
+      "F-044",
+      "ADR 0014"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-047",
+    "severity": "medium",
+    "area": "Tools",
+    "title": "Dots from a light pen tap (i-dots, full stops) leave a ghost after undo and are cut by redraws next to them",
+    "where": [
+      "src/core/model/stroke.cpp:26",
+      "src/core/model/page.cpp:140"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-047/",
+    "fix_group": "G-14",
+    "depends_on": [],
+    "related": [
+      "ADR 0018",
+      "ADR 0042"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-050",
+    "severity": "medium",
+    "area": "Tools",
+    "title": "The eraser erases far beyond its cursor when zoomed in, and next to nothing when zoomed out",
+    "where": [
+      "src/app/canvas/tools/erasertool.cpp:77"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-050/",
+    "fix_group": "G-16",
+    "depends_on": [],
+    "related": [
+      "ADR 0014",
+      "CLAUDE.md section 5"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-051",
+    "severity": "medium",
+    "area": "Tools",
+    "title": "The word an input method is still composing is lost when the pen ends the text",
+    "where": [
+      "src/app/canvas/tools/texttool.cpp:140"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-051/",
+    "fix_group": "G-15",
+    "depends_on": [],
+    "related": [
+      "ADR 0022",
+      "ADR 0032"
     ],
     "format_impact": false
   },
@@ -939,6 +1036,108 @@
     "related": [
       "F-056",
       "ADR 0042"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-046",
+    "severity": "low",
+    "area": "Tools",
+    "title": "A tap with a shape tool leaves an invisible or speck-sized element and an undo step",
+    "where": [
+      "src/app/canvas/tools/shapetool.cpp:335"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-046/",
+    "fix_group": "G-14",
+    "depends_on": [],
+    "related": [
+      "ADR 0023",
+      "ADR 0024"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-052",
+    "severity": "low",
+    "area": "Tools",
+    "title": "A text of only spaces or line breaks is added as an element nobody can see",
+    "where": [
+      "src/app/canvas/tools/texttool.cpp:142"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-052/",
+    "fix_group": "G-15",
+    "depends_on": [],
+    "related": [
+      "F-008",
+      "F-035",
+      "F-046"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-063",
+    "severity": "low",
+    "area": "Tools",
+    "title": "A lasso round a full page stops the window when the pen is lifted, and dragging a large selection costs more the more ink it holds",
+    "where": [
+      "src/app/canvas/tools/selecttool.cpp:95-97",
+      "src/core/editing/commands.cpp:120",
+      "src/core/model/page.cpp:313-331",
+      "src/core/model/stroke.cpp:417-440"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-063/",
+    "fix_group": "G-12",
+    "depends_on": [
+      "F-058"
+    ],
+    "related": [
+      "F-034",
+      "F-056",
+      "F-058",
+      "ADR 0042"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-064",
+    "severity": "low",
+    "area": "Tools",
+    "title": "A zoom change during a shape drag moves the shape's start to a place the pen never was",
+    "where": [
+      "src/app/canvas/tools/shapetool.cpp:103",
+      "selecttool.cpp:35"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-064/",
+    "fix_group": "G-13",
+    "depends_on": [
+      "F-044"
+    ],
+    "related": [
+      "F-046"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-067",
+    "severity": "low",
+    "area": "Tools",
+    "title": "Snap to Grid snaps to 2.5 mm, not to the 5 mm the manual and ADR 0028 state, and no test covers it",
+    "where": [
+      "src/app/canvas/widget.cpp:1825-1831",
+      "src/app/canvas/widget.h:579",
+      "docs/QInkDoc.md:103",
+      "docs/adr/0028-page-backgrounds.md:58-61"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-067/",
+    "fix_group": "G-16",
+    "depends_on": [],
+    "related": [
+      "ADR 0028"
     ],
     "format_impact": false
   },

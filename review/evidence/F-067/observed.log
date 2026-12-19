@@ -1,0 +1,9 @@
+PASS   : Evidence::initTestCase()
+QINFO  : Evidence::snapToGridStep() pen down at 37 mm, up at 62 mm: the line runs from 37.4999 mm to 62.4999 mm
+FAIL!  : Evidence::snapToGridStep() 'offGrid(start) < 0.1 && offGrid(end) < 0.1' returned FALSE. (the corners are not on the 5 mm grid)
+   Loc: [/home/user/qink/review/evidence/F-067/tst_f067.cpp(108)]
+QINFO  : Evidence::snapToGridPolygon() taps at (22, 22), (48, 23), (47, 52) mm: corners at (22.50, 22.50) (47.50, 22.50) (47.50, 52.50) mm
+FAIL!  : Evidence::snapToGridPolygon() 'onGrid' returned FALSE. (the corners are not on the 5 mm grid)
+   Loc: [/home/user/qink/review/evidence/F-067/tst_f067.cpp(134)]
+PASS   : Evidence::cleanupTestCase()
+Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted, 18ms

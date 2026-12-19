@@ -16,5 +16,9 @@ Fix one group on one small branch at a time, in this order. Inside a group, fix 
 | G-09 | Threads and the life of a window: writing a file must not change shared pages; a closed window is deleted | F-041, F-043 | |
 | G-10 | What is painted while the pen is down: page pictures on whole device pixels at fractional scales, repaint rects large enough | F-053, F-055 | |
 | G-11 | Cost of the pen path in long documents and long strokes; the canvas height limit | F-054, F-056, F-062, F-057 | |
-| G-12 | Pixel budgets on the canvas (page pictures and the selection picture at high zoom); the canvas half of F-006's cure | F-059, F-058 | best together with G-04's F-006 |
+| G-12 | Pixel budgets on the canvas (page pictures and the selection picture at high zoom); the canvas half of F-006's cure | F-059, F-058, F-063 | best together with G-04's F-006 |
+| G-13 | An action that meets a gesture under way (Select All, Paste, a drop, a zoom): end the gesture first; one selection, one page | F-044, F-064, F-045 | |
+| G-14 | Taps: pen dots that leave ghosts, shapes of no size | F-047, F-046 | |
+| G-15 | Ending a text: the word being composed, texts of only white space | F-051, F-052 | |
+| G-16 | The size the user is shown is the size that acts: eraser reach at any zoom, the grid step | F-050, F-067 | |
 | G-20 | The tests themselves | F-001, F-003, F-002, F-060 | |

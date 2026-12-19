@@ -1,0 +1,36 @@
+********* Start testing of TstF066 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF066::initTestCase()
+QINFO  : TstF066::namedEntryThatDoesNotDecode() a named picture no decoder takes: refused; the file is unchanged
+PASS   : TstF066::namedEntryThatDoesNotDecode()
+QWARN  : TstF066::namedEntryCutShort() qt.gui.imageio.jpeg: Corrupt JPEG data: premature end of data segment
+QINFO  : TstF066::namedEntryCutShort() a JPEG entry cut to 60% (23785 of 39642 bytes): opened, 1 picture(s), 1 with pixels
+QINFO  : TstF066::namedEntryCutShort() saved again: the picture's bytes are the same
+PASS   : TstF066::namedEntryCutShort()
+QINFO  : TstF066::inlinePicture(a PNG of 400 x 300 (for comparison)) picture of 5351 bytes in a file of 7404: opened with 1 stroke(s), 1 picture(s), 1 with pixels; saved over the file: 6148 bytes, 5351 of them picture; opened again: 1 picture(s)
+PASS   : TstF066::inlinePicture(a PNG of 400 x 300 (for comparison))
+QWARN  : TstF066::inlinePicture(a sound PNG of 8200 x 8200) qt.gui.imageio: QImageIOHandler: Rejecting image as it exceeds the current allocation limit of 256 megabytes
+QWARN  : TstF066::inlinePicture(a sound PNG of 8200 x 8200) qink.document: A picture with no pixels is left out
+QINFO  : TstF066::inlinePicture(a sound PNG of 8200 x 8200) picture of 216428 bytes in a file of 288840: opened with 1 stroke(s), 1 picture(s), 0 with pixels; saved over the file: 493 bytes, 0 of them picture; opened again: 0 picture(s)
+FAIL!  : TstF066::inlinePicture(a sound PNG of 8200 x 8200) 'pictureBytesSaved > 0 || reopened.pictures > 0' returned FALSE. (the document opened without a word, and Save wrote the file without the picture: its bytes are gone)
+   Loc: [tests/tst_f066_inline_picture_lost.cpp(212)]
+libpng error: Read Error
+QWARN  : TstF066::inlinePicture(a PNG cut to 70%) qink.document: A picture with no pixels is left out
+QINFO  : TstF066::inlinePicture(a PNG cut to 70%) picture of 3745 bytes in a file of 5264: opened with 1 stroke(s), 1 picture(s), 0 with pixels; saved over the file: 493 bytes, 0 of them picture; opened again: 0 picture(s)
+FAIL!  : TstF066::inlinePicture(a PNG cut to 70%) 'pictureBytesSaved > 0 || reopened.pictures > 0' returned FALSE. (the document opened without a word, and Save wrote the file without the picture: its bytes are gone)
+   Loc: [tests/tst_f066_inline_picture_lost.cpp(212)]
+PASS   : TstF066::cleanupTestCase()
+Totals: 5 passed, 2 failed, 0 skipped, 0 blacklisted, 1437ms
+********* Finished testing of TstF066 *********
+********* Start testing of TstF066Window *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF066Window::initTestCase()
+QWARN  : TstF066Window::openedAndSavedWithoutAWord() This plugin does not support propagateSizeHints()
+QWARN  : TstF066Window::openedAndSavedWithoutAWord() qt.gui.imageio: QImageIOHandler: Rejecting image as it exceeds the current allocation limit of 256 megabytes
+QWARN  : TstF066Window::openedAndSavedWithoutAWord() qink.document: A picture with no pixels is left out
+QINFO  : TstF066Window::openedAndSavedWithoutAWord() file before: 3062 bytes (picture: 216428 bytes of PNG); message boxes shown: 0; status bar after opening: ""; file after Save: 493 bytes, 0 of them picture
+FAIL!  : TstF066Window::openedAndSavedWithoutAWord() '!messages.isEmpty() || pictureBytes > 0' returned FALSE. (nothing was said, and the saved file holds no picture)
+   Loc: [tests/tst_f066_window_says_nothing.cpp(102)]
+PASS   : TstF066Window::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 2041ms
+********* Finished testing of TstF066Window *********

@@ -2,7 +2,7 @@
 
 State at 2026-12-19 08:05 UTC (fifth 5-hour window, begun 08:00 UTC; the fourth ended at about 03:37 UTC and stopped v03, v05, v06 and a02fuzz, all resumed at 08:03 UTC; the helpers were stopped by the usage limit at about
 14:52, 15:05 and 22:30 UTC on Dec 18 and the machine was restarted twice in between, keeping its disk).
-Done and merged: areas 1, 2 (reading half), 3, 4, 5 and 14. Drafted, with their verifiers running: areas 2 (fuzzing) and 6. Resumed 08:20 UTC: a07; 08:30 UTC: a08a. Stopped and to be resumed with `SendMessage`: a08b, a09, a10a,
+Done and merged: areas 1, 2 (reading half), 3, 4, 5, 6 and 14. Drafted, with its verifier running: area 2 (fuzzing). Resumed 08:20 UTC: a07; 08:30 UTC: a08a; 08:42 UTC: a08b. Stopped and to be resumed with `SendMessage`: a09, a10a,
 a10b, a11, a13. Not started: area 12 and the verifiers of areas 7 to 11 and 13. Earlier: the three builds exist and their test runs are done (see
 `review/tools.md`); findings F-001 to F-003 are verified (`review/areas/00-baseline.md`). Fifteen
 area reviewers were started at about 14:45 UTC; twelve were stopped after about seven minutes by the
@@ -62,7 +62,7 @@ given `VERIFY.md`) are listed here as they are started:
 | `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
 | `03-threads.md` | a0f4c272b863e6276 (tag v03) | done, merged |
 | `05-canvas-drawing.md` | a0b345a8e2f911902 (tag v05) | done, merged |
-| `06-tools.md` | a428f32fc8abf30cf (tag v06) | started 03:35 UTC Dec 19 |
+| `06-tools.md` | a428f32fc8abf30cf (tag v06) | done, merged |
 | `02-untrusted-input-fuzzing.md` | a46721a54173d1f4e (tag v02f) | started 08:10 UTC Dec 19 |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
