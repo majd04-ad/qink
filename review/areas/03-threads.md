@@ -1,6 +1,6 @@
 # Area 03: Threads
 
-Status: DRAFT (unverified) - findings so far are complete as written; sections below still grow
+Status: DRAFT (unverified)
 Reviewer: a03
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
@@ -99,13 +99,81 @@ Fully, unless a line range is given.
   model objects).
 - **Format impact**: no
 
+### F-043 · low · Threads · A closed window is never deleted: its document, its page pictures and its PDF threads stay until QInk quits
+
+- **Where**: `src/app/ui/mainwindow.cpp:1955-1984` (`closeEvent` accepts and deletes nothing),
+  `:2124`, `:2133` (`new MainWindow()` in `newWindow` and `cloneWindow`), `src/main.cpp:25`; no
+  `Qt::WA_DeleteOnClose` and no `deleteLater()` for a main window anywhere
+- **Status**: proven (test)
+- **What is wrong**: closing a main window only hides it. The `MainWindow`, its `Widget` with the
+  document and the page buffers, both `PdfRenderQueue`s (canvas and Pages tab, one thread each,
+  with their poppler documents and cached pictures) and the draw queues live on until the last
+  window closes and `~QApplication` deletes them. Only the recovery writer's thread is stopped.
+- **How it fails**: File > New Window (or Clone Window), open a large PDF in it, close that
+  window, go on working in the first: the memory of the closed document is not given back, and
+  each further window opened and closed adds its own. Closed windows also still take part in
+  everything that goes through all windows (`QApplication::topLevelWidgets()` at
+  `mainwindow.cpp:630`, `:673`, `:693`, `:1650`). Nothing is lost; a long session with several
+  windows just grows until QInk is quit.
+- **Evidence**: `review/evidence/F-043/` (`tst_closed_window_stays.cpp`, `run.txt`): five windows
+  made, shown and closed: `threads: 2 before, 26 with 5 windows open, 21 after closing them`,
+  and `Actual (alive): 5, Expected (0): 0`.
+- **Why it happens**: a `QWidget` without a parent is deleted on close only with
+  `Qt::WA_DeleteOnClose`; `closeEvent` ends with `event->accept()` and, for the last window,
+  `QGuiApplication::exit(0)`.
+- **Suggested fix**: `setAttribute(Qt::WA_DeleteOnClose)` in the `MainWindow` constructor (the
+  destructors already stop and join everything: `~PageDrawQueue` stops and waits,
+  `~PdfRenderQueue` joins, `~Writer` finishes). Check first that nothing uses a window after its
+  `close()`: `TabletApplication::exit` closes `mainWindows.last()` in a loop, `openFromSystem`
+  and `offerRecovery` keep raw pointers, and `m_closeWhenRead` closes from inside
+  `readInBackground`. Tests that close a window and look at it afterwards need `QPointer`s.
+- **Test to add**: the evidence test in `tst_commands`: a window made, shown and closed is gone
+  after the deferred deletions ran (`QPointer` is null), and the process has the threads it had.
+- **Related**: ADR 0042 and ADR 0034 (the queues' destructors, which today run only at quit),
+  CLAUDE.md section 4 (ownership).
+- **Format impact**: no
+
+## Questions of the brief, answered
+
+- **Data races**: one found, F-041. Everything else I read hands data over under a mutex or
+  through Qt's event queue, and the suite is clean under TSan with an instrumented Qt (below).
+- **Is the copy-on-write of `PageList` free of races** (`use_count()`): yes, by reading. A
+  reference to a page of the live list can only be added on the window's thread (`share()`, or
+  copying the `Document`), so a count of 1 seen there cannot grow behind its back; another thread
+  can only drop references, which at worst makes `edit()` copy once more than needed, and the
+  `std::atomic_thread_fence(std::memory_order_acquire)` in the not-shared branch orders the last
+  reader's writes (the dirty rect) before the edit. Workers hold `shared_ptr<const Page>` in
+  `PageDrawQueue::Entry` (released on the window's thread in `finish()` or `request()`), the
+  writer holds whole `Document` snapshots (sent back to the window's thread to be freed,
+  `recoverywriter.cpp:113-118`). What does not hold is "a shared page is never changed": F-041.
+- **Stale results**: by reading, none gets through. `PageRenderer::take` drops a result whose
+  generation (raised by `clear()`, `insertPage`, `removePage`, `movePage`) or settings (zoom,
+  pixel ratio) are not the current ones; `PageList::thumbnailDrawn` checks generation, page
+  revision (a process-wide counter, so a page of another document never matches), the selection
+  stamp and the pixel size; `PdfRenderQueue` keys pictures by entry name, page and size.
+  Not tested by me beyond the suite's own tests.
+- **Shutdown**: at quit `~QApplication` deletes the (never deleted, F-043) windows while the
+  application object still exists, so `~PageDrawQueue` (stops and waits), `~PdfRenderQueue`
+  (joins) and `~Writer` (finishes, quits, waits) all run; the read pool is waited for by a post
+  routine. Queued calls to a destroyed queue or writer are removed by `~QObject`. I found no
+  receiver that can be gone while a lambda capturing it is still queued.
+- **Deadlocks**: none found by reading. The writer thread never waits for the window (its
+  signals are queued); the window waits for the writer only in `Writer::finish()` (ADR 0032
+  accepts one write). Password and size questions come from the reading thread by
+  `Qt::BlockingQueuedConnection` while the window runs a local event loop, and if that loop ends
+  early `BackgroundOpen::run` cancels and keeps handling events until the thread is done.
+  `ReadThreads::run` is never called from one of its own pool threads (`PdfExport::write` runs on
+  the `BackgroundOpen` thread).
+- **Exceptions on worker threads**: see Design notes.
+
 ## TSan triage
 
 Two runs of the whole suite exist. The first (`build-tsan`, Qt not instrumented) gave about
-20,000 reports; I grouped an early part of it (9,878 reports, 76 groups by top frames) and found
-that the large groups all have both stacks inside `libQt6Core` (allocation and freeing of queued
-calls, pool tasks and events handed between threads under Qt's own locks, which TSan cannot see
-there). I did not triage that run group by group: the second run replaces it. The second run
+20,000 reports. I grouped an early part of it by top frames (9,878 reports, 76 groups): the
+largest groups have `operator new`/`delete`, `malloc`/`free` and `memcpy`/`memset` on top, on
+queued calls, pool tasks and events that Qt hands between threads under its own locks, which
+TSan cannot see in a Qt built without it. I did **not** read those groups one by one: that run
+is superseded by the second and should be treated as noise. The second run
 (`build-tsan-qt`, Qt 6.8.3 itself built with TSan, so its locks and queues are seen) gives 22
 reports in 4 groups over the whole suite (17 in `tst_commands` and `tst_commands_scaled`, 5 in
 `tst_input`). I read both stacks of each:
@@ -130,12 +198,72 @@ None seen in this area.
 
 ## Design notes
 
-(to come)
+- **Let the compiler keep ADR 0040's promise.** The ADR says the compiler makes every change go
+  through `edit()`. It does not: a `const Page` gives out elements that are not `const`, and
+  two of `Element`'s virtual functions that only read (`toXml`, `containedInPolygon`) are not
+  `const`. F-041 is what slipped through. With `const` elements from
+  a `const` page, the next such slip is a compile error instead of a race.
+- **Exceptions on worker threads.** Only the qpdf part of `PdfExport::write` catches
+  (`pdfexport.cpp`, `catch (const std::exception &)`). A `std::bad_alloc` (or anything else)
+  thrown in a read-pool task (`ReadThreads::run`: `readPiece`, `notesOf`), in the function
+  `BackgroundOpen` runs, in `PdfRenderQueue::run` (a `std::thread`), in `PageDrawQueue::work` or
+  in a writer job ends the whole application with `std::terminate`. On the window's thread that
+  is no different, but opening, exporting and saving a very large document are exactly where a
+  big allocation fails, and there the other windows and their unsaved work go down with it. A
+  `try`/`catch` at the top of those jobs that fails the one operation ("not enough memory to open
+  this file") would be cheap. Not proven by a test (I did not inject allocation failures).
+- **The password prompt is asked while a lock is held.** `readPagePart` (`document.cpp`) holds
+  `reading.pdfsLock` across `Pdf::open(..., reading.prompt)`, so while the user types a password
+  every other pool thread that needs a PDF waits. No deadlock (the prompt runs on the window's
+  thread, which holds no lock), only idle threads; taking the prompt out of the lock would need
+  a second look-up after it.
+- **`PdfRenderQueue::run` destroys poppler documents under `m_mutex`** (`std::erase_if(readers, ...)`):
+  the window's thread can wait in `request()` for as long as closing a large PDF takes.
+- **`unshared()` in `text.cpp`** (ADR 0041) makes a font of its own with
+  `own.fromString(font.toString())`. If `fromString` fails (I did not find an input that makes
+  it fail), `own` stays a default font that shares the application font's data; the ADR's
+  reason for the copy would then not hold for that text. Unverified, noted only.
 
 ## Notes for other areas
 
-(to come)
+- **Tests**: under TSan's slowdown three `tst_drawing` tests failed in each of my three runs:
+  `closingWhileAPageIsDrawnIsQuick` (`timer.elapsed() < 200`: 233, 256, 279 ms),
+  `penIsNotHeldByAThumbnail` and `erasingRightAfterAZoomTurnsThePageSharp`. They assert
+  wall-clock times; they say nothing about threads, but they will also fail on a slow CI machine.
+  (The main session saw the same, and `TestInput::emptyOverlayIsQuickToMake`.)
+- **Tests / Format freeze**: `TestFileFormat::qinkWriteReportsProgress` failed once in my TSan
+  run at `tests/tst_fileformat.cpp:806`, which compares two archives made one after the other
+  byte for byte: they differed only in the ZIP entries' time stamp (`...\x9C\xB4\x92]...` against
+  `...\x9D\xB4\x92]...`, the next 2-second step). So the test is flaky whenever the two writes
+  fall on either side of a 2-second boundary, and a `.qink` file's bytes depend on the clock:
+  saving the same document twice gives two different files.
+- **Canvas**: `pagedrawqueue.cpp:138` calls `QCoreApplication::instance()->thread()` on a worker.
+  That is null once the application object is gone. In the application the queues are destroyed
+  before that (`~QApplication` deletes the windows), so it cannot happen today; a queue kept in
+  a static or leaked object would crash there.
+- **Saving and loading**: when the autosave is stopped (the window is closing), `Autosave::save`
+  (`autosave.cpp:113-126`) turns the document into a file on the window's thread, with no
+  progress shown; and it detaches stroke lists like the writer does (F-041), there on the
+  thread that owns them.
+- **UI**: F-043's closed windows are still reached by the loops over
+  `QApplication::topLevelWidgets()` (`mainwindow.cpp:630`, `:673`, `:693`, `:1650`).
 
 ## Not covered
 
-(to come)
+- Read only in part: `src/app/canvas/widget.cpp` (lines 980-2585 not read: the zoom, settle and
+  pixel-ratio paths that ask the queues for pages), `src/app/ui/mainwindow.cpp` outside the
+  ranges listed, `src/core/formats/recovery.cpp` and `xopp.cpp` outside the ranges listed. Not
+  read: `src/app/panels/savedlist.cpp`, `snippetstore.cpp`, `src/core/model/selection.cpp`,
+  `strokeoutline.cpp`, `src/core/formats/gzip.cpp`.
+- The first TSan run (Qt not instrumented, about 20,000 reports) was not triaged group by group;
+  see "TSan triage".
+- Stale results, shutdown and deadlocks were judged by reading and by the suite's own tests under
+  TSan. I wrote no stress tests of my own for: destroying a `Widget`, `PageDrawQueue` or
+  `PdfRenderQueue` with work queued; replacing the document with results in flight; a PDF export
+  while the same pages are drawn; two documents sharing pictures, fonts and PDF sources painted
+  on several threads. The usage budget ran out before these.
+- `tst_commands`, `tst_commands_scaled`, `tst_input` and `tst_input_scaled` under TSan with the
+  instrumented Qt were run once by the main session only (I triaged their reports); `tst_fileformat`
+  once by me; no ASan runs of lifetime scenarios beyond the F-041 evidence.
+- Linux only: nothing was run on macOS or Windows, where thread priorities, the native file
+  dialog and the frame clock differ.

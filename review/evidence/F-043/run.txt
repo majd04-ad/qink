@@ -1,0 +1,12 @@
+for more information.
+********* Start testing of TestClosedWindowStays *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TestClosedWindowStays::initTestCase()
+QINFO  : TestClosedWindowStays::closedWindowIsDeleted() threads: 2 before, 26 with 5 windows open, 21 after closing them
+FAIL!  : TestClosedWindowStays::closedWindowIsDeleted() Compared values are not the same
+   Actual   (alive): 5
+   Expected (0)    : 0
+   Loc: [/opt/qink-review/scratch/a03/src/tst_closed_window_stays.cpp(62)]
+PASS   : TestClosedWindowStays::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 783ms
+********* Finished testing of TestClosedWindowStays *********

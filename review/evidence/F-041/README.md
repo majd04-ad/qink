@@ -25,7 +25,7 @@ Reviewed commit `263abef`. Two Qt Test programs, both linking `QInkCore` only.
 
 ## Rerun
 
-Copy both `.cpp` files into `tests/` and add to `tests/CMakeLists.txt`:
+Copy the three `.cpp` files into `tests/` and add to `tests/CMakeLists.txt`:
 
 ```cmake
 qink_add_test(tst_save_races_with_editing QInkCore)
