@@ -1,7 +1,7 @@
 # F-023: a text's font is `QFont::toString()`, which Qt 6.11 changed
 
 `tst_f023_font_string.cpp` is a `Qt6::Test` case that links `QInkCore`. Add it to
-`tests/CMakeLists.txt` with `qink_add_test(tst_f023_font_string)` (as the other core tests), build
+`tests/CMakeLists.txt` with `qink_add_test(tst_f023_font_string QInkCore)` (as the other core tests), build
 with Qt 6.8 (the Qt of CI and of the release packages), and run it on the offscreen platform:
 
     cmake --build build && QT_QPA_PLATFORM=offscreen build/bin/tst_f023_font_string
@@ -54,3 +54,5 @@ Read in Qt's sources (github.com/qt/qtbase, `src/gui/text/qfont.cpp` at each tag
   these lines reads the new form); from v6.11.0 the test is `count > 2 && count < 10`.
 - Qt 6.11.0's release notes list the change as QTBUG-141412, "QFont::toString() doesn't include
   font features and variable axes".
+
+Note by the verifier (v14): copy `tst_f023_font_string.cpp` into `tests/` before adding the line `qink_add_test(tst_f023_font_string QInkCore)` (the function builds `tests/<name>.cpp`), then configure and build as CLAUDE.md section 2 says. Re-run by the verifier at the reviewed commit with Qt 6.8.3: same output as the log here.

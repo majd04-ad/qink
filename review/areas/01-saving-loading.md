@@ -273,9 +273,18 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   mark that 1.0 obeys.
 - **Test to add**: `tst_commands`: open a `docversion` 8 file, Save does not replace it without
   a question. `tst_fileformat`: unknown elements survive load and save, if that rule is chosen.
-- **Related**: F-024 (the same finding, reported by another reviewer), CLAUDE.md 6.4, ADR 0031,
-  FF-1.
+- **Related**: F-024 in `review/areas/14-format-freeze.md` (its twin on the format side, rated
+  high there: what is inside an unknown element is read as the page's own ink; not merged
+  here), CLAUDE.md 6.4, ADR 0031, ADR 0034 (which counts on the warning at open for
+  `docversion` 7 read by older versions), FF-1.
 - **Format impact**: yes (if the forward-compatibility rule is added).
+- **Verification**: confirmed, severity kept. Read `saveFile`/`saveAs` (no look at
+  `isFromNewerVersion()`; its only reader is `showDocument`, `mainwindow.cpp:2302`),
+  `readPagePart` and the writer (`document.cpp:720` stamps this version's `docversion`). The
+  warning at open is the designed protection and does say that saving may remove things, so
+  this is a protection that is too weak, not one that is missing: medium, with Save As as the
+  workaround. Re-ran the test (GCC Debug build): one box at open, none at Save, the file
+  replaced, 2 elements left, no longer marked as newer.
 
 ### F-013 · medium · Saving and loading · Custom dash patterns are saved as solid lines in `.qink`
 
@@ -295,8 +304,16 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
   `dashes="3 1.5"`) and read it; raise `docversion`. Now is the time, see FF-2.
 - **Test to add**: `tst_fileformat`: a stroke with a custom pattern survives save and load;
   `tst_xopp`: a `cust:` style survives `.xopp` → `.qink` → `.xopp`.
-- **Related**: F-028 (the same finding, reported by another reviewer), F-031, FF-2, ADR 0009.
+- **Related**: F-028 in `review/areas/02-untrusted-input.md` (the same defect, found from the
+  import side and verified there as medium; not merged here), F-031, FF-2, ADR 0009.
 - **Format impact**: yes.
+- **Verification**: confirmed, severity kept (the same as its twin F-028). Read
+  `Stroke::toXml` (`stroke.cpp:306-318`: any pattern but the four named ones is written
+  `solid`) and `linePattern` (`xopp.cpp:125-133`). QInk's own menus offer only the four named
+  patterns (`penpresets.cpp:56-59`), so today a custom pattern comes from a `.xopp` with
+  `style="cust: ..."` only, which Xournal++'s menus do not make either; the fix of F-031 would
+  make such patterns common. Re-ran both tests (GCC Debug build): `{3, 1.5}` comes back as
+  `{1, 0}`.
 
 ### F-014 · low · Saving and loading · Discard does not bring the copy up to date as ADR 0032 and the manual say: with a busy writer a just restored copy, or the last strokes, are not in `discarded/`
 

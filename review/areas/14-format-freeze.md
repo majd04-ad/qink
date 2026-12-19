@@ -1,7 +1,8 @@
 # Area 14: Saving and loading (the `.qink` format as a design about to be frozen)
 
-Status: DRAFT (unverified)
+Status: VERIFIED
 Reviewer: a14
+Verifier: v14
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
 This file judges the format itself, not the code paths around it (area 01) or hostile input
@@ -68,6 +69,14 @@ The model held `595.27559055 x 841.88976378`, width `1.41732283`, points `10.123
 `1234.56789`, `123456.789`, and a matrix of thirds: every number is written with 6 significant
 digits. Read back and written again, the XML is the same byte for byte.
 
+Verified (v14): a second document written with the reviewed commit (a dash-dot stroke with flat
+ends and a fill, a text, a PNG twice and a BMP, ruled paper) and looked at with `zipinfo -v`,
+`xxd` and `unzip`: `mimetype` stored at offset 0 with its content at offset 38, no extra field,
+general purpose flag 0x0800 (UTF-8 names); `document.xml` deflated "normal"; pictures stored;
+the picture used twice is one entry; the BMP was written as a PNG; no directory entries, no
+comment; all stamps the moment of saving. `100000.5` was written `100001`, `99999.95` as
+`99999.9`, `-0` as `0`. The XML has the shape shown above.
+
 ## Findings
 
 F-022 is unused: it was taken for "a pasted text with a control character
@@ -86,7 +95,8 @@ nothing). The format side of it is freeze candidate 4 below.
   (the style name always, then the number of font features and of variable axes: 19 fields or
   more instead of 16 or 17; Qt's release notes for 6.11.0 list it as QTBUG-141412).
   `QFont::fromString()` of Qt 6.8 to 6.10 refuses more than 17 fields: it returns false before it
-  sets anything, in every patch release of those lines (6.8.3, 6.8.6, 6.9.3 and 6.10.3 were read).
+  sets anything (read in the first and last patch release of each line: 6.8.3 and 6.8.6, 6.9.0
+  and 6.9.3, 6.10.0 and 6.10.3).
   So two builds of the same QInk, both writing `docversion` 7, do not read each other's text.
 - **How it fails**: the release packages carry Qt 6.8 (`.github/workflows/release.yml:94`, `:234`,
   `:384`: `version: '6.8.*'` for the AppImage, Windows and macOS; ADR 0012, ADR 0017); a QInk built
@@ -177,7 +187,8 @@ nothing). The format side of it is freeze candidate 4 below.
   drops on save). That is the price, paid in every later version; it is not a wall.
 - **Suggested fix**: read as a tree, in the reader 1.0 ships. Root `QInk` or `MrWriter`; in it
   `title`, `pdf`, `page`; in a page `background` and `layer`; in a layer `stroke`, `image`,
-  `text`; anything else, and any element with a namespace, is skipped with all it holds
+  `text`; anything else, and any element of a namespace other than the root's (see candidate 12:
+the root may get one), is skipped with all it holds
   (`skipCurrentElement()`), and the document remembers that something was skipped. What QInk
   writes today and `tests/data/MrWriter.moj` have exactly this nesting; whether an older QInk or
   MrWriter ever wrote elements straight under `page` needs one look at their sources before the
@@ -325,6 +336,9 @@ nothing). The format side of it is freeze candidate 4 below.
     (`geometry.cpp:109-151`); a colour is `#RRGGBBAA` (`qinkdoc.cpp:9-39`); a picture is as large
     as its pixels, one pixel one unit, before its matrix, and its EXIF turn is not applied
     (`image.cpp:31`, `:113-139`).
+- **Why it happens**: the format grew one ADR at a time from MrWriter's, and each ADR records its
+  own change; the one file in `docs/` with "file format" in its name was inherited from upstream
+  and never replaced.
 - **Suggested fix**: one file, `docs/file-format.md`, that says what a `.qink` of docversion 7 (or
   8, after the changes chosen here) is and what a reader does with what it does not know;
   remove or clearly mark the old draft; correct CLAUDE.md. Add files written by the 1.0 release
@@ -343,7 +357,9 @@ nothing). The format side of it is freeze candidate 4 below.
 ## Format freeze candidates
 
 Ranked. The first three should not ship as they are; 4 to 6 need a decision written down; the
-rest are small and cheap now.
+rest are small and cheap now. Each ends with a line "Verified:" by the verifier (v14), who also
+added candidate 13, two paragraphs marked "Added by the verifier" in candidates 6 and 10, and
+point (f) of candidate 1; those additions have been checked by nobody else.
 
 **1. No rule for what an older reader does with a newer file (F-012, F-024, F-026).**
 *Today*: `docversion` above 7 sets a flag and logs (`document.cpp:595-598`, `:534-537`); the window
@@ -366,23 +382,44 @@ number beside `docversion`: the lowest reader version that may open the file, as
 `DocTypeReadVersion`). 1.0 writes `docversion="8" readversion="8"`, refuses a file whose
 `readversion` is above its own with a clear message, and opens one with only `docversion` above
 its own as it does now. (c) 1.0 never writes over a file it flagged as newer: Save becomes Save
-As (F-012). (d) `docversion` is an integer (F-026). (e) Say whether unknown ZIP entries are kept;
-the simple rule is that they are dropped and (c) protects the original.
+As (F-012). (d) `docversion` is an integer (F-026), and so is `readversion`: one that does not
+read as an integer counts as too new. (e) Say whether unknown ZIP entries are kept;
+the simple rule is that they are dropped and (c) protects the original. (f) Say what a child
+element inside `text` and `stroke` means to a reader that does not know it; today it makes 1.0
+refuse the whole file (F-024, added by the verifier).
 *Cost*: reader rewrite of about 60 lines, one attribute, the Save path, tests in `tst_fileformat`
 and `tst_commands`; a version bump only if (b) is written.
+Verified: `document.cpp:534-537`, `:595-598`, `mainwindow.cpp:2313-2319`, `clipboardformat.cpp:88`
+and `snippetstore.cpp:136` read; the reviewer's `docversion="8"` probe run again with the same
+result (4 strokes shown: the highlighter stroke gone, the hidden layer's and the bin's shown;
+`style="plain" config="r1=10"`; saved as `docversion="7"` with entries `mimetype` and
+`document.xml` only; no notice when opened again). The two-number scheme is established
+practice: Xournal++ reads `current=` and `min=` from `META-INF/version` (`LoadHandler.cpp`,
+master, read again), and EBML's header has DocTypeVersion, "The version of DocType interpreter
+used to create the EBML Document", and DocTypeReadVersion, "The minimum DocType version an EBML
+Reader has to support to read this EBML Document", which must not be above the first (text of
+RFC 8794 in its source, github.com/ietf-wg-cellar/ebml-specification, read). It cannot be added
+later: a 1.0 without it opens every later file. The proposal is sound.
 
 **2. A text's font is Qt's private string (F-023).** *Today*: written at `text.cpp:68`, read at
 `:85`: `font="DejaVu Sans,12,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"` with Qt 6.8,
 `font="DejaVu Sans,12,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"` with Qt 6.11, which Qt 6.8 refuses.
 *Why now*: every 1.0 file with text would carry it, and every later reader would have to parse
 whatever each Qt wrote. *What to change*: own attributes, `docversion` 8, old form read
-by QInk's own reader. *Cost*: writer and reader of `Text`, the `.xopp` mapping untouched, a
+by QInk's own reader, which must also take the 19 or more fields that builds with Qt 6.11 and
+6.12 write today. *Cost*: writer and reader of `Text`, the `.xopp` mapping untouched, a
 golden-string test; files up to 7 read as before.
+Verified: see F-023 (Qt 6.11.0 run: it writes the second string; Qt 6.8.3 run: it refuses it).
+The `.xopp` code builds and reads fonts by family, size, bold and italic of its own
+(`xopp.cpp:139-156`, `:224`, `:646-653`) and never touches the string. Attributes of the
+format's own for family, size, weight and slant are what SVG, ODF and Xournal++ (`font`,
+`size`) do; no format known to the verifier stores a toolkit's serialized font.
 
 **3. No description and no golden files (F-027).** *Today*: old versions are tested by putting
 `docversion="0"` to `"8"` on XML made from `tests/data/parts/*.part.moj`
 (`tst_fileformat.cpp:454-463`, `:528-531`); the only real files are MrWriter's
-(`tests/data/MrWriter.moj`, version 0.03, docversion 0, and `pen_button_menu.moj`). There is no
+(`tests/data/MrWriter.moj`, plain XML, `version="0.1" docversion="1"`, and `pen_button_menu.moj`,
+gzipped, `version="0.03" docversion="0"`; `tests/data/parts/*.part.moj` are pieces of the first). There is no
 file as QInk 0.1 to 0.4 wrote it (docversion 2 to 5 gzipped, 6 and 7 as ZIP), and no test compares
 a whole written `document.xml` with a kept one (only fragments, for example `:1293`). *What to
 change*: `docs/file-format.md`; `tests/data/format/` with one file per docversion that was ever
@@ -390,6 +427,10 @@ released, and two or three written by the 1.0 release candidate (ink, text, pict
 paper), read in a test to their `pagesummary.h` text; one test that writes a fixed document and
 compares `document.xml` byte for byte. Say in the description when old versions may be dropped
 (today: never, CLAUDE.md 6.4), or that they never are. *Cost*: a day of writing, no code.
+Verified: `tests/data/` listed and its two `.moj` files opened (the reviewer had their versions
+the wrong way round; corrected above); `tst_fileformat.cpp:452-464`, `:526-531` and `:1293`
+read: the versions are attributes put on one MrWriter page, and written XML is compared in
+fragments only. See F-027.
 
 **4. Which characters a text may hold (F-008).** *Today*: the text goes into the XML as it is
 (`text.cpp:69`). Characters XML 1.0 cannot hold make the writer fail and the document unsaveable
@@ -399,12 +440,26 @@ the same text, harmless. Tab, leading and trailing spaces, U+0085, U+2028, emoji
 no direction or alignment to store). *What to decide*: the description says a text is XML 1.0
 character data with `\n` as its only line break; QInk removes what does not fit where text comes
 in. No escape scheme is needed, and none should be invented later.
+Verified: the reviewer's probe run again: form feed, vertical tab, U+0001, NUL, U+FFFE, U+FFFF
+and a lone surrogate each give no XML and no archive; `a\r\nb\rc` comes back `a\nb\nc`; tab,
+leading, trailing and only spaces, an emoji, U+0085 and U+2028 come back the same. `text.cpp:157`
+measures with `Qt::AlignLeft` and no wrapping flag, so `\n` is the only line break there is.
 
 **5. The entry limit, and reading every entry (F-025).** Besides the number: the reader unpacks
 every entry that is not `document.xml` or `mimetype` into memory before it reads the pages
 (`document.cpp:252-257`), known or not, and counts them all against the size question of ADR 0036.
 A 1.x file with 2 GB of recordings would be asked about, or refused, by a 1.0 that would not use
-them. *What to change now*: unpack an entry when a page names it; count only what is named.
+them. *What to change now*: unpack only what 1.0 can use, and count only that. ADR 0039 (lines
+24-26) chose to copy "the entries it may need (pictures, PDFs)" out of the archive and free it
+before the pages are read, so the entries cannot be fetched as pages name them; the change that
+keeps that decision is to copy only the entries in the folders 1.0 knows, `images/` and `pdfs/`,
+which needs candidate 10's rule that pictures and PDFs lie there (today a picture may be any
+entry).
+Verified: `document.cpp:252-257` copies every entry but `document.xml` and `mimetype`, which is
+more than ADR 0039 says; `container.cpp:153-171` adds every entry's size to what ADR 0036's
+question is asked about; in the verifier's probe an entry `extra/unknown.bin` was read and then
+dropped by the next save. The reviewer's "unpack an entry when a page names it" is replaced
+above, because it contradicts ADR 0039.
 
 **6. Numbers.** *Today*: every number is `QString::number(value, 'g', 6)` or `NumberText` with the
 same result (ADR 0038): 6 significant digits, `.` as the decimal sign whatever the system language
@@ -420,9 +475,26 @@ widths, page sizes and text sizes; pressures are factors). A later version may w
 without breaking any reader, so the precision itself is not frozen. The matrix: say that its
 third column must be `0 0 1`; today the reader takes any nine numbers, a perspective included
 (`geometry.cpp:132-151`).
+*Added by the verifier, the separator*: numbers are split at the space character only
+(`stroke.cpp:361-366`, `geometry.cpp:135`). A stroke whose points are separated by a line break
+or a tab (another writer, or an editor that wraps the long line; points are element content,
+where the parser keeps line breaks) makes 1.0 refuse the whole file. In attributes the parser
+turns a typed line break or tab into a space, so `pressures` and `matrix` fail this way only
+when written with character references (`&#10;`: the stroke's file is refused, the matrix is
+read as none). A matrix of six numbers, as SVG has them, is read as no matrix at all (the
+element lands at the page's top left) without a word; `1,5` is read as 0. Cheap now: split at
+any XML white space, and say in the description what separates numbers.
+Verified: ADR 0038 read (it keeps `QString::number(value, 'g', 6)` character for character, as
+a rule about speed, not about precision); `numbertext.cpp` and `stroke.cpp:301-357` read; run:
+`100000.5` is written `100001`, `99999.95` as `99999.9`, `-0` as `0`, `width="nan"` and a point
+`1 inf` are written and read back; a matrix `1 0 0.001 0 1 0.002 5 6 1`, one ending in `2`, and
+one of nine zeros are read and written back as they are. That more digits can be written later
+without harm holds: every number is read with `toDouble()`.
 
 **7. Line patterns** are area 01's F-013 and FF-2 (four names, anything else written as solid).
 Nothing to add, except that the fix should be made with candidate 2 in one version step.
+Verified: `stroke.cpp:306-318` writes `solid`, `dash`, `dashdot` or `dot` and `solid` for any
+other pattern; `:374-378` reads any other name as solid; F-013, F-028 and FF-2 are in area 01.
 
 **8. Markup that is written and means nothing.** `<title>` holds a fixed sentence with the
 project's URL, not the document's title (`document.cpp:722-724`); a later real title cannot use the
@@ -432,12 +504,22 @@ value; a stroke with another is dropped silently (`:402`). `capStyle` is the one
 camel case (`pdfpage`, `docversion` are not); it is Xournal++'s name. *What to decide*: either drop
 `title` and `type` in the version that changes the font, or say in the description that they are
 fixed text; say that a page has exactly one layer in this version.
+Verified: `document.cpp:722-724`, `:747`, `:762` and `:402` read; nothing in the reader looks at
+`title`, `layer`, `type` or the root's `version`. Run: a stroke with `tool="highlighter"` or
+without `tool` is left out silently; a page without `<background>` and `<layer>` reads. The
+name `capStyle` is Xournal++'s and was taken with it on purpose (ADR 0024). Dropping `title` or
+`type` does not harm an older reader, which reads neither.
 
 **9. Colours.** One form everywhere, `#RRGGBBAA` (stroke, text, background), which is good. The
 reader gives an invalid colour, drawn black, for anything else that starts with `#`, for example
 `#ff0000` (`qinkdoc.cpp:9-23`, `:41-54`; probe: "color #ff0000 read as INVALID"), and takes
 Xournal's eleven colour names. The paper's `config` holds colours in Xournal++'s own form inside
 a `k=v,k=v` string. *What to decide*: write the form down; accept `#RRGGBB` as opaque, or refuse.
+Verified: `qinkdoc.cpp:9-54` read; run: `#ff0000` and a missing `color` give an invalid colour,
+`red` and `#FF0000FF` give red; `qinkdoc.h` has eleven names. The paper's `style` and `config`
+are Xournal++'s on purpose (ADR 0028: "A format of QInk's own for papers" was set aside, and
+keys QInk does not know are kept and written back), so the description has to point to
+Xournal++ for them, or list the keys.
 
 **10. Pictures and PDFs.** Stored as they came if PNG or JPEG, otherwise as PNG; named by the
 SHA-256 of their bytes with `.png` or `.jpg` (`image.cpp:80-94`); a PDF as it came, password and
@@ -446,7 +528,19 @@ name is a hash or lies in `images/`, takes any format a Qt plugin decodes (area 
 not compare content with name; saving names everything anew, so two files claiming one name cannot
 survive a save. *What to write down*: PNG and JPEG only; the picture's size is its pixels, its
 resolution and EXIF turn are not used (the turn is in the matrix from the moment it is dropped,
-`image.cpp:113-139`); names are for the writer's convenience and a reader takes any.
+`image.cpp:113-139`); names are for the writer's convenience and a reader takes any (or, with
+candidate 5, that pictures lie in `images/` and PDFs in `pdfs/`).
+*Added by the verifier*: a second place a reader looks. A PDF the archive lacks is taken from
+the folder `<file name without .qink>.pdfs/` beside the file, if its SHA-256 is the name asked
+for (`document.cpp:79-95`, `:271`; ADR 0034 lines 35-37, made for recovery copies). It holds for
+every `.qink` that is opened, so it is part of the format and belongs in its description, with
+the sentence that QInk writes such a folder only for recovery copies. And a picture may still
+stand inside the XML as base64 (`image.cpp:50-56`, the form of files before 6 and of the
+clipboard): say whether a container may hold that form too (today it may).
+Verified: `image.cpp:35-139` read; run: a BMP is written as `images/<hash>.png`; a container
+whose `<image src>` is `thumb.png` at the top of the archive opens; a BMP stored under a name
+ending in `.png` opens and is written as PNG by the next save; `src="document.xml"` and a
+percent-encoded name are refused. ADR 0034 line 61: passwords are asked every time.
 
 **11. The neighbours.** Clipboard: `application/x-qink-page` and `application/x-qink-elements`
 hold the same XML with `docversion`, pictures and PDFs inline as base64; a paste from a newer QInk
@@ -460,15 +554,50 @@ week in `recovery/` whose name does not end in `.qink`, `.json` or `.lock` (`:26
 version that keeps another kind of file beside a copy loses it to a 1.0 started on the same
 data folder. Settings: `QInk.conf`, INI, no version key. *What to decide*: paste and saved
 drawings follow candidate 1's rule; `prune` leaves what it does not know.
+Verified: `clipboardformat.h:29`, `:38`, `clipboardformat.cpp:50-125` (the XML of
+`toQInkXml()` without entries, so pictures and PDFs are inside it; no look at
+`isFromNewerVersion()`), `snippetstore.cpp:90-91`, `:136-139`, ADR 0030, `recovery.cpp:145-158`,
+`:169`, `:184-207` (a copy whose description is not read is not listed) and `:251-268` (it has
+its description, so it is no orphan and stays; any other old file is removed),
+`appsettings.cpp:14` (INI) read. All as the reviewer says; none of it was run.
 
 **12. Identification** is in good shape: `mimetype` first, stored, no extra field, so
 `mimetypeapplication/x-qink` stands at offset 30 as in ODF and EPUB, and the MIME file matches it
 there (`artwork/io.github.majd04_ad.QInk.xml`). The root records the writing version
 (`version="0.4.0"`, without `-beta.1`). Open points, all small: the root has no XML namespace
 (adding `xmlns` now costs today's reader nothing: in the probe a root with a default namespace
-reads as before); older gzipped `.qink` and `.moj` are known by extension only, and the MIME file calls
-`*.moj` a kind of ZIP, which they are not; a `.qink` without `mimetype` is accepted, one with
-another content refused (`document.cpp:246-249`).
+reads as before; if it is added, F-024's tree reader must skip elements of *other* namespaces,
+not every element that has one); QInk itself tells the three forms apart by their first bytes
+(`PK\x03\x04`, gzip's `1f 8b`, otherwise plain XML: `document.cpp:233`, `gzip.cpp:153`, `:172`),
+but the MIME file knows the two older forms by extension only and calls `*.moj` a kind of ZIP,
+which it is not (its own comment says so); a `.qink` without `mimetype` is accepted, one with
+another content refused (`document.cpp:246-249`), also one with a line break after the name, as
+`echo` writes it; the reader does not ask that `mimetype` comes first.
+Verified: the first 64 bytes of a file written here (`PK\x03\x04 0a00 0008 0000`, then
+`mimetype` at offset 30 and its content at 38); `artwork/io.github.majd04_ad.QInk.xml` read;
+run: a root with a default namespace reads (one thread; the threaded reader hands the root's
+declarations to each piece, `document.cpp:524`, `:467`); the same document zipped again by
+Info-ZIP (with and without extra fields) and by Python's `zipfile`, with `mimetype` last, with
+a directory entry, with an archive comment: all open; `mimetype` holding
+`application/x-qink\n` or ODF's type: refused.
+
+**13. Which ZIP features a `.qink` may use (added by verifier).** *Today*: QInk writes stored and
+deflated entries only (`container.cpp:80`), but the reader takes whatever its libzip can
+unpack and never looks at an entry's method (`container.cpp`, no `comp_method`). The release
+packages and CI build libzip with deflate only (ADR 0031; `.github/scripts/build-libzip.sh:41`);
+a QInk built against a distribution's libzip has more. Run here: the document above with
+`document.xml` compressed with bzip2 (Python `zipfile.ZIP_BZIP2`) or LZMA is refused by the
+build of the reviewed commit ("could not be opened"), and Ubuntu 24.04's own libzip 1.7.3
+(`zip_compression_method_supported`: bzip2 yes), opened with the flags QInk uses, reads that
+`document.xml`. So, as with the font (F-023), what is a readable `.qink` depends on the build,
+here only for files another program wrote. *Why now*: a description has to say it, and the
+first tool written against a distribution's QInk will otherwise make files the packages
+refuse. *What to change*: the description says entries are stored or deflated, not encrypted,
+names in UTF-8, and whether ZIP64 is allowed (libzip writes it when needed; not tried); the
+reader refuses any other method in every build (`zip_stat`'s `comp_method`), so that all
+builds agree. A few lines and one test. Verified by the verifier only (nobody has checked it):
+the two runs above; that a distribution build of QInk opens the bzip2 file is inferred from its
+libzip, no such build was run.
 
 ### What the format cannot say yet, and whether it can be added later
 
@@ -476,13 +605,14 @@ Under today's reader (before candidate 1):
 
 | Need | What 1.0 does with a later file that has it | Door |
 |---|---|---|
-| Layers (names, hidden) | merges all layers; hidden ones show; saves one | closed (F-024) |
+| Layers (names, hidden) | merges all layers; hidden ones show; saves one | closed, unless hidden strokes get element names of their own (F-024) |
 | Time of a stroke, element identity for syncing | attribute ignored, dropped on save | open, but an id cannot be relied on after a 1.0 edit |
 | Document metadata (title, author, dates) | ignored, dropped; `<title>` is taken | open, lossy |
 | Links, tags, page labels | ignored, dropped | open, lossy |
 | Audio, embedded fonts (new ZIP folders) | unpacked into memory, counted against the size limit, dropped on save | open, lossy and costly (candidate 5) |
 | A picture as a page's background | attribute ignored: paper shown, dropped | open, lossy (as PDFs were for 0.3) |
 | New kinds of stroke, line end, pattern, paper | stroke not shown, or shown as round, solid, plain; saved so | open, lossy, silent |
+| A child element inside `text` or `stroke` (rich text, a time for each point) | refuses the whole file | closed (F-024) |
 | Anything that must not be shown or dropped by an old reader | no way to say so | closed |
 
 With candidate 1 every row becomes "skipped, said so, original kept", and the last row has an
@@ -494,18 +624,29 @@ answer (`readversion`).
   file asks "The file being loaded has a file format version newer than the one currently
   supported by this version of Xournal++, so it may not load properly. Open anyways?" (read in
   <https://github.com/xournalpp/xournalpp/blob/master/src/core/control/xojfile/LoadHandler.cpp> and
-  `src/core/control/Control.cpp`, fetched 2026-12-18).
-- Matroska/EBML: `DocTypeVersion` and `DocTypeReadVersion`, the lowest version a reader needs
-  (RFC 8794, <https://www.rfc-editor.org/rfc/rfc8794.html>; cited from memory of the RFC, the
-  search confirmed the element, not its wording).
+  `src/core/control/Control.cpp`, fetched 2026-12-18; the verifier read `LoadHandler.cpp` again,
+  where both numbers are parsed, and did not read `Control.cpp`).
+- Matroska/EBML: `DocTypeVersion`, "The version of DocType interpreter used to create the EBML
+  Document", and `DocTypeReadVersion`, "The minimum DocType version an EBML Reader has to support
+  to read this EBML Document. The value of the DocTypeReadVersion Element MUST be less than or
+  equal to the value of the DocTypeVersion Element" (RFC 8794,
+  <https://www.rfc-editor.org/rfc/rfc8794.html>; wording read by the verifier in the RFC's source,
+  <https://github.com/ietf-wg-cellar/ebml-specification>, `specification.markdown`).
 - OpenDocument: `mimetype` first, stored, no extra field; foreign elements, with
-  `office:process-content` saying whether a reader looks inside them (ODF 1.0 to 1.2, deprecated
-  since; from the issue tracker, not the specification's text)
+  `office:process-content` saying whether a reader looks inside them (ODF 1.0 and 1.1 section
+  1.5: the content of a foreign element is processed unless the attribute is `false`; the
+  default changed in 1.2 and the attribute was deprecated later; from the issue tracker and
+  mailing lists quoting the specification, which neither reviewer nor verifier read itself)
   (<https://issues.oasis-open.org/browse/OFFICE-2050>, <https://issues.oasis-open.org/browse/OFFICE-4034>,
   <https://bz.apache.org/ooo/show_bug.cgi?id=41809>).
 - PNG: each chunk says by its name whether a reader may skip it and whether an editor may copy it
-  unknown (critical/ancillary, safe-to-copy), the same two questions as candidate 1 (from memory;
-  not looked up again).
+  unknown, the same two questions as candidate 1. "Ancillary bit: first byte. 0 (uppercase) =
+  critical, 1 (lowercase) = ancillary"; a decoder that meets an unknown critical chunk "shall
+  indicate to the user that the image contains information it cannot safely interpret".
+  "Safe-to-copy bit: fourth byte. 0 (uppercase) = unsafe to copy, 1 (lowercase) = safe to copy
+  ... needed by PNG editors. This bit defines the proper handling of unrecognized chunks in a
+  datastream that is being modified" (the W3C's PNG specification, read by the verifier in its
+  source, <https://github.com/w3c/png>, `index.html`, the table "Semantics of property bits").
 - Qt: `QFont::toString`/`fromString`,
   <https://github.com/qt/qtbase/blob/v6.8.3/src/gui/text/qfont.cpp> and
   <https://github.com/qt/qtbase/blob/v6.11.0/src/gui/text/qfont.cpp> (fetched; excerpts in
@@ -522,12 +663,15 @@ Krita's `.kra` and OpenRaster were not looked up.
 - **Pictures keep their metadata.** A dropped JPEG is stored as it came (ADR 0031), with its EXIF
   data: a photo's place and time travel inside the `.qink` to whoever gets it. Worth a line in
   the manual, or a choice when the picture comes in.
-- **`application/x-qink`.** The `x-` form is what Xournal++ and Krita use too; it is in every file
-  from 1.0 on. If a registered `application/vnd.…+zip` name is ever wanted, now is the last cheap
+- **`application/x-qink`.** The `x-` form is what Krita uses too (`application/x-krita`, from
+  memory), and Xournal++ for its file type (`application/x-xopp`, as QInk's own `.desktop` file
+  names it; the `mimetype` entry inside a zipped `.xopp` is `application/xournal++`,
+  `LoadHandler.cpp`); it is in every file from 1.0 on. If a registered `application/vnd.…+zip` name is ever wanted, now is the last cheap
   moment.
 - **ADR 0010's 96/72** assumes the old file was written on Linux or Windows; a MrWriter file from
-  macOS (72 DPI) gets its text enlarged by a third. The ADR says "the size they had on Linux and
-  Windows screens"; nothing to change now, but the description should say it.
+  macOS (72 DPI) gets its text enlarged by a third. The ADR knows it and says so (lines 34-36:
+  "Text in old documents made on macOS grows by a third ... the file does not say where it was
+  made"); nothing to change now, but the description should say it.
 - **6 significant digits** rather than a fixed number of decimals makes precision depend on
   position. It is enough for any page a person writes on; a fixed 4 decimals would be simpler to
   explain. Can change later without a version step.
@@ -536,6 +680,14 @@ Krita's `.kra` and OpenRaster were not looked up.
 
 - **Area 01**: F-008 confirmed independently, also for U+FFFE, U+FFFF, NUL and a lone surrogate;
   the Qt 6.11 font change (F-023) turns your FF-3 into a present defect.
+- **Area 01 and the main session** (verifier): F-012's "Related" calls F-024 "the same finding".
+  They are two defects with two fixes (Save over a newer file; the grammar the reader accepts)
+  and should stay two entries; FF-1 there and candidate 1 here are one candidate.
+- **Area 02** (verifier): what `.qink` a build opens depends on its libzip (candidate 13: bzip2
+  and LZMA entries are refused by the packages' deflate-only libzip, read by a distribution's);
+  a stroke whose points are separated by a line break is refused whole (candidate 6).
+- **Tests** (verifier): the evidence READMEs of F-023 to F-026 named `qink_add_test(<name>)`
+  without `QInkCore`; corrected.
 - **Area 02**: `document.cpp:252-257` unpacks every entry of the archive, named by a page or not.
 - **Model and undo / Tools**: `stroke.cpp:448` `sqrt(_transform.determinant())` is NaN for a
   mirroring transform; dragging cannot make one today (`selecttool.cpp:357-367` clamps), but any
@@ -559,8 +711,20 @@ Krita's `.kra` and OpenRaster were not looked up.
   `pagelist.*`, `selection.*`: not read; `pagebackground.cpp` and `recovery.cpp` only in the
   parts listed above. ADRs 0009, 0024, 0028, 0030, 0033, 0035, 0038, 0039, 0040 were searched,
   not read through.
-- A QInk built with Qt 6.11 was not run (F-023 rests on Qt's source for what it writes and on a
-  run with Qt 6.8.3 for what is read).
+  The verifier read ADRs 0009, 0024, 0028 and 0038 through, ADR 0030's and 0039's parts about
+  files (lines 17-31 and 20-58), and searched 0033, 0035 and 0040 for anything about the format
+  (nothing); of `xopp.cpp` only how fonts are read and written (`:139-156`, `:224`, `:646-653`),
+  of `gzip.cpp` only how the three forms are told apart (`:153`, `:172`), of `readthreads.cpp`
+  and `page.cpp` only that they decide nothing about the format (threads and piece size; a
+  page's default size 595 x 842). What changed in the text because of it: F-027 (three items),
+  candidates 5 (ADR 0039), 9 (ADR 0028), 3 and 12.
+- A QInk built with Qt 6.11 was not run. Since verification, `QFont::toString()` of Qt 6.11.0
+  itself was run (F-023), so only the step "QInk passes that string on unchanged" rests on
+  reading (`text.cpp:68`).
+- The verifier's probes are not evidence of a finding and lie outside the repository
+  (`/opt/qink-review/scratch/v14/src/`: `tst_v14_probe.cpp`, `tst_v14_open.cpp`, the reviewer's
+  `probe2.cpp`; `rezip/` holds the archives made with Info-ZIP and Python). What they showed is
+  written into the candidates' "Verified" lines.
 - Archives past 4 GiB or 65,535 entries (ZIP64) were not made: from the code, libzip writes them
   and the reader's entry limit refuses the second kind (F-025).
 - What `ZIP_CHECKCONS` refuses of archives rewritten by other tools was not tried beyond the
@@ -570,3 +734,8 @@ Krita's `.kra` and OpenRaster were not looked up.
 - The review was cut off once (usage limit) and restarted from nothing; the time went to the
   questions ranked highest, so the settings file's keys across versions got only a glance
   (no version key; `migrateFromMrWriter` copies every old key).
+
+## Dropped after verification
+
+None. All five findings were kept at the severity the reviewer gave (F-023 high, F-024 high,
+F-025 medium, F-026 low, F-027 low), each with corrections; F-022 was never used.

@@ -1,7 +1,7 @@
 # F-024: `stroke`, `text`, `image`, `background` and `page` are read at any depth and in any namespace
 
 `tst_f024_unknown_elements.cpp` is a `Qt6::Test` case that links `QInkCore`
-(`qink_add_test(tst_f024_unknown_elements)` in `tests/CMakeLists.txt`), run on the offscreen platform:
+(`qink_add_test(tst_f024_unknown_elements QInkCore)` in `tests/CMakeLists.txt`), run on the offscreen platform:
 
     QT_QPA_PLATFORM=offscreen build/bin/tst_f024_unknown_elements
 
@@ -33,3 +33,7 @@ more things the reader does with a `docversion="8"` page:
 
 The refusals come from `QXmlStreamReader::readElementText()` (`text.cpp:76`, `stroke.cpp:397`), which
 by default raises an error at a child element, and from `document.cpp:339-341`.
+
+Note by the verifier (v14): copy `tst_f024_unknown_elements.cpp` into `tests/` before adding the line `qink_add_test(tst_f024_unknown_elements QInkCore)` (the function builds `tests/<name>.cpp`), then configure and build as CLAUDE.md section 2 says. Re-run by the verifier at the reviewed commit with Qt 6.8.3: same output as the log here.
+
+Note by the verifier (v14): `tst_f024_more_probes.cpp` is built the same way (`qink_add_test(tst_f024_more_probes QInkCore)`).

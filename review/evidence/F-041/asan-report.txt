@@ -1,0 +1,92 @@
+Detected locale "C" with character encoding "ANSI_X3.4-1968", which is not UTF-8.
+Qt depends on a UTF-8 locale, and has switched to "C.UTF-8" instead.
+If this causes problems, reconfigure your locale. See the locale(1) manual
+for more information.
+********* Start testing of TestTornStrokeCopy *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TestTornStrokeCopy::initTestCase()
+QINFO  : TestTornStrokeCopy::pageCopiedWhileItsSnapshotIsWritten() 2282 page copies in 21 ms
+QWARN  : TestTornStrokeCopy::pageCopiedWhileItsSnapshotIsWritten() copy 2282: a stroke's list has the header of one buffer and the data of another
+=================================================================
+==14406==ERROR: AddressSanitizer: heap-use-after-free on address 0x50400002bd60 at pc 0x55bb89938aab bp 0x7ffec26afed0 sp 0x7ffec26afec8
+READ of size 8 at 0x50400002bd60 thread T0
+    #0 0x55bb89938aaa in QPointF::x() const /opt/mm/root/envs/qink/include/qt6/QtCore/qpoint.h:345:12
+    #1 0x55bb89938aaa in TestTornStrokeCopy::pageCopiedWhileItsSnapshotIsWritten() /opt/qink-review/scratch/a03/src/tst_torn_stroke_copy.cpp:110:22
+    #2 0x7f0f4c1c0a00 in QMetaMethodInvoker::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c0a00)
+    #3 0x7f0f4c1c1469 in QMetaMethod::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c1469)
+    #4 0x7f0f4da20d6a in QTest::invokeTestMethodIfValid(QMetaMethod, QObject*) unity_0_cxx.cxx
+    #5 0x7f0f4da55b70 in QTest::TestMethods::invokeTestOnData(int) const (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x4fb70)
+    #6 0x7f0f4da56b80 in QTest::TestMethods::invokeTest(int, QLatin1String, std::optional<QTest::WatchDog>&) const (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x50b80)
+    #7 0x7f0f4da57677 in QTest::TestMethods::invokeTests(QObject*) const (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x51677)
+    #8 0x7f0f4da5fe52 in QTest::qRun() (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x59e52)
+    #9 0x7f0f4da60020 in QTest::qExec(QObject*, int, char**) (/opt/mm/root/envs/qink/lib/libQt6Test.so.6+0x5a020)
+    #10 0x55bb89938e96 in main /opt/qink-review/scratch/a03/src/tst_torn_stroke_copy.cpp:118:1
+    #11 0x7f0f4b62a1c9 in __libc_start_call_main csu/../sysdeps/nptl/libc_start_call_main.h:58:16
+    #12 0x7f0f4b62a28a in __libc_start_main csu/../csu/libc-start.c:360:3
+    #13 0x55bb8985ac94 in _start (/opt/qink-review/scratch/a03/evA-asan/bin/tst_torn_stroke_copy+0x9cc94)
+
+0x50400002bd60 is located 16 bytes inside of 48-byte region [0x50400002bd50,0x50400002bd80)
+freed by thread T0 here:
+    #0 0x55bb898f584a in free (/opt/qink-review/scratch/a03/evA-asan/bin/tst_torn_stroke_copy+0x13784a)
+    #1 0x55bb899d432d in QInkDoc::Stroke::~Stroke() /home/user/qink/src/core/model/stroke.h:23:8
+    #2 0x55bb8993c393 in std::default_delete<QInkDoc::Element>::operator()(QInkDoc::Element*) const /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:99:2
+    #3 0x55bb8993c393 in std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>::~unique_ptr() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:404:4
+    #4 0x55bb8993c393 in void std::destroy_at<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:88:15
+    #5 0x55bb8993c393 in void std::_Destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_construct.h:149:7
+    #6 0x55bb8993c393 in void std::_Destroy_aux<false>::__destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/
+    #7 0x55bb8993a053 in void std::_Destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*) /usr/bin/../lib/gcc/x86_64-linu
+    #8 0x55bb8993a053 in void std::_Destroy<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>(std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>*, std::unique_ptr<QInkDoc::Element
+    #9 0x55bb8993a053 in std::vector<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>, std::allocator<std::unique_ptr<QInkDoc::Element, std::default_delete<QInkDoc::Element>>>>::~vector() /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:735
+    #10 0x55bb8993a053 in QInkDoc::Page::~Page() /home/user/qink/src/core/model/page.h:31:5
+    #11 0x55bb899a1d5d in QInkDoc::Page::~Page() /home/user/qink/src/core/model/page.h:30:5
+    #12 0x55bb89937cbd in std::default_delete<QInkDoc::Page>::operator()(QInkDoc::Page*) const /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:99:2
+    #13 0x55bb89937cbd in std::__uniq_ptr_impl<QInkDoc::Page, std::default_delete<QInkDoc::Page>>::reset(QInkDoc::Page*) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:211:4
+    #14 0x55bb89937cbd in std::unique_ptr<QInkDoc::Page, std::default_delete<QInkDoc::Page>>::reset(QInkDoc::Page*) /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:509:7
+    #15 0x55bb89937cbd in TestTornStrokeCopy::pageCopiedWhileItsSnapshotIsWritten() /opt/qink-review/scratch/a03/src/tst_torn_stroke_copy.cpp:105:10
+    #16 0x7f0f4c1c0a00 in QMetaMethodInvoker::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c0a00)
+    #17 0x7f0f4c1c1469 in QMetaMethod::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c1469)
+
+previously allocated by thread T2 here:
+    #0 0x55bb898f5ae3 in malloc (/opt/qink-review/scratch/a03/evA-asan/bin/tst_torn_stroke_copy+0x137ae3)
+    #1 0x7f0f4c0a1be9 in QArrayData::allocate(QArrayData**, long long, long long, long long, QArrayData::AllocationOption) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x2a1be9)
+
+Thread T2 created by T0 here:
+    #0 0x55bb898db455 in pthread_create (/opt/qink-review/scratch/a03/evA-asan/bin/tst_torn_stroke_copy+0x11d455)
+    #1 0x7f0f4baf5c6e in __gthread_create(unsigned long*, void* (*)(void*), void*) /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/include/x86_64-conda-linux-gnu/bits/gthr-default.h:709:35
+    #2 0x7f0f4baf5c6e in std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State>>, void (*)()) /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/src/c++11/../../../../../libstdc++-v
+    #3 0x7f0f4c1c0a00 in QMetaMethodInvoker::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c0a00)
+    #4 0x7f0f4c1c1469 in QMetaMethod::invokeImpl(QMetaMethod, void*, Qt::ConnectionType, long long, void const* const*, char const* const*, QtPrivate::QMetaTypeInterface const* const*) (/opt/mm/root/envs/qink/lib/libQt6Core.so.6+0x3c1469)
+
+SUMMARY: AddressSanitizer: heap-use-after-free /opt/mm/root/envs/qink/include/qt6/QtCore/qpoint.h:345:12 in QPointF::x() const
+Shadow bytes around the buggy address:
+  0x50400002ba80: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+  0x50400002bb00: fa fa fd fd fd fd fd fd fa fa fd fd fd fd fd fa
+  0x50400002bb80: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+  0x50400002bc00: fa fa fd fd fd fd fd fd fa fa fd fd fd fd fd fd
+  0x50400002bc80: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+=>0x50400002bd00: fa fa fd fd fd fd fd fa fa fa fd fd[fd]fd fd fd
+  0x50400002bd80: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+  0x50400002be00: fa fa fd fd fd fd fd fa fa fa 00 00 00 00 00 00
+  0x50400002be80: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+  0x50400002bf00: fa fa fd fd fd fd fd fa fa fa 00 00 00 00 00 00
+  0x50400002bf80: fa fa fd fd fd fd fd fa fa fa fd fd fd fd fd fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==14406==ABORTING
