@@ -1,6 +1,6 @@
 ## How to resume (for a session picking this up after a cut-off)
 
-State at 2026-12-19 03:15 UTC (fourth 5-hour window; the helpers were stopped by the usage limit at about
+State at 2026-12-19 08:05 UTC (fifth 5-hour window, begun 08:00 UTC; the fourth ended at about 03:37 UTC and stopped v03, v05, v06 and a02fuzz, all resumed at 08:03 UTC; the helpers were stopped by the usage limit at about
 14:52, 15:05 and 22:30 UTC on Dec 18 and the machine was restarted twice in between, keeping its disk).
 Done and merged: areas 1, 2 (reading half), 4 and 14. Drafted, with their verifiers running: areas 3, 5 and 6. Running:
 a02fuzz (fuzz results). Stopped and to be resumed with `SendMessage`: a07, a08a, a08b, a09, a10a,
