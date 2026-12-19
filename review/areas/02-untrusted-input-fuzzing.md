@@ -12,10 +12,10 @@ is the same; reading on threads reads the same as reading on one)?
 Short answer: **no memory error was found.** In 66,025,900 executions over 13 harnesses,
 AddressSanitizer reported nothing in QInk's own code. Every failing input the fuzzers kept is
 explained by a finding that is already written up (F-005, F-013/F-028, F-018, F-039) or by a
-decision in ADR 0031; the triage is in "Not covered", with the numbers per harness. Three new
+decision in ADR 0031; the triage is in "Not covered", with the numbers per harness. Four new
 findings came out of the work: one from a sanitizer report followed to its cause (F-048), one
-from reading the code for the property harness (F-049), and one from a timing probe written
-because the fuzzers' small inputs cannot show slow reading (F-061).
+from reading the code for the property harness (F-049), and two from probes written because the
+fuzzers' small inputs cannot show slow reading or large memory (F-061, F-065).
 
 ## Files read
 
@@ -29,7 +29,8 @@ Fully: `src/core/formats/` (`container`, `qinkdoc`, `gzip`, `sizelimit`, `loadpr
 In part: `src/core/formats/recovery.cpp` (161-245: `fromJson`, leftovers),
 `src/core/model/selection.cpp` (20-110, 150-329), `src/app/canvas/pagerenderer.cpp` (160-260,
 600-700), `src/app/canvas/widget.cpp` (2135-2160, 2240-2275), `src/app/panels/pagelist.cpp`
-(280-310), `src/app/canvas/tools/selecttool.cpp` (340-372), ADR 0034 (1-80).
+(280-310), `src/app/canvas/tools/selecttool.cpp` (340-372), `src/app/ui/backgroundopen.h` and
+`backgroundopen.cpp` (30-50, 110-167: the dialog, Cancel and quitting), ADR 0034 (1-80).
 
 Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `recovery.cpp` and
 `selection.cpp`, everything else in `src/app/`.
@@ -44,8 +45,9 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   attributes, and the time to read a document with the product of the namespaces its root
   declares and its elements. No limit stands before the reader, and a Cancel is looked at only
   between pages, never while the reader is inside one tag.
-- **How it fails**: open (or import) a crafted `.qink`, `.xopp` or `.xoj` whose first page
-  element has 80,000 attributes QInk does not know: a file of 180 KB. "Opening ..." stays for 13
+- **How it fails**: open (or import) a crafted `.qink` or `.xopp` (both measured; `.xoj` files
+  and the clipboard go through the same reader) whose first page element has 80,000 attributes
+  QInk does not know: a file of 180 KB. "Opening ..." stays for 13
   seconds; with 200,000 attributes (a file of about 450 KB, 2.2 MB of XML) for 97 seconds; four
   times as long for twice as many, so about 40 minutes for a file of about 2.3 MB (computed, not
   run). The dialog is modal for the whole application (`backgroundopen.cpp:37-38`, "Every window
@@ -86,6 +88,51 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   F-019 (the clipboard is read by the same reader, on the main thread), F-021, F-027.
 - **Format impact**: no (a bound on attributes per tag would be a rule of the format, to be
   written down; no file QInk writes is affected)
+
+### F-065 · medium · Untrusted input · A file of about 1 MB takes tens of gigabytes without a question: the memory estimate is several times too low for empty elements
+
+- **Where**: `src/core/formats/sizelimit.h:24` (`XmlFactor`, used at `sizelimit.h:40`); the elements are made at `src/core/model/document.cpp:440-442` (pictures), `document.cpp:444-453` (texts) and by `pageOf` (pages)
+- **Status**: proven (test)
+- **What is wrong**: ADR 0036 decides whether to ask ("very large, open anyway?") or to stop by
+  an estimate of the memory a document needs: 7 times its page XML. The factor was measured on
+  honest documents. A document of empty elements takes 33 to 48 bytes for each byte of XML,
+  because an 8-byte tag becomes an object of several hundred bytes. The estimate is an average
+  taken for a bound.
+- **How it fails**: a `.qink` whose XML is `<image/>` repeated (a picture with no data, kept as
+  an element nobody sees), `<text/>` or `<page/>`. With 10 MB of XML (a file of 15 KB) QInk
+  estimates 70 MB and takes 480 MB, 330 MB and 365 MB. Nothing is asked. On a machine with 8 GiB,
+  XML up to 613 MB counts as "needs 4 GiB" and is opened without a question; as `<image/>`
+  repeated it takes 29 GB, from a file of 0.9 MB. On 16 GiB and more, 1 GiB of XML opens without
+  a question and takes about 50 GB, from a file of 1.6 MB (both computed from the measured
+  factor, not run). The system then kills QInk or swaps until it is unusable; unsaved work in
+  other windows is left to the recovery copies.
+- **Evidence**: `review/evidence/F-065/` (`tst_f065_memory_estimate.cpp`, `observed.log`). Add
+  `qink_add_test(tst_f065_memory_estimate QInkCore)` to `tests/CMakeLists.txt`, copy the file
+  into `tests/`, build without sanitizers, run
+  `QT_QPA_PLATFORM=offscreen build/bin/tst_f065_memory_estimate` (20 s, 500 MB). Observed (GCC
+  build): `<image/>` estimated 70 MB, taken 480 MB (48.1 bytes for each byte of XML), `<text/>`
+  330 MB (33.0), `<page/>` 365 MB (36.6), asked 0 times each; strokes of one point 30 MB (3.0,
+  passes); `Totals: 3 passed, 3 failed`.
+- **Why it happens**: `inline constexpr qint64 XmlFactor = 7;` and
+  `return XmlFactor * xml + other;` count bytes of XML only. The reader makes an element for
+  every tag, also for one that holds nothing: `newImage.fromXml(reader); ...
+  loaded.back().appendElement(newImage.clone());` for an `<image>` without `src` and without
+  data, the same for a `<text>` with no text, and a `Page` for every `<page/>`.
+- **Suggested fix**: count what is made, not only what is read. While reading, add a fixed cost
+  for each page and each element to the size the `SizeLimit::Gate` decides by (the measured
+  sizes: about 250 bytes a page, 230 a text, 390 a picture), so that the question and the stop
+  come when the real need passes them; the gate is already asked as sizes become known. And do
+  not keep elements that hold nothing: a picture with no pixels and a text with no characters
+  should not become elements at all (see "Design notes" and F-020, F-052). Pages cannot be
+  dropped, so the count is needed in any case. Other option: a larger factor for everybody (50)
+  would ask honest users about documents of 150 MB of XML, which is too early.
+- **Test to add**: `tst_fileformat`: for a document of 10 MB of `<image/>`, of `<text/>` and of
+  `<page/>`, `progress.measured->needed()` is at least what the document takes (the evidence
+  test, with `mallinfo2` where there is glibc); and with the machine set to 1 GiB the open is
+  stopped for size.
+- **Related**: ADR 0036, F-006 (a page of any size), F-021 (pixels are not counted), F-019,
+  F-020, F-052, ADR 0031 (pictures with no pixels are kept until the next save).
+- **Format impact**: no
 
 ### F-048 · low · Untrusted input · Export Xournal++ draws a squeezed, turned picture with hundreds of times its own pixels, up to gigabytes
 
@@ -227,6 +274,9 @@ None new from fuzzing. Two observations for area 14, both already touched by its
 - Area 4 (F-039): `fuzz_render` reaches `strokeoutline.cpp:57` (`addArc`, `inf` to `int`) from a
   `.qink` with a huge stroke width through `PdfExport::notesOf` and the page painter, not only
   from the model. Three inputs, all the same place.
+- Area 14 (F-024): entries of the archive that `document.xml` does not name are not written
+  back. A `.qink` with 4,800 entries nothing uses (1.5 MB) is saved again as 841 bytes. What a
+  later version stores in an entry of its own is lost by a 1.0 save, without a word.
 - Area 3: the harnesses run `ReadThreads` with pieces of one page in a process that also runs
   libFuzzer's fork server; no data race check was done here (no TSan build of the harnesses).
 
@@ -276,8 +326,8 @@ with EXIF turns).
 | `fuzz_recovery_json` | `Recovery::Info::fromJson` / `toJson` | 0 | not run | - | - | - | - |
 | `fuzz_background` | `PageBackground::fromXournal`, `paint` | 0 | not run | - | - | - | - |
 | `fuzz_numbertext` | `NumberText::write` against `QString::number` | 1 | 301 s | 42,508,315 | 133 / 259 | 44 | 0 |
-| `fuzz_roundtrip_qink` | open `.qink`, save, open, save, export `.xopp`, import | 1 | 602 s | 562,868 | 28084 / 23753 | 446 | 14. 7: UBSan at `xopp.cpp:691`, `nan`/`inf` to `int` (F-018; followed up as F-048). 7: `differs-count`, a picture that does not decode is left out when saving (ADR 0031) |
-| `fuzz_roundtrip_xoj` | the same after `loadXOJ` | 1 | 283 s | 780,080 | 12895 / 10354 | ? | 98. 98: `reopen-fails`, a stroke with other pressures than points (F-005) |
+| `fuzz_roundtrip_qink` | open `.qink`, save, open, save, export `.xopp`, import | 1 | 602 s | 562,868 | 28142 / 24382 | 446 | 14. 7: UBSan at `xopp.cpp:691`, `nan`/`inf` to `int` (F-018; followed up as F-048). 7: `differs-count`, a picture that does not decode is left out when saving (ADR 0031) |
+| `fuzz_roundtrip_xoj` | the same after `loadXOJ` | 1 | 283 s | 780,080 | 12947 / 11243 | ? | 98. 98: `reopen-fails`, a stroke with other pressures than points (F-005) |
 | `fuzz_roundtrip_xopp` | the same after `loadXopp` | 1 | 619 s | 1,057,637 | 10361 / 19902 | 428 | 47. 47: `differs-pattern`, a custom dash saved as a solid line (F-013, F-028) |
 | `fuzz_render` | open `.qink`, paint the page, thumbnail, `Clipboard::pageData`, `PdfExport::notesOf` | 1 | 629 s | 358,342 | 24139 / 33053 | 1025 | 3. 3: UBSan at `strokeoutline.cpp:57`, `inf` to `int` (F-018, F-039) |
 
@@ -309,7 +359,7 @@ fails any more (161 of 161 from the first runs: 98 `roundtrip_xoj`, 47 `roundtri
   `src/core/model/strokeoutline.cpp:57` (`addArc`): a stroke with a huge width. This is
   **F-039**, reached from a file (F-018).
 
-Beside the fuzzers, three checks by program (sources in the scratch folder, not kept, each a few
+Beside the fuzzers, four checks by program (sources in the scratch folder, not kept, each a few
 dozen lines):
 
 - `NumberText::write` against `QString::number(value, 'g', precision)` on 50.7 million chosen
@@ -327,7 +377,12 @@ dozen lines):
   of a stroke, texts on a page, lines of a text, character references, nested unknown elements,
   attributes of an element, namespaces of the root), on one thread and in pieces: all double with
   the size (factor 1.9 to 2.8; 400,000 strokes in 2.6 s, 4 million points in 1.5 s) but the last
-  two, which are **F-061**.
+  two, which are **F-061**. Archives with 4,800 picture entries, with one picture used 100,000
+  times and with 4,800 entries nothing uses open in 86 ms, 497 ms and 21 ms, all in step with
+  their size (`Container::MaxEntries` is 10,000).
+- Memory taken for each byte of XML, for seven dense shapes (10 MB of XML each): strokes of one
+  point 3.0, the points of one long stroke 4.0, `<page width height/>` 9.2, and three shapes far
+  above ADR 0036's 7, which are **F-065**.
 
 ### What fuzzing here cannot show
 

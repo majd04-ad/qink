@@ -119,6 +119,8 @@ def main():
             all_findings[f["id"]] = f
 
     kept, left_out = [], []
+    for fid, why in sorted(meta.get("_unused", {}).items()):
+        left_out.append((fid, "no finding", why))
     for fid, f in sorted(all_findings.items()):
         m = meta.get(fid, {})
         if m.get("drop"):

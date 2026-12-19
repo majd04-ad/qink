@@ -1196,6 +1196,8 @@ the root may get one), is skipped with all it holds
 
 IDs are never reused. These were given out and are not findings of their own:
 
+- F-022 · no finding · taken by a second reviewer for the defect that is F-004 and never used
+- F-063 · no finding · taken by mistake (a helper ran the ID script with --help); never used
 - F-028 · A custom dash pattern imported from Xournal++ becomes a solid line when the document is saved · same as F-013, merged into it
 - F-039 · Undefined float-to-int conversion in the outline of a very wide stroke · same as F-018, merged into it
 

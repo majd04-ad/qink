@@ -166,5 +166,8 @@
       "F-008"
     ],
     "fix_group": "G-01"
+  },
+  "_unused": {
+    "F-022": "taken by a second reviewer for the defect that is F-004 and never used"
   }
 }

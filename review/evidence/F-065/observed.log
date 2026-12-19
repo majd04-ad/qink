@@ -1,0 +1,17 @@
+********* Start testing of TstF065 *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF065::initTestCase()
+QINFO  : TstF065::emptyElements(pictures with no data: <image/>) file 14684 bytes, XML 10000087 bytes; estimated 70 MB, taken 480 MB: 48.1 bytes for each byte of XML (the estimate: 7); asked 0 times
+FAIL!  : TstF065::emptyElements(pictures with no data: <image/>) 'taken <= estimated' returned FALSE. (estimated 70 MB, taken 480 MB)
+   Loc: [tests/tst_f065_memory_estimate.cpp(111)]
+QINFO  : TstF065::emptyElements(texts with nothing: <text/>) file 14689 bytes, XML 10000091 bytes; estimated 70 MB, taken 330 MB: 33.0 bytes for each byte of XML (the estimate: 7); asked 0 times
+FAIL!  : TstF065::emptyElements(texts with nothing: <text/>) 'taken <= estimated' returned FALSE. (estimated 70 MB, taken 330 MB)
+   Loc: [tests/tst_f065_memory_estimate.cpp(111)]
+QINFO  : TstF065::emptyElements(pages: <page/>) file 14656 bytes, XML 10000053 bytes; estimated 70 MB, taken 365 MB: 36.6 bytes for each byte of XML (the estimate: 7); asked 0 times
+FAIL!  : TstF065::emptyElements(pages: <page/>) 'taken <= estimated' returned FALSE. (estimated 70 MB, taken 365 MB)
+   Loc: [tests/tst_f065_memory_estimate.cpp(111)]
+QINFO  : TstF065::emptyElements(for comparison: strokes of one point) file 34121 bytes, XML 10000128 bytes; estimated 70 MB, taken 30 MB: 3.0 bytes for each byte of XML (the estimate: 7); asked 0 times
+PASS   : TstF065::emptyElements(for comparison: strokes of one point)
+PASS   : TstF065::cleanupTestCase()
+Totals: 3 passed, 3 failed, 0 skipped, 0 blacklisted, 22782ms
+********* Finished testing of TstF065 *********

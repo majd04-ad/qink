@@ -154,8 +154,10 @@ Fully, unless a line range is given.
 ### F-043 · low · Threads · A closed window is never deleted: its document, its page pictures and its PDF threads stay until QInk quits
 
 - **Where**: `src/app/ui/mainwindow.cpp:1955-1984` (`closeEvent` accepts and deletes nothing),
-  `:2124`, `:2133` (`new MainWindow()` in `newWindow` and `cloneWindow`), `src/main.cpp:25`; no
-  `Qt::WA_DeleteOnClose` and no `deleteLater()` for a main window anywhere
+  `:2124`, `:2133` (`new MainWindow()` in `newWindow` and `cloneWindow`), `:1348`-`:1357`
+  (`openFromSystem`) and `:2277`-`:2289` (`offerRecovery`), both of which `release()` the window
+  with the comment "closing it ends it", `src/main.cpp:25`; no `Qt::WA_DeleteOnClose` and no
+  `deleteLater()` for a main window anywhere
 - **Status**: proven (test)
 - **What is wrong**: closing a main window only hides it. The `MainWindow`, its `Widget` with the
   document and the page buffers, both `PdfRenderQueue`s (canvas and Pages tab, one thread each,
@@ -165,11 +167,18 @@ Fully, unless a line range is given.
   window, go on working in the first: the memory of the closed document is not given back, and
   each further window opened and closed adds its own. Closed windows also still take part in
   everything that goes through all windows (`QApplication::topLevelWidgets()` at
-  `mainwindow.cpp:630`, `:673`, `:693`, `:1650`). Nothing is lost; a long session with several
-  windows just grows until QInk is quit.
+  `mainwindow.cpp:630`, `:673`, `:693`, `:1650`; these only pass settings on, so nothing goes
+  wrong there). Nothing is lost; a long session with several windows just grows until QInk is
+  quit: about 14 MB and four threads for every closed window even if it was empty (measured,
+  Debug build), plus its document. Who meets it: users of New Window and Clone Window, every
+  window opened for a recovery copy at start, and on macOS every file opened from the Finder
+  while QInk runs (`QEvent::FileOpen` always makes a new window), which is the usual way to
+  open files there; thirty PDFs opened and closed that way in a day keep thirty documents.
 - **Evidence**: `review/evidence/F-043/` (`tst_closed_window_stays.cpp`, `run.txt`): five windows
   made, shown and closed: `threads: 2 before, 26 with 5 windows open, 21 after closing them`,
-  and `Actual (alive): 5, Expected (0): 0`.
+  and `Actual (alive): 5, Expected (0): 0`. `tst_closed_window_memory.cpp`, `run-memory.txt`
+  (added by the verifier): ten empty windows opened and closed beside one that stays, 147 MB
+  more resident memory (14.7 MB each).
 - **Why it happens**: a `QWidget` without a parent is deleted on close only with
   `Qt::WA_DeleteOnClose`; `closeEvent` ends with `event->accept()` and, for the last window,
   `QGuiApplication::exit(0)`.
@@ -182,8 +191,17 @@ Fully, unless a line range is given.
 - **Test to add**: the evidence test in `tst_commands`: a window made, shown and closed is gone
   after the deferred deletions ran (`QPointer` is null), and the process has the threads it had.
 - **Related**: ADR 0042 and ADR 0034 (the queues' destructors, which today run only at quit),
-  CLAUDE.md section 4 (ownership).
+  CLAUDE.md section 4 (ownership). No duplicate in the other area files.
 - **Format impact**: no
+- **Verification**: holds, severity kept (low; it would be medium only if memory ran out in
+  practice, which needs dozens of large documents opened in windows of their own in one
+  session). Read `closeEvent`, the five places that make a main window (`main.cpp:25`,
+  `mainwindow.cpp:1348`, `:2124`, `:2133`, `:2277`), `TabletApplication::exit` and
+  `Autosave::stop`: nothing deletes a closed window, and two of the places say in a comment
+  that closing does. Rebuilt and re-ran the evidence (5 of 5 windows alive, threads 2, 26, 21)
+  and measured what an empty closed window keeps. Not measured: a closed window that showed a
+  large PDF (closing a window with a freshly opened PDF asks whether to save, which my test did
+  not answer).
 
 ## Questions of the brief, answered
 

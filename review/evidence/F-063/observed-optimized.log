@@ -1,0 +1,20 @@
+Detected locale "C" with character encoding "ANSI_X3.4-1968", which is not UTF-8.
+Qt depends on a UTF-8 locale, and has switched to "C.UTF-8" instead.
+If this causes problems, reconfigure your locale. See the locale(1) manual
+for more information.
+********* Start testing of Evidence *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : Evidence::initTestCase()
+QINFO  : Evidence::lassoAroundAFullPage(500 strokes) 500 strokes: one search of the page 45 ms; lasso pen move 0.001 ms; pen-up 119 ms; pen move of the drag 0.135 ms; letting go 34 ms
+FAIL!  : Evidence::lassoAroundAFullPage(500 strokes) 'penUpMs <= 100' returned FALSE. (the window stood still for 119 ms when the pen was lifted)
+   Loc: [/opt/qink-review/scratch/a06/gen/tst_f063.cpp(166)]
+QINFO  : Evidence::lassoAroundAFullPage(2000 strokes) 2000 strokes: one search of the page 186 ms; lasso pen move 0.001 ms; pen-up 510 ms; pen move of the drag 0.877 ms; letting go 141 ms
+FAIL!  : Evidence::lassoAroundAFullPage(2000 strokes) 'penUpMs <= 100' returned FALSE. (the window stood still for 510 ms when the pen was lifted)
+   Loc: [/opt/qink-review/scratch/a06/gen/tst_f063.cpp(166)]
+QINFO  : Evidence::lassoAroundAFullPage(4000 strokes) 4000 strokes: one search of the page 391 ms; lasso pen move 0.001 ms; pen-up 941 ms; pen move of the drag 1.507 ms; letting go 255 ms
+FAIL!  : Evidence::lassoAroundAFullPage(4000 strokes) 'penUpMs <= 100' returned FALSE. (the window stood still for 941 ms when the pen was lifted)
+   Loc: [/opt/qink-review/scratch/a06/gen/tst_f063.cpp(166)]
+PASS   : Evidence::cleanupTestCase()
+Totals: 2 passed, 3 failed, 0 skipped, 0 blacklisted, 3675ms
+********* Finished testing of Evidence *********
+exit 3

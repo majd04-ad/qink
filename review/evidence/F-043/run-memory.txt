@@ -1,0 +1,13 @@
+tst_closed_window_memory, GCC Debug build, offscreen platform, windows of 1200 x 900:
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 1 opened and closed: 68 MB resident (+16.5)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 2 opened and closed: 84 MB resident (+15.6)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 3 opened and closed: 97 MB resident (+13.6)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 4 opened and closed: 111 MB resident (+14.2)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 5 opened and closed: 127 MB resident (+15.5)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 6 opened and closed: 141 MB resident (+13.6)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 7 opened and closed: 155 MB resident (+14.2)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 8 opened and closed: 170 MB resident (+15.5)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 9 opened and closed: 184 MB resident (+13.6)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() window 10 opened and closed: 198 MB resident (+14.1)
+QINFO  : TestClosedWindowMemory::memoryOfClosedWindows() 10 windows opened and closed: 147 MB more than before (14.7 MB each)
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 9614ms

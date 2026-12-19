@@ -1,0 +1,36 @@
+********* Start testing of Evidence *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : Evidence::initTestCase()
+QINFO  : Evidence::zoomDuringShapeDrag(line) the pen went down at page point QPointF(200,200) and was lifted at QPointF(250,233.333) ; the shape's box is QRectF(166.667,166.667 83.3333x66.6667)
+FAIL!  : Evidence::zoomDuringShapeDrag(line) 'QLineF(box.topLeft(), down).length() < 1.0' returned FALSE. (the shape does not start where the pen went down)
+   Loc: [/opt/qink-review/scratch/a06/gen/tst_f064.cpp(109)]
+0x7ff5afb000b0: note: object is of type 'QWidget'
+ 00 00 00 00  c0 2c bb b6 f5 7f 00 00  00 0b 00 00 70 51 00 00  70 2e bb b6 f5 7f 00 00  00 00 00 00
+              ^~~~~~~~~~~~~~~~~~~~~~~
+              vptr for 'QWidget'
+0x7ff5afb000b0: note: object is of type 'QWidget'
+ 00 00 00 00  c0 2c bb b6 f5 7f 00 00  00 0b 00 00 70 51 00 00  70 2e bb b6 f5 7f 00 00  00 00 00 00
+              ^~~~~~~~~~~~~~~~~~~~~~~
+              vptr for 'QWidget'
+0x7ff5afb000b0: note: object is of type 'QWidget'
+ 00 00 00 00  c0 2c bb b6 f5 7f 00 00  00 0b 00 00 70 51 00 00  70 2e bb b6 f5 7f 00 00  00 00 00 00
+              ^~~~~~~~~~~~~~~~~~~~~~~
+              vptr for 'QWidget'
+QINFO  : Evidence::zoomDuringShapeDrag(rectangle) the pen went down at page point QPointF(200,200) and was lifted at QPointF(250,233.333) ; the shape's box is QRectF(166.667,166.667 83.3333x66.6667)
+FAIL!  : Evidence::zoomDuringShapeDrag(rectangle) 'QLineF(box.topLeft(), down).length() < 1.0' returned FALSE. (the shape does not start where the pen went down)
+   Loc: [/opt/qink-review/scratch/a06/gen/tst_f064.cpp(109)]
+QINFO  : Evidence::zoomDuringShapeDrag(ellipse) the pen went down at page point QPointF(200,200) and was lifted at QPointF(250,233.333) ; the shape's box is QRectF(166.667,166.667 83.3333x66.6667)
+FAIL!  : Evidence::zoomDuringShapeDrag(ellipse) 'QLineF(box.topLeft(), down).length() < 1.0' returned FALSE. (the shape does not start where the pen went down)
+   Loc: [/opt/qink-review/scratch/a06/gen/tst_f064.cpp(109)]
+PASS   : Evidence::cleanupTestCase()
+Totals: 2 passed, 3 failed, 0 skipped, 0 blacklisted, 52ms
+********* Finished testing of Evidence *********
+=================================================================
+==4817==ERROR: LeakSanitizer: detected memory leaks
+Direct leak of 48 byte(s) in 6 object(s) allocated from:
+    #0 0x55cc86dd7920 in realloc (/opt/qink-review/scratch/a06/b7/bin/tst_f064+0x38a920) (BuildId: 5f05056ff539dbac25e5310eee3d357f5a8fa9cd)
+    #1 0x7ff5b4ec82cb in d_growable_string_resize /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/libsupc++/cp-demangle.c:4366:21
+    #2 0x7ff5b4ec82cb in d_growable_string_append_buffer /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/libsupc++/cp-demangle.c:4390:5
+    #3 0x7ff5b4ec82cb in d_growable_string_callback_adapter /home/conda/feedstock_root/build_artifacts/gcc_compilers_1797025166607/work/build/x86_64-conda-linux-gnu/libstdc++-v3/libsupc++/cp-demangle.c:4407:3
+SUMMARY: AddressSanitizer: 48 byte(s) leaked in 6 allocation(s).
+exit 1
