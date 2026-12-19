@@ -88,6 +88,7 @@ given `VERIFY.md`) are listed here as they are started:
 | `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | done, merged |
 | `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
 | `03-threads.md` | a0f4c272b863e6276 (tag v03) | started 03:10 UTC Dec 19 |
+| `05-canvas-drawing.md` | a0b345a8e2f911902 (tag v05) | started 03:30 UTC Dec 19 |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
 
