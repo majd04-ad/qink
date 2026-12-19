@@ -39,3 +39,16 @@ pictures of its pages, two PDF threads).
 
 Verified by v03: `tst_closed_window_stays` rebuilt and rerun on the reviewed commit, same output
 as `run.txt` (5 alive; threads 2, 26, 21).
+
+## At quit as well (added by the verifier)
+
+`quit_leaves_windows.cpp` is a program with its own `main()` that does what `src/main.cpp` does
+(`TabletApplication`, `new MainWindow()`, `exec()`), closes the last window and lets the
+application object be destroyed. Build it as an executable linked with `QInkApp` (for example
+`add_executable(quit_leaves_windows quit_leaves_windows.cpp)` and
+`target_link_libraries(quit_leaves_windows PRIVATE QInkApp)` in `tests/CMakeLists.txt`) and run
+it with `QT_QPA_PLATFORM=offscreen`. `run-quit.txt`: after `~QApplication` the window is still
+alive and three threads besides the main one are still there. Qt's `~QApplication`
+(`qtbase/src/widgets/kernel/qapplication.cpp:679-688` in 6.8.3) only calls `destroy()` on the
+windows, which frees the native window; it does not delete the `QWidget`. So `~PageDrawQueue`
+(stop and wait), `~PdfRenderQueue` (join) never run in the application, only in the tests.

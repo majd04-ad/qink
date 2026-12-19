@@ -1,0 +1,22 @@
+QINFO  : EvidenceTap::f047Tap(width 0.85 zoom 1) 1 point(s), pressure 0.1875, box 0.31895 wide, drawn 0.85 wide ; pixels inked 4 , still inked after undo 0 , darkest grey left -1
+QINFO  : EvidenceTap::f047Tap(width 0.85 zoom 2) 1 point(s), pressure 0.1875, box 0.31895 wide, drawn 0.85 wide ; pixels inked 4 , still inked after undo 0 , darkest grey left -1
+QINFO  : EvidenceTap::f047Tap(width 0.85 zoom 4) 1 point(s), pressure 0.1875, box 0.31895 wide, drawn 0.85 wide ; pixels inked 16 , still inked after undo 12 , darkest grey left 76
+FAIL!  : EvidenceTap::f047Tap(width 0.85 zoom 4) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 1.41 zoom 1) 1 point(s), pressure 0.1875, box 0.52895 wide, drawn 1.41 wide ; pixels inked 4 , still inked after undo 0 , darkest grey left -1
+QINFO  : EvidenceTap::f047Tap(width 1.41 zoom 2) 1 point(s), pressure 0.1875, box 0.52895 wide, drawn 1.41 wide ; pixels inked 12 , still inked after undo 8 , darkest grey left 189
+FAIL!  : EvidenceTap::f047Tap(width 1.41 zoom 2) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 1.41 zoom 4) 1 point(s), pressure 0.1875, box 0.52895 wide, drawn 1.41 wide ; pixels inked 32 , still inked after undo 16 , darkest grey left 71
+FAIL!  : EvidenceTap::f047Tap(width 1.41 zoom 4) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 2.26 zoom 1) 1 point(s), pressure 0.1875, box 0.8477 wide, drawn 2.26 wide ; pixels inked 12 , still inked after undo 8 , darkest grey left 250
+FAIL!  : EvidenceTap::f047Tap(width 2.26 zoom 1) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 2.26 zoom 2) 1 point(s), pressure 0.1875, box 0.8477 wide, drawn 2.26 wide ; pixels inked 24 , still inked after undo 20 , darkest grey left 0
+FAIL!  : EvidenceTap::f047Tap(width 2.26 zoom 2) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 2.26 zoom 4) 1 point(s), pressure 0.1875, box 0.8477 wide, drawn 2.26 wide ; pixels inked 88 , still inked after undo 72 , darkest grey left 0
+FAIL!  : EvidenceTap::f047Tap(width 2.26 zoom 4) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 5.67 zoom 1) 1 point(s), pressure 0.1875, box 2.12645 wide, drawn 5.67 wide ; pixels inked 32 , still inked after undo 16 , darkest grey left 66
+FAIL!  : EvidenceTap::f047Tap(width 5.67 zoom 1) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 5.67 zoom 2) 1 point(s), pressure 0.1875, box 2.12645 wide, drawn 5.67 wide ; pixels inked 124 , still inked after undo 88 , darkest grey left 0
+FAIL!  : EvidenceTap::f047Tap(width 5.67 zoom 2) Compared values are not the same
+QINFO  : EvidenceTap::f047Tap(width 5.67 zoom 4) 1 point(s), pressure 0.1875, box 2.12645 wide, drawn 5.67 wide ; pixels inked 452 , still inked after undo 352 , darkest grey left 0
+FAIL!  : EvidenceTap::f047Tap(width 5.67 zoom 4) Compared values are not the same
+Totals: 5 passed, 9 failed, 0 skipped, 0 blacklisted, 376ms

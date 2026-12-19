@@ -1,0 +1,89 @@
+for more information.
+********* Start testing of EvidenceMainWindow *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : EvidenceMainWindow::initTestCase()
+QINFO  : EvidenceMainWindow::ctrlAWhilePenDraws() Select All action enabled while drawing: true
+QINFO  : EvidenceMainWindow::ctrlAWhilePenDraws() after Ctrl+A, pen still down: "state 6 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 2, snapshot 2, undo steps 3"
+QINFO  : EvidenceMainWindow::ctrlAWhilePenDraws() after pen-up: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 2, snapshot 3, undo steps 4"
+QINFO  : EvidenceMainWindow::ctrlAWhilePenDraws() Save now writes 3 elements; after it: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 2, snapshot 3, undo steps 4"
+FAIL!  : EvidenceMainWindow::ctrlAWhilePenDraws() Compared values are not the same
+   Actual   (w.canvas->currentState() == Widget::State::SELECTED): 0
+   Expected (w.canvas->editor().isSelectionShown())              : 1
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(127)]
+QINFO  : EvidenceMainWindow::whatFollows(lasso on empty paper) then: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 0, snapshot 1, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(lasso on empty paper) Save writes 1 elements (3 or 4 were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 0, snapshot 1, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(lasso on empty paper) Ctrl+Z once: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 0, snapshot 0, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(lasso on empty paper) Ctrl+Z twice: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 2, held by selection 0, snapshot 2, undo steps 4"
+FAIL!  : EvidenceMainWindow::whatFollows(lasso on empty paper) Compared values are not the same
+   Actual   (saved)                    : 1
+   Expected (size_t(next == 4 ? 4 : 3)): 3
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(189)]
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+A again) then: "state 6 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 1, snapshot 1, undo steps 5"
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+A again) Save writes 1 elements (3 or 4 were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 1, held by selection 1, snapshot 1, undo steps 6"
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+A again) Ctrl+Z once: "state 6 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 1, snapshot 1, undo steps 6"
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+A again) Ctrl+Z twice: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 1, held by selection 1, snapshot 1, undo steps 6"
+FAIL!  : EvidenceMainWindow::whatFollows(Ctrl+A again) Compared values are not the same
+   Actual   (saved)                    : 1
+   Expected (size_t(next == 4 ? 4 : 3)): 3
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(189)]
+QINFO  : EvidenceMainWindow::whatFollows(tap with Select on empty paper) then: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 0, snapshot 1, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(tap with Select on empty paper) Save writes 1 elements (3 or 4 were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 0, snapshot 1, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(tap with Select on empty paper) Ctrl+Z once: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 0, snapshot 0, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(tap with Select on empty paper) Ctrl+Z twice: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 2, held by selection 0, snapshot 2, undo steps 4"
+FAIL!  : EvidenceMainWindow::whatFollows(tap with Select on empty paper) Compared values are not the same
+   Actual   (saved)                    : 1
+   Expected (size_t(next == 4 ? 4 : 3)): 3
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(189)]
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+V) then: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 2, snapshot 3, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+V) Save writes 3 elements (3 or 4 were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 2, snapshot 3, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+V) Ctrl+Z once: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 2, snapshot 2, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(Ctrl+V) Ctrl+Z twice: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 2, held by selection 2, snapshot 2, undo steps 4"
+PASS   : EvidenceMainWindow::whatFollows(Ctrl+V)
+QINFO  : EvidenceMainWindow::whatFollows(another pen stroke) then: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 2, held by selection 2, snapshot 4, undo steps 5"
+QINFO  : EvidenceMainWindow::whatFollows(another pen stroke) Save writes 4 elements (3 or 4 were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 2, held by selection 2, snapshot 4, undo steps 5"
+QINFO  : EvidenceMainWindow::whatFollows(another pen stroke) Ctrl+Z once: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 2, snapshot 3, undo steps 5"
+QINFO  : EvidenceMainWindow::whatFollows(another pen stroke) Ctrl+Z twice: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 2, snapshot 2, undo steps 5"
+PASS   : EvidenceMainWindow::whatFollows(another pen stroke)
+QINFO  : EvidenceMainWindow::whatFollows(rectangle select drag) then: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 0, snapshot 1, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(rectangle select drag) Save writes 1 elements (3 or 4 were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 1, held by selection 0, snapshot 1, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(rectangle select drag) Ctrl+Z once: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 0, snapshot 0, undo steps 4"
+QINFO  : EvidenceMainWindow::whatFollows(rectangle select drag) Ctrl+Z twice: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 2, held by selection 0, snapshot 2, undo steps 4"
+FAIL!  : EvidenceMainWindow::whatFollows(rectangle select drag) Compared values are not the same
+   Actual   (saved)                    : 1
+   Expected (size_t(next == 4 ? 4 : 3)): 3
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(189)]
+QINFO  : EvidenceMainWindow::ctrlVWhilePenDraws() before 1 ; after the stroke with Ctrl+V in it: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 2, held by selection 1, snapshot 3, undo steps 5"
+FAIL!  : EvidenceMainWindow::ctrlVWhilePenDraws() Compared values are not the same
+   Actual   (w.canvas->currentState() == Widget::State::SELECTED): 0
+   Expected (w.canvas->editor().isSelectionShown())              : 1
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(209)]
+QINFO  : EvidenceMainWindow::deleteWhileSelectionIsDragged() while dragging: Delete enabled false , Cut enabled false
+QINFO  : EvidenceMainWindow::deleteWhileSelectionIsDragged() after the drag with Delete and Ctrl+X in it: "state 6 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 1, snapshot 1, undo steps 3"
+PASS   : EvidenceMainWindow::deleteWhileSelectionIsDragged()
+QINFO  : EvidenceMainWindow::ctrlAWhileLasso() after the lasso with Ctrl+A in it: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 2, snapshot 2, undo steps 3"
+QINFO  : EvidenceMainWindow::ctrlAWhileLasso() after a second lasso round where the ink was: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 0, snapshot 0, undo steps 3"
+QINFO  : EvidenceMainWindow::ctrlAWhileLasso() Save writes 0 elements (2 were drawn)
+QINFO  : EvidenceMainWindow::ctrlAWhileLasso() Ctrl+Z once: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 2, held by selection 0, snapshot 2, undo steps 3"
+FAIL!  : EvidenceMainWindow::ctrlAWhileLasso() Compared values are not the same
+   Actual   (saved)    : 0
+   Expected (size_t(2)): 2
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(258)]
+QINFO  : EvidenceMainWindow::ctrlAWhileSelectionIsDragged() after the drag with Ctrl+A in it: "state 6 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 0, held by selection 1, snapshot 1, undo steps 6"
+QINFO  : EvidenceMainWindow::ctrlAWhileSelectionIsDragged() Save writes 1 elements (2 strokes were drawn); "state 0 (0 IDLE, 6 SELECTED), editor shows selection 0, on page 1, held by selection 1, snapshot 1, undo steps 7"
+FAIL!  : EvidenceMainWindow::ctrlAWhileSelectionIsDragged() Compared values are not the same
+   Actual   (saved)    : 1
+   Expected (size_t(2)): 2
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(283)]
+QINFO  : EvidenceMainWindow::toolbarPasteWhilePenDraws() after the stroke with a click on Paste in it: "state 0 (0 IDLE, 6 SELECTED), editor shows selection 1, on page 2, held by selection 1, snapshot 3, undo steps 5"
+FAIL!  : EvidenceMainWindow::toolbarPasteWhilePenDraws() Compared values are not the same
+   Actual   (w.canvas->currentState() == Widget::State::SELECTED): 0
+   Expected (w.canvas->editor().isSelectionShown())              : 1
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(309)]
+QINFO  : EvidenceMainWindow::unseenSelectionAndItsPageRemoved() current page 1 selection's page 1 shown true state 0
+QINFO  : EvidenceMainWindow::unseenSelectionAndItsPageRemoved() pages now 1 , selection's page 1 , editor shows selection true
+QINFO  : EvidenceMainWindow::unseenSelectionAndItsPageRemoved() MainWindow::saveAs threw vector::_M_range_check: __n (which is 1) >= this->size() (which is 1) (uncaught in the application: the autosave timer would end the program)
+FAIL!  : EvidenceMainWindow::unseenSelectionAndItsPageRemoved() saving threw
+   Loc: [/opt/qink-review/scratch/v06/tst_f044_mainwindow.cpp(342)]
+PASS   : EvidenceMainWindow::cleanupTestCase()
+Totals: 5 passed, 10 failed, 0 skipped, 0 blacklisted, 364ms
+********* Finished testing of EvidenceMainWindow *********

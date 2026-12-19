@@ -104,3 +104,49 @@ cmake -S . -B build-tsan-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER
 cmake --build build-tsan-qt
 TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:history_size=4" review/helpers/as-user.sh ctest --test-dir build-tsan-qt -V --timeout 9000
 ```
+
+## Fuzzing
+
+Seventeen libFuzzer harnesses (Clang 18.1.3, `-fsanitize=fuzzer-no-link,address,undefined -O1 -g`, `QInkCore`
+built that way in `build-fuzz`; Qt, poppler, qpdf, libzip and zlib are **not** instrumented, so the fuzzers get
+no coverage feedback from inside them). Sources, seed generator, CMake file and a README on building and
+rerunning them: `review/evidence/fuzz-harnesses/`. Corpora (about 6,000 files) stayed on the review machine.
+
+Each harness ran in fork mode, two harnesses at a time, in two sessions (Dec 18 21:58 to 22:45 UTC and
+Dec 19 03:03 to 04:33 UTC; in the second the inputs of causes already known were skipped by the harness):
+
+```bash
+fuzz_<name> <corpus> -max_total_time=600 -timeout=25 -rss_limit_mb=3072 -malloc_limit_mb=2048 -max_len=65536 \
+  -fork=1 -ignore_crashes=1 -ignore_ooms=1 -ignore_timeouts=1 -artifact_prefix=<crashes>/ -print_final_stats=1
+```
+
+| Harness | What it feeds | Runs | Seconds | Executions | Corpus | Failing inputs kept, and what they are |
+|---|---|---|---|---|---|---|
+| `fuzz_qink_open` | raw bytes to `Document::loadQInk` (ZIP, gzip or plain XML) | 1 | 603 | 952,494 | 248 | 0 |
+| `fuzz_qink_wrapped` | the input wrapped into a real `.qink` archive first, then `loadQInk` | 2 | 1,209 | 916,938 | 517 | 0 |
+| `fuzz_docxml` | `Document::fromQInkXml`, on one thread and in pieces on threads; both must agree | 2 | 1,207 | 3,821,172 | 608 | 0 |
+| `fuzz_xopp` | `loadXopp` (gzip or plain XML), one thread and pieces | 2 | 1,213 | 1,673,303 | 549 | 0 |
+| `fuzz_xoj` | `Document::loadXOJ` | 2 | 868 | 3,047,238 | 195 | 0 |
+| `fuzz_xmlpieces` | `XmlPieces::cut` and `XmlPieces::document` (cutting the XML into pages for the threads, ADR 0039) | 1 | 408 | 6,435,836 | 141 | 0 |
+| `fuzz_gzip` | `gzipDecompress` with a limit, `readXmlCounted`, `gzipCompress` | 2 | 1,039 | 3,385,445 | 23 | 0 |
+| `fuzz_clipboard` | `Clipboard::elements` and `Clipboard::page`, then copy again and compare | 2 | 1,202 | 4,379,427 | 650 | 1 (a picture without pixels is left out on copy: ADR 0031) |
+| `fuzz_image` | `Image::loadDropped` and `Image::loadFromData` | 1 | 643 | 8,886,218 | 36 | 0 |
+| `fuzz_pdf` | `Pdf::open` (qpdf and poppler) and drawing the first and last page | 1 | 604 | 165,976 | 63 | 0 |
+| `fuzz_recovery_json` | `Recovery::Info::fromJson` / `toJson` | 1 | 301 | 39,958,271 | 14 | 0 |
+| `fuzz_background` | `PageBackground::fromXournal`, `paint` | 1 | 503 | 1,676,468 | 167 | 0 |
+| `fuzz_numbertext` | `NumberText::write` and `NumberText::of` against `QString::number` | 1 | 301 | 42,508,315 | 44 | 0 |
+| `fuzz_roundtrip_qink` | load, save `.qink`, load, save, export `.xopp`, import; compare | 2 | 1,516 | 1,430,850 | 640 | 14 (7: F-018 / F-048; 7: ADR 0031 as above) |
+| `fuzz_roundtrip_xoj` | the same after `loadXOJ` | 2 | 917 | 2,583,883 | 376 | 98 (all F-005) |
+| `fuzz_roundtrip_xopp` | the same after `loadXopp` | 2 | 1,329 | 2,352,222 | 574 | 47 (all F-013) |
+| `fuzz_render` | load, then what the window does with a page: paint, thumbnail, clipboard, PDF export | 2 | 1,553 | 802,956 | 1,148 | 3 (F-018) |
+
+Total: 124,977,012 executions in 257 minutes of fuzzing time. **AddressSanitizer reported nothing in QInk's
+own code**; every failing input is a property the harness checks (a file that does not survive save and load)
+or a UBSan float-to-int report. Five to 26 minutes per harness is enough to say "no shallow crash"; it is not a
+soak, and inputs were capped at 64 KiB (128 KiB for pictures), which is why slow reading and large memory were
+looked for with separate timing and memory probes (F-061, F-065). What each failing group turned out to be is
+in `review/areas/02-untrusted-input-fuzzing.md`.
+
+Beside the fuzzers, by program: `NumberText::write` against `QString::number` on 50.7 million boundary values
+(no difference); 29 hand-written XML edge cases read on threads and on one thread; opening time at n and 2n
+for nine document shapes and three archive shapes; memory per XML byte for seven shapes.

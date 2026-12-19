@@ -1,0 +1,16 @@
+********* Start testing of TstF048Flat *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF048Flat::initTestCase()
+QINFO  : TstF048Flat::exportingAFlattenedPicture() picture of QSize(2, 2) with determinant 0
+<Qt>/include/qt6/QtCore/qmath.h:39:16: runtime error: inf is outside the range of representable values of type 'int'
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior <Qt>/include/qt6/QtCore/qmath.h:39:16 
+QWARN  : TstF048Flat::exportingAFlattenedPicture() QPainter::begin: Paint device returned engine == 0, type: 3
+QWARN  : TstF048Flat::exportingAFlattenedPicture() QPainter::setRenderHint: Painter must be active to set rendering hints
+QWARN  : TstF048Flat::exportingAFlattenedPicture() QPainter::setRenderHint: Painter must be active to set rendering hints
+QWARN  : TstF048Flat::exportingAFlattenedPicture() QPainter::setWorldTransform: Painter not active
+QINFO  : TstF048Flat::exportingAFlattenedPicture() export said it lost 0 kinds of things
+FAIL!  : TstF048Flat::exportingAFlattenedPicture() 'pictures == 1 || !losses.empty()' returned FALSE. (the picture is not in the exported file, and the export reported no loss)
+   Loc: [tests/tst_f048_flat_matrix.cpp(49)]
+PASS   : TstF048Flat::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 15ms
+********* Finished testing of TstF048Flat *********

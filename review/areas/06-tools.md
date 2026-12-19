@@ -1,6 +1,6 @@
 # Area 06: Tools
 
-Status: complete for what "Not covered" does not list (findings unverified by a second reviewer)
+Status: DRAFT (unverified)
 Reviewer: a06
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
@@ -19,42 +19,76 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
 ## Findings
 
-### F-044 · high · Tools · Select All or Paste pressed while a stroke is being drawn makes the page's ink vanish, and the next lasso throws it away
+### F-044 · high · Tools · Select All or Paste pressed while the pen is down makes the page's ink vanish, and the next lasso (or Select All) throws it away
 
-- **Where**: `src/app/canvas/widget.cpp:2211` (`selectAll`), `:2276` (`pasteSelection`), `:2388` (`deleteSlot`), `:1796`
-  (`letGoSelection`); `src/app/canvas/tools/pentool.cpp:175`; `src/app/canvas/tools/selecttool.cpp:33`
+- **Where**: `src/app/canvas/widget.cpp:2211` (`selectAll`), `:2276` (`pasteSelection`), `:2330` (`pasteSelectionAt`),
+  `:2525` (`dropEvent`), `:1796` (`letGoSelection`), `:814` (`snapshot`); `src/app/canvas/tools/pentool.cpp:175`;
+  `src/app/canvas/tools/selecttool.cpp:33` and `:95`; `src/core/editing/commands.cpp:141`
 - **Status**: proven (test)
-- **What is wrong**: The edit actions Select All, Paste, Paste Image/Text, Cut and Delete act at once whatever the
-  canvas is doing. When one arrives while a gesture is under way (pen or mouse down), the gesture's end overwrites
-  the canvas state, and the canvas and the editor disagree about whether a selection exists. Elements held by a
-  selection the canvas no longer knows of are not painted, cannot be grabbed, and are destroyed by the next press
-  of a select tool.
-- **How it fails**: Two strokes on a page. Start a third stroke and press Ctrl+A before lifting the pen. At pen-up
-  everything on the page but the new stroke disappears (state IDLE, the editor's selection holds the two strokes).
-  Now choose Select and drag on empty paper: the two strokes are gone from the page and from the selection; Save
-  writes one stroke instead of three. Only Undo, twice, brings them back, and nothing tells the user so. With
-  Ctrl+V instead, the pasted copy ends up in the same unseen selection. With Delete during a drag of the selection
-  the canvas stays SELECTED with nothing selected and gets an extra empty undo step.
-- **Evidence**: `review/evidence/F-044/` (`tst_f044.cpp`, `observed.log`): `selectAllWhileDrawing` ends with 1 element
-  on the page and in the snapshot instead of 3; `pasteWhileDrawing` and `deleteWhileMovingSelection` show the other two.
-- **Why it happens**: `Widget::selectAll()` only refuses while TEXTING, `pasteSelection()` likewise, `deleteSlot()`
-  and `cut()` check nothing; `MainWindow` connects the actions straight to them (`mainwindow.cpp:423`, `:435`, `:455`).
-  The command lifts the elements and `selectionShown(true)` sets SELECTED, but the gesture is still the pen's, whose
-  `release()` ends with `m_host.setCurrentState(CanvasState::IDLE)`. `letGoSelection()` and `paintEvent()` go by the
-  canvas state, `snapshot()` by `m_editor.isSelectionShown()`. `SelectTool::press()` then does
-  `m_host.editor().selection() = newSelection;` over the selection that still holds the elements.
+- **What is wrong**: Select All, Paste, Paste Image and Paste Text act at once whatever the canvas is doing. When one
+  arrives while a gesture is under way (pen or mouse button down), the gesture's end overwrites the canvas state, and
+  the canvas and the editor disagree about whether a selection exists. Elements held by a selection the canvas does
+  not know of are not painted, cannot be grabbed, and are dropped from the document by the next press of a select
+  tool or the next Select All.
+- **How it fails** (all through the real shortcuts on a real main window, pen held down):
+  1. Two strokes on a page. Start a third and press Ctrl+A before lifting the pen. At pen-up the two earlier strokes
+     disappear (canvas IDLE, the editor's selection holds them). Save at this moment still writes all three, so the
+     ink is hidden, not yet lost. Now use Select (a lasso, a tap or a rectangle anywhere) or press Ctrl+A again: the
+     two strokes leave the document, and Save writes 1 element instead of 3. Only Undo brings them back (twice; four
+     times after the second Ctrl+A), and nothing tells the user so; once the file is saved and the window closed
+     they are gone.
+  2. With the Select tool, start a lasso and press Ctrl+A before lifting the pen (a natural change of mind): at pen-up
+     the page is empty on the screen; lasso again where the ink was, and Save writes 0 elements. One Undo brings them back.
+  3. Drag a selection and press Ctrl+A while dragging, with other ink on the page: the elements being dragged are
+     dropped at once (the new selection is assigned over them); Save writes the page without them.
+  4. Ctrl+V, or a tap on the toolbar's Paste button, while the pen draws: the pasted copy ends in the unseen selection.
+  5. With the unseen selection on the last page, delete that page: the next Save or recovery copy throws
+     `std::out_of_range` out of `Widget::snapshot()` (`PageList::edit` uses `at()`); nothing catches it, so the
+     application ends, with the work since the last save or recovery copy.
+  The shortcut reaches the action because Select All is always enabled and Paste is enabled whenever the clipboard
+  has something; Qt delivers key shortcuts while a pointer button is held. Delete and Cut do **not** arrive this way:
+  `MainWindow::updateEditActions` (`mainwindow.cpp:2101`) disables them whenever the canvas is not SELECTED, so
+  `Widget::deleteSlot()` and `cut()`, which check nothing themselves, are only a latent hole.
+- **Evidence**: `review/evidence/F-044/`. `tst_f044_mainwindow.cpp` (`observed-mainwindow.log`) drives a `MainWindow`
+  with tablet events and key events and shows cases 1 to 5 (10 of its 15 functions fail; the Delete case passes).
+  `tst_f044.cpp` (`observed.log`) is the reviewer's first proof, calling the `Widget` slots directly.
+- **Why it happens**: `Widget::selectAll()` only refuses while TEXTING, `pasteSelection()` likewise; `MainWindow`
+  connects the actions straight to them (`mainwindow.cpp:423`, `:435`). The command lifts the elements and
+  `selectionShown(true)` sets SELECTED, but the gesture is still the pen's, whose `release()` ends with
+  `m_host.setCurrentState(CanvasState::IDLE)` (the select tool's `release()` does the same when its lasso finds
+  nothing, which is always the case once Select All has lifted everything). `letGoSelection()` and `paintEvent()` go
+  by the canvas state, `snapshot()` by `m_editor.isSelectionShown()`. `SelectTool::press()` then does
+  `m_host.editor().selection() = newSelection;`, and `CreateSelectionCommand::redo()` does
+  `m_editor->selection() = m_selection;`, over the selection that still holds the elements.
   `Widget::undo()`/`redo()` already refuse outside IDLE and SELECTED; these actions have no such guard (and the
   erasers and the hand keep the state IDLE during their gestures, so a state check alone is not enough).
-- **Suggested fix**: One guard for every edit action that makes, replaces or removes the selection: while
-  `m_gestureTool` is set, either end the gesture first (`endGesture()`, as `setCurrentTool()` and `finishEditing()`
-  do) or ignore the action. Independently, make `SelectTool::press()` let go of a shown selection
-  (`editor.releaseSelection()`) instead of assigning over it, and let `letGoSelection()` go by
-  `m_editor.isSelectionShown()`, so that the two can never disagree silently.
-- **Test to add**: `tst_commands`: the three functions of `tst_f044.cpp` (Select All, Paste, Delete during a
-  gesture): afterwards the page has every element, and `currentState() == SELECTED` exactly when
+- **Suggested fix**: End the gesture before the action, as `setCurrentTool()` and `finishEditing()` already do
+  (`endGesture()`; its comment: "a shortcut pressed while drawing, or a pen release the system never delivered"):
+  in `selectAll()`, `pasteSelection()`, `pasteSelectionAt()`, `dropEvent()`, and for safety `cut()` and
+  `deleteSlot()`. Ending is better than refusing: when a pen release was lost (the case the code already plans for
+  on Wayland) a refused Ctrl+A would do nothing until the next press. For the erasers this also closes their undo
+  macro before the selection command is pushed into it. Independently, close the hole from the other side: make
+  `SelectTool::press()` and `CreateSelectionCommand::redo()` never assign over a shown selection (let it go first,
+  `editor.releaseSelection()`), let `letGoSelection()` go by `m_editor.isSelectionShown()`, and let `snapshot()`
+  check the selection's page number, so that the two states can never disagree silently or throw.
+  Actions checked for the same hole and found closed: Undo and Redo (refused outside IDLE and SELECTED; during an
+  eraser gesture `QUndoStack` refuses while the eraser's macro is open); adding, removing, moving and duplicating
+  pages, page settings, opening a file and saving (`finishEditing()` first); choosing a tool (`endGesture()`); pen
+  buttons (ignored during a gesture, `widget.cpp:1121`); Copy, To the Back, Rotate and the pen colour, width and font
+  of a selection (need SELECTED). Zoom during a gesture is F-064.
+- **Test to add**: `tst_input` (it has the `MainWindow` fixture): the functions of `tst_f044_mainwindow.cpp`: after
+  each sequence Save writes every element drawn, and `currentState() == SELECTED` exactly when
   `editor().isSelectionShown()`.
-- **Related**: ADR 0011 (editing model), ADR 0014 (canvas tools); F-045.
+- **Related**: ADR 0011 (editing model), ADR 0014 (canvas tools); F-045, F-064.
 - **Format impact**: no
+- **Verification**: Code read at every line named; reviewer's test rebuilt and re-run on the plain build (fails as
+  described). Because it called `Widget` slots directly, the verifier wrote `tst_f044_mainwindow.cpp`: the real
+  Ctrl+A / Ctrl+V key events and a toolbar click on a real `MainWindow` with the tablet pen down reproduce it, and
+  showed three things the draft did not have (Ctrl+A during a lasso or a drag; the uncaught exception once the page
+  is removed) and two it had wrong (Delete and Cut are disabled during a drag, so that part is unreachable; Save
+  straight after pen-up still writes the ink, the loss comes with the next select press or Select All). Kept at
+  high: silent loss that Save makes permanent, in a sequence that needs a shortcut pressed while a button is held,
+  which is unusual but realistic (most of all the change of mind during a lasso); Undo restores it while the window is open.
 
 ### F-045 · medium · Tools · With something selected, writing at the same place of another page drags the selection onto that page
 
@@ -79,8 +113,9 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
   position of a selection on page 0 lets the selection go on page 0 and draws on page 1.
 - **Related**: F-044; ADR 0014.
 - **Format impact**: no
+- **Verification**: Code read: `grabZoneAt()` (`selecttool.cpp:110`) maps the pen onto the page under it and never compares that page with `selection().pageNum()`, and `handlePress` (`widget.cpp:1213`) trusts it; dragging a selection to another page is a feature, so `moveTo()` then moves it there. Reviewer's test re-run on the plain build (fails as described); it pushed commands directly and used the mouse, so the verifier added `tst_f045_pen.cpp`: pen strokes, a lasso, the scroll bar and a pen stroke on page 2 (tablet events with proximity and pressure) give the same result: the ink of page 1 is on page 2 and no stroke is drawn. Kept at medium: visible, one Undo puts it back.
 
-### F-046 · medium · Tools · A tap with a shape tool leaves an invisible or speck-sized element and an undo step
+### F-046 · low · Tools · A tap with a shape tool leaves an invisible or speck-sized element and an undo step
 
 - **Where**: `src/app/canvas/tools/shapetool.cpp:335` (`release`), `:95` (`press`)
 - **Status**: proven (test)
@@ -102,6 +137,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 - **Test to add**: `tst_shapes` or `tst_commands`: `shapeTap` of `tst_f046.cpp`, for every shape: no element, no undo step.
 - **Related**: ADR 0023 (shapes menu), ADR 0024 (fill and line ends).
 - **Format impact**: no
+- **Verification**: Code read (`ShapeTool::release` adds the stroke without any size check); reviewer's test re-run on the plain build: all ten shapes fail as described. Because of F-005 the verifier also saved the tapped shapes (`tst_f046_files.cpp`, added to the evidence): each is written to `.qink` and `.xopp` and read back whole, with and without fill, and the eraser neither crashes on nor splits such a stroke (read: `QLineF::intersects` gives no intersection for a segment of no length). Severity lowered from medium to low: nothing is lost or made unreadable, the mark is no larger than a pen dot, and Undo removes it.
 
 ### F-047 · medium · Tools · Dots from a light pen tap (i-dots, full stops) leave a ghost after undo and are cut by redraws next to them
 
@@ -129,6 +165,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
   `paint()` draws; `tst_drawing` or `tst_commands`: the two functions of `tst_f047.cpp`.
 - **Related**: ADR 0018 (pressure switch), ADR 0042 (drawing without waiting: regions drawn again on threads).
 - **Format impact**: no
+- **Verification**: Code read: `Stroke::paint` draws a one-point stroke with radius `penWidth / 2`, `boundingRect()` pads by `maxPressure * penWidth`, `finalize()` keeps the first pressure, `Page::paint` and the dirty regions go by the box. Test re-run on the plain build: both functions fail as described. Its tap was a press at 0.1 and a release with a pen of width 8; the verifier added `tst_f047_tap.cpp`, a tap as a tablet sends it (proximity, press at 0.15, moves up to 0.6, release) at the toolbar's widths: the ghost shows with the Medium pen from 200 % and with the Thick pen at 100 %. With pressure switched off (ADR 0018) the factor is 1 and nothing is wrong. Kept at medium: the screen shows ink that is not in the document (or hides ink that is) until the page is drawn again.
 
 ### F-050 · medium · Tools · The eraser erases far beyond its cursor when zoomed in, and next to nothing when zoomed out
 
@@ -154,6 +191,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
   `_scaled` runs): the reach stays within the cursor.
 - **Related**: CLAUDE.md section 5 (fractional HiDPI); ADR 0014.
 - **Format impact**: no
+- **Verification**: Code read: `pagePos` is in page units and the square is `10 * zoom * devicePixelRatio` page units, so the reach on the screen is `5 * zoom^2 * dpr` pixels; test re-run on the plain build as well as ASan: 0, 1, 4, 19 and 79 px at 25 to 400 %, as claimed (its presses are plain mouse clicks with the Stroke Eraser). Not a decision: no ADR speaks of the eraser's size, the manual says the eraser erases "the parts of strokes it touches", and the only statement is the code comment at `erasertool.cpp:76` ("10 points at zoom 1 and 100%, growing with the zoom and the display scale"), which describes the formula; the cursor is a fixed 32 px picture. Kept at medium (ink the pen never touched is erased when zoomed in; visible and undoable).
 
 ### F-051 · medium · Tools · The word an input method is still composing is lost when the pen ends the text
 
@@ -180,6 +218,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
   preedit event alone cannot be committed.
 - **Related**: ADR 0022 (on-screen keyboard and finger taps), ADR 0032 (the text being typed is in the recovery copy).
 - **Format impact**: no
+- **Verification**: Code read: `TextTool::finish()` (`texttool.cpp:136-156`) reads `m_edit->toPlainText()` and pushes the element before `m_edit->hide()`, and nothing in QInk calls `QInputMethod::commit()` (grep: only `show()` and `hide()`). The canvas has no focus policy and accepts tablet events, so the pen's press elsewhere does not take the focus from the editor first; the focus leaves it only in `hide()`, which is where Qt commits a composing text on real platforms (`QApplicationPrivate::setFocusWidget` calls `QInputMethod::commit()`), after the text was read; the next `startNew()` then empties the editor with `setPlainText("")`. So QInk's own path discards the word, on every way a text ends (pen or finger elsewhere, tool chosen, Save). Test re-run on the plain build as well as ASan (fails as described). The proof stands in for an input method with a `QInputMethodEvent`, as the offscreen platform has none: no real input method was run by reviewer or verifier, and which keyboards compose Latin words differs by platform (CJK input methods and macOS accent composing always do). Kept at medium with that reservation.
 
 ### F-052 · low · Tools · A text of only spaces or line breaks is added as an element nobody can see
 
@@ -196,6 +235,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 - **Test to add**: `tst_commands`: `whitespaceText` of `tst_f052.cpp`.
 - **Related**: F-008 (what the editor lets into a text), F-035, F-046 (the same kind of unseen element).
 - **Format impact**: no
+- **Verification**: Code read (`texttool.cpp:142` tests `size() != 0` only); test re-run on the plain build as well as ASan: fails as described (element `"  \\n"`, box 0 wide, one undo step). Saved and read back by the verifier in `.qink` and `.xopp` (`review/evidence/F-046/tst_f046_files.cpp`, `whitespaceTextFile`): both files open and give the text back, so it stays low.
 
 ### F-063 · low · Tools · A lasso round a full page stops the window when the pen is lifted, and dragging a large selection costs more the more ink it holds
 

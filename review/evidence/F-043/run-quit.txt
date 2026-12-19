@@ -1,0 +1,5 @@
+quit_leaves_windows, GCC Debug build, offscreen platform:
+
+exec() returned 0: 8 threads
+the application object is destroyed: the window is still alive, 4 threads
+(exit code 1)

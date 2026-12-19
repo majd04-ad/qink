@@ -206,6 +206,10 @@ private slots:
         QTest::newRow("1 blank page") << 1 << 0 << 0 << 2000;
         QTest::newRow("1 page, 3000 strokes") << 1 << 3000 << 0 << 2000;
         QTest::newRow("300 pages, pen on first") << 300 << 0 << 0 << 2000;
+        QTest::newRow("100 pages, pen on 50") << 100 << 0 << 50 << 2000;
+        QTest::newRow("500 pages, pen on 250") << 500 << 0 << 250 << 2000;
+        QTest::newRow("1000 pages, pen on 500") << 1000 << 0 << 500 << 2000;
+        QTest::newRow("2000 pages, pen on 1000") << 2000 << 0 << 1000 << 2000;
         QTest::newRow("3000 pages, pen on first") << 3000 << 0 << 0 << 2000;
         QTest::newRow("3000 pages, pen on 1500") << 3000 << 0 << 1500 << 2000;
         QTest::newRow("5421 pages, pen on 2700") << 5421 << 0 << 2700 << 2000;

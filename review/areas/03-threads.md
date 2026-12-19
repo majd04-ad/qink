@@ -1,7 +1,8 @@
 # Area 03: Threads
 
-Status: DRAFT (unverified)
+Status: VERIFIED
 Reviewer: a03
+Verifier: v03
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
 ## Files read
@@ -21,6 +22,16 @@ Fully, unless a line range is given.
 - `src/app/panels/pagelist.{h,cpp}` (the thumbnails)
 - `src/app/ui/`: `backgroundopen.{h,cpp}`, `autosave.{h,cpp}`, `mainwindow.cpp` (lines 150-310,
   1030-1560, 1950-2030, 2118-2320), `src/main.cpp`
+- By the verifier, in parts only (the lines the findings, the triage and the spot-checks name):
+  `stroke.cpp`, `element.h`, `page.h`, `page.cpp`, `pagelist.{h,cpp}`, `document.cpp`,
+  `text.cpp`, `image.cpp`, `numbertext.h`, `commands.cpp`, `recoverywriter.cpp`, `recovery.cpp`,
+  `autosave.cpp`, `mainwindow.cpp`, `main.cpp`, `tabletapplication.cpp`, `pagedrawqueue.cpp`,
+  `pagerenderer.cpp`, `readthreads.cpp`, `erasertool.cpp`, `xopp.cpp`; outside the project:
+  Qt 6.8.3 `qarraydatapointer.h`, `qarraydata.cpp`, `qobject.cpp`, `qobject_p_p.h`,
+  `qapplication.cpp`, `qcoreapplication.cpp`, `qtenvironmentvariables.cpp`,
+  `qfileinfogatherer.cpp`, `qfilesystemmodel.cpp`; glibc 2.39 `time/tzset.c`, `mktime.c`,
+  `localtime.c`; libzip 1.11.4 `lib/zip_dirent.c`. ADRs were not re-read by the verifier beyond
+  the passages the draft quotes.
 
 ## Findings
 
@@ -161,8 +172,10 @@ Fully, unless a line range is given.
 - **Status**: proven (test)
 - **What is wrong**: closing a main window only hides it. The `MainWindow`, its `Widget` with the
   document and the page buffers, both `PdfRenderQueue`s (canvas and Pages tab, one thread each,
-  with their poppler documents and cached pictures) and the draw queues live on until the last
-  window closes and `~QApplication` deletes them. Only the recovery writer's thread is stopped.
+  with their poppler documents and cached pictures) and the draw queues live on until the
+  process ends. Nothing deletes them at quit either: Qt's `~QApplication` only frees the native
+  windows (`w->destroy(true, true)`, `qapplication.cpp:679-688` in Qt 6.8.3), not the `QWidget`
+  objects. Only the recovery writer's thread is stopped (`Autosave::stop()` in `closeEvent`).
 - **How it fails**: File > New Window (or Clone Window), open a large PDF in it, close that
   window, go on working in the first: the memory of the closed document is not given back, and
   each further window opened and closed adds its own. Closed windows also still take part in
@@ -174,15 +187,26 @@ Fully, unless a line range is given.
   window opened for a recovery copy at start, and on macOS every file opened from the Finder
   while QInk runs (`QEvent::FileOpen` always makes a new window), which is the usual way to
   open files there; thirty PDFs opened and closed that way in a day keep thirty documents.
+  At quit: the destructors that stop and join the worker threads (`~PageDrawQueue`,
+  `~PdfRenderQueue`) never run in the application, only in the tests, so a draw worker or a PDF
+  thread that is still working when `main()` returns goes on while Qt and the libraries' global
+  objects are taken down (and a draw worker starting its next page calls
+  `QCoreApplication::instance()->thread()` on a null pointer, `pagedrawqueue.cpp:138`). I could
+  not make a worker busy at that moment (12 runs of a program that opens a large document,
+  zooms and quits as `main.cpp` does all ended cleanly), so a crash at quit is a hazard by
+  reading, not a proven effect.
 - **Evidence**: `review/evidence/F-043/` (`tst_closed_window_stays.cpp`, `run.txt`): five windows
   made, shown and closed: `threads: 2 before, 26 with 5 windows open, 21 after closing them`,
   and `Actual (alive): 5, Expected (0): 0`. `tst_closed_window_memory.cpp`, `run-memory.txt`
   (added by the verifier): ten empty windows opened and closed beside one that stays, 147 MB
-  more resident memory (14.7 MB each).
+  more resident memory (14.7 MB each). `quit_leaves_windows.cpp`, `run-quit.txt` (added by the
+  verifier): after the application object is destroyed, as at the end of `main()`, `the window
+  is still alive, 4 threads`.
 - **Why it happens**: a `QWidget` without a parent is deleted on close only with
   `Qt::WA_DeleteOnClose`; `closeEvent` ends with `event->accept()` and, for the last window,
   `QGuiApplication::exit(0)`.
-- **Suggested fix**: `setAttribute(Qt::WA_DeleteOnClose)` in the `MainWindow` constructor (the
+- **Suggested fix**: `setAttribute(Qt::WA_DeleteOnClose)` in the `MainWindow` constructor, which
+  also makes the queues' destructors run before the application object goes (the
   destructors already stop and join everything: `~PageDrawQueue` stops and waits,
   `~PdfRenderQueue` joins, `~Writer` finishes). Check first that nothing uses a window after its
   `close()`: `TabletApplication::exit` closes `mainWindows.last()` in a loop, `openFromSystem`
@@ -199,14 +223,16 @@ Fully, unless a line range is given.
   `mainwindow.cpp:1348`, `:2124`, `:2133`, `:2277`), `TabletApplication::exit` and
   `Autosave::stop`: nothing deletes a closed window, and two of the places say in a comment
   that closing does. Rebuilt and re-ran the evidence (5 of 5 windows alive, threads 2, 26, 21)
-  and measured what an empty closed window keeps. Not measured: a closed window that showed a
+  and measured what an empty closed window keeps. Corrected: the draft said `~QApplication`
+  deletes the windows at quit; it does not (Qt source read, and shown by `quit_leaves_windows`). Not measured: a closed window that showed a
   large PDF (closing a window with a freshly opened PDF asks whether to save, which my test did
   not answer).
 
 ## Questions of the brief, answered
 
 - **Data races**: one found, F-041. Everything else I read hands data over under a mutex or
-  through Qt's event queue, and the suite is clean under TSan with an instrumented Qt (below).
+  through Qt's event queue, and the suite's 22 TSan reports with an instrumented Qt are all
+  outside QInk's code (below).
 - **Is the copy-on-write of `PageList` free of races** (`use_count()`): yes, by reading. A
   reference to a page of the live list can only be added on the window's thread (`share()`, or
   copying the `Document`), so a count of 1 seen there cannot grow behind its back; another thread
@@ -216,17 +242,36 @@ Fully, unless a line range is given.
   `PageDrawQueue::Entry` (released on the window's thread in `finish()` or `request()`), the
   writer holds whole `Document` snapshots (sent back to the window's thread to be freed,
   `recoverywriter.cpp:113-118`). What does not hold is "a shared page is never changed": F-041.
+  *Verifier's spot-check, by reading:* `Document` has a defaulted move constructor
+  (`document.h:40`), so the writer thread moves its snapshot into the call that sends it back
+  and changes no count; a snapshot that is replaced or cancelled is freed under the writer's
+  mutex by a call from the window's thread (`Writer::write`, `newGeneration`); the dirty rect
+  is read and cleared only in `PageRenderer::renderDirty` (`pagerenderer.cpp:699`, `:709`), on
+  the window's thread, and at load before the document is shown; the workers' static
+  `PageRenderer::draw` (`:628-671`) and the `Page` copy constructor do not touch it. No stress
+  test of `edit()` against a reader other than F-041's.
 - **Stale results**: by reading, none gets through. `PageRenderer::take` drops a result whose
   generation (raised by `clear()`, `insertPage`, `removePage`, `movePage`) or settings (zoom,
   pixel ratio) are not the current ones; `PageList::thumbnailDrawn` checks generation, page
   revision (a process-wide counter, so a page of another document never matches), the selection
   stamp and the pixel size; `PdfRenderQueue` keys pictures by entry name, page and size.
   Not tested by me beyond the suite's own tests.
-- **Shutdown**: at quit `~QApplication` deletes the (never deleted, F-043) windows while the
-  application object still exists, so `~PageDrawQueue` (stops and waits), `~PdfRenderQueue`
-  (joins) and `~Writer` (finishes, quits, waits) all run; the read pool is waited for by a post
-  routine. Queued calls to a destroyed queue or writer are removed by `~QObject`. I found no
-  receiver that can be gone while a lambda capturing it is still queued.
+- **Shutdown**: *corrected by the verifier; the draft's answer was wrong.* The draft said that
+  at quit `~QApplication` deletes the windows, so that `~PageDrawQueue` (stops and waits),
+  `~PdfRenderQueue` (joins) and `~Writer` all run. It does not: `~QApplication` only calls
+  `destroy()` on the top-level widgets, which frees their native windows
+  (`qtbase/src/widgets/kernel/qapplication.cpp:679-688`), and the `MainWindow` objects made with
+  `new` (`main.cpp:25` and the four places in `mainwindow.cpp`) are deleted by nobody. Shown
+  by `review/evidence/F-043/quit_leaves_windows.cpp`: after the application object is gone the
+  window is alive and three more threads exist. What does happen at quit: every window that
+  closes stops its recovery writer in `closeEvent` (`Autosave::stop()`: saves are finished,
+  the writer thread is joined), so no save or recovery copy is cut off; the read pool is waited
+  for by a post routine; the draw pools' and the PDF queues' threads are neither stopped nor
+  joined and end with the process. The destructors themselves are sound as far as read
+  (`~PageDrawQueue` clears the waiting jobs, sets `stop` and waits; queued calls to a destroyed
+  queue or writer are removed by `~QObject`), and `tst_drawing` runs them, but only tests and a
+  future `WA_DeleteOnClose` (F-043) reach them. A thread still working when `main()` returns is
+  a hazard by reading (see F-043); not reproduced.
 - **Deadlocks**: none found by reading. The writer thread never waits for the window (its
   signals are queued); the window waits for the writer only in `Writer::finish()` (ADR 0032
   accepts one write). Password and size questions come from the reading thread by
@@ -250,13 +295,48 @@ reports in 4 groups over the whole suite (17 in `tst_commands` and `tst_commands
 
 | Group | Count | The two stacks | Verdict | Why |
 |---|---|---|---|---|
-| 0 | 17 (12 + 5 in `tst_input`) | `free` in glibc `tzset_internal` (`time/tzset.c:401`) under libzip's `zip_dirent_get_last_mod_mtime` under `Document::loadQInk` (`document.cpp:234`), main thread; against `malloc` in `strdup` under `QDateTime::currentDateTime()` under `Recovery::Writer::begin` (`recoverywriter.cpp:58`), writer thread | false alarm (glibc) | The block is glibc's own `old_tz` string: `tzset_internal` frees it and duplicates it again on every `mktime`/`localtime` call when `TZ` is not set, always under glibc's internal `tzset_lock`. That lock is not a pthread mutex TSan intercepts. No QInk object is involved; both QInk frames only ask for the time. |
-| 1 | 2 | atomic read in `doActivate` under `QThread::started` on a new thread; against `malloc` in `QObjectPrivate::addConnection` under `QFileSystemModelPrivate::init` under `QFileDialog::getOpenFileName` under `MainWindow::openFile` (`mainwindow.cpp:1069`) | false alarm for QInk (inside Qt) | The thread is Qt's `QFileInfoGatherer`, started by the non-native file dialog the offscreen platform uses; the main thread is still connecting to it while it emits `started`. Qt reads its connection lists without a lock by design (relaxed atomics). QInk only calls `getOpenFileName`. |
-| 3 | 1 | plain read in the same `doActivate`, same allocation | false alarm for QInk (inside Qt) | Same pair as group 1, another word of the same connection list. |
-| 2 | 2 | atomic read in `doActivate` under the signal `Writer::saveProgress` emitted at `recoverywriter.cpp:168` on the writer thread; against `memset` in `QObjectPrivate::connectImpl` under `connect(m_writer, &Writer::saveProgress, ...)` in `Autosave::finishSaves` (`autosave.cpp:231`), main thread | false alarm for QInk (Qt's lock-free connection list) | Connecting to an object on one thread while another thread emits its signal is supported by Qt (`QObject::connect` is thread-safe; the new signal vector is published with a relaxed atomic store, which TSan does not take as a hand-over). The emitting side reads either the old or the new list. What QInk does here is legal; the save's result does not depend on whether this first progress signal reaches the dialog. |
+| 0 | 17 (12 + 5 in `tst_input`) | `free` in glibc `tzset_internal` (`time/tzset.c:401`) under libzip's `zip_dirent_get_last_mod_mtime` under `Document::loadQInk` (`document.cpp:234`), main thread; against `malloc` in `strdup` under `QDateTime::currentDateTime()` under `Recovery::Writer::begin` (`recoverywriter.cpp:58`), writer thread | false alarm (glibc) | The block is glibc's own `old_tz` string. With `TZ` not set, `tzset_internal(1)` frees it and duplicates it again on every `tzset()` and `mktime()` call (`time/tzset.c:389` returns early only when `TZ` is set and unchanged; `:401` `free (old_tz)`, `:402` `__strdup`). Its only two callers, `__tzset` (`:547-560`) and `__tz_convert` (`:567-592`), hold glibc's `tzset_lock`, a lock inside libc that TSan does not intercept. libzip's `_zip_d2u_time` calls `mktime` (`zip_dirent.c:1137`, which calls `__tzset`, `time/mktime.c:541`); Qt's `qLocalTime` calls `tzset()` and then `localtime_r` under its own `environmentMutex` (`qtenvironmentvariables.cpp:370-385`), the "M0" of the report. No QInk object is involved; both QInk frames only ask for the time. |
+| 1 | 2 | atomic read in `doActivate` under `QThread::started` on a new thread; against `malloc` in `QObjectPrivate::addConnection` under `QFileSystemModelPrivate::init` under `QFileDialog::getOpenFileName` under `MainWindow::openFile` (`mainwindow.cpp:1069`) | false alarm for QInk (inside Qt) | The thread is Qt's `QFileInfoGatherer`, which starts itself in its constructor (`qfileinfogatherer.cpp:51-54`); `QFileSystemModelPrivate::init` then connects to it (`qfilesystemmodel.cpp:2141-2148`) while the new thread emits `started`. The block is the signal vector `resizeSignalVector` allocates and publishes with `signalVector.storeRelaxed` (`qobject_p_p.h:188-205`); `doActivate` reads it with `loadRelaxed` and no lock (`qobject.cpp:4038-4054`). By design in Qt; TSan takes a relaxed store as no hand-over. QInk only calls `getOpenFileName`, and only the non-native dialog (offscreen, or a desktop without a platform dialog) has this thread. |
+| 3 | 1 | plain read in the same `doActivate`, same allocation | false alarm for QInk (inside Qt) | Same pair as group 1, the word before it in the same block: the vector's `allocated` count, a plain read in `signalVector->count()` (`qobject.cpp:4042`), written before the vector was published. |
+| 2 | 2 | atomic read in `doActivate` under the signal `Writer::saveProgress` emitted at `recoverywriter.cpp:168` on the writer thread; against `memset` in `QObjectPrivate::connectImpl` under `connect(m_writer, &Writer::saveProgress, ...)` in `Autosave::finishSaves` (`autosave.cpp:231`), main thread | false alarm for QInk (Qt's lock-free connection list) | Connecting to an object on one thread while another thread emits its signal is supported by Qt (`QObject::connect` is thread-safe; the new signal vector is published with a relaxed atomic store, which TSan does not take as a hand-over). The emitting side reads either the old or the new list. What QInk does here is legal; the save's result does not depend on whether this first progress signal reaches the dialog. Checked by the verifier: the connection has the dialog as its context, so the lambda runs on the window's thread; and the dialog (a local of `finishSaves`) is destroyed only when no save is left (`saveDone` with nothing pending, or `Writer::finish()`), so no progress signal is being emitted towards it then. |
 
 None of the four is a race in QInk. The race of F-041 does not show in the suite because no test
 edits a page while a snapshot of it is written with strokes whose lists are shared.
+
+**Checked by the verifier (v03)** against the sources, not from memory: glibc 2.39
+`time/tzset.c`, `mktime.c`, `localtime.c` (from the glibc mirror, tag `glibc-2.39`; the machine
+has 2.39-0ubuntu8.13 and the report's `tzset.c:401:3` is exactly `free (old_tz);`), libzip
+1.11.4 `lib/zip_dirent.c`, Qt 6.8.3 `qtbase`. I read one full report of each group (group 0 in
+`tsanqt-tst_input.log`, where both stacks are whole) and recounted: 17 in the suite's log (12
+group 0, 5 in `doActivate`) and 5 in `tst_input`'s own log. All four verdicts hold; the table's
+reasons are corrected above (the draft had group 0 freeing on every `mktime`/`localtime` call
+and explained it from memory: it is `tzset()` and `mktime()`; `localtime_r` alone does not).
+Three things the draft did not say:
+
+- **Nothing here sets `TZ` or uses the non-reentrant time functions.** `src/` and `tests/`
+  contain no `setenv`, `putenv`, `qputenv`, `localtime(`, `gmtime(`, `ctime(`, `asctime(`,
+  `tzset(` or `mktime(`. By their imported symbols, libzip uses `localtime_r` and `mktime`,
+  qpdf `localtime_r` and `tzset`, poppler `localtime_r` and `timegm`, Qt Core `localtime_r`,
+  `gmtime_r`, `mktime`, `tzset` and (for `qputenv`, which QInk never calls) `setenv`; none
+  imports `localtime`, `gmtime`, `ctime` or `asctime`, so no static `struct tm` is shared by
+  two threads. Not looked at: the platform plugins and image format plugins Qt loads at run
+  time.
+- glibc's `mktime` keeps one static guess, `localtime_offset` (`time/mktime.c:544`), which it
+  reads and writes without a lock. Two threads in `mktime` at once (the window loading a file
+  while a writer starts) do race on it; it is one machine word that the source calls "a guess
+  at the offset of the result" (`mktime.c:314-316`: a wrong guess costs more conversions, not
+  a wrong result), and TSan cannot see it (libc is not instrumented). Harmless as far as I can
+  read; noted for completeness.
+- Groups 1 to 3 are, read strictly, real unsynchronised reads inside Qt (a pointer published
+  with a relaxed store and followed on another thread); they are Qt's design for emitting
+  while connecting, work on every platform QInk supports, and are not QInk's to fix.
+
+In the suite run with the instrumented Qt, `tst_input` did not finish: ctest reports it as
+`Subprocess killed` after 134 s, in the middle of its tests and without a failure message (its
+own later run, which the 5 reports above come from, finished and peaked at 8.9 GB of memory, so
+the likely cause is memory, not a crash in QInk; I did not confirm it). The four other failed
+tests of that run failed on TSan reports (exit code 66) or on wall-clock limits
+(`emptyOverlayIsQuickToMake`, three `tst_drawing` tests).
 
 My own repeated runs with the instrumented Qt (`build-tsan-qt/bin`, `TSAN_OPTIONS=halt_on_error=0:history_size=2`):
 `tst_drawing`, `tst_recovery`, `tst_pdf`, `tst_xopp` three times each and `tst_fileformat` once:
@@ -308,9 +388,11 @@ None seen in this area.
   fall on either side of a 2-second boundary, and a `.qink` file's bytes depend on the clock:
   saving the same document twice gives two different files.
 - **Canvas**: `pagedrawqueue.cpp:138` calls `QCoreApplication::instance()->thread()` on a worker.
-  That is null once the application object is gone. In the application the queues are destroyed
-  before that (`~QApplication` deletes the windows), so it cannot happen today; a queue kept in
-  a static or leaked object would crash there.
+  That is null once the application object is gone. *Corrected by the verifier:* in the
+  application the queues are **not** destroyed before that (the windows are never deleted,
+  F-043), so a worker that takes its next page after `~QCoreApplication` has cleared the
+  instance dereferences null. It needs pages still waiting to be drawn when `main()` returns;
+  not reproduced in 12 tries.
 - **Saving and loading**: when the autosave is stopped (the window is closing), `Autosave::save`
   (`autosave.cpp:113-126`) turns the document into a file on the window's thread, with no
   progress shown; and it detaches stroke lists like the writer does (F-041), there on the
@@ -337,3 +419,35 @@ None seen in this area.
   once by me; no ASan runs of lifetime scenarios beyond the F-041 evidence.
 - Linux only: nothing was run on macOS or Windows, where thread priorities, the native file
   dialog and the frame clock differ.
+
+Added by the verifier (v03), so that the final report can say it plainly:
+
+- **Nobody read the files listed above as not read or read in part**; the verifier read only
+  what the two findings, the triage and the spot-checks needed (listed under "Files read").
+- **Nobody triaged the first TSan run** (Qt not instrumented, about 20,000 reports, 76 groups in
+  the part that was grouped). It is set aside as noise on the strength of the second run only.
+- **Of the four "answered by reading" claims, two were re-checked**: shutdown (found wrong and
+  corrected, see "Shutdown" and F-043) and the copy-on-write of `PageList::edit` (holds, by
+  reading). "No stale result gets through" and "no deadlock" rest on the reviewer's reading
+  alone, with no stress test by anyone.
+- **What happens at quit in the application is tested by nothing**: the suite destroys its
+  windows, the application never does. A crash at quit while pages are being drawn or a PDF
+  page is being rendered is possible by reading and was not reproduced (12 runs of
+  `/opt/qink-review/scratch/v03/src/quit_while_drawing.cpp`, a scratch program not kept as
+  evidence: no worker was busy when `exec()` returned).
+- **F-041**: not shown in a run: garbage actually written into a file (the crash in the next
+  write was shown instead), effect (3) on a painting thread, and the two-window case with the
+  windows' own timers (the evidence starts both writers in the same instant). The odds per
+  write in the application are an estimate, not a measurement.
+- **F-043**: the memory kept by a closed window that showed a large PDF was not measured.
+- **TSan with the instrumented Qt**: in the suite run `tst_input` was killed after 134 s
+  (probably memory) and finished only in its separate run; the verifier re-ran under it only
+  the F-041 evidence. Qt's platform and image plugins were not checked for time or environment
+  calls.
+- Exceptions on worker threads (Design notes) were not tested by anyone.
+
+## Dropped after verification
+
+None. Both findings hold (F-041 high, F-043 low, severities unchanged). Corrected rather than
+dropped: the draft's answer on shutdown, one reason in the TSan table, and what a torn stroke
+leads to in F-041.

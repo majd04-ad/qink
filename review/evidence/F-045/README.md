@@ -19,3 +19,11 @@ same members; `Canvas(QString())` gives the empty document).
 on page 1, moved by (30, 30); page 0 and page 1 hold no element, and no stroke was drawn.
 
 The full output observed is in `observed.log`. No sanitizer report belongs to this finding.
+
+## Added by the verifier: with the pen only
+
+`tst_f045_pen.cpp` (`qink_add_test(tst_f045_pen QInkApp)`) does the same with nothing but what a user does: a pen
+stroke on page 1 (tablet events with proximity and pressure), a lasso round it with the Select tool, the Pen chosen
+again (the selection stays shown), the scroll bar moved to page 2, and a pen stroke at the same place of page 2.
+Observed (`observed-pen.log`, GCC Debug build): the selection is now on page 2, moved by (30, 30); page 1 holds no
+element and no stroke was drawn. A stroke begun 200 px further down lets the selection go, on page 2, and draws.

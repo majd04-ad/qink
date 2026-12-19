@@ -54,3 +54,30 @@ one thread and in pieces alike:
 
 Not run: at four times as long for twice as many, 1,000,000 attributes (11 MB of XML, a file of
 about 2.3 MB) take about 40 minutes.
+
+## What the user sees in the window (added by the verifier, v02f)
+
+`tst_f061_cancel_in_window.cpp` links `QInkApp`. A real `MainWindow` opens a `.qink` whose first
+page element has 60,000 attributes (`MainWindow::loadFile`), and the test clicks the Cancel button
+of "Opening ..." as soon as the dialog shows. Half a second later it looks at the dialog, sends
+the window a key press and asks it to close. Add to `tests/CMakeLists.txt`
+
+    qink_add_test(tst_f061_cancel_in_window QInkApp)
+
+copy the file into `tests/`, build the target and run it on the offscreen platform (8 seconds).
+Observed (`observed-window.log`, GCC Debug build, Qt 6.8.3, 2026-12-19):
+
+    dialog shown before Cancel: 1; Cancel clicked after 540 ms; loadFile came back after 6488 ms (not opened)
+    half a second after Cancel: dialog visible 0, key presses reaching the window 0 of 1, window.close() gave 0
+    FAIL!  : ... (the window went on reading for 5948 ms after Cancel)
+
+So Cancel hides the dialog and sets the flag, but the read goes on until the tag is through; in
+that time the window takes no input (the application's event filter in
+`MainWindow::readInBackground`) and does not close (`MainWindow::closeEvent` waits for the read).
+
+## The cause in Qt 6.8.3 (read by the verifier)
+
+`qtbase/src/corelib/serialization/qxmlstream.cpp`, `QXmlStreamReaderPrivate::resolveTag`, lines
+1667-1675: each attribute of a start tag is compared with all earlier ones of that tag ("Attribute
+'%1' redefined."). `namespaceForPrefix`, lines 1583-1589: every declaration in scope is walked,
+newest first, for each element (line 1646) and each prefixed attribute (line 1663).

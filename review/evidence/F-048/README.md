@@ -42,3 +42,28 @@ pixel count is `box area / |determinant|`:
   21,214 x 21,214 pixels, 1.8 GB; at stretch 1000 for 70,711 x 70,711 pixels, 20 GB, which
   `QImage` either refuses (then the picture is written with no data and is missing from the
   export, with no word) or is given and cannot fill.
+
+## The same lines with a matrix that flattens the picture (the fuzzer's case)
+
+`fuzz_roundtrip_qink` reported these lines first, seven times, as UBSan
+`-nan (or inf) is outside the range of representable values of type 'int'` in `drawingOf`
+(`xopp.cpp:691`, through `qCeil`): a picture whose `matrix` in the file has determinant 0, `nan`
+or `inf`. `flat_matrix.qink` (231 bytes, written by hand: one 2 x 2 picture with
+`matrix="1 1 0 1 1 0 10 10 1"`) is the smallest such file; the fuzzer's own inputs were 2 to 3 KB
+and the same case.
+
+`tst_f048_flat_matrix.cpp` opens it and exports it. Add
+`qink_add_test(tst_f048_flat_matrix QInkCore)` to `tests/CMakeLists.txt`, copy both files into
+`tests/` (the test finds `flat_matrix.qink` beside its source), build with
+`-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined`
+(Clang), run `QT_QPA_PLATFORM=offscreen build/bin/tst_f048_flat_matrix`.
+
+Expected wrong output (`observed-flat.log`):
+
+    <Qt>/include/qt6/QtCore/qmath.h:39:16: runtime error: inf is outside the range of representable values of type 'int'
+    QWARN  : ... QPainter::begin: Paint device returned engine == 0, type: 3
+    FAIL!  : TstF048Flat::exportingAFlattenedPicture() ... (the picture is not in the exported file, and the export reported no loss)
+
+Without a sanitizer the test fails the same way, without the first line. Such a picture shows
+nothing on the page either, so what is lost here is little; the point is the conversion, and
+that the export does not notice an image it could not make.

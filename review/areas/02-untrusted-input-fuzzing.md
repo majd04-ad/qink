@@ -9,7 +9,7 @@ The question of this part: does any byte sequence that reaches one of QInk's rea
 it, corrupt memory, hang it, or break a property the ADRs promise (what is saved opens again and
 is the same; reading on threads reads the same as reading on one)?
 
-Short answer: **no memory error was found.** In 66,025,900 executions over 13 harnesses,
+Short answer: **no memory error was found.** In 124,977,012 executions over 17 harnesses,
 AddressSanitizer reported nothing in QInk's own code. Every failing input the fuzzers kept is
 explained by a finding that is already written up (F-005, F-013/F-028, F-018, F-039) or by a
 decision in ADR 0031; the triage is in "Not covered", with the numbers per harness. Four new
@@ -37,57 +37,100 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
 
 ## Findings
 
-### F-061 · medium · Untrusted input · A file of a few hundred KB keeps every QInk window blocked for minutes, and Cancel does nothing
+### F-061 · high · Untrusted input · A file of a few hundred KB keeps every QInk window dead for minutes; Cancel only hides the dialog, and the windows cannot be closed
 
-- **Where**: `src/core/model/document.cpp:588` (also `document.cpp:145`, `document.cpp:468`, `src/core/formats/xopp.cpp:844`, `xopp.cpp:353`; Cancel is looked at between pages, `document.cpp:124` and `xopp.cpp:852`)
+- **Where**: `src/core/model/document.cpp:588` (also `document.cpp:145`, `document.cpp:468`, `src/core/formats/xopp.cpp:844`, `xopp.cpp:353`; Cancel is looked at between pages, `document.cpp:124` and `xopp.cpp:852`); what the window does meanwhile: `src/app/ui/backgroundopen.cpp:119-138` (waits for the thread), `src/app/ui/mainwindow.cpp:1373-1413` and `:1431-1432` (no input to any window while a file is read), `mainwindow.cpp:1955-1962` (closing waits for the read)
 - **Status**: proven (test)
 - **What is wrong**: the time to read one start tag grows with the square of the number of its
-  attributes, and the time to read a document with the product of the namespaces its root
-  declares and its elements. No limit stands before the reader, and a Cancel is looked at only
-  between pages, never while the reader is inside one tag.
+  attributes, and the time to read a document with the product of the namespace declarations in
+  scope and its elements. No limit stands before the reader, and a Cancel is looked at only
+  between pages (ADR 0035: "a flag they check between pages"), never while the reader is inside
+  one tag or one page.
 - **How it fails**: open (or import) a crafted `.qink` or `.xopp` (both measured; `.xoj` files
   and the clipboard go through the same reader) whose first page element has 80,000 attributes
-  QInk does not know: a file of 180 KB. "Opening ..." stays for 13
-  seconds; with 200,000 attributes (a file of about 450 KB, 2.2 MB of XML) for 97 seconds; four
+  QInk does not know: a file of 180 KB. "Opening ..." stays for 13 seconds; with 200,000
+  attributes (a file of about 450 KB, 2.2 MB of XML) for 97 seconds; four
   times as long for twice as many, so about 40 minutes for a file of about 2.3 MB (computed, not
-  run). The dialog is modal for the whole application (`backgroundopen.cpp:37-38`, "Every window
-  waits for the file"), so no window of QInk can be used meanwhile, and pressing Cancel changes
-  nothing until the tag is through: 8.2 seconds after Cancel for 60,000 attributes. Quitting
-  waits for the reading thread as well (`backgroundopen.cpp:142-143`). The user has to kill QInk;
-  what was unsaved in other windows is left to the recovery copies. A root with 40,000 namespace
-  declarations (a file of 100 KB) shows the same growth, five times the time for twice as many.
-- **Evidence**: `review/evidence/F-061/` (`tst_f061_attribute_time.cpp`, `observed.log`). Add
-  `qink_add_test(tst_f061_attribute_time QInkCore)` to `tests/CMakeLists.txt`, copy the file into
-  `tests/`, build, run `QT_QPA_PLATFORM=offscreen build/bin/tst_f061_attribute_time` (45 s).
+  run). The size limits do not bound it: XML is read without a question up to 1 GiB (585 MiB on a
+  machine with 8 GiB), which at this growth is years. While the file is read no window of QInk
+  takes input (`mainwindow.cpp:1431`, an event filter for the whole application, and the
+  application-modal dialog, `backgroundopen.cpp:38`). Pressing Cancel hides the dialog and
+  nothing else: measured on a real `MainWindow` with 60,000 attributes, the read went on for
+  6 seconds after the click, and in that time the dialog was gone, a key press did not reach
+  the window, and `close()` was refused (`closeEvent` sets `m_closeWhenRead` and ignores the
+  event until the read is through). So after Cancel the user has windows that look alive, take
+  no pen, key or mouse, do not close, and show nothing that says why; Quit waits the same way
+  (`backgroundopen.cpp:139-146`). The user has to kill QInk; what was unsaved in other windows is
+  left to the recovery copies. A root with 40,000 namespace declarations (a file of 100 KB) shows
+  the same growth, 4.5 times the time for twice as many declarations and elements.
+- **Evidence**: `review/evidence/F-061/` (`tst_f061_attribute_time.cpp`, `observed.log`; for the
+  window, `tst_f061_cancel_in_window.cpp` and `observed-window.log`, added by the verifier). Add
+  `qink_add_test(tst_f061_attribute_time QInkCore)` and
+  `qink_add_test(tst_f061_cancel_in_window QInkApp)` to `tests/CMakeLists.txt`, copy the files
+  into `tests/`, build, run `QT_QPA_PLATFORM=offscreen build/bin/tst_f061_attribute_time` (45 s)
+  and `build/bin/tst_f061_cancel_in_window` (8 s).
   Observed (ASan build, Qt 6.8.3): 40,000 attributes 2,324 ms, 80,000 13,429 ms (`.qink`);
   3,631 ms and 15,314 ms (`.xopp`); namespaces 20,000: 318 ms, 40,000: 1,634 ms; Cancel after
-  205 ms, back after 8,393 ms; `Totals: 2 passed, 4 failed`. With the GCC build and plain XML:
-  20,000: 0.4 s, 40,000: 2.9 s, 100,000: 27 s, 200,000: 97 s, on one thread and in pieces alike.
+  205 ms, back after 8,393 ms; `Totals: 2 passed, 4 failed`. Run again by the verifier with the
+  GCC build: 2,794 and 12,911 ms; 2,310 and 12,931 ms (`.xopp`); 280 and 1,249 ms; Cancel after
+  200 ms, back after 6,032 ms; the same four fail. In the window (GCC build): `Cancel clicked
+  after 540 ms; loadFile came back after 6488 ms (not opened)`, `half a second after Cancel:
+  dialog visible 0, key presses reaching the window 0 of 1, window.close() gave 0`. With the GCC
+  build and plain XML: 20,000: 0.4 s, 40,000: 2.9 s, 100,000: 27 s, 200,000: 97 s, on one thread
+  and in pieces alike (the reviewer's numbers; not run again).
   Found by a timing probe written beside the fuzzers (each shape of document at n and 2n), not by
   a fuzzer: their inputs are at most 64 KiB.
-- **Why it happens**: all reading goes through `QXmlStreamReader`, which compares each attribute
-  of a start tag with all earlier ones of that tag to refuse a repeated name, and finds a
-  namespace by walking the declarations in scope (as I know Qt's sources; not re-read for this
-  review: the measurements are the proof). QInk hands it the bytes as they come:
+- **Why it happens**: all reading goes through `QXmlStreamReader`. In Qt 6.8.3,
+  `QXmlStreamReaderPrivate::resolveTag` (`qtbase/src/corelib/serialization/qxmlstream.cpp:1650-1676`)
+  builds the attributes of a start tag and compares each with all earlier ones to refuse a
+  repeated name: `for (qsizetype j = 0; j < i; ++j) { if (attributes[j].name() == attribute.name() && ...`
+  (`:1667-1675`), n(n-1)/2 comparisons for n attributes, about 4 ns each here. And
+  `namespaceForPrefix` (`:1583-1589`) walks every declaration in scope, newest first, for each
+  element (`:1646`) and each prefixed attribute (`:1663`); an element without a prefix walks them
+  all when no default namespace is declared. Both run inside one `readNext()`. QInk hands the
+  reader the bytes as they come:
   `QXmlStreamReader reader(&device); while (!reader.atEnd()) { reader.readNext();` and asks
-  `progress->cancelled()` only when a `page` starts. QInk's own tags have at most about ten
-  attributes and one or two namespaces, so no honest file comes near.
+  `progress->cancelled()` only when a `page` starts. `BackgroundOpen::run` leaves its event loop
+  only when the thread has ended (`backgroundopen.cpp:122-138`); Cancel sets the flag
+  (`:44-46`, `:159-162`) and `QProgressDialog` hides itself. QInk's own tags have at most about
+  ten attributes and one or two namespaces, so no honest file comes near.
 - **Suggested fix**: look at the bytes before the reader does. `XmlPieces::cut` already walks
   every tag with `tagEnd`; the same walk can count the attributes of each start tag (quote pairs
-  outside values) and the document can be refused as not readable above a generous bound (1,000
-  attributes or namespace declarations on one tag). The walk is linear and runs before any
-  thread starts. It has to run for documents that are read on one thread too (small ones, and
-  those with comments or CDATA, where the cut gives up today). Other options: a watchdog that
-  abandons the reading thread on Cancel (the thread cannot be stopped inside Qt, so it would run
-  on in the background until done); or report the quadratic check to Qt and wait. Whatever is
-  chosen, write the bound into the format description (F-027) before 1.0, so that a later version
-  does not write tags 1.0 refuses.
+  outside values) and the namespace declarations of the whole document, and the document can be
+  refused as not readable above a bound: a few hundred attributes on one tag, and far fewer
+  namespace declarations in the whole document (they cost time for every element after them, and
+  empty elements compress a thousand to one: 1,000 declarations still make reading many times
+  slower; QInk writes none, so a bound like 16 loses nothing). The walk is linear and runs
+  before any thread starts. It has to run for documents that are read on one thread too (small
+  ones, and those with comments or CDATA, where the cut gives up today), and for `.xopp`, `.xoj`
+  and the clipboard. Other options: a watchdog that abandons the reading thread on Cancel (the
+  thread cannot be stopped inside Qt, so it would run on in the background until done, and the
+  window would have to be given back to the user while it does); or report the quadratic check
+  to Qt and wait. Whatever is chosen, write the bound into the format description (F-027) before
+  1.0, so that a later version does not write tags 1.0 refuses. Apart from the bound: while a
+  cancelled read is still running, say so (keep the dialog with "Stopping ..."), so that a slow
+  stop of any cause does not look like a dead program.
 - **Test to add**: `tst_fileformat`: a document whose page has 100,000 attributes is refused (or
   opened) within a second; `tst_xopp`: the same for an import. Both take half a minute now.
-- **Related**: ADR 0036 (size limits count bytes and pixels, not this), ADR 0039 (Cancel), F-006,
-  F-019 (the clipboard is read by the same reader, on the main thread), F-021, F-027.
+  `tst_commands`: the window test of the evidence folder (Cancel clicked, `loadFile` back within
+  a second).
+- **Related**: ADR 0035 (Cancel is checked between pages; every window waits; closing waits for
+  the read), ADR 0036 (size limits count bytes, not this), ADR 0039, F-006, F-019 (the clipboard
+  is read by the same reader, on the main thread), F-021, F-027. A separate defect from the
+  merged findings of `02-untrusted-input.md`: F-006 and F-021 are about memory (page sizes and
+  pixels), F-018 about numbers; none is about reading time.
 - **Format impact**: no (a bound on attributes per tag would be a rule of the format, to be
   written down; no file QInk writes is affected)
+- **Verification**: re-ran the evidence with the GCC build at two sizes each (factors 4.6, 5.6
+  and 4.5 for twice the input: the square law holds), read the cause in Qt 6.8.3
+  (`qxmlstream.cpp:1667-1675` and `:1583-1589`) and QInk's cancel checks (between pages only,
+  as ADR 0035 states), and wrote `tst_f061_cancel_in_window.cpp`: on a real `MainWindow`, Cancel
+  hides the dialog while the windows stay without input and cannot be closed until the tag is
+  through. Corrected "Cancel does nothing" accordingly. Severity raised from medium to high: by
+  the scale a hang reachable from a crafted file is high, and this one is the same on every
+  machine, has no way out but killing the program (as F-006's ending has), and is not bounded by
+  ADR 0036's limits; F-021, which is medium, depends on the machine's memory and opens normally
+  on a large one.
 
 ### F-065 · medium · Untrusted input · A file of about 1 MB takes tens of gigabytes without a question: the memory estimate is several times too low for empty elements
 
@@ -154,7 +197,11 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   matrix whose determinant is 0, `nan` or `inf` (F-018) the size is `inf` or `nan` and `qCeil`
   converts it to `int`, which is undefined behaviour (UBSan: `xopp.cpp:691 ... -nan is outside the
   range of representable values of type 'int'`; this is how the fuzzer found the place).
-- **Evidence**: `review/evidence/F-048/` (`tst_f048_xopp_export_pixels.cpp`, `observed.log`).
+- **Evidence**: `review/evidence/F-048/` (`tst_f048_xopp_export_pixels.cpp`, `observed.log`; for
+  the conversion `tst_f048_flat_matrix.cpp`, `flat_matrix.qink` of 231 bytes and
+  `observed-flat.log`: UBSan `inf is outside the range of representable values of type 'int'`,
+  then `QPainter::begin: Paint device returned engine == 0`, and the picture is not in the
+  export, which reports no loss).
   Add `qink_add_test(tst_f048_xopp_export_pixels QInkCore)` to `tests/CMakeLists.txt`, copy the
   file into `tests/`, build, run `QT_QPA_PLATFORM=offscreen build/bin/tst_f048_xopp_export_pixels`.
   Observed (ASan build): upright-turned 142 x 142 (2 times) and 4:1 strip 177 x 177 (3 times)
@@ -209,8 +256,8 @@ Not read: `pdfexport.cpp`, `recoverywriter`, `strokeoutline.cpp`, the rest of `r
   `aPrefixedPdfElement` fails (one thread true, pieces false); `Totals: 2 passed, 3 failed`. The
   harness says the same: `fuzz_docxml nested_root.xml` prints `PROPERTY BROKEN [threads-differ]`,
   `fuzz_docxml prefixed_pdf.xml` prints `PROPERTY BROKEN [threads-accept]: one thread 1, pieces 0`.
-  Both inputs were written by hand after reading the two readers; ten minutes of fuzzing did not
-  find them.
+  Both inputs were written by hand after reading the two readers; twenty minutes of `fuzz_docxml`
+  (3.8 million executions) did not find them.
 - **Why it happens**: the one-thread reader looks for the root at any depth:
   `if (isStart(reader, u"QInk") || isStart(reader, u"MrWriter")) { ... reading.docVersion = attributes.value("docversion").toInt();`
   (`document.cpp:592`), while `readOnThreads` takes `docversion` from the first element of the
@@ -242,9 +289,9 @@ None new from fuzzing. Two observations for area 14, both already touched by its
   accepted.
 - Numbers are written with 6 significant digits (`NumberText::write(..., 6)`, as
   `QString::number` did). On a very large page (F-006 allows any size) positions beyond 10,000 pt
-  are kept to 0.1 pt only, beyond 100,000 pt to 1 pt. `fuzz_numbertext` checks that the fast
-  writer gives exactly the text `QString::number(value, 'g', precision)` gives (see the table for
-  the result).
+  are kept to 0.1 pt only, beyond 100,000 pt to 1 pt. That the fast writer gives exactly the text
+  `QString::number(value, 'g', precision)` gives was checked on 93 million values, with no
+  difference (`fuzz_numbertext` and a sweep, see "Not covered").
 
 ## Design notes
 
@@ -314,27 +361,33 @@ with EXIF turns).
 | Harness | Reaches | Runs | Time | Executions | Coverage at the end (`cov:` / `ft:`) | Corpus | Failing inputs kept: what they were |
 |---|---|---|---|---|---|---|---|
 | `fuzz_qink_open` | `Document::loadQInk`, raw bytes | 1 | 603 s | 952,494 | 6772 / 8183 | 248 | 0 |
-| `fuzz_qink_wrapped` | `Document::loadQInk`, wrapped into a real ZIP | 1 | 607 s | 342,974 | 8592 / 11669 | 379 | 0 |
-| `fuzz_docxml` | `Document::fromQInkXml`, one thread against pieces | 1 | 604 s | 2,688,652 | 7173 / 10566 | 420 | 0 |
-| `fuzz_xopp` | `QInkDoc::loadXopp`, one thread against pieces | 1 | 608 s | 628,753 | 6609 / 11370 | 425 | 0 |
+| `fuzz_qink_wrapped` | `Document::loadQInk`, wrapped into a real ZIP | 2 | 1209 s | 916,938 | 14361 / 12840 | 517 | 0 |
+| `fuzz_docxml` | `Document::fromQInkXml`, one thread against pieces | 2 | 1207 s | 3,821,172 | 13360 / 14381 | 608 | 0 |
+| `fuzz_xopp` | `QInkDoc::loadXopp`, one thread against pieces | 2 | 1213 s | 1,673,303 | 13729 / 11801 | 549 | 0 |
 | `fuzz_xoj` | `Document::loadXOJ` | 2 | 868 s | 3,047,238 | 4869 / 4282 | 195 | 0 |
-| `fuzz_xmlpieces` | `XmlPieces::cut`, `XmlPieces::document` | 0 | not run | - | - | - | - |
-| `fuzz_gzip` | `gzipDecompress`, `readXmlCounted`, `gzipCompress` | 1 | 632 s | 2,267,680 | 299 / 263 | 22 | 0 |
-| `fuzz_clipboard` | `Clipboard::elements`, `Clipboard::page`, copy again | 1 | 601 s | 1,944,649 | 8464 / 11775 | 469 | 1. 1: an inline picture that does not decode is not copied again (ADR 0031, see "Design notes") |
+| `fuzz_xmlpieces` | `XmlPieces::cut`, `XmlPieces::document` | 1 | 408 s | 6,435,836 | 631 / 1251 | 141 | 0 |
+| `fuzz_gzip` | `gzipDecompress`, `readXmlCounted`, `gzipCompress` | 2 | 1039 s | 3,385,445 | 358 / 263 | 23 | 0 |
+| `fuzz_clipboard` | `Clipboard::elements`, `Clipboard::page`, copy again | 2 | 1202 s | 4,379,427 | 15082 / 15202 | 650 | 1. 1: an inline picture that does not decode is not copied again (ADR 0031, see "Design notes") |
 | `fuzz_image` | `Image::loadDropped`, `Image::loadFromData` | 1 | 643 s | 8,886,218 | 574 / 382 | 36 | 0 |
-| `fuzz_pdf` | `Pdf::open`, `Pdf::Reader::render` | 0 | not run | - | - | - | - |
-| `fuzz_recovery_json` | `Recovery::Info::fromJson` / `toJson` | 0 | not run | - | - | - | - |
-| `fuzz_background` | `PageBackground::fromXournal`, `paint` | 0 | not run | - | - | - | - |
+| `fuzz_pdf` | `Pdf::open`, `Pdf::Reader::render` | 1 | 604 s | 165,976 | 674 / 509 | 63 | 0 |
+| `fuzz_recovery_json` | `Recovery::Info::fromJson` / `toJson` | 1 | 301 s | 39,958,271 | 375 / 275 | 14 | 0 |
+| `fuzz_background` | `PageBackground::fromXournal`, `paint` | 1 | 503 s | 1,676,468 | 2239 / 2800 | 167 | 0 |
 | `fuzz_numbertext` | `NumberText::write` against `QString::number` | 1 | 301 s | 42,508,315 | 133 / 259 | 44 | 0 |
-| `fuzz_roundtrip_qink` | open `.qink`, save, open, save, export `.xopp`, import | 1 | 602 s | 562,868 | 28142 / 24382 | 446 | 14. 7: UBSan at `xopp.cpp:691`, `nan`/`inf` to `int` (F-018; followed up as F-048). 7: `differs-count`, a picture that does not decode is left out when saving (ADR 0031) |
-| `fuzz_roundtrip_xoj` | the same after `loadXOJ` | 1 | 283 s | 780,080 | 12947 / 11243 | ? | 98. 98: `reopen-fails`, a stroke with other pressures than points (F-005) |
-| `fuzz_roundtrip_xopp` | the same after `loadXopp` | 1 | 619 s | 1,057,637 | 10361 / 19902 | 428 | 47. 47: `differs-pattern`, a custom dash saved as a solid line (F-013, F-028) |
-| `fuzz_render` | open `.qink`, paint the page, thumbnail, `Clipboard::pageData`, `PdfExport::notesOf` | 1 | 629 s | 358,342 | 24139 / 33053 | 1025 | 3. 3: UBSan at `strokeoutline.cpp:57`, `inf` to `int` (F-018, F-039) |
+| `fuzz_roundtrip_qink` | open `.qink`, save, open, save, export `.xopp`, import | 2 | 1516 s | 1,430,850 | 28177 / 24678 | 640 | 14. 7: UBSan at `xopp.cpp:691`, `nan`/`inf` to `int` (F-018; followed up as F-048). 7: `differs-count`, a picture that does not decode is left out when saving (ADR 0031) |
+| `fuzz_roundtrip_xoj` | the same after `loadXOJ` | 2 | 917 s | 2,583,883 | 12951 / 11621 | 376 | 98. 98: `reopen-fails`, a stroke with other pressures than points (F-005) |
+| `fuzz_roundtrip_xopp` | the same after `loadXopp` | 2 | 1329 s | 2,352,222 | 25101 / 22284 | 574 | 47. 47: `differs-pattern`, a custom dash saved as a solid line (F-013, F-028) |
+| `fuzz_render` | open `.qink`, paint the page, thumbnail, `Clipboard::pageData`, `PdfExport::notesOf` | 2 | 1553 s | 802,956 | 24026 / 20271 | 1148 | 3. 3: UBSan at `strokeoutline.cpp:57`, `inf` to `int` (F-018, F-039) |
 
-Together: 66,025,900 executions in 127 minutes of fuzzing time (two harnesses at a time).
+Together: 124,977,012 executions in 257 minutes of fuzzing time (two harnesses at a time).
 <!-- end of the statistics table -->
 
-No run ended in an out-of-memory or a timeout (`oom/timeout/crash` shows 0/0 in every log).
+No run ended in an out-of-memory or a timeout (`oom/timeout/crash` shows 0/0 in every log). The
+`cov:` and `ft:` numbers are what libFuzzer printed at the end of each harness's last run (edges
+and features of the instrumented code, `QInkCore` and the harness); they show that every harness
+went well past its seeds, they are not line coverage, and the numbers of two harnesses cannot be
+compared. The second runs (03:23 to 04:33 UTC on 2026-12-19, with the known causes skipped) kept
+no failing input in any harness. The first run of `fuzz_roundtrip_xoj` ended with its driver
+after 283 s (780,080 executions; counted in the table).
 
 ### What the failing inputs were
 
@@ -353,8 +406,14 @@ fails any more (161 of 161 from the first runs: 98 `roundtrip_xoj`, 47 `roundtri
   are **F-018**; the place is a new one for that finding, and what the same lines do with finite
   numbers is **F-048**.
 - `roundtrip_qink`, 7 inputs, `[differs-count]` (3 elements become 2, 2 become 1, 1 becomes 0),
-  and `clipboard`, 1 input, `[clipboard-roundtrip]`: a picture that does not decode is left out
-  when saving or copying, as ADR 0031 decides (see "Design notes").
+  and `clipboard`, 1 input, `[clipboard-roundtrip]`: each input has one `<image>` whose
+  attribute `src` was mutated away (`srC=`, `{rc=`), so that it is read as a picture written
+  inline, with no data. A picture that does not decode is kept with no pixels and left out when
+  saving or copying. ADR 0031 decides exactly this ("A picture with no pixels, as an older file
+  with broken base64 opens with, is left out when saving"), so the property the harness checked,
+  as many elements after saving as before, asks for more than the project promises: the
+  harness's doing, not a defect by the project's own decision. I disagree with the decision; see
+  "Design notes".
 - `render`, 3 inputs, UBSan `inf is outside the range of representable values of type 'int'` at
   `src/core/model/strokeoutline.cpp:57` (`addArc`): a stroke with a huge width. This is
   **F-039**, reached from a file (F-018).
@@ -373,7 +432,7 @@ dozen lines):
   `docversion` values) through `fuzz_docxml`: all read alike on one thread and in pieces. Most of
   them are sent to one thread by the cut itself, which gives up on any comment, CDATA, DOCTYPE or
   processing instruction. The two inputs of F-049 are the ones that do differ.
-- Opening time at n and 2n for eight shapes of document (empty pages, strokes on a page, points
+- Opening time at n and 2n for nine shapes of document (empty pages, strokes on a page, points
   of a stroke, texts on a page, lines of a text, character references, nested unknown elements,
   attributes of an element, namespaces of the root), on one thread and in pieces: all double with
   the size (factor 1.9 to 2.8; 400,000 strokes in 2.6 s, 4 million points in 1.5 s) but the last
@@ -408,12 +467,18 @@ dozen lines):
 - **No dictionary and no custom mutator** were used: the XML harnesses rely on the seeds for
   element and attribute names. A dictionary of QInk's and Xournal++'s names would reach rare
   attributes faster.
-- **Time**: each harness ran for 5 to 25 minutes in total on at most two cores (the machine was
-  shared, and the work was cut off twice by a usage limit). That is enough to say "no shallow
+- **Time**: each harness ran for 5 to 26 minutes in total on at most two cores (the machine was
+  shared, and the work was cut off three times by a usage limit). That is enough to say "no shallow
   crash"; it is not a soak. The harnesses are kept in `review/evidence/fuzz-harnesses/` so that a
   longer run (hours per harness, with a dictionary) can be made before the release.
 - **Timeouts and out-of-memory**: the limits were 25 s per input, 3 GB resident and 2 GB per
-  allocation, with inputs of at most 64 KiB (PDF 256 KiB). A file that takes longer or more only
-  when it is megabytes long was not looked for; F-006, F-019 and F-021 cover the known ways.
-- The minimised inputs of the known failures are not kept as evidence: each is a duplicate of a
-  finding that has its own proof.
+  allocation, with inputs of at most 64 KiB (PDF 256 KiB). The fuzzers therefore cannot find a
+  file that is slow or large only when it is megabytes long. The probes above looked at nine
+  shapes for time and seven for memory and found F-061 and F-065; that is a sample chosen by
+  hand, not a search. The `.xopp` and `.xoj` readers make the same objects as the `.qink` reader;
+  their memory for each byte of XML was not measured.
+- The fuzzers' inputs for the known failures are not kept as evidence: each is a duplicate of a
+  finding that has its own proof. For F-048 the smallest input of the fuzzer's case is kept
+  (`review/evidence/F-048/flat_matrix.qink`, 231 bytes, written by hand; the fuzzer's own were 2
+  to 3 KB). The corpora (about 6,000 files) stay in the scratch folder and are not part of the
+  review branch; `make_seeds` makes the starting inputs again.

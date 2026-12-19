@@ -1,0 +1,5 @@
+QINFO  : EvidencePen::f045WithThePen() page 1 begins at canvas y 852 ; selection on page 0
+QINFO  : EvidencePen::f045WithThePen() after writing on page 1: state 6 , selection on page 1 box QRectF(118.942,118.942 122.115x23.115) , elements on page 0: 0 , on page 1: 0
+QINFO  : EvidencePen::f045WithThePen() after a second stroke elsewhere on page 1: state 0 , elements on page 0: 0 , on page 1: 2
+FAIL!  : EvidencePen::f045WithThePen() Compared values are not the same
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 23ms

@@ -19,3 +19,12 @@ same members; `Canvas(QString())` gives the empty document).
 document modified. For the line the page picture shows nothing at all (0 dark pixels); for the others a speck of 4 pixels.
 
 The full output observed is in `observed.log`. No sanitizer report belongs to this finding.
+
+## Added by the verifier: what the tapped shapes become in a file
+
+`tst_f046_files.cpp` (same build, `qink_add_test(tst_f046_files QInkApp)`) taps with each of the ten shapes (mouse,
+and pen with a fill of 40), writes what Save would write with `Document::saveQInk` and `QInkDoc::saveXopp`, and reads
+both files again. It **passes** (23 of 23, GCC Debug build): every file is written and read back with its one
+element (2 to 101 equal points, as many pressures, box 2.82 x 2.82). So the degenerate shapes do not make a file
+QInk refuses to open (unlike F-005); the same holds for the white-space text of F-052 (`"  \n"` comes back from both
+formats). This is why the finding is rated low: an unseen element or a speck, nothing lost.

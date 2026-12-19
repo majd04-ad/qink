@@ -1,0 +1,11 @@
+********* Start testing of TstF061Window *********
+Config: Using QtTest library 6.8.3, Qt 6.8.3 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 14.3.0), ubuntu 24.04
+PASS   : TstF061Window::initTestCase()
+QWARN  : TstF061Window::cancelInARealWindow() This plugin does not support propagateSizeHints()
+QINFO  : TstF061Window::cancelInARealWindow() dialog shown before Cancel: 1; Cancel clicked after 540 ms; loadFile came back after 6488 ms (not opened)
+QINFO  : TstF061Window::cancelInARealWindow() half a second after Cancel: dialog visible 0, key presses reaching the window 0 of 1, window.close() gave 0
+FAIL!  : TstF061Window::cancelInARealWindow() 'returnedAt - cancelledAt < 1000' returned FALSE. (the window went on reading for 5948 ms after Cancel)
+   Loc: [tests/tst_f061_cancel_in_window.cpp(119)]
+PASS   : TstF061Window::cleanupTestCase()
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 6539ms
+********* Finished testing of TstF061Window *********
