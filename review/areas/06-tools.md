@@ -267,6 +267,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 - **Related**: F-034 (one command for each gesture), F-058 (the selection's picture), F-056 (the pen's own move
   cost), ADR 0042 (what a pen event may cost).
 - **Format impact**: no
+- **Verification**: Code read: `SelectTool::release` (`selecttool.cpp:95-97`) searches the page with `getElements(...).empty()` and `CreateSelectionCommand`'s constructor (`commands.cpp:120`) searches it again; `TransformSelectionCommand`'s constructor (`commands.cpp:195`) copies the selection for each pen move. Test rebuilt against an optimized build (GCC RelWithDebInfo) and re-run: pen-up 122, 494 and 938 ms for 500, 2,000 and 4,000 strokes, a pen move of the drag 0.14, 0.80 and 1.67 ms: the README's numbers within a few percent. The lasso of 800 points and 2,000 strokes of 40 points are what a pen at 133 to 200 Hz and a full page of handwriting give. Kept at low: the window stands still, nothing is lost. The test's limits are times, so as a regression test it needs the call counts the finding proposes.
 
 ### F-064 · low · Tools · A zoom change during a shape drag moves the shape's start to a place the pen never was
 
@@ -295,6 +296,7 @@ Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
   zoom during a gesture; the comment in `Widget::setZoom` ("A tool at work goes on on the pictures it has") shows
   the case is meant to work.
 - **Format impact**: no
+- **Verification**: Code read: `ShapeTool::press` keeps `m_firstMousePos` in canvas pixels (`shapetool.cpp:103`) and `updateStroke` maps it with the layout of the moment (`:200`); `Widget::setZoom` (`widget.cpp:1892`) calls `aboutToZoom()`, which only the pen and the highlighter override, so a zoom during a gesture is a case the code means to handle. Test re-run on the plain build as well as ASan: line, rectangle and ellipse all start at (166.7, 166.7) instead of (200, 200). The test calls `Widget::zoomIn()`, the slot of the always enabled Zoom In action (its shortcut, or Ctrl + wheel, with the button held). Kept at low: needs a zoom with the pen down, the preview shows the jump, Undo removes the shape.
 
 ## Format freeze candidates
 None seen in this area. The tools write nothing to a file themselves. What they leave in the document that a file then

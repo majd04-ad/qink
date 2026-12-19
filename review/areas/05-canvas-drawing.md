@@ -1,12 +1,21 @@
 # Area 05: Canvas and drawing
 
-Status: DRAFT (unverified)
+Status: VERIFIED
 Reviewer: a05
+Verifier: v05
 Reviewed commit: 263abef932ac753fbeb21389aef1dc2c8160c7e4
 
-Nine findings: F-053 to F-060 and F-062 (5 medium, 4 low; none critical or high). Eight are proven
+Nine findings: F-053 to F-060 and F-062 (3 medium, 6 low; none critical or high). Eight are proven
 by a test in `review/evidence/`, F-062 is from reading. All tests ran on the offscreen platform,
 Qt 6.8.3; times are from a GCC RelWithDebInfo build made for this review outside the repository.
+
+After verification (v05): all nine kept, none dropped, none added. F-054 and F-057 went from
+medium to low (they need documents of 2,000 pages and more). F-053 was rewritten: its figures
+were measured against a reference that was itself displaced, its cause is wider than the pen's
+paint branch (the shape tools show it more, through Qt's own two clip paths), and the first
+proposed fix would not have been enough; the reviewer's unnumbered note about the shape tools
+is now part of it. F-060 is test-only and belongs to the Tests area. F-062 is confirmed by
+reading Qt's xcb plugin and stays unproven (it cannot be measured on the offscreen platform).
 
 ## Summary for the owner's questions
 
@@ -34,6 +43,9 @@ Thumbnails belong to area 08.
 NaN page size out of a file, which is F-018's. A `.qink` without pages is refused by the reader
 (tested), so the canvas never gets an empty document from a file. What has no limit: the canvas
 height (F-057), the picture of a visible page (F-059) and the selection's picture (F-058).
+(Verifier: 10 is the largest zoom Zoom In, Ctrl+wheel and pinch give; all go through
+`Widget::setZoom`. Real-size zoom can lift the limit above 10 only on a screen reporting more
+than 360 logical pixels an inch with the calibration at its limit of 2.)
 
 *"The pen path must stay fast."* Traced and measured, see "The pen path" below. ADR 0042's figure
 for one pen event holds for a short stroke in a short document, whatever the page holds. It does
@@ -42,8 +54,9 @@ event is the real cost there, 2 ms at 1,000 pages, 20 ms at 3,000). One more pie
 reading (F-062).
 
 *The UBSan reports at `widget.cpp:1495`, `1499`, `1552`*: only the tests' fixture reaches them; the
-real window does not. Recorded as F-060 (low), with a test that shows both ways of owning the
-scroll area.
+real window does not (verified by reading every way the application owns and closes a window).
+Recorded as F-060 (low), with a test that shows both ways of owning the scroll area; it belongs
+to the Tests area.
 
 *The three `tst_drawing` tests that fail under ThreadSanitizer*: wall-clock limits of the tests,
 not timing in the canvas code (see "Notes for other areas").
@@ -137,62 +150,6 @@ ADR 0042 says 0.009-0.022 ms for one pen event: reproduced for the first two row
 - **Format impact**: no
 - **Verification**: confirmed in substance, corrected in figures, cause and fix. Rebuilt and re-ran the reviewer's test (same counts), found its reference (`update()` with the pen down) is itself displaced, wrote `tst_repaintvsidle.cpp` comparing with the idle picture on pixels the gesture does not touch, and a plain-Qt control that separates QInk's cut-out copy from Qt's own two clip paths and shows that placing the picture on whole device pixels gives 0. The reviewer's note about the shape tools at 1.5 is this defect and is now part of it. Severity kept at medium as a broken CLAUDE.md rule with a visible effect; nothing is lost and the screen is right after each gesture, so it is at the low end of medium.
 
-### F-055 · low · Canvas and drawing · The edge of a thick stroke is cut off on the screen until the pen is lifted, and a stroke that left the page looks different until then
-
-- **Where**: `src/app/canvas/tools/pentool.cpp:147-150` (the rect), `src/app/canvas/tools/pentool.cpp:91-97` and `:152-154` (part ended at the page edge)
-- **Status**: proven (test)
-- **What is wrong**: the rect repainted after a pen move is the box of the two pen positions grown by `int(penWidth * zoom / 2) + 2`. That leaves out (a) pressure: a segment is drawn up to 1.25 times the pen width (`m_maxWidthMultiplier`), so its half width is `0.625 * penWidth * zoom`; (b) one pixel on each side whenever the pen moves left or up, because `QRect(from, to).normalized()` swaps corners as `x1 = x2 + 1; x2 = x1 - 1`; (c) the whole stroke part that `finishStrokePart()` paints again (`paintStroke(m_pageNum, m_stroke, false)`) when the pen leaves the page with the tip still down: only the last segment's rect is repainted.
-- **How it fails**: (a) Very Thick pen (5.67 pt) at zoom 10 with full pressure: the stroke is 71 px wide, the repainted rect reaches 30 px from the pen's path, the ink 35.4 px: on the outside of every curve the outer 5 px are missing on the screen (flat cuts) until pen-up. It starts where `0.125 * penWidth * zoom > 2`, that is Very Thick from zoom 2.8 and Thick (2.26 pt) from zoom 7. 2,874 screen pixels were stale after a 120-move stroke at scale 1. (c) At zoom 1, draw out over the right page edge and back without lifting: the part before the edge is repainted in the page's picture in its final look but the screen keeps the thinner segment-by-segment look, except in rects repainted later; 2,249 pixels differ. Everything is right after pen-up (`PenTool::release` repaints all).
-- **Evidence**: `review/evidence/F-055/README.md`; the test is `review/evidence/F-053/tst_canvasrepaint.cpp`, functions `veryThickPenAtHighZoomIsRepaintedWhole` and `strokePartEndedAtThePageEdgeIsRepainted` (both fail at every scale).
-- **Why it happens**: `QRect updateRect(drawnFrom.toPoint(), drawnTo.toPoint()); const int rad = static_cast<int>(m_stroke.penWidth * m_host.zoom() / 2.0) + 2; updateRect = updateRect.normalized().adjusted(-rad, -rad, +rad, +rad);`. `PageRenderer::paintStroke` already computes a better box for its own bookkeeping (`pad = stroke.penWidth * zoom + 2.0`, `pagerenderer.cpp:731`), the pen tool does not use it.
-- **Suggested fix**: build the rect from `QRectF(drawnFrom, drawnTo).normalized()` grown by half the widest width of the segment (`penWidth * zoom * max(pressure) / 2`) plus 2 for antialiasing, then `toAlignedRect()`. After `finishStrokePart()` repaint the part's bounds (or do not paint the part a second time there: the document command draws it again at pen-up anyway). Better still, let `paintStroke` return the rect it touched and repaint exactly that.
-- **Test to add**: the two evidence functions, in `tst_drawing`: after pen moves with the events processed, the screen read back equals the screen after a full `update()`.
-- **Related**: F-053; ADR 0042.
-- **Format impact**: no
-- **Verification**: read `PenTool::move` and `finishStrokePart` (as quoted; `QRect::normalized()` does give up a pixel on each side when it swaps, and the pressure factor goes up to `m_maxWidthMultiplier = 1.25`); rebuilt and re-ran both functions at scale 1, where the comparison with `update()` is sound: 2,874 and 2,249 pixels, as claimed. Case (a) needs a thick pen, a high zoom and full pressure together, case (c) is the difference between the look segment by segment and the final look, which every stroke goes through at pen-up anyway; both heal at pen-up. Low kept.
-
-### F-054 · low · Canvas and drawing · In a document of several thousand pages the ink lags behind the pen: every repaint while the pen is down costs 2 ms at 1,000 pages, 20 ms at 3,000 and 65 ms at 5,421
-
-- **Where**: `src/app/canvas/widget.cpp:867-897` (`Widget::paintEvent`, the `State::DRAWING` branch), `src/core/view/pagelayout.cpp:26-41` (`pageLeft`, `widestPage`)
-- **Status**: proven (test)
-- **What is wrong**: while the pen is down, each paint event walks all pages and calls `layout.pageLeft(i)` for every one before it looks whether the page is in the repainted rect. `pageLeft` calls `widestPage()`, which walks all pages again. One repaint of 41 pixels therefore costs pages x pages steps.
-- **How it fails**: open a long document (ADR 0039-0041 name a stress file of 5,421 pages) and write. Measured on an optimized build, blank A4 pages, zoom 1 (what is on the pages does not matter, the cost is the loop): the repaint after one pen move takes 0.008 ms with 1 page, 0.03 ms with 100, 0.19 ms with 300, 0.55 ms with 500, 2.2 ms with 1,000, 8.6 ms with 2,000, 19.6 ms with 3,000 and 63 to 66 ms with 5,421 (four times the cost for twice the pages). So a 1,000-page textbook is not affected (2.2 ms is an eighth of a 60 Hz frame); ADR 0042's own goal for work on the GUI thread (8 ms) is passed at about 1,900 pages; at 60 Hz a frame is 16.7 ms: from about 2,800 pages (2,000 on a 120 Hz screen, fewer on a slower machine than this one) the GUI thread cannot repaint once per frame while writing, and at 5,421 pages the ink appears at about 15 frames a second and pen events queue behind the paints. The idle branch (lines 907-919) culls pages first and does not have this cost.
-- **Evidence**: `review/evidence/F-054/` (`tst_penpathcost.cpp`, function `repaintWhileDrawingDoesNotGrowWithThePageCount`, and the table of `bench` in `measured-optimized.txt`). `QT_QPA_PLATFORM=offscreen build-rel/bin/tst_penpathcost repaintWhileDrawingDoesNotGrowWithThePageCount`.
-- **Why it happens**: `for (size_t i = 0; i < buffers.size(); ++i) { ... const QRectF pageRect(layout.pageLeft(i), pageTop, page.pixelWidth(m_zoom, dpr) / dpr, ...); const QRectF rectTarget = pageRect.intersected(event->rect());` and `PageLayout::pageLeft`: `return (widestPage() - m_document.pages[pageNum].pixelWidth(m_zoom)) / 2;` with `widestPage()` a loop over `m_document.pages`. The comment above the loop ("Every page is copied, not just the one being drawn on") explains why all pages are visited, not why each visit is O(pages).
-- **Suggested fix**: test the page's vertical extent against `event->rect()` before anything else, as the idle branch does, and take `widestPage()` once before the loop (or give `PageLayout` cached page tops and the widest width, computed once per layout: see the design note on `PageLayout`). The same change removes the O(pages) part of the pen event itself (`layout.toPage` twice per move in `PenTool::move`, 0.006 ms -> 0.042 ms at 5,421 pages).
-- **Test to add**: in `tst_drawing`: with 3,000 blank pages, count the calls or bound the time of a paint event in `State::DRAWING` relative to the same with one page (the evidence function does the latter); ADR 0042's table should gain a row "repaint under the pen, 5,421 pages".
-- **Related**: ADR 0042 (its "one pen event" row measures the event without the repaint that follows; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is true as written, it says nothing about the page count); ADRs 0039-0041 (the 5,421-page stress file); F-053 (same branch); F-056.
-- **Format impact**: no
-- **Verification**: read the loop and `PageLayout::pageLeft`/`widestPage` (as described: pages x pages steps a paint event in the pen's branch only), rebuilt the test against the optimized build and re-ran it with rows added for 100, 500, 1,000 and 2,000 pages (README); the reviewer's figures reproduce (19.6 against 19.5 ms, 65.6 against 62.7 ms). Severity lowered from medium to low: nothing is lost, and up to 1,000 pages, the long document one meets, the cost is 2.2 ms and cannot be seen; it is plain to see only in documents of 3,000 pages and more, which are rare, though the project's own stress file is one of them. If the owner counts that file as supported use, this is medium.
-
-### F-056 · low · Canvas and drawing · A pen event costs more the longer the stroke already is: ten times ADR 0042's figure after 8,000 points
-
-- **Where**: `src/core/model/stroke.cpp:123-140` (`Stroke::paint` with `last == true`), called from `src/app/canvas/pagerenderer.cpp:726` for every pen move
-- **Status**: proven (test)
-- **What is wrong**: to draw the newest segment, `Stroke::paint` loops over all segments of the stroke, and for each one sets the pen's width, sets the pen on the painter (the painter shares the `QPen`, so `setWidthF` detaches and allocates) and, even for a solid line, computes a `QLineF` length for the dash offset. Only the last iteration draws. The cost of a pen event is linear in the points the stroke has, a whole stroke quadratic.
-- **How it fails**: measured on an optimized build: the first 800 moves of a stroke cost 0.012 ms each, moves 7,200 to 8,000 cost 0.108 ms each; in a 2,000-move stroke 0.006 ms at the start and 0.034 ms at the end. A long unbroken stroke (shading, a long underline with a 266 Hz pen: 8,000 points in 30 s) pays ten times ADR 0042's figure per event by its end. Still far below a frame, so nobody sees it today; it is the kind of per-event work the owner asked to have flagged, and it grows without bound with the stroke.
-- **Evidence**: `review/evidence/F-056/README.md`; the test is `review/evidence/F-054/tst_penpathcost.cpp`, function `penEventCostDoesNotGrowWithTheStroke`.
-- **Why it happens**: `for (int j = 1; j < points.length(); ++j) { ... pen.setWidthF(tmpPenWidth); painter.setPen(pen); if (last == false) { drawLine } else if (last == true && j == points.length() - 1) { drawLine } if (tmpPenWidth != 0) dashOffset += 1.0 / tmpPenWidth * QLineF(...).length(); }`.
-- **Suggested fix**: for `last`, start the loop at the last segment when the pattern is solid; for a dashed pattern keep the running dash offset in the caller (the pen tool) or in the stroke being drawn, so that it is not summed again from the start at each event.
-- **Test to add**: the evidence function in `tst_drawing` (cost of the last tenth of an 8,000-move stroke below three times the first tenth), or a count of `QPainter::setPen` calls through a recording paint device.
-- **Related**: ADR 0042 (table row "One pen event 0.009-0.022 ms"; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is about the page and stays true; the stroke's own length is what it does not mention); F-054.
-- **Format impact**: no
-- **Verification**: read `Stroke::paint` (the loop sets the pen and sums the dash offset for every segment and draws only the last when `last` is true) and its only per-move caller `PageRenderer::paintStroke`; re-ran the evidence function on the optimized build: 0.0135 ms a move for the first 800 moves, 0.109 ms for the last 800 of 8,000, FAIL as claimed. Title corrected (the ADR is not contradicted). No effect a user can see; kept as low because the owner asked for per-event work to be flagged.
-
-### F-057 · low · Canvas and drawing · In a document of thousands of pages the last pages cannot be reached once the zoomed canvas is taller than 16,777,215 pixels
-
-- **Where**: `src/app/canvas/widget.cpp:130-152`, `:1856`, `:1921` (`resize(getWidgetGeometry().size())`), `src/core/view/pagelayout.cpp:69-79` (`PageLayout::canvasSize`)
-- **Status**: proven (test)
-- **What is wrong**: the canvas is one `QWidget` as tall as all pages together. Qt cuts a widget's size at `QWIDGETSIZE_MAX` (16,777,215) without a word, so everything below that height does not exist on the screen. Nothing in QInk checks or tells.
-- **How it fails**: 6,000 blank A4 pages at zoom 3.4 need 17,237,990 px; the widget is 16,777,215 px high. Scrolling, Last Page, the Pages panel and `scrollDocumentToPageNum` all end at page 5,840; pages 5,841 to 6,000 cannot be seen or written on until the user zooms out. For A4 pages the limit is passed when `pages x (842 x zoom + 10) > 16,777,225`: from 19,692 pages at zoom 1; at the zoom a document opens with (fit to width: 2.25 in a view 1,340 px wide, 3.1 in one of 1,850 px, 4.2 in one of 2,500 px) from about 8,800, 6,400 and 4,700 pages; from 1,991 pages at zoom 10, the largest zoom the interface gives (`MAX_ZOOM`; Zoom In, Ctrl+wheel and pinch all go through `Widget::setZoom`, which clamps to it). Seen the other way: 3,000 pages above zoom 6.6, and 5,421 pages (the stress file of ADRs 0039-0041) from zoom 3.67, which is one Zoom In step from fit-width in a 1,920 px window and less than fit-width in a 2,560 px one. A document of 1,000 A4 pages is never affected. Taller pages count for more. The limit is in logical pixels, so the display scale does not matter. The user is told nothing; zooming out brings the pages back, and nothing in the document is harmed. The page layout itself (`pageTop`, `pageAt`) still counts the cut pages, so page numbers and positions past the end disagree with what is shown.
-- **Evidence**: `review/evidence/F-057/` (`tst_canvaslimits.cpp`, function `lastPageCanBeReached`). `QT_QPA_PLATFORM=offscreen build/bin/tst_canvaslimits lastPageCanBeReached`.
-- **Why it happens**: `resize(getWidgetGeometry().size())` with `getWidgetGeometry()` = `QRect(QPoint(0, 0), pageLayout().canvasSize())`; `QWidget::resize` bounds the size by the maximum size, `QWIDGETSIZE_MAX` by default. `canvasSize()` sums the heights in an `int`, which is the next limit (2^31).
-- **Suggested fix**: for 1.0, bound the zoom by the document: in `Widget::setZoom` clamp to the largest zoom at which `canvasSize().height() <= QWIDGETSIZE_MAX`, and say so in the status bar when the bound is reached (also after pages are added). The real cure is a canvas that is not as tall as the document: a widget of the viewport's size (or a `QAbstractScrollArea` subclass) that maps a 64-bit scroll position to pages itself; with cached page tops this also answers F-054.
-- **Test to add**: the evidence function in `tst_commands` (canvas on a real `Widget`): after `pageLast()` in a 6,000-page document at zoom 3.4, `currentPage()` is the last page (or, with the zoom bound, the zoom is below 3.4 and the last page is reached).
-- **Related**: ADRs 0039-0041 (long documents are a stated goal); F-054; F-006 (page sizes from a file: one very tall page passes the same limit).
-- **Format impact**: no
-- **Verification**: read `resize(getWidgetGeometry().size())` at the three places and `PageLayout::canvasSize`; re-ran the evidence function (widget 16,777,215 px high where 17,237,990 are needed; the scroll bar ends at 16,776,631, and Last Page and `scrollDocumentToPageNum(last)` both end on page 5,840 of 6,000). Checked that the zoom is reached through the interface and what the largest zoom is (10; real-size zoom can exceed it only on a screen reporting over 360 logical pixels an inch with the calibration at its limit of 2). Page counts added for zoom 1, fit-width and 10. Severity lowered from medium to low: it takes 2,000 pages at the largest zoom, or 4,700 and more at the opening zoom on a large screen; zooming out is the way round, and nothing is lost. If the owner counts the 5,421-page stress file as supported use, this is medium: that file loses its last pages at an everyday zoom.
-
 ### F-058 · medium · Canvas and drawing · Select All at a high zoom takes hundreds of megabytes and stops the window for over a second; on a 250 % display the selected ink is blurred
 
 - **Where**: `src/core/model/selection.cpp:177-189` (`Selection::updateBuffer`); callers in `src/app/canvas/widget.cpp` (`undo()`, `redo()`, the zoom) and the select tool
@@ -221,6 +178,62 @@ ADR 0042 says 0.009-0.022 ms for one pen event: reproduced for the first two row
 - **Format impact**: no
 - **Verification**: read `Page::pixelWidth/pixelHeight`, `PageRenderer::placeholder`, `emptyOverlay` and the kept-pages budget (it counts only pages beyond the view); re-ran the evidence function at scale 1, zoom 10 and at scale 2, zoom 5: both 5,950 x 8,420 = 200 MB (process peak 227 and 237 MB), so the size is the plain product and 801 MB at scale 2 and 1,252 MB at 2.5 follow; those two were not run, to spare the shared machine. Zoom 10 is reached through the interface. What happens when the picture cannot be made was checked by reading only: `placeholder()` stores the null pixmap, `bufferZoom()` gives 0 for it, `paintStroke` returns, both paint branches fill the page with its paper colour; no null picture is dereferenced, the stroke still goes into the document, the user writes without seeing ink. On Linux the more likely end is the system killing the process (memory is handed out before it is there). Separate from F-006 and F-021, see Related. Severity medium kept: gigabytes from zooming in on an ordinary page on any 200 % display (every Mac), without a crafted file.
 
+### F-054 · low · Canvas and drawing · In a document of several thousand pages the ink lags behind the pen: every repaint while the pen is down costs 2 ms at 1,000 pages, 20 ms at 3,000 and 65 ms at 5,421
+
+- **Where**: `src/app/canvas/widget.cpp:867-897` (`Widget::paintEvent`, the `State::DRAWING` branch), `src/core/view/pagelayout.cpp:26-41` (`pageLeft`, `widestPage`)
+- **Status**: proven (test)
+- **What is wrong**: while the pen is down, each paint event walks all pages and calls `layout.pageLeft(i)` for every one before it looks whether the page is in the repainted rect. `pageLeft` calls `widestPage()`, which walks all pages again. One repaint of 41 pixels therefore costs pages x pages steps.
+- **How it fails**: open a long document (ADR 0039-0041 name a stress file of 5,421 pages) and write. Measured on an optimized build, blank A4 pages, zoom 1 (what is on the pages does not matter, the cost is the loop): the repaint after one pen move takes 0.008 ms with 1 page, 0.03 ms with 100, 0.19 ms with 300, 0.55 ms with 500, 2.2 ms with 1,000, 8.6 ms with 2,000, 19.6 ms with 3,000 and 63 to 66 ms with 5,421 (four times the cost for twice the pages). So a 1,000-page textbook is not affected (2.2 ms is an eighth of a 60 Hz frame); ADR 0042's own goal for work on the GUI thread (8 ms) is passed at about 1,900 pages; at 60 Hz a frame is 16.7 ms: from about 2,800 pages (2,000 on a 120 Hz screen, fewer on a slower machine than this one) the GUI thread cannot repaint once per frame while writing, and at 5,421 pages the ink appears at about 15 frames a second and pen events queue behind the paints. The idle branch (lines 907-919) culls pages first and does not have this cost.
+- **Evidence**: `review/evidence/F-054/` (`tst_penpathcost.cpp`, function `repaintWhileDrawingDoesNotGrowWithThePageCount`, and the table of `bench` in `measured-optimized.txt`). `QT_QPA_PLATFORM=offscreen build-rel/bin/tst_penpathcost repaintWhileDrawingDoesNotGrowWithThePageCount`.
+- **Why it happens**: `for (size_t i = 0; i < buffers.size(); ++i) { ... const QRectF pageRect(layout.pageLeft(i), pageTop, page.pixelWidth(m_zoom, dpr) / dpr, ...); const QRectF rectTarget = pageRect.intersected(event->rect());` and `PageLayout::pageLeft`: `return (widestPage() - m_document.pages[pageNum].pixelWidth(m_zoom)) / 2;` with `widestPage()` a loop over `m_document.pages`. The comment above the loop ("Every page is copied, not just the one being drawn on") explains why all pages are visited, not why each visit is O(pages).
+- **Suggested fix**: test the page's vertical extent against `event->rect()` before anything else, as the idle branch does, and take `widestPage()` once before the loop (or give `PageLayout` cached page tops and the widest width, computed once per layout: see the design note on `PageLayout`). The same change removes the O(pages) part of the pen event itself (`layout.toPage` twice per move in `PenTool::move`, 0.006 ms -> 0.042 ms at 5,421 pages).
+- **Test to add**: in `tst_drawing`: with 3,000 blank pages, count the calls or bound the time of a paint event in `State::DRAWING` relative to the same with one page (the evidence function does the latter); ADR 0042's table should gain a row "repaint under the pen, 5,421 pages".
+- **Related**: ADR 0042 (its "one pen event" row measures the event without the repaint that follows; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is true as written, it says nothing about the page count); ADRs 0039-0041 (the 5,421-page stress file); F-053 (same branch); F-056.
+- **Format impact**: no
+- **Verification**: read the loop and `PageLayout::pageLeft`/`widestPage` (as described: pages x pages steps a paint event in the pen's branch only), rebuilt the test against the optimized build and re-ran it with rows added for 100, 500, 1,000 and 2,000 pages (README); the reviewer's figures reproduce (19.6 against 19.5 ms, 65.6 against 62.7 ms). Severity lowered from medium to low: nothing is lost, and up to 1,000 pages, the long document one meets, the cost is 2.2 ms and cannot be seen; it is plain to see only in documents of 3,000 pages and more, which are rare, though the project's own stress file is one of them. If the owner counts that file as supported use, this is medium.
+
+### F-057 · low · Canvas and drawing · In a document of thousands of pages the last pages cannot be reached once the zoomed canvas is taller than 16,777,215 pixels
+
+- **Where**: `src/app/canvas/widget.cpp:130-152`, `:1856`, `:1921` (`resize(getWidgetGeometry().size())`), `src/core/view/pagelayout.cpp:69-79` (`PageLayout::canvasSize`)
+- **Status**: proven (test)
+- **What is wrong**: the canvas is one `QWidget` as tall as all pages together. Qt cuts a widget's size at `QWIDGETSIZE_MAX` (16,777,215) without a word, so everything below that height does not exist on the screen. Nothing in QInk checks or tells.
+- **How it fails**: 6,000 blank A4 pages at zoom 3.4 need 17,237,990 px; the widget is 16,777,215 px high. Scrolling, Last Page, the Pages panel and `scrollDocumentToPageNum` all end at page 5,840; pages 5,841 to 6,000 cannot be seen or written on until the user zooms out. For A4 pages the limit is passed when `pages x (842 x zoom + 10) > 16,777,225`: from 19,692 pages at zoom 1; at the zoom a document opens with (fit to width: 2.25 in a view 1,340 px wide, 3.1 in one of 1,850 px, 4.2 in one of 2,500 px) from about 8,800, 6,400 and 4,700 pages; from 1,991 pages at zoom 10, the largest zoom the interface gives (`MAX_ZOOM`; Zoom In, Ctrl+wheel and pinch all go through `Widget::setZoom`, which clamps to it). Seen the other way: 3,000 pages above zoom 6.6, and 5,421 pages (the stress file of ADRs 0039-0041) from zoom 3.67, which is one Zoom In step from fit-width in a 1,920 px window and less than fit-width in a 2,560 px one. A document of 1,000 A4 pages is never affected. Taller pages count for more. The limit is in logical pixels, so the display scale does not matter. The user is told nothing; zooming out brings the pages back, and nothing in the document is harmed. The page layout itself (`pageTop`, `pageAt`) still counts the cut pages, so page numbers and positions past the end disagree with what is shown.
+- **Evidence**: `review/evidence/F-057/` (`tst_canvaslimits.cpp`, function `lastPageCanBeReached`). `QT_QPA_PLATFORM=offscreen build/bin/tst_canvaslimits lastPageCanBeReached`.
+- **Why it happens**: `resize(getWidgetGeometry().size())` with `getWidgetGeometry()` = `QRect(QPoint(0, 0), pageLayout().canvasSize())`; `QWidget::resize` bounds the size by the maximum size, `QWIDGETSIZE_MAX` by default. `canvasSize()` sums the heights in an `int`, which is the next limit (2^31).
+- **Suggested fix**: for 1.0, bound the zoom by the document: in `Widget::setZoom` clamp to the largest zoom at which `canvasSize().height() <= QWIDGETSIZE_MAX`, and say so in the status bar when the bound is reached (also after pages are added). The real cure is a canvas that is not as tall as the document: a widget of the viewport's size (or a `QAbstractScrollArea` subclass) that maps a 64-bit scroll position to pages itself; with cached page tops this also answers F-054.
+- **Test to add**: the evidence function in `tst_commands` (canvas on a real `Widget`): after `pageLast()` in a 6,000-page document at zoom 3.4, `currentPage()` is the last page (or, with the zoom bound, the zoom is below 3.4 and the last page is reached).
+- **Related**: ADRs 0039-0041 (long documents are a stated goal); F-054; F-006 (page sizes from a file: one very tall page passes the same limit).
+- **Format impact**: no
+- **Verification**: read `resize(getWidgetGeometry().size())` at the three places and `PageLayout::canvasSize`; re-ran the evidence function (widget 16,777,215 px high where 17,237,990 are needed; the scroll bar ends at 16,776,631, and Last Page and `scrollDocumentToPageNum(last)` both end on page 5,840 of 6,000). Checked that the zoom is reached through the interface and what the largest zoom is (10; real-size zoom can exceed it only on a screen reporting over 360 logical pixels an inch with the calibration at its limit of 2). Page counts added for zoom 1, fit-width and 10. Severity lowered from medium to low: it takes 2,000 pages at the largest zoom, or 4,700 and more at the opening zoom on a large screen; zooming out is the way round, and nothing is lost. If the owner counts the 5,421-page stress file as supported use, this is medium: that file loses its last pages at an everyday zoom.
+
+### F-055 · low · Canvas and drawing · The edge of a thick stroke is cut off on the screen until the pen is lifted, and a stroke that left the page looks different until then
+
+- **Where**: `src/app/canvas/tools/pentool.cpp:147-150` (the rect), `src/app/canvas/tools/pentool.cpp:91-97` and `:152-154` (part ended at the page edge)
+- **Status**: proven (test)
+- **What is wrong**: the rect repainted after a pen move is the box of the two pen positions grown by `int(penWidth * zoom / 2) + 2`. That leaves out (a) pressure: a segment is drawn up to 1.25 times the pen width (`m_maxWidthMultiplier`), so its half width is `0.625 * penWidth * zoom`; (b) one pixel on each side whenever the pen moves left or up, because `QRect(from, to).normalized()` swaps corners as `x1 = x2 + 1; x2 = x1 - 1`; (c) the whole stroke part that `finishStrokePart()` paints again (`paintStroke(m_pageNum, m_stroke, false)`) when the pen leaves the page with the tip still down: only the last segment's rect is repainted.
+- **How it fails**: (a) Very Thick pen (5.67 pt) at zoom 10 with full pressure: the stroke is 71 px wide, the repainted rect reaches 30 px from the pen's path, the ink 35.4 px: on the outside of every curve the outer 5 px are missing on the screen (flat cuts) until pen-up. It starts where `0.125 * penWidth * zoom > 2`, that is Very Thick from zoom 2.8 and Thick (2.26 pt) from zoom 7. 2,874 screen pixels were stale after a 120-move stroke at scale 1. (c) At zoom 1, draw out over the right page edge and back without lifting: the part before the edge is repainted in the page's picture in its final look but the screen keeps the thinner segment-by-segment look, except in rects repainted later; 2,249 pixels differ. Everything is right after pen-up (`PenTool::release` repaints all).
+- **Evidence**: `review/evidence/F-055/README.md`; the test is `review/evidence/F-053/tst_canvasrepaint.cpp`, functions `veryThickPenAtHighZoomIsRepaintedWhole` and `strokePartEndedAtThePageEdgeIsRepainted` (both fail at every scale).
+- **Why it happens**: `QRect updateRect(drawnFrom.toPoint(), drawnTo.toPoint()); const int rad = static_cast<int>(m_stroke.penWidth * m_host.zoom() / 2.0) + 2; updateRect = updateRect.normalized().adjusted(-rad, -rad, +rad, +rad);`. `PageRenderer::paintStroke` already computes a better box for its own bookkeeping (`pad = stroke.penWidth * zoom + 2.0`, `pagerenderer.cpp:731`), the pen tool does not use it.
+- **Suggested fix**: build the rect from `QRectF(drawnFrom, drawnTo).normalized()` grown by half the widest width of the segment (`penWidth * zoom * max(pressure) / 2`) plus 2 for antialiasing, then `toAlignedRect()`. After `finishStrokePart()` repaint the part's bounds (or do not paint the part a second time there: the document command draws it again at pen-up anyway). Better still, let `paintStroke` return the rect it touched and repaint exactly that.
+- **Test to add**: the two evidence functions, in `tst_drawing`: after pen moves with the events processed, the screen read back equals the screen after a full `update()`.
+- **Related**: F-053; ADR 0042.
+- **Format impact**: no
+- **Verification**: read `PenTool::move` and `finishStrokePart` (as quoted; `QRect::normalized()` does give up a pixel on each side when it swaps, and the pressure factor goes up to `m_maxWidthMultiplier = 1.25`); rebuilt and re-ran both functions at scale 1, where the comparison with `update()` is sound: 2,874 and 2,249 pixels, as claimed. Case (a) needs a thick pen, a high zoom and full pressure together, case (c) is the difference between the look segment by segment and the final look, which every stroke goes through at pen-up anyway; both heal at pen-up. Low kept.
+
+### F-056 · low · Canvas and drawing · A pen event costs more the longer the stroke already is: ten times ADR 0042's figure after 8,000 points
+
+- **Where**: `src/core/model/stroke.cpp:123-140` (`Stroke::paint` with `last == true`), called from `src/app/canvas/pagerenderer.cpp:726` for every pen move
+- **Status**: proven (test)
+- **What is wrong**: to draw the newest segment, `Stroke::paint` loops over all segments of the stroke, and for each one sets the pen's width, sets the pen on the painter (the painter shares the `QPen`, so `setWidthF` detaches and allocates) and, even for a solid line, computes a `QLineF` length for the dash offset. Only the last iteration draws. The cost of a pen event is linear in the points the stroke has, a whole stroke quadratic.
+- **How it fails**: measured on an optimized build: the first 800 moves of a stroke cost 0.012 ms each, moves 7,200 to 8,000 cost 0.108 ms each; in a 2,000-move stroke 0.006 ms at the start and 0.034 ms at the end. A long unbroken stroke (shading, a long underline with a 266 Hz pen: 8,000 points in 30 s) pays ten times ADR 0042's figure per event by its end. Still far below a frame, so nobody sees it today; it is the kind of per-event work the owner asked to have flagged, and it grows without bound with the stroke.
+- **Evidence**: `review/evidence/F-056/README.md`; the test is `review/evidence/F-054/tst_penpathcost.cpp`, function `penEventCostDoesNotGrowWithTheStroke`.
+- **Why it happens**: `for (int j = 1; j < points.length(); ++j) { ... pen.setWidthF(tmpPenWidth); painter.setPen(pen); if (last == false) { drawLine } else if (last == true && j == points.length() - 1) { drawLine } if (tmpPenWidth != 0) dashOffset += 1.0 / tmpPenWidth * QLineF(...).length(); }`.
+- **Suggested fix**: for `last`, start the loop at the last segment when the pattern is solid; for a dashed pattern keep the running dash offset in the caller (the pen tool) or in the stroke being drawn, so that it is not summed again from the start at each event.
+- **Test to add**: the evidence function in `tst_drawing` (cost of the last tenth of an 8,000-move stroke below three times the first tenth), or a count of `QPainter::setPen` calls through a recording paint device.
+- **Related**: ADR 0042 (table row "One pen event 0.009-0.022 ms"; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is about the page and stays true; the stroke's own length is what it does not mention); F-054.
+- **Format impact**: no
+- **Verification**: read `Stroke::paint` (the loop sets the pen and sums the dash offset for every segment and draws only the last when `last` is true) and its only per-move caller `PageRenderer::paintStroke`; re-ran the evidence function on the optimized build: 0.0135 ms a move for the first 800 moves, 0.109 ms for the last 800 of 8,000, FAIL as claimed. Title corrected (the ADR is not contradicted). No effect a user can see; kept as low because the owner asked for per-event work to be flagged.
+
 ### F-060 · low · Canvas and drawing · UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)
 
 - **Where**: `src/app/canvas/widget.cpp:1495`, `:1499` (`Widget::eventFilter`), `:1552` (`Widget::viewEvent`); the fixture at `tests/tst_commands.cpp:143` (and the same in `tests/tst_drawing.cpp`)
@@ -242,7 +255,7 @@ ADR 0042 says 0.009-0.022 ms for one pen event: reproduced for the first two row
 - **What is wrong**: each pointer event, moves included, calls `qApp->queryKeyboardModifiers()`. Unlike `keyboardModifiers()`, which returns what Qt already knows, this asks the platform: on X11 (xcb) it is a request to the X server and a wait for its answer, per pen event, on the GUI thread, on the path ADR 0042 measures in hundredths of a millisecond.
 - **How it fails**: nothing visible on a local, idle X server, and nothing at all on Windows and macOS. With a busy or remote X server (X over the network, a server busy drawing for another program) each pen event waits for a round trip, and a 266 Hz pen queues events behind it. The offscreen platform used for all measurements here answers at once, so ADR 0042's figures and mine do not contain this cost.
 - **Evidence**: none. To prove it: on an X11 session, run the pen benchmark of `review/evidence/F-054/tst_penpathcost.cpp` with `QT_QPA_PLATFORM=xcb` (the review's rules allow offscreen only) and compare with the call replaced by `event.modifiers`; or count the X requests per pen move with `xtrace`/`strace -c`.
-- **Why it happens**: `// Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.` followed by `const ToolEvent rawEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};`. In Qt 6.8.3 `QGuiApplication::queryKeyboardModifiers()` goes to the platform's key mapper. On xcb that is `QXcbKeyboard::queryKeyboardModifiers()` (`qxcbkeyboard.cpp:387-393`), which calls `QXcbCursor::queryPointer`, whose first statement is `auto reply = Q_XCB_REPLY(xcb_query_pointer, c->xcb_connection(), root);` (`qxcbcursor.cpp:562`): one request to the X server and a wait for its reply, each call. On Windows it is four `GetKeyState` calls (`qwindowskeymapper.cpp:1323-1332`), which read the thread's own key state; on macOS the current event flags. The comment is out of date: the xcb plugin fills a tablet event's modifiers from the XInput event itself (`keyboard()->translateModifiers(ev->mods.effective)`, `qxcbconnection_xi2.cpp:1597` and `:1676`). The Wayland plugin is in another Qt module whose sources are not on the review machine; from memory it answers from the state it already holds, which was not checked.
+- **Why it happens**: `// Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.` followed by `const ToolEvent rawEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};`. In Qt 6.8.3 `QGuiApplication::queryKeyboardModifiers()` goes to the platform's key mapper. On xcb that is `QXcbKeyboard::queryKeyboardModifiers()` (`qxcbkeyboard.cpp:387-393`), which calls `QXcbCursor::queryPointer`, whose first statement is `auto reply = Q_XCB_REPLY(xcb_query_pointer, c->xcb_connection(), root);` (`qxcbcursor.cpp:562`): one request to the X server and a wait for its reply, each call. On Windows it is four `GetKeyState` calls (`qwindowskeymapper.cpp:1323-1332`), which read the thread's own key state; on macOS `NSEvent.modifierFlags` (`qapplekeymapper.mm:358`). The comment is out of date: the xcb plugin fills a tablet event's modifiers from the XInput event itself (`keyboard()->translateModifiers(ev->mods.effective)`, `qxcbconnection_xi2.cpp:1597` and `:1676`). The Wayland plugin is in another Qt module whose sources are not on the review machine; from memory it answers from the state it already holds, which was not checked.
 - **Suggested fix**: ask once at the press (and when a key event arrives while a gesture runs) and keep the answer for the moves, or use the event's own modifiers where the platform fills them and fall back to the query only at the press.
 - **Test to add**: in `tst_input`, a pen stroke with Shift held in the synthetic events' modifiers behaves as today (whatever the tools do with Shift), so that the change is safe; the cost itself needs the benchmark on xcb.
 - **Related**: ADR 0042 (pen path); area 07 (input); F-056.
@@ -267,9 +280,12 @@ Proposals, not bugs.
   remade when the document's revision or the zoom changes, makes every question O(1) or
   O(log pages) and costs 8 bytes a page.
 - **Two paint branches.** `paintEvent` places and copies pages twice, once for `State::DRAWING`
-  and once for everything else. F-053 and F-054 both exist only because the drawing branch does
-  it differently. One function that paints a page with the event's clip, used by both, would
-  remove both (the raster engine clips per span, so the small repaint stays cheap).
+  and once for everything else. F-054 exists only because the drawing branch does it
+  differently, and F-053 is worse for it. One function that paints a page with the event's clip,
+  used by both, would remove F-054 (the raster engine clips per span, so the small repaint stays
+  cheap); for F-053 that function must also put the page's picture on a whole device pixel
+  (verifier: without that, Qt itself places a picture at a fractional position differently
+  from one paint event to the next).
 - **One picture per whole page at zoom x display scale** (ADR 0042, CLAUDE.md). It makes the pen
   path simple, and it makes memory a product of page size, zoom and scale (F-059, F-006). A
   bound on the picture's pixels with stretching beyond it keeps the architecture; tiles or a
@@ -298,7 +314,9 @@ Proposals, not bugs.
 - **Area 03 (threads)**: F-043 (closed windows never deleted) seen from here too. If it is fixed
   with `WA_DeleteOnClose`, `Widget` will be destroyed after `close()`: F-060's test shows the
   event filter is clean for that order.
-- **Area 12 (tests)**: (1) The three `tst_drawing` failures under ThreadSanitizer are limits of
+- **Area 12 (tests)**: (0) F-060 is yours: only the tests' `Canvas` fixture (a `QScrollArea` by
+  value, shown as a window) reaches the UBSan reports; the application cannot (verified).
+  (1) The three `tst_drawing` failures under ThreadSanitizer are limits of
   the tests: `closingWhileAPageIsDrawnIsQuick` asserts `timer.elapsed() < 200` at
   `tst_drawing.cpp:844` (297 ms under the slowdown; the code stops a draw between elements, it
   has no time limit of its own), and `penIsNotHeldByAThumbnail` (`:1624`) and
@@ -318,11 +336,20 @@ Proposals, not bugs.
 
 - **Other platforms**: every proof ran on the offscreen platform. F-053 depends on the raster
   paint engine, which xcb, Wayland and Windows windows use as well; it was not seen on a real
-  screen. F-062 could not be measured at all (it needs xcb).
+  screen, and how strongly a 1-pixel step shows on a given panel was not judged by eye.
+  F-062 could not be measured at all (it needs xcb); the verifier settled it by reading Qt's
+  xcb, Windows and macOS plugins; the Wayland plugin's sources were not on the machine.
 - **A change of display scale while running** (`QEvent::DevicePixelRatioChange`, a window moved
   between screens): read only. The handler asks for all pages again and returns early while the
   zoom settles; the offscreen platform has one screen of a fixed scale, so it was not exercised.
-- **Out of memory** (null pixmaps and images, F-059's last part): from reading only.
+  (Verifier, by reading: `Widget::event`, `widget.cpp:1484`, calls `updateAllPageBuffers()`,
+  whose `renderSettings()` carry the new ratio, so `PageRenderer::requestPages` drops the
+  regions and draws every page in view again; until then both paint branches stretch the old
+  picture; `ToolOverlay::fit` compares the ratio too. Nothing wrong seen. The selection's
+  picture does not depend on the ratio at all, which is F-058.)
+- **Out of memory** (null pixmaps and images, F-059's last part): from reading only, by the
+  reviewer and again by the verifier (same conclusion: blank paper and no ink shown, no null
+  picture dereferenced; see F-059's Verification).
 - **`pagedrawqueue.cpp` and `pdfrenderqueue.cpp`**: their interfaces only (area 03 has them).
   PDF page backgrounds on the canvas, and `pdfPictureReady` arriving while a zoom settles, were
   not tested.
@@ -337,3 +364,7 @@ Proposals, not bugs.
 - **The tools' own logic** (area 06), **input** (area 07), **thumbnails and panels** (area 08).
 - **Debug-build timings**: not used; all times are from the optimized build in the review's
   scratch folder.
+
+## Dropped after verification
+
+None. All nine findings were kept; see the note under the title for what changed.
