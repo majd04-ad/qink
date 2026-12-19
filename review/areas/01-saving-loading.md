@@ -343,6 +343,15 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **Test to add**: `tst_commands`: the two evidence tests; `closeDoesNotWaitForACopy` changes.
 - **Related**: ADR 0032, `docs/QInkDoc.md:159`.
 - **Format impact**: no.
+- **Verification**: confirmed as narrowed, severity kept. Read `Writer::discard`
+  (`recoverywriter.cpp:142-150`: `newGeneration()` first, then the move), `Autosave::discard`
+  and `forgetRestored` (`mainwindow.cpp:2018-2025`: `removeLeftover`, no move). Both evidence
+  tests hold the writer busy with a blocker, which is exactly the narrowed claim; with an idle
+  writer the copy is complete. The behaviour is wanted by the project's own test
+  (`tst_commands.cpp:5381-5384`: "the copy not yet written is let go of"), so what is wrong is
+  that ADR 0032 (lines 56-57 and 94) and the manual promise more; the fix may be on either
+  side. Re-ran both tests (GCC Debug build): `discarded/` empty after a restore, and 1 of 3
+  strokes in the discarded copy.
 
 ### F-015 · low · Saving and loading · After a failed save, the recovery copy that was waiting is not written until the next edit
 
@@ -363,8 +372,14 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **Suggested fix**: in `finishSave`, when the save failed (or was stopped for its size) and the
   document is still modified, ask for the copy again at once.
 - **Test to add**: `tst_commands`: the evidence test.
-- **Related**: F-008, F-029, ADR 0032.
+- **Related**: F-008, ADR 0032.
 - **Format impact**: no.
+- **Verification**: confirmed, severity kept. Read `Writer::save` (`recoverywriter.cpp:159-161`,
+  a new generation before the result is known), `Autosave::finishSave` (`autosave.cpp:281-303`,
+  nothing is asked again when `ok` is false) and `writeIfDue` (`:355-364`). A copy already on
+  disk stays; what is unprotected is the work since that copy, until the next change. Re-ran
+  the test (GCC Debug build): 1.5 s after the failed save the document is modified, not
+  protected, and no copy exists.
 
 ### F-030 · low · Saving and loading · A document whose name is longer than about 214 bytes never gets a recovery copy
 
@@ -372,8 +387,10 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **Status**: proven (test)
 - **What is wrong**: the copy is named `<start time> <document name> <8 hex digits>` plus
   `.qink`, `.json`, `.lock`, `.pdfs`, and QSaveFile adds seven characters for its temporary file.
-  With a document name over about 214 bytes (72 CJK characters, 107 Cyrillic or Arabic letters)
-  the names pass the 255-byte limit of ext4, APFS and NTFS, and every copy fails.
+  With a document name over 214 bytes (72 CJK characters, 108 Cyrillic or Arabic letters) the
+  names pass the 255-byte limit of ext4 and the like, and every copy fails. The document itself
+  can be saved up to 243 bytes of name (`.qink` and the seven characters), so names of 215 to
+  243 bytes are the ones that save and get no copy.
 - **How it fails**: a document named with 75 CJK characters saves normally, but `Copy::write`
   fails ("Could not lock ..."); the user sees the one status bar line of F-033, and has no copy
   of unsaved work for as long as the document has that name.
@@ -384,6 +401,11 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **Test to add**: `tst_recovery`: the evidence test.
 - **Related**: F-033, ADR 0032.
 - **Format impact**: no.
+- **Verification**: confirmed, severity kept; the numbers corrected. Read `Copy::Copy`
+  (`recovery.cpp:278-284`): the base name is 19 characters of time, a space, the whole document
+  name, a space and 8 hex digits, so the copy's name is the document's plus 34 bytes and its
+  temporary file's plus 41. Re-ran the test (GCC Debug build): a name of 225 bytes, copy name
+  259 bytes, no copy written.
 
 ### F-031 · low · Saving and loading · A Xournal++ file comes back from QInk with other dashes: `style="dash"` becomes `cust: 12 6` at width 2
 
@@ -397,16 +419,25 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **How it fails**: a `.xopp` with strokes of width 2 and `style="dash"` and `style="dot"`,
   imported and exported: they are written as `cust: 12 6` and `cust: 1 6`. In QInk the dashes
   already show twice as long as in Xournal++. Nothing is reported.
-- **Evidence**: `review/evidence/F-031/` (`tst_f031_xopp_dash.cpp`). The dash constants are those
-  of `xopp.cpp` itself; Xournal++'s source was not fetched to compare.
+- **Evidence**: `review/evidence/F-031/` (`tst_f031_xopp_dash.cpp`). Xournal++'s own source
+  (commit 3d18ea0 of 2026-12-17) agrees: `src/core/model/StrokeStyle.cpp:17-18` defines `dash`
+  as `{6, 3}`, `dashdot` as `{6, 3, 0.5, 3}` and `dot` as `{0.5, 3}`, and
+  `src/core/view/StrokeViewHelper.cpp:22-25` hands them to `cairo_set_dash` as they are, in
+  points, whatever the pen width. QInk's named patterns are the same numbers taken as
+  multiples of the width, so they agree only at width 1; Xournal++'s medium pen is 1.41.
 - **Why it happens**: see `linePattern`: "Xournal++'s named dash styles become QInk's named
   patterns. Its custom styles are lengths in points ...: they are divided by it".
 - **Suggested fix**: on import divide the named styles by the pen width too (they then show as
   in Xournal++, and the export writes the name back when pattern × width equals the named
   lengths). This needs F-013 fixed, since such patterns are custom ones for `.qink`.
 - **Test to add**: `tst_xopp`: the evidence test (`importReadsLineStyles` pins today's mapping).
-- **Related**: F-013, ADR 0009.
+- **Related**: F-013, ADR 0009 (which records that Xournal++'s dash lengths are in points and
+  fixed the export and the custom styles, not the named ones).
 - **Format impact**: no for `.qink` (yes together with F-013).
+- **Verification**: confirmed, severity kept; checked against Xournal++'s source as said under
+  Evidence, so the claim about what Xournal++ means is exact. Read `linePattern`
+  (`xopp.cpp:112-136`) and the style writer (`:556-570`). Re-ran the test (GCC Debug build):
+  `style="dash"` and `"dot"` at width 2 are exported as `cust: 12 6` and `cust: 1 6`.
 
 ### F-032 · low · Saving and loading · Export to Xournal++ changes text style and see-through colours without telling
 
@@ -425,10 +456,20 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **Why it happens**: `writeText` writes `font`, `size`, `color` and a bold/italic name only;
   `writeStroke` treats `alpha < 255` as highlighter.
 - **Suggested fix**: add `XoppLoss` entries (text style, see-through colours) and report them as
-  the others are; write underline and weight where Xournal++'s font description can hold them.
+  the others are. Xournal++ cannot hold most of it (its source, commit 3d18ea0): a stroke is
+  saved opaque or, as highlighter, with alpha 0x7f and drawn at opacity 0.47
+  (`SaveHandler.cpp:111-126`, `StrokeView.h:39`); a text's colour is drawn without its alpha
+  (`TextView.cpp:44`); its `font` is a Pango font description (`Text.cpp:139`), which can hold
+  a weight such as "Semi-Bold" (so QInk could write it) but no underline. So the weight can be
+  kept, the rest can only be told.
 - **Test to add**: `tst_xopp`: the evidence test.
 - **Related**: ADR 0009; `exportKeepsText` tests family, size, bold and italic only.
 - **Format impact**: no.
+- **Verification**: confirmed, severity kept; checked against Xournal++'s source as said under
+  the fix: what QInk writes is what Xournal++ can hold, the defect is only that nothing is
+  told. Read `writeText` (`xopp.cpp:632-663`) and `XoppLoss` (`xopp.h:22-33`). Re-ran the test
+  (GCC Debug build): no loss told; stroke `#28ff0000` becomes `#7fff0000`, text `#800000ff`
+  becomes `#ff0000ff`, underline lost, DemiBold becomes Bold.
 
 ### F-033 · low · Saving and loading · When recovery copies cannot be written, the user is told once, in the status bar only
 
@@ -445,8 +486,14 @@ main session should merge them: F-022 is F-008, F-024 is F-012, F-028 is F-013. 
 - **Suggested fix**: keep a lasting sign while copies fail (the Saved/Unsaved mark in the status
   bar could say "no recovery copy"), and a message box the first time.
 - **Test to add**: `tst_commands`: copies fail, the lasting sign shows; it goes when one works.
-- **Related**: F-008, F-030, ADR 0032.
+- **Related**: F-008, F-030, F-015, ADR 0032, ADR 0025 (the status bar's Saved/Unsaved mark).
 - **Format impact**: no.
+- **Verification**: confirmed and kept as a finding of its own: it has its own cause, fix and
+  test (how a failing safety net is told, whatever made it fail), while F-008, F-015 and F-030
+  are three reasons for copies to fail. Read `mainwindow.cpp:252-261` (one `showMessage`, the
+  flag cleared when a copy is written) and `:2088-2096` (the lasting mark knows Saving, Unsaved,
+  New and Saved only); no ADR chooses the one message, the code comment does. The window test
+  of F-008, re-run, prints one `failed` signal, no copy and the status bar line.
 
 ## Questions asked, and what holds
 

@@ -1,5 +1,45 @@
 [
   {
+    "id": "F-023",
+    "severity": "high",
+    "area": "Saving and loading",
+    "title": "Text written by a QInk built with Qt 6.11 or newer loses its font and size in the release packages (Qt 6.8), without a word, and saving there makes it permanent",
+    "where": [
+      "src/core/model/text.cpp:68",
+      "m_font.toString()",
+      "m_font.fromString(...)"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-023/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "ADR 0010",
+      "ADR 0017",
+      "CLAUDE.md"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-024",
+    "severity": "high",
+    "area": "Saving and loading",
+    "title": "What a later version puts inside an element 1.0 does not know (deleted strokes, a page inside a template, the text of an embedded drawing) is shown and saved by 1.0 as the page's own ink",
+    "where": [
+      "src/core/model/document.cpp:61-64"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-024/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-012",
+      "F-026",
+      "CLAUDE.md"
+    ],
+    "format_impact": true
+  },
+  {
     "id": "F-004",
     "severity": "high",
     "area": "Untrusted input",
@@ -90,6 +130,28 @@
       "F-017",
       "F-021",
       "ADR 0031"
+    ],
+    "format_impact": true
+  },
+  {
+    "id": "F-025",
+    "severity": "medium",
+    "area": "Saving and loading",
+    "title": "A document with more than 9,998 different pictures is saved without a word and can never be opened again",
+    "where": [
+      "src/core/formats/container.cpp:149-152",
+      "container.h:31",
+      "container.cpp:47-114",
+      "document.cpp:645-694"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-025/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-016",
+      "ADR 0031",
+      "ADR 0036"
     ],
     "format_impact": true
   },
@@ -199,6 +261,45 @@
     "related": [
       "F-003",
       "CLAUDE.md section 6.3"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-026",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "A `docversion` that is missing or not a whole number is taken for MrWriter's 0: every text grows by a third and nothing is said",
+    "where": [
+      "src/core/model/document.cpp:594",
+      "attributes.value(\"docversion\").toInt()"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-026/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-012",
+      "F-024",
+      "ADR 0010"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-027",
+    "severity": "low",
+    "area": "Saving and loading",
+    "title": "There is no description of the `.qink` format, and the file named as its notes describes a format that was never built",
+    "where": [
+      "docs/line-based-file-format.md",
+      "CLAUDE.md:45",
+      "src/version.h:24-42"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-027/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "CLAUDE.md"
     ],
     "format_impact": false
   },

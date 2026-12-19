@@ -1,0 +1,66 @@
+# F-041: writing a document on the writer thread changes strokes the window is using
+
+Reviewed commit `263abef`. Two Qt Test programs, both linking `QInkCore` only.
+
+## Files
+
+- `tst_save_races_with_editing.cpp`: three test functions.
+  - `writingADocumentLeavesItsStrokesAlone` (no threads, fails today in any build):
+    `Document::toQInkXml()` on a `const` snapshot gives the strokes of its shared page other
+    buffers (`Stroke::toXml` detaches their lists).
+  - `editingWhileASnapshotIsWritten` and `editingWhileTheWriterWritesACopy` (the second through
+    the real `Recovery::Writer`): pass, but ThreadSanitizer reports the data race.
+- `tst_torn_stroke_copy.cpp`: a stress test of the same two calls (page copy against
+  `toQInkXml()` of the snapshot). It stops at the first copied stroke whose list has the header
+  of one buffer and the data pointer of another, frees the other holders and reads the copy.
+- `tsan-report.txt`: the first reports of the TSan run (Qt 6.8.3 itself built with
+  `-fsanitize=thread`, so Qt's own locks are seen), and the summary lines of all 25.
+- `asan-report.txt`: the AddressSanitizer run of the stress test (heap-use-after-free).
+
+## Rerun
+
+Copy both `.cpp` files into `tests/` and add to `tests/CMakeLists.txt`:
+
+```cmake
+qink_add_test(tst_save_races_with_editing QInkCore)
+qink_add_test(tst_torn_stroke_copy QInkCore)
+```
+
+1. Any build (`cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build`):
+
+   ```
+   QT_QPA_PLATFORM=offscreen build/bin/tst_save_races_with_editing writingADocumentLeavesItsStrokesAlone
+   ```
+   Expected wrong output: `FAIL! ... Compared pointers are not the same` (line 84).
+
+   ```
+   QT_QPA_PLATFORM=offscreen QINK_STRESS_SECONDS=60 build/bin/tst_torn_stroke_copy
+   ```
+   Expected wrong output, within a second on a machine with two or more cores (six runs here:
+   147 to 9008 page copies, 1 to 96 ms):
+   `QWARN ... a stroke's list has the header of one buffer and the data of another` and
+   `FAIL! ... the copied page kept a pointer into the snapshot's freed stroke`.
+
+2. ThreadSanitizer (`-DCMAKE_CXX_FLAGS="-fsanitize=thread -O1 -fno-omit-frame-pointer"
+   -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread`, Clang):
+
+   ```
+   TSAN_OPTIONS=halt_on_error=0 QT_QPA_PLATFORM=offscreen build-tsan/bin/tst_save_races_with_editing
+   ```
+   Expected: `WARNING: ThreadSanitizer: data race`, one side
+   `QInkDoc::Stroke::toXml ... stroke.cpp:347` (or `:329`) under `Document::toQInkXml`, the
+   other `QInkDoc::Stroke::clone` under `Page::Page(const Page &)` under `PageList::edit`
+   (`pagelist.cpp:36`), or `Stroke::paint`. Both stacks are in QInk's code and in Qt's inline
+   templates, so a Qt without TSan shows it too.
+
+3. AddressSanitizer (`-fsanitize=address,undefined`):
+
+   ```
+   QT_QPA_PLATFORM=offscreen build-asan/bin/tst_torn_stroke_copy
+   ```
+   Expected: `ERROR: AddressSanitizer: heap-use-after-free` reading the copied stroke's points;
+   the block was `allocated by thread T2` (the writing thread, in the detach) and freed with
+   another stroke.
+
+After the fix all three test functions pass with no TSan report, and the stress test runs its
+time and finds nothing.
