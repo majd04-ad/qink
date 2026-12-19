@@ -1,0 +1,8 @@
+QINFO  : Evidence::undoneLightDotStaysOnThePicture() dot: pressure QList(0.125) pen width 8 (drawn with radius 4 ), boundingRect QRectF(149,149 2.0002x2.0002)
+QINFO  : Evidence::undoneLightDotStaysOnThePicture() after undo: dark at the centre false , dark 6 px from it true
+FAIL!  : Evidence::undoneLightDotStaysOnThePicture() '!darkAt(probe)' returned FALSE. (the undone dot is still on the page picture)
+   Loc: [tst_f047.cpp(108)]
+QINFO  : Evidence::redrawBesideALightDotClipsIt() dot still in the document; dark at its centre true , dark 6 px from it false
+FAIL!  : Evidence::redrawBesideALightDotClipsIt() 'darkAt(probe)' returned FALSE. (part of the dot was wiped from the page picture)
+   Loc: [tst_f047.cpp(136)]
+Totals: 2 passed, 2 failed, 0 skipped, 0 blacklisted, 59ms

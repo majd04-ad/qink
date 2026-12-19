@@ -1,0 +1,17 @@
+QINFO  : Evidence::selectAllWhileDrawing() after the stroke: state 0 (0 IDLE, 6 SELECTED), selection shown true , elements on the page 1 , held by the selection 2
+QINFO  : Evidence::selectAllWhileDrawing() after a lasso on empty paper: elements on the page 1 , held by the selection 0 , in what Save writes (snapshot) 1
+FAIL!  : Evidence::selectAllWhileDrawing() Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(3)): 3
+   Loc: [tst_f044.cpp(112)]
+QINFO  : Evidence::pasteWhileDrawing() after the stroke: state 0 , selection shown true , elements on the page 2 , held by the selection 1
+FAIL!  : Evidence::pasteWhileDrawing() Compared values are not the same
+   Actual   (c.widget->currentState()): 0
+   Expected (Widget::State::SELECTED) : 6
+   Loc: [tst_f044.cpp(132)]
+QINFO  : Evidence::deleteWhileMovingSelection() after the drag: state 6 , selection shown false , elements on the page 0 , undo steps 5
+FAIL!  : Evidence::deleteWhileMovingSelection() Compared values are not the same
+   Actual   (c.widget->currentState()): 6
+   Expected (Widget::State::IDLE)     : 0
+   Loc: [tst_f044.cpp(150)]
+Totals: 2 passed, 3 failed, 0 skipped, 0 blacklisted, 48ms

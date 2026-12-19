@@ -1,0 +1,51 @@
+QINFO  : Evidence::shapeTap(line) element with 2 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 0
+FAIL!  : Evidence::shapeTap(line) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(arrow) element with 5 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(arrow) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(double arrow) element with 8 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(double arrow) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(rectangle) element with 5 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(rectangle) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(square) element with 5 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(square) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(ellipse) element with 101 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(ellipse) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(circle) element with 101 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(circle) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(triangle) element with 4 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(triangle) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(right triangle) element with 4 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(right triangle) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+QINFO  : Evidence::shapeTap(axes) element with 9 points, extent QSizeF(0, 0) , undo steps 1 , modified true , dark pixels on the page picture 4
+FAIL!  : Evidence::shapeTap(axes) Compared values are not the same
+   Actual   (c.count()): 1
+   Expected (size_t(0)): 0
+   Loc: [tst_f046.cpp(119)]
+Totals: 2 passed, 10 failed, 0 skipped, 0 blacklisted, 110ms

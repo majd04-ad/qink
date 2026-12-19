@@ -1,0 +1,7 @@
+QINFO  : Evidence::pressOnAnotherPageTakesTheSelectionThere() selection on page 0 box QRectF(88.59,88.59 122.82x22.82)
+QINFO  : Evidence::pressOnAnotherPageTakesTheSelectionThere() after writing on page 1: state 6 (6 SELECTED), selection shown true , selection on page 1 box QRectF(118.59,118.59 122.82x22.82) , elements on page 0: 0 , on page 1: 0
+FAIL!  : Evidence::pressOnAnotherPageTakesTheSelectionThere() Compared values are not the same
+   Actual   (c.widget->editor().isSelectionShown()): 1
+   Expected (false)                                : 0
+   Loc: [tst_f045.cpp(107)]
+Totals: 2 passed, 1 failed, 0 skipped, 0 blacklisted, 31ms

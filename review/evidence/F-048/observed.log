@@ -1,0 +1,16 @@
+PASS   : TstF048::initTestCase()
+QINFO  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(as it is, turned 45) picture of 10000 pixels exported as QSize(142, 142) = 20164 pixels, 2 times, in 8 ms; the .xopp is 1689 bytes
+PASS   : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(as it is, turned 45)
+QINFO  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(4:1 strip, turned 45) picture of 10000 pixels exported as QSize(177, 177) = 31329 pixels, 3 times, in 2 ms; the .xopp is 1805 bytes
+PASS   : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(4:1 strip, turned 45)
+QINFO  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(100:1 strip, turned 45) picture of 10000 pixels exported as QSize(715, 715) = 511225 pixels, 51 times, in 19 ms; the .xopp is 5343 bytes
+FAIL!  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(100:1 strip, turned 45) 'exported <= 4 * own' returned FALSE. (511225 pixels drawn for a picture of 10000)
+   Loc: [tst_f048_xopp_export_pixels.cpp(61)]
+QINFO  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(1600:1 strip, turned 45) picture of 10000 pixels exported as QSize(2831, 2831) = 8014561 pixels, 801 times, in 248 ms; the .xopp is 20906 bytes
+FAIL!  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(1600:1 strip, turned 45) 'exported <= 4 * own' returned FALSE. (8014561 pixels drawn for a picture of 10000)
+   Loc: [tst_f048_xopp_export_pixels.cpp(61)]
+QINFO  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(1600:1 strip, turned 5) picture of 10000 pixels exported as QSize(3985, 352) = 1402720 pixels, 140 times, in 46 ms; the .xopp is 18214 bytes
+FAIL!  : TstF048::aSqueezedTurnedPictureIsExportedWithItsOwnPixels(1600:1 strip, turned 5) 'exported <= 4 * own' returned FALSE. (1402720 pixels drawn for a picture of 10000)
+   Loc: [tst_f048_xopp_export_pixels.cpp(61)]
+PASS   : TstF048::cleanupTestCase()
+Totals: 4 passed, 3 failed, 0 skipped, 0 blacklisted, 413ms

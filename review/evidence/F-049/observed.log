@@ -1,0 +1,18 @@
+PASS   : TstF049::initTestCase()
+QINFO  : TstF049::anElementNamedAsTheRootInsideAPage() text size on one thread: 16 in pieces: 12
+FAIL!  : TstF049::anElementNamedAsTheRootInsideAPage() Compared doubles are not the same (fuzzy compare)
+   Actual   (textSize(pieces)): 12
+   Expected (textSize(one))   : 16
+   Loc: [tst_f049_threads_read_differently.cpp(55)]
+QINFO  : TstF049::theSameDocumentSmallAndLarge() text size in the small file: 16 in the large file: 12
+FAIL!  : TstF049::theSameDocumentSmallAndLarge() Compared doubles are not the same (fuzzy compare)
+   Actual   (textSize(large)): 12
+   Expected (textSize(small)): 16
+   Loc: [tst_f049_threads_read_differently.cpp(82)]
+QINFO  : TstF049::aPrefixedPdfElement() read on one thread: true in pieces: false
+FAIL!  : TstF049::aPrefixedPdfElement() Compared values are not the same
+   Actual   (readInPieces): 0
+   Expected (readOnOne)   : 1
+   Loc: [tst_f049_threads_read_differently.cpp(99)]
+PASS   : TstF049::cleanupTestCase()
+Totals: 2 passed, 3 failed, 0 skipped, 0 blacklisted, 165ms
