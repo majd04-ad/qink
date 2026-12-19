@@ -13,7 +13,7 @@ Ticked once the area's findings have been verified by a second reviewer and merg
 
 - [x] 1. Saving, loading and data loss (`review/areas/01-saving-loading.md`, `14-format-freeze.md`)
 - [ ] 2. Untrusted input (`review/areas/02-untrusted-input.md`, `02-untrusted-input-fuzzing.md`)
-- [ ] 3. Threads (`review/areas/03-threads.md`)
+- [x] 3. Threads (`review/areas/03-threads.md`)
 - [x] 4. Document model and undo (`review/areas/04-model-undo.md`)
 - [ ] 5. Canvas and drawing (`review/areas/05-canvas-drawing.md`)
 - [ ] 6. Tools (`review/areas/06-tools.md`)
@@ -28,9 +28,8 @@ Ticked once the area's findings have been verified by a second reviewer and merg
 
 State at 2026-12-19 08:05 UTC (fifth 5-hour window, begun 08:00 UTC; the fourth ended at about 03:37 UTC and stopped v03, v05, v06 and a02fuzz, all resumed at 08:03 UTC; the helpers were stopped by the usage limit at about
 14:52, 15:05 and 22:30 UTC on Dec 18 and the machine was restarted twice in between, keeping its disk).
-Done and merged: areas 1, 2 (reading half), 4 and 14. Drafted, with their verifiers running: areas 3, 5 and 6. Running:
-a02fuzz (fuzz results). Stopped and to be resumed with `SendMessage`: a07, a08a, a08b, a09, a10a,
-a10b, a11, a13. Not started: area 12 and the verifiers of areas 2 (fuzzing), 7 to 11 and 13. Earlier: the three builds exist and their test runs are done (see
+Done and merged: areas 1, 2 (reading half), 3, 4 and 14. Drafted, with their verifiers running: areas 2 (fuzzing), 5 and 6. Resumed 08:20 UTC: a07. Stopped and to be resumed with `SendMessage`: a08a, a08b, a09, a10a,
+a10b, a11, a13. Not started: area 12 and the verifiers of areas 7 to 11 and 13. Earlier: the three builds exist and their test runs are done (see
 `review/tools.md`); findings F-001 to F-003 are verified (`review/areas/00-baseline.md`). Fifteen
 area reviewers were started at about 14:45 UTC; twelve were stopped after about seven minutes by the
 account's 5-hour usage limit (HTTP 429) and were resumed from their saved conversations with
@@ -87,9 +86,10 @@ given `VERIFY.md`) are listed here as they are started:
 | `14-format-freeze.md` | a762dd1c517321b31 (tag v14) | done, merged |
 | `01-saving-loading.md` | a21d5cb86e68fe08c (tag v01) | done, merged |
 | `04-model-undo.md` | a7d2cfdd7be1252de (tag v04) | done, merged |
-| `03-threads.md` | a0f4c272b863e6276 (tag v03) | started 03:10 UTC Dec 19 |
+| `03-threads.md` | a0f4c272b863e6276 (tag v03) | done, merged |
 | `05-canvas-drawing.md` | a0b345a8e2f911902 (tag v05) | started 03:30 UTC Dec 19 |
 | `06-tools.md` | a428f32fc8abf30cf (tag v06) | started 03:35 UTC Dec 19 |
+| `02-untrusted-input-fuzzing.md` | a46721a54173d1f4e (tag v02f) | started 08:10 UTC Dec 19 |
 
 Running in the background on the review machine (no helper needed; restart them if the machine was restarted):
 
@@ -110,10 +110,10 @@ area 2; (2) a03 (give it the TSan-with-instrumented-Qt log), a02fuzz (give it th
 | Severity | Findings |
 |---|---|
 | critical | 2 |
-| high | 8 |
-| medium | 8 |
-| low | 19 |
-| **all** | **37** |
+| high | 9 |
+| medium | 11 |
+| low | 26 |
+| **all** | **48** |
 
 _Not written yet._
 
@@ -134,6 +134,7 @@ Fix one group on one small branch at a time, in this order. Inside a group, fix 
 | G-06 | Recovery copies: gaps and silent failures | F-014, F-015, F-030, F-033 | |
 | G-07 | Xournal++ export fidelity | F-031, F-032 | |
 | G-08 | Undo steps and the model's traps | F-034, F-035, F-036, F-037, F-038 | |
+| G-09 | Threads and the life of a window: writing a file must not change shared pages; a closed window is deleted | F-041, F-043 | |
 | G-20 | The tests themselves | F-001, F-003, F-002 | |
 
 ## Findings
@@ -552,6 +553,134 @@ the root may get one), is skipped with all it holds
 - **Verification**: found by verifier v02 while checking F-017's untested SVG case; proven by the evidence test on the prebuilt GCC build. Rated medium (below F-004's high) because it exfiltrates only image files and F-017's one-line fix removes it; the main session may align it with F-004 at high, since it is the same "a crafted file takes a private file off the disk into what the user sends back" and needs no save-side trick beyond the victim returning the file. Second check (main session, since the finder was the verifier): the evidence test was built and run again by the main session on the GCC Debug build; both rows fail as the README shows, and `Image::loadFromData` (`src/core/model/image.cpp:96-103`) sets no format on its `QImageReader`. Severity raised to high by the main session to match F-004: the same reach (a file the victim opens, saves and sends back carries a local file out), and the picture can be put where the victim does not see it.
 - **Fix group**: G-03 (after F-017)
 
+### F-041 · high · Threads · Writing a save or a recovery copy changes the strokes the window is still using: a stroke can end up pointing into freed memory, and two windows of one document writing at once crash
+
+- **Where**: `src/core/model/stroke.cpp:329`, `:347`, `:349` (`Stroke::toXml`), called at
+  `src/core/model/document.cpp:777` (`Document::toQInkXml`), on the writer's thread from
+  `src/core/formats/recovery.cpp:304` (`Copy::write`) and
+  `src/core/formats/recoverywriter.cpp:170` (`Writer::save`); the gap that lets it through:
+  `src/core/model/element.h:25` (`toXml` is not `const`) and `src/core/model/page.h:81`
+  (`elements()` of a `const Page` hands out elements that are not `const`); the other side:
+  `src/core/model/pagelist.cpp:36` (`PageList::edit` copies the page, `page.cpp:37`), `Stroke::paint`
+  (`stroke.cpp:61`, `:80`) on the window's thread and on the draw workers; two windows sharing
+  pages: `src/app/canvas/widget.cpp:238` (`Widget::cloneFrom`)
+- **Status**: proven (ASan)
+- **What is wrong**: `Stroke::toXml` reads its points and pressures with QList's non-const
+  `operator[]`, which detaches the list (allocates a copy and swaps the stroke's pointers to it)
+  whenever the list is shared. The writer thread calls it on the pages of a snapshot, and those are
+  the very `Page` and `Stroke` objects the window's document, the draw workers and (after Clone
+  Window) another window's writer thread are reading. ADR 0040's rule "a shared page is never
+  changed" is broken by the code that the rule was made for.
+- **How it fails**: (1) One window. The user writes; a recovery copy starts (3 s after the last
+  change, or every 45 s while writing without a pause: `autosave.h:112`), or the user saves. While
+  the writer thread turns the snapshot into XML, the next pen lift runs `pages.edit(n)`, which
+  finds the page shared and copies it, stroke by stroke. Every stroke drawn since the last write
+  shares its lists with the copy its undo command keeps (`commands.cpp:67` appends a clone), so the
+  writer is detaching exactly those. If the copy of a stroke's list falls between the two pointer
+  writes of the detach, the window's new page gets a stroke with the header of one buffer and the
+  data pointer of another. What the user then sees depends on which way it tore (both seen in
+  the evidence): (a) header of the undo command's buffer, data in the buffer the writer just
+  made for the snapshot's stroke. The stroke looks right until the snapshot is freed after the
+  write; from then on it points into freed memory, and painting it draws whatever the allocator
+  put there. At the next recovery copy or save the writer detaches it again, and Qt works out
+  the new buffer's size from the distance between the two unrelated blocks: the allocation
+  fails or has a negative size, and QInk **crashes while writing** (a copy to a null pointer; in
+  a build with assertions Qt's `this->isMutable() || b == e`, seen in the evidence). The file is
+  not touched by that crash (the data is made before the file is replaced), so what is lost is
+  the work since the last recovery copy. If the two blocks happen to lie close together, the
+  allocation succeeds instead and the freed memory's content is copied into the stroke and
+  **written into the recovery copy and the saved file** as its coordinates; the reader takes
+  any numbers (`Stroke::fromXml` checks nothing, F-018), so the stroke the user drew is replaced
+  by garbage for good. (b) header of the writer's new buffer, data in the undo command's
+  buffer: nothing shows while the undo command lives (the undo stack has no limit and is
+  cleared only with the document), but the stroke stays torn through every later page copy, and
+  the first write that finds it shared crashes as in (a). The odds: the window for the tear is
+  a few nanoseconds per stroke, and the pen must lift while the writer is on the page being
+  written on. Measured with one write and one edit per round, the edit falling into the write
+  of a page of 200 shared strokes: one round in about 1,400 to 6,000 is lost
+  (`tst_one_write_one_edit`). In the application the pen lift must also fall into the
+  milliseconds the writer spends on that page, so one write in something like a million; over
+  months of daily use by many users it will happen to some of them, with nothing they can do to
+  avoid it, and it cannot be reproduced afterwards. The reviewer's stress test, where both
+  sides do nothing else, loses the race within 59 to 50,719 page copies (under 1 ms to 406 ms).
+  (2) Two windows of one document (File > Clone Window,
+  Ctrl+Shift+C): both documents hold the same pages, and each window has its own writer thread.
+  When both write the same not-yet-detached strokes at once, two threads detach one list: the
+  evidence program ends with a heap-use-after-free under ASan and with SIGABRT or SIGSEGV
+  without a sanitizer, in its first round, every run. In the application the two writes must
+  reach the same stroke at the same moment, which the windows' separate idle timers make rare.
+  (3) Draw workers, the window's own painting and the PDF and Xournal++ exports read these
+  strokes while the writer swaps their pointers (TSan reports `Stroke::paint` against
+  `Stroke::toXml`); no pen lift is needed for this one, only a page being drawn while it is
+  written. Where `paint` reads the pointer once per point (`points.at(i)`) it gets the old or
+  the new buffer, both alive, and nothing shows. Where it takes begin and end separately
+  (`stroke.cpp:42` `pressures.cbegin(), pressures.cend()`, and the range-for loops over `points`
+  at `:104`, `:149`, `:284`: see-through, flat-ended and filled strokes) a build that loads the
+  pointer twice can pair the begin of one buffer with the end of the other and run through
+  foreign memory. By reading only; not seen in a run.
+  (4) Without any
+  thread: every write gives each stroke drawn since the last one a second copy of its points
+  (the sharing with the undo stack is lost), so memory for the session's ink doubles.
+- **Evidence**: `review/evidence/F-041/`. `tst_save_races_with_editing.cpp`: a test without
+  threads that fails today (`toQInkXml()` on a `const` snapshot changes the strokes' buffers), and
+  two that TSan reports on, one through the real `Recovery::Writer` (`tsan-report.txt`: 25 TSan
+  reports, Qt itself built with TSan; first pair: write in `Stroke::toXml stroke.cpp:347` under
+  `Document::toQInkXml` on the writing thread, read in `Stroke::clone` under `Page::Page(const
+  Page &)` under `PageList::edit pagelist.cpp:36` on the main thread).
+  `tst_torn_stroke_copy.cpp`: the stress test; `asan-report.txt` is its heap-use-after-free.
+  `tst_two_windows_write.cpp` with `asan-report-two-writers.txt` and
+  `plain-run-two-writers.txt`. `tst_one_write_one_edit.cpp` with `one-write-one-edit-runs.txt`
+  (added by the verifier): one write and one edit per round, as the application does them, then
+  the next write; torn strokes in about one round of a few thousand, and the crash in the write
+  that follows. Commands in the README.
+- **Why it happens**: `at = QInkDoc::NumberText::write(at, this->pressures[k], 6);` and
+  `this->points[k].x()` in a member function that is not `const`: `QList::operator[](qsizetype)`
+  calls `detach()`. `Document::toQInkXml() const` reaches it with
+  `for (auto &element : pages[i].elements()) { ... element->toXml(writer); }`: the vector of
+  `std::unique_ptr<Element>` is `const`, the elements it points to are not, so the compiler says
+  nothing. `Text::toXml` and `Image::toXml` are also not `const` but only read.
+- **Suggested fix**: make `Element::toXml` `const` (in `Stroke`, read with `at()` or
+  `constData()`); this one change removes all four effects. To make the rule hold by itself, as
+  ADR 0040 claims ("the compiler makes every change go through `edit`"), let a `const Page` give
+  out only `const Element` (an accessor returning `const Element &` per index or a range of
+  `const Element *`, with the non-const one kept for `Page`'s own editing functions), and make
+  `Element::containedInPolygon` `const` too (it only reads). Other option, weaker: have the writer
+  work on a deep copy; it costs the memory and time ADR 0040 was written to save. Checked by the
+  verifier: `toXml` is called only from `Document::toQInkXml` (`document.cpp:773`, `:777`), and
+  `Text::toXml` and `Image::toXml` compile as `const` unchanged (they call only `const`
+  functions; `Image::fileData()` is `const` and locks its cache). No second detaching read was
+  found: every other `[]`, `first()`, `last()` on a stroke's `points` and `pressures` in `src/`
+  is in a `const` function (`stroke.cpp:27`, `:43`, `:118`), through a `const Stroke`
+  (`erasertool.cpp:92`, `pagerenderer.cpp:717`, `xopp.cpp:572`) or on a tool's own or a local
+  stroke, and the only non-const casts of a shared page's elements are `document.cpp:765` (an
+  `Image`, read only) and `texttool.cpp:73` (a type test).
+- **Test to add**: `writingADocumentLeavesItsStrokesAlone` from the evidence in `tst_model` (or
+  `tst_fileformat`): after `toQInkXml()` on a copy of a document whose strokes share their lists,
+  each stroke's `points.constData()` and `pressures.constData()` are what they were. It fails now
+  and passes after the fix, with no thread and no sanitizer needed. The two TSan tests belong in
+  `tst_recovery` for the sanitizer job.
+- **Related**: ADR 0040 (its two guarantees: "nothing but the dirty rect is written through a
+  shared page" and "the compiler makes every change go through `edit`"), ADR 0032 and 0033 (the
+  snapshot is "the cost of a copy of the page list"), CLAUDE.md section 4 (value semantics for
+  model objects). F-018 (the reader accepts any number, so a torn stroke's garbage is read back
+  as it was written). No duplicate in the other area files.
+- **Format impact**: no
+- **Verification**: holds, severity kept (high: a data race and use-after-free in normal use,
+  with small odds per write). Read `stroke.cpp`, `element.h`, `page.h`, `pagelist.cpp`,
+  `document.cpp:763-778`, `recoverywriter.cpp`, `recovery.cpp:288-310`, `widget.cpp:238` and Qt's
+  `QArrayDataPointer` (copy, `swap`, `allocateGrow`): the detach is on the `Stroke` the window's
+  page holds, not on a private copy, because the snapshot shares the `Page` object. Rebuilt and
+  re-ran all three evidence programs (no-thread test fails at line 84; torn copy after 59 page
+  copies without a sanitizer and heap-use-after-free under ASan; two writers:
+  heap-use-after-free freed in `Stroke::toXml`; 25 TSan reports with the instrumented Qt). The
+  stress tests call only what the application calls but repeat it and, for the two writers,
+  start both in the same instant; so I added `tst_one_write_one_edit` (one write, one edit per
+  round), which also loses the race and showed the crash in the following write. Corrected:
+  what a tear leads to (mostly a crash at the next write, a garbage stroke in the file only when
+  the blocks lie close), the odds, and effect (3). Not shown in a run: garbage actually written
+  to a file, and effect (3)'s torn begin/end.
+- **Fix group**: G-09
+
 <!-- ===== medium ===== -->
 
 ### F-012 · medium · Saving and loading · A file from a newer QInk is saved over without a question at save time, what this version does not know is stripped, and the format has no rule for it
@@ -730,6 +859,58 @@ the root may get one), is skipped with all it holds
 - **Format impact**: no.
 - **Verification**: holds, severity kept. Read `mergeWith`, `id()` and all five pushes (`selecttool.cpp:194`, `:230`, `:272`, `:375`, `widget.cpp:2481`): nothing is pushed at pen release and nothing separates gestures; any other command in between (a colour change, say) also ends the merge. No ADR and no line of the manual asks for the merge across gestures: ADR 0030 and the project's own test (`tst_commands.cpp:825`, "Consecutive transforms (as while dragging) merge into one undo step") describe it for one drag. Rebuilt and re-ran both evidence tests on the plain build: 1 undo step for three gestures (core) and for two drags with the pen lifted in between (real `Widget`, real press/move/release events), and one Undo goes back to the start. The same holds for Rotate from the menu (`Widget::rotateSelection`) pressed twice.
 - **Fix group**: G-08
+
+### F-053 · medium · Canvas and drawing · On a display scaled 125 %, 150 %, 175 % or 250 %, writing that is already there jumps by a pixel in the areas repainted while one writes or draws a shape
+
+- **Where**: `src/app/canvas/widget.cpp:870-889` (`Widget::paintEvent`, the `State::DRAWING` branch, used while the pen writes: a cut-out copy of the page's picture) and `:921-935` (the other branch, used while a line, rectangle, ellipse or highlighter stroke is drawn: the whole picture, copied to a position that is not a whole device pixel)
+- **Status**: proven (test)
+- **What is wrong**: the canvas copies each page's picture to the window at a position that is whole in logical pixels (scroll position, page position, repaint rect) and therefore falls between device pixels at a fractional display scale. Qt's raster engine must round every such copy, and it does not round all of them alike. (1) The pen's branch copies a cut-out (`drawPixmap(rectTarget, buffer, rectSource)` with `rectTarget = pageRect.intersected(event->rect())`): its fractional source and target edges round differently from the whole-page copy of the idle state. (2) The other branch copies the whole page and lets the paint event's clip cut it; Qt paints that through one code path when the event's region is one rect and through another when it is several rects, and the two round a fractional position differently. The shape tools ask for several rects a move (`ShapeTool::paintOverlay`, `shapetool.cpp:270-279`). Either way the writing already on the page lands one device pixel off, inside the repainted area only, compared with where the idle window showed it.
+- **How it fails**: `QT_SCALE_FACTOR=1.25` (or a display at 125 %, 150 %, 175 %: the usual settings of Windows laptops and of Wayland fractional scaling), a page with writing on it. Write over or beside it, or drag out a line, rectangle or ellipse: inside the small areas repainted under the pen the old strokes sit one device pixel to the right or lower (or both) than in the rest of the page, so thin lines get a step at the edge of each repainted area; when the pen is lifted the whole view is repainted and they jump back. Nothing is wrong in the document, and nothing is wrong on the screen after the gesture. Measured (verifier; pixels **the new stroke or shape does not touch** that differ from the idle picture after 120 moves, in the top left 800 x 600 device pixels of the window; in brackets those differing by 96 or more in a colour channel):
+
+  | scale | pen, zoom 1.7, scrolled to 114/87 | pen, zoom 1, not scrolled | line / rectangle / ellipse, zoom 1.7 | ellipse, zoom 1 |
+  |---|---|---|---|---|
+  | 1 | 114 (0) | 69 (0) | 0 / 0 / 0 | 0 |
+  | 1.25 | 2,100 (658) | 1,454 (471) | 10,763 (2,178) / 11,070 (2,673) / 8,863 (1,883) | 0 |
+  | 1.5 | 1,861 (829) | 121 (0) | 8,576 (4,786) / 8,576 (4,786) / 6,294 (3,514) | 0 |
+  | 1.75 | 1,778 (749) | 73 (0) | 12,356 (2,422) / 12,461 (2,530) / 10,007 (1,996) | 0 |
+  | 2 | 86 (0) | 58 (0) | not run | not run |
+
+  The 58 to 142 faint pixels (all below 32) at every scale are the new stroke's own edge, which looks slightly different segment by segment than whole; they are not this defect. Of the pen's 1,861 pixels at 1.5, 911 equal the idle picture moved one pixel to the right, 387 one right and one down, 275 one down: it is the ink moving, not antialiasing noise. The highlighter, which asks for one rect a move, shows 1 to 64 pixels. Whether it shows depends on where the page lies: at 1.5 a page not scrolled and at zoom 1 is on whole device pixels and is right. One more effect of the pen's branch: anything that repaints the whole view while the pen is down (an expose, `update()`) shows the **whole view** one pixel off at 1.5 and 1.75 when the scroll position is odd (58,942 and 64,693 of 480,000 pixels differ from the idle picture). The reviewer's first test compared the small repaints with exactly such an `update()` while the pen was down, so its figures (61,378 at 1.5, 66,216 at 1.75, 74,773 at 2.5) mostly count that reference being off, not what a writer sees; the table above replaces them.
+- **Evidence**: `review/evidence/F-053/tst_repaintvsidle.cpp` (verifier): `qink` rows fail at 1.25, 1.5 and 1.75 and pass at 1 and 2; `plainQt` rows are a control without QInk code. `V05_SX=114 QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=1.5 build/bin/tst_repaintvsidle`. The README has the output. (`tst_canvasrepaint.cpp`, the reviewer's first test, is kept: it shows that the pen's branch disagrees with itself, see above.)
+- **Why it happens**: Qt paints a widget into the window's raster backing store with the painter scaled by the device pixel ratio; `QRasterPaintEngine::drawImage` (Qt 6.8.3 `qpaintengine_raster.cpp:2292-2340`) rounds the target of a scaled copy to whole device pixels (`tr.setX(qRound(tr.x()))`) but not its source rect, and takes this fast path only when the clip is a single rect (`!clip || clip->hasRectClip`); with a region of several rects it falls through to the general span path, which places the picture by another rounding. The control shows it without any QInk code: a plain widget in a `QScrollArea` painting one picture whole, at scroll 114/87: one rect an event 0 (1.25), 744 (1.5), 0 (1.75) pixels differ from the picture painted at once; several rects an event 36,943, 25,820, 54,151; a cut-out copy as in QInk's pen branch 14,599, 49,989, 54,283; and **0 in all cases when the picture's top left is first put on a whole device pixel of the window**. So Qt is not exact for a picture at a fractional position, every Qt program copying a cached picture there has this, and the program is where it is avoided: QInk decides where its page pictures land. The same paint path (`QWidgetRepaintManager`, `QRasterPaintEngine` on the backing store's `QImage`) is used by the xcb, Wayland and Windows plugins as by offscreen; it was not looked at on a real screen. The canvas tests that run at 1.25 (`tst_commands_scaled`, `tst_input_scaled`) look at pictures from `grab()`, which repaints everything, so they cannot see this.
+- **Suggested fix**: in `paintEvent`, both branches, put each page's picture on a whole device pixel of the window before copying it whole: with `origin = QPointF(mapTo(window(), QPoint(0, 0))) * dpr` and the page's wanted corner `p = origin + QPointF(pageLeft, pageTop) * dpr`, translate the painter by `(QPointF(qRound(p.x()), qRound(p.y())) - origin) / dpr` and draw the whole picture with target size `buffer.size() / dpr` (the control's third mode does exactly this and gives 0 differing pixels with one and with several rects an event at 1.25, 1.5, 1.75 and 2.5). The tool overlay and the selection must be painted with the same translation. Making the pen's branch paint as the idle branch does (the first proposal) is needed as well, to drop the cut-out, but is **not enough** alone: the shape tools already use the idle branch and show the larger numbers, and on a real tablet several pen moves fall into one paint event, whose region then has several rects. Pen positions are not affected by a shift of at most half a device pixel, but `PageLayout::toPage` could take the same rounding to stay exact.
+- **Test to add**: the `qink` function of the evidence test, in a canvas test registered at `QT_SCALE_FACTOR=1.25` and `1.5` as `tst_commands_scaled` is: with the pen down (and with a rectangle being dragged), pixels of the screen read back with `QScreen::grabWindow` that the gesture does not touch equal the screen before the gesture. Scroll the view to an odd position first (at 1.5 an unscrolled page hides the defect).
+- **Related**: CLAUDE.md section 5 ("strokes remain crisp at arbitrary fractional display scales", and section 2's run at `QT_SCALE_FACTOR=1.25`): this is a breach of that rule with a visible, passing effect; ADR 0042 (pen path); F-055 (the rect itself too small); F-054 (same branch; one paint routine for both branches settles both); area 06 (the shape tools' several rects a move).
+- **Format impact**: no
+- **Verification**: confirmed in substance, corrected in figures, cause and fix. Rebuilt and re-ran the reviewer's test (same counts), found its reference (`update()` with the pen down) is itself displaced, wrote `tst_repaintvsidle.cpp` comparing with the idle picture on pixels the gesture does not touch, and a plain-Qt control that separates QInk's cut-out copy from Qt's own two clip paths and shows that placing the picture on whole device pixels gives 0. The reviewer's note about the shape tools at 1.5 is this defect and is now part of it. Severity kept at medium as a broken CLAUDE.md rule with a visible effect; nothing is lost and the screen is right after each gesture, so it is at the low end of medium.
+
+### F-058 · medium · Canvas and drawing · Select All at a high zoom takes hundreds of megabytes and stops the window for over a second; on a 250 % display the selected ink is blurred
+
+- **Where**: `src/core/model/selection.cpp:177-189` (`Selection::updateBuffer`); callers in `src/app/canvas/widget.cpp` (`undo()`, `redo()`, the zoom) and the select tool
+- **Status**: proven (test)
+- **What is wrong**: the selection's picture is made `2 * zoom` pixels a point, whatever the display's device pixel ratio, for the selection's whole bounding box, with no upper bound, on the GUI thread. The image is filled and then given its own alpha channel (`m_buffer.setAlphaChannel(m_buffer)`), which converts a copy to 8-bit grey and writes every pixel again.
+- **How it fails**: (1) Size and time: one A4 page with ten short strokes spread over it, zoom 10 (the largest zoom of Zoom In, Ctrl+wheel and pinch), Select All: a 10,696 x 15,015 picture, 642 MB, and 1.4 s of the GUI thread on an optimized build during which the pen and the window do nothing (102 MB and 218 ms at zoom 4, 160 MB and 338 ms at zoom 5; at fit-width in a 1,920 px window, zoom 3.1, about 60 MB and 130 ms: the cost goes with the selected area times zoom squared, not with what is selected). `Widget::undo()` and `redo()`, a change of colour, width, pattern or font of the selection, a turn of it and the end of a zoom all make the picture again while something is selected (`widget.cpp:505-544`, `:1946`, `:2420`, `:2433`, `:2484`). If the image cannot be allocated, `QImage` is null, painting on it only warns, and the selected elements are not drawn at all (they are taken out of the page's picture while selected). (2) Resolution: at display scale 1 the picture has four times the pixels the screen can show; at 2.5 it has 0.8 picture pixels per screen pixel (0.67 at 3), so what is selected turns soft the moment it is selected and sharp again when let go. CLAUDE.md asks for pixmaps scaled by `devicePixelRatioF()`.
+- **Evidence**: `review/evidence/F-058/README.md`; the test is `review/evidence/F-057/tst_canvaslimits.cpp`, functions `selectionPictureIsBounded` and `selectionPictureFollowsTheDisplayScale` (the second with `QT_SCALE_FACTOR=1`, `2`, `2.5`).
+- **Why it happens**: `qreal upscale = 2.0; m_buffer = QImage(static_cast<int>(upscale * zoom * width()), static_cast<int>(upscale * zoom * height()), QImage::Format_ARGB32_Premultiplied);`, then `fill`, `setAlphaChannel(m_buffer)`, and the elements painted at `upscale * zoom`. ADR 0042 ("What is left") accepts that this is drawn on the GUI thread and gives 55-190 ms at zoom 1.6; it does not mention that the cost grows with zoom squared and has no bound, nor the fixed factor 2.
+- **Suggested fix**: make the picture `zoom * devicePixelRatio` pixels a point (pass the ratio in, as `Page::pixelWidth(zoom, dpr)` does) and set its `devicePixelRatio`; bound its pixel count (for instance to the pixels of the viewport times a small factor, or 64 million) and draw the selection at a lower resolution, stretched, beyond that; drop `setAlphaChannel` (a fill with `Qt::transparent` gives the same image); check for a null image and paint the elements directly then.
+- **Test to add**: the two evidence functions, in `tst_commands` (and `tst_commands_scaled` for the scale): after Select All at zoom 10 the selection's picture is below a stated bound, and its pixels a point equal `zoom * devicePixelRatio`.
+- **Related**: ADR 0042 ("What is left", first item); CLAUDE.md section 5 (pixmaps scaled by `devicePixelRatioF()`); F-059 (the same missing bound on the page's picture; one pixel limit can serve both); F-006 (a separate defect, the page size taken from a file unchecked: Select All on such a page is one more place where its size becomes pixels, and the bound proposed here stops that too, so this is where the selection's half of F-006's cure belongs; F-006's own bound on the page size does not help here, where the page is an ordinary A4); F-021 (not related beyond the theme: it counts the pixels of pictures stored in a file, decoded when the file is read); area 06 (select tool).
+- **Format impact**: no
+- **Verification**: read `Selection::updateBuffer` and `Selection::paint` (fixed factor 2, no bound, drawn stretched to the selection's rect) and all its callers; re-ran `selectionPictureIsBounded` on the optimized build at zoom 4 (102 MB, 217 ms) and zoom 5 (160 MB, 338 ms), which fit the reviewer's 642 MB and 1.4 s at zoom 10 (not run at 10, to spare the shared machine), and `selectionPictureFollowsTheDisplayScale` at scale 2.5 (4 picture pixels a point where the screen has 5: FAIL). Reached from the interface without any crafted file. The 13.9 "real-size" zoom of the draft was dropped from the text: it needs a screen of 360 logical pixels an inch and the calibration at its limit. Separate from F-006 and F-021, see Related. Severity medium kept: a wait of over a second and hundreds of MB from Select All at a high zoom, and a breach of CLAUDE.md's rule on `devicePixelRatioF()` that shows on displays scaled above 200 %.
+
+### F-059 · medium · Canvas and drawing · At the largest zoom one visible A4 page takes 800 MB on a 200 % display and 1.25 GB at 250 %: visible pages have no memory limit
+
+- **Where**: `src/app/canvas/pagerenderer.cpp:175-186` (`placeholder`), the buffer sizes from `src/core/model/page.cpp` (`Page::pixelWidth/pixelHeight`: `ceil(size * zoom * dpr)`), `src/app/canvas/pagerenderer.h:44` (`DefaultKeptBudget`), `src/app/canvas/tools/tooloverlay.cpp:21` (`renderer.emptyOverlay(pageNum)`)
+- **Status**: proven (test)
+- **What is wrong**: every visible page has a picture of the whole page at `zoom x devicePixelRatio`. ADR 0042's 256 MB budget counts only pages kept beyond the view; nothing bounds a visible page, the image a worker draws for it, the tool overlay of the same size, or the paper filled on the GUI thread in `placeholder()`.
+- **How it fails**: an ordinary A4 page, zoom 10 (the limit of Zoom In, Ctrl+wheel and pinch: a pinch held to its end gets there): the page's picture is 5,950 x 8,420 = 200 MB at display scale 1, 11,900 x 16,840 = 801 MB at 2 and 14,875 x 21,050 = 1,252 MB at 2.5 (measured; the process held that much with a blank page and drawing on the GUI thread). Two pages are visible at a page boundary, a worker holds a second image of the size while it draws, the highlighter and shapes add an overlay of the size, and Select All adds F-058's picture: several GB on a laptop with a 200 % display, from zooming in on a normal page. When an allocation fails, from reading: `PageRenderer::draw` returns a null image which `take()` drops, so the page never turns sharp; `bufferZoom()` is 0 for a null picture, so `paintStroke` draws nothing and the pen writes without ink showing (the stroke is in the document). Not provoked here: it needs the machine out of memory.
+- **Evidence**: `review/evidence/F-059/README.md`; the test is `review/evidence/F-057/tst_canvaslimits.cpp`, function `visiblePagePictureIsBounded` with `QT_SCALE_FACTOR=1`, `2` and `2.5` (200, 801, 1,252 MB).
+- **Why it happens**: the double-buffered whole-page design (CLAUDE.md, ADR 0042) with sizes that are a pure product of page size, zoom and device pixel ratio. F-006 is the same missing bound seen from a hostile file (page size); here page size is normal and zoom and display scale do it.
+- **Suggested fix**: one bound in one place, `PageRenderer`, where a page's picture size is decided (and the same number passed to `PageDrawQueue` and `ToolOverlay`): if `pixelWidth x pixelHeight` is above a limit (for instance 64 million pixels, 256 MB), make the picture at a lower zoom and let `paintEvent` stretch it, which both branches already do for a picture "of another size"; `bufferZoom()` already tells the pen tool the picture's real zoom. This also bounds what F-006's oversized page allocates on the canvas, whatever the page size. A sharper cure (tiles, or a picture of the visible part only) changes the canvas architecture and needs the owner's word (CLAUDE.md section 7). The thumbnails belong to area 08; they scale to a fixed width, so the same bound applied to their height would cover a very tall page.
+- **Test to add**: the evidence function in `tst_commands` and `tst_commands_scaled`: at the largest zoom the sum of the visible pages' picture bytes stays below the stated bound, and a stroke drawn there still shows.
+- **Related**: F-006 (a separate defect with the same end: there a page size from a file is not checked, here the page is ordinary and zoom times display scale make the pixels. F-006's proposed bound on the page size, 14,400 pt, does not bound the picture: 14,400 x 14,400 pt is 829 MB at zoom 1, and an A4 page is 800 MB at zoom 10 on a 200 % display. The pixel bound proposed here, in `PageRenderer`, is the place where the canvas half of F-006's cure belongs; F-006's text names this case in its Related line); F-021 (not the same: pixels of pictures stored in a file, counted when the file is read; nothing in its fix touches the canvas); F-018 (sizes from a file); F-058; ADR 0042 (256 MB budget, "up to 54 MB a page", which is an A4 page at zoom 2.6 on a 200 % display: the ADR did not look at the largest zoom); CLAUDE.md section 1 and 7 (double-buffered canvas).
+- **Format impact**: no
+- **Verification**: read `Page::pixelWidth/pixelHeight`, `PageRenderer::placeholder`, `emptyOverlay` and the kept-pages budget (it counts only pages beyond the view); re-ran the evidence function at scale 1, zoom 10 and at scale 2, zoom 5: both 5,950 x 8,420 = 200 MB (process peak 227 and 237 MB), so the size is the plain product and 801 MB at scale 2 and 1,252 MB at 2.5 follow; those two were not run, to spare the shared machine. Zoom 10 is reached through the interface. What happens when the picture cannot be made was checked by reading only: `placeholder()` stores the null pixmap, `bufferZoom()` gives 0 for it, `paintStroke` returns, both paint branches fill the page with its paper colour; no null picture is dereferenced, the stroke still goes into the document, the user writes without seeing ink. On Linux the more likely end is the system killing the process (memory is handed out before it is there). Separate from F-006 and F-021, see Related. Severity medium kept: gigabytes from zooming in on an ordinary page on any 200 % display (every Mac), without a crafted file.
 
 ### F-001 · medium · Tests · Running the tests as root replaces the `/dev/full` device with a regular file
 
@@ -1103,6 +1284,73 @@ the root may get one), is skipped with all it holds
 - **Verification**: holds, severity kept (low). Re-ran the evidence test: dropping a file that is not a picture leaves one "Drop image" undo step and a 10x10 empty selection, with no message; the empty picture is left out on save so nothing wrong reaches the file (confirmed: elements on page 0). `widget.cpp:2547` ignores `loadDropped`'s bool. Low is right (cosmetic/UX plus an unneeded whole-file `readAll()` on the GUI thread).
 - **Fix group**: G-03
 
+### F-043 · low · Threads · A closed window is never deleted: its document, its page pictures and its PDF threads stay until QInk quits
+
+- **Where**: `src/app/ui/mainwindow.cpp:1955-1984` (`closeEvent` accepts and deletes nothing),
+  `:2124`, `:2133` (`new MainWindow()` in `newWindow` and `cloneWindow`), `:1348`-`:1357`
+  (`openFromSystem`) and `:2277`-`:2289` (`offerRecovery`), both of which `release()` the window
+  with the comment "closing it ends it", `src/main.cpp:25`; no `Qt::WA_DeleteOnClose` and no
+  `deleteLater()` for a main window anywhere
+- **Status**: proven (test)
+- **What is wrong**: closing a main window only hides it. The `MainWindow`, its `Widget` with the
+  document and the page buffers, both `PdfRenderQueue`s (canvas and Pages tab, one thread each,
+  with their poppler documents and cached pictures) and the draw queues live on until the
+  process ends. Nothing deletes them at quit either: Qt's `~QApplication` only frees the native
+  windows (`w->destroy(true, true)`, `qapplication.cpp:679-688` in Qt 6.8.3), not the `QWidget`
+  objects. Only the recovery writer's thread is stopped (`Autosave::stop()` in `closeEvent`).
+- **How it fails**: File > New Window (or Clone Window), open a large PDF in it, close that
+  window, go on working in the first: the memory of the closed document is not given back, and
+  each further window opened and closed adds its own. Closed windows also still take part in
+  everything that goes through all windows (`QApplication::topLevelWidgets()` at
+  `mainwindow.cpp:630`, `:673`, `:693`, `:1650`; these only pass settings on, so nothing goes
+  wrong there). Nothing is lost; a long session with several windows just grows until QInk is
+  quit: about 14 MB and four threads for every closed window even if it was empty (measured,
+  Debug build), plus its document. Who meets it: users of New Window and Clone Window, every
+  window opened for a recovery copy at start, and on macOS every file opened from the Finder
+  while QInk runs (`QEvent::FileOpen` always makes a new window), which is the usual way to
+  open files there; thirty PDFs opened and closed that way in a day keep thirty documents.
+  At quit: the destructors that stop and join the worker threads (`~PageDrawQueue`,
+  `~PdfRenderQueue`) never run in the application, only in the tests, so a draw worker or a PDF
+  thread that is still working when `main()` returns goes on while Qt and the libraries' global
+  objects are taken down (and a draw worker starting its next page calls
+  `QCoreApplication::instance()->thread()` on a null pointer, `pagedrawqueue.cpp:138`). I could
+  not make a worker busy at that moment (12 runs of a program that opens a large document,
+  zooms and quits as `main.cpp` does all ended cleanly), so a crash at quit is a hazard by
+  reading, not a proven effect.
+- **Evidence**: `review/evidence/F-043/` (`tst_closed_window_stays.cpp`, `run.txt`): five windows
+  made, shown and closed: `threads: 2 before, 26 with 5 windows open, 21 after closing them`,
+  and `Actual (alive): 5, Expected (0): 0`. `tst_closed_window_memory.cpp`, `run-memory.txt`
+  (added by the verifier): ten empty windows opened and closed beside one that stays, 147 MB
+  more resident memory (14.7 MB each). `quit_leaves_windows.cpp`, `run-quit.txt` (added by the
+  verifier): after the application object is destroyed, as at the end of `main()`, `the window
+  is still alive, 4 threads`.
+- **Why it happens**: a `QWidget` without a parent is deleted on close only with
+  `Qt::WA_DeleteOnClose`; `closeEvent` ends with `event->accept()` and, for the last window,
+  `QGuiApplication::exit(0)`.
+- **Suggested fix**: `setAttribute(Qt::WA_DeleteOnClose)` in the `MainWindow` constructor, which
+  also makes the queues' destructors run before the application object goes (the
+  destructors already stop and join everything: `~PageDrawQueue` stops and waits,
+  `~PdfRenderQueue` joins, `~Writer` finishes). Check first that nothing uses a window after its
+  `close()`: `TabletApplication::exit` closes `mainWindows.last()` in a loop, `openFromSystem`
+  and `offerRecovery` keep raw pointers, and `m_closeWhenRead` closes from inside
+  `readInBackground`. Tests that close a window and look at it afterwards need `QPointer`s.
+- **Test to add**: the evidence test in `tst_commands`: a window made, shown and closed is gone
+  after the deferred deletions ran (`QPointer` is null), and the process has the threads it had.
+- **Related**: ADR 0042 and ADR 0034 (the queues' destructors, which today run only at quit),
+  CLAUDE.md section 4 (ownership). No duplicate in the other area files.
+- **Format impact**: no
+- **Verification**: holds, severity kept (low; it would be medium only if memory ran out in
+  practice, which needs dozens of large documents opened in windows of their own in one
+  session). Read `closeEvent`, the five places that make a main window (`main.cpp:25`,
+  `mainwindow.cpp:1348`, `:2124`, `:2133`, `:2277`), `TabletApplication::exit` and
+  `Autosave::stop`: nothing deletes a closed window, and two of the places say in a comment
+  that closing does. Rebuilt and re-ran the evidence (5 of 5 windows alive, threads 2, 26, 21)
+  and measured what an empty closed window keeps. Corrected: the draft said `~QApplication`
+  deletes the windows at quit; it does not (Qt source read, and shown by `quit_leaves_windows`). Not measured: a closed window that showed a
+  large PDF (closing a window with a freshly opened PDF asks whether to save, which my test did
+  not answer).
+- **Fix group**: G-09
+
 ### F-035 · low · Document model and undo · A text opened and closed with nothing typed jumps above what was drawn over it, and the saved document becomes "changed"
 
 - **Where**: `src/app/canvas/tools/texttool.cpp:197` (macro and removal when a text is opened), `:143` and `:149` (added at the end, macro closed)
@@ -1162,6 +1410,90 @@ the root may get one), is skipped with all it holds
 - **Format impact**: no.
 - **Verification**: the code is as described (`stroke.cpp:446`–`452`) and the evidence test fails as claimed (width `nan`; rebuilt and re-run, plain build). Not reachable from the application at this commit: `Element::transform` is called only from `Selection::transform` and `Selection::finalize` (`selection.cpp:286`, `:311`), and every transform that reaches them is a move, a turn, a resize with both factors above 0.01 (`selecttool.cpp:357`–`367`; the box is padded to at least 10 points by `Selection::finalize`, so the factors cannot be NaN either) or the fixed 0.5 of a pasted picture (`widget.cpp:2565`): the determinant is always positive. No file format carries a transform for strokes. Kept as a low, latent defect rather than dropped, because the fix is one word and a NaN width would be written to the file by the first feature that mirrors; it is not a 1.0 blocker and may be left out of the fix list without risk.
 - **Fix group**: G-08
+
+### F-054 · low · Canvas and drawing · In a document of several thousand pages the ink lags behind the pen: every repaint while the pen is down costs 2 ms at 1,000 pages, 20 ms at 3,000 and 65 ms at 5,421
+
+- **Where**: `src/app/canvas/widget.cpp:867-897` (`Widget::paintEvent`, the `State::DRAWING` branch), `src/core/view/pagelayout.cpp:26-41` (`pageLeft`, `widestPage`)
+- **Status**: proven (test)
+- **What is wrong**: while the pen is down, each paint event walks all pages and calls `layout.pageLeft(i)` for every one before it looks whether the page is in the repainted rect. `pageLeft` calls `widestPage()`, which walks all pages again. One repaint of 41 pixels therefore costs pages x pages steps.
+- **How it fails**: open a long document (ADR 0039-0041 name a stress file of 5,421 pages) and write. Measured on an optimized build, blank A4 pages, zoom 1 (what is on the pages does not matter, the cost is the loop): the repaint after one pen move takes 0.008 ms with 1 page, 0.03 ms with 100, 0.19 ms with 300, 0.55 ms with 500, 2.2 ms with 1,000, 8.6 ms with 2,000, 19.6 ms with 3,000 and 63 to 66 ms with 5,421 (four times the cost for twice the pages). So a 1,000-page textbook is not affected (2.2 ms is an eighth of a 60 Hz frame); ADR 0042's own goal for work on the GUI thread (8 ms) is passed at about 1,900 pages; at 60 Hz a frame is 16.7 ms: from about 2,800 pages (2,000 on a 120 Hz screen, fewer on a slower machine than this one) the GUI thread cannot repaint once per frame while writing, and at 5,421 pages the ink appears at about 15 frames a second and pen events queue behind the paints. The idle branch (lines 907-919) culls pages first and does not have this cost.
+- **Evidence**: `review/evidence/F-054/` (`tst_penpathcost.cpp`, function `repaintWhileDrawingDoesNotGrowWithThePageCount`, and the table of `bench` in `measured-optimized.txt`). `QT_QPA_PLATFORM=offscreen build-rel/bin/tst_penpathcost repaintWhileDrawingDoesNotGrowWithThePageCount`.
+- **Why it happens**: `for (size_t i = 0; i < buffers.size(); ++i) { ... const QRectF pageRect(layout.pageLeft(i), pageTop, page.pixelWidth(m_zoom, dpr) / dpr, ...); const QRectF rectTarget = pageRect.intersected(event->rect());` and `PageLayout::pageLeft`: `return (widestPage() - m_document.pages[pageNum].pixelWidth(m_zoom)) / 2;` with `widestPage()` a loop over `m_document.pages`. The comment above the loop ("Every page is copied, not just the one being drawn on") explains why all pages are visited, not why each visit is O(pages).
+- **Suggested fix**: test the page's vertical extent against `event->rect()` before anything else, as the idle branch does, and take `widestPage()` once before the loop (or give `PageLayout` cached page tops and the widest width, computed once per layout: see the design note on `PageLayout`). The same change removes the O(pages) part of the pen event itself (`layout.toPage` twice per move in `PenTool::move`, 0.006 ms -> 0.042 ms at 5,421 pages).
+- **Test to add**: in `tst_drawing`: with 3,000 blank pages, count the calls or bound the time of a paint event in `State::DRAWING` relative to the same with one page (the evidence function does the latter); ADR 0042's table should gain a row "repaint under the pen, 5,421 pages".
+- **Related**: ADR 0042 (its "one pen event" row measures the event without the repaint that follows; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is true as written, it says nothing about the page count); ADRs 0039-0041 (the 5,421-page stress file); F-053 (same branch); F-056.
+- **Format impact**: no
+- **Verification**: read the loop and `PageLayout::pageLeft`/`widestPage` (as described: pages x pages steps a paint event in the pen's branch only), rebuilt the test against the optimized build and re-ran it with rows added for 100, 500, 1,000 and 2,000 pages (README); the reviewer's figures reproduce (19.6 against 19.5 ms, 65.6 against 62.7 ms). Severity lowered from medium to low: nothing is lost, and up to 1,000 pages, the long document one meets, the cost is 2.2 ms and cannot be seen; it is plain to see only in documents of 3,000 pages and more, which are rare, though the project's own stress file is one of them. If the owner counts that file as supported use, this is medium.
+
+### F-055 · low · Canvas and drawing · The edge of a thick stroke is cut off on the screen until the pen is lifted, and a stroke that left the page looks different until then
+
+- **Where**: `src/app/canvas/tools/pentool.cpp:147-150` (the rect), `src/app/canvas/tools/pentool.cpp:91-97` and `:152-154` (part ended at the page edge)
+- **Status**: proven (test)
+- **What is wrong**: the rect repainted after a pen move is the box of the two pen positions grown by `int(penWidth * zoom / 2) + 2`. That leaves out (a) pressure: a segment is drawn up to 1.25 times the pen width (`m_maxWidthMultiplier`), so its half width is `0.625 * penWidth * zoom`; (b) one pixel on each side whenever the pen moves left or up, because `QRect(from, to).normalized()` swaps corners as `x1 = x2 + 1; x2 = x1 - 1`; (c) the whole stroke part that `finishStrokePart()` paints again (`paintStroke(m_pageNum, m_stroke, false)`) when the pen leaves the page with the tip still down: only the last segment's rect is repainted.
+- **How it fails**: (a) Very Thick pen (5.67 pt) at zoom 10 with full pressure: the stroke is 71 px wide, the repainted rect reaches 30 px from the pen's path, the ink 35.4 px: on the outside of every curve the outer 5 px are missing on the screen (flat cuts) until pen-up. It starts where `0.125 * penWidth * zoom > 2`, that is Very Thick from zoom 2.8 and Thick (2.26 pt) from zoom 7. 2,874 screen pixels were stale after a 120-move stroke at scale 1. (c) At zoom 1, draw out over the right page edge and back without lifting: the part before the edge is repainted in the page's picture in its final look but the screen keeps the thinner segment-by-segment look, except in rects repainted later; 2,249 pixels differ. Everything is right after pen-up (`PenTool::release` repaints all).
+- **Evidence**: `review/evidence/F-055/README.md`; the test is `review/evidence/F-053/tst_canvasrepaint.cpp`, functions `veryThickPenAtHighZoomIsRepaintedWhole` and `strokePartEndedAtThePageEdgeIsRepainted` (both fail at every scale).
+- **Why it happens**: `QRect updateRect(drawnFrom.toPoint(), drawnTo.toPoint()); const int rad = static_cast<int>(m_stroke.penWidth * m_host.zoom() / 2.0) + 2; updateRect = updateRect.normalized().adjusted(-rad, -rad, +rad, +rad);`. `PageRenderer::paintStroke` already computes a better box for its own bookkeeping (`pad = stroke.penWidth * zoom + 2.0`, `pagerenderer.cpp:731`), the pen tool does not use it.
+- **Suggested fix**: build the rect from `QRectF(drawnFrom, drawnTo).normalized()` grown by half the widest width of the segment (`penWidth * zoom * max(pressure) / 2`) plus 2 for antialiasing, then `toAlignedRect()`. After `finishStrokePart()` repaint the part's bounds (or do not paint the part a second time there: the document command draws it again at pen-up anyway). Better still, let `paintStroke` return the rect it touched and repaint exactly that.
+- **Test to add**: the two evidence functions, in `tst_drawing`: after pen moves with the events processed, the screen read back equals the screen after a full `update()`.
+- **Related**: F-053; ADR 0042.
+- **Format impact**: no
+- **Verification**: read `PenTool::move` and `finishStrokePart` (as quoted; `QRect::normalized()` does give up a pixel on each side when it swaps, and the pressure factor goes up to `m_maxWidthMultiplier = 1.25`); rebuilt and re-ran both functions at scale 1, where the comparison with `update()` is sound: 2,874 and 2,249 pixels, as claimed. Case (a) needs a thick pen, a high zoom and full pressure together, case (c) is the difference between the look segment by segment and the final look, which every stroke goes through at pen-up anyway; both heal at pen-up. Low kept.
+
+### F-056 · low · Canvas and drawing · A pen event costs more the longer the stroke already is: ten times ADR 0042's figure after 8,000 points
+
+- **Where**: `src/core/model/stroke.cpp:123-140` (`Stroke::paint` with `last == true`), called from `src/app/canvas/pagerenderer.cpp:726` for every pen move
+- **Status**: proven (test)
+- **What is wrong**: to draw the newest segment, `Stroke::paint` loops over all segments of the stroke, and for each one sets the pen's width, sets the pen on the painter (the painter shares the `QPen`, so `setWidthF` detaches and allocates) and, even for a solid line, computes a `QLineF` length for the dash offset. Only the last iteration draws. The cost of a pen event is linear in the points the stroke has, a whole stroke quadratic.
+- **How it fails**: measured on an optimized build: the first 800 moves of a stroke cost 0.012 ms each, moves 7,200 to 8,000 cost 0.108 ms each; in a 2,000-move stroke 0.006 ms at the start and 0.034 ms at the end. A long unbroken stroke (shading, a long underline with a 266 Hz pen: 8,000 points in 30 s) pays ten times ADR 0042's figure per event by its end. Still far below a frame, so nobody sees it today; it is the kind of per-event work the owner asked to have flagged, and it grows without bound with the stroke.
+- **Evidence**: `review/evidence/F-056/README.md`; the test is `review/evidence/F-054/tst_penpathcost.cpp`, function `penEventCostDoesNotGrowWithTheStroke`.
+- **Why it happens**: `for (int j = 1; j < points.length(); ++j) { ... pen.setWidthF(tmpPenWidth); painter.setPen(pen); if (last == false) { drawLine } else if (last == true && j == points.length() - 1) { drawLine } if (tmpPenWidth != 0) dashOffset += 1.0 / tmpPenWidth * QLineF(...).length(); }`.
+- **Suggested fix**: for `last`, start the loop at the last segment when the pattern is solid; for a dashed pattern keep the running dash offset in the caller (the pen tool) or in the stroke being drawn, so that it is not summed again from the start at each event.
+- **Test to add**: the evidence function in `tst_drawing` (cost of the last tenth of an 8,000-move stroke below three times the first tenth), or a count of `QPainter::setPen` calls through a recording paint device.
+- **Related**: ADR 0042 (table row "One pen event 0.009-0.022 ms"; its sentence "a pen event costs 0.01-0.02 ms whatever the page holds" is about the page and stays true; the stroke's own length is what it does not mention); F-054.
+- **Format impact**: no
+- **Verification**: read `Stroke::paint` (the loop sets the pen and sums the dash offset for every segment and draws only the last when `last` is true) and its only per-move caller `PageRenderer::paintStroke`; re-ran the evidence function on the optimized build: 0.0135 ms a move for the first 800 moves, 0.109 ms for the last 800 of 8,000, FAIL as claimed. Title corrected (the ADR is not contradicted). No effect a user can see; kept as low because the owner asked for per-event work to be flagged.
+
+### F-057 · low · Canvas and drawing · In a document of thousands of pages the last pages cannot be reached once the zoomed canvas is taller than 16,777,215 pixels
+
+- **Where**: `src/app/canvas/widget.cpp:130-152`, `:1856`, `:1921` (`resize(getWidgetGeometry().size())`), `src/core/view/pagelayout.cpp:69-79` (`PageLayout::canvasSize`)
+- **Status**: proven (test)
+- **What is wrong**: the canvas is one `QWidget` as tall as all pages together. Qt cuts a widget's size at `QWIDGETSIZE_MAX` (16,777,215) without a word, so everything below that height does not exist on the screen. Nothing in QInk checks or tells.
+- **How it fails**: 6,000 blank A4 pages at zoom 3.4 need 17,237,990 px; the widget is 16,777,215 px high. Scrolling, Last Page, the Pages panel and `scrollDocumentToPageNum` all end at page 5,840; pages 5,841 to 6,000 cannot be seen or written on until the user zooms out. For A4 pages the limit is passed when `pages x (842 x zoom + 10) > 16,777,225`: from 19,692 pages at zoom 1; at the zoom a document opens with (fit to width: 2.25 in a view 1,340 px wide, 3.1 in one of 1,850 px, 4.2 in one of 2,500 px) from about 8,800, 6,400 and 4,700 pages; from 1,991 pages at zoom 10, the largest zoom the interface gives (`MAX_ZOOM`; Zoom In, Ctrl+wheel and pinch all go through `Widget::setZoom`, which clamps to it). Seen the other way: 3,000 pages above zoom 6.6, and 5,421 pages (the stress file of ADRs 0039-0041) from zoom 3.67, which is one Zoom In step from fit-width in a 1,920 px window and less than fit-width in a 2,560 px one. A document of 1,000 A4 pages is never affected. Taller pages count for more. The limit is in logical pixels, so the display scale does not matter. The user is told nothing; zooming out brings the pages back, and nothing in the document is harmed. The page layout itself (`pageTop`, `pageAt`) still counts the cut pages, so page numbers and positions past the end disagree with what is shown.
+- **Evidence**: `review/evidence/F-057/` (`tst_canvaslimits.cpp`, function `lastPageCanBeReached`). `QT_QPA_PLATFORM=offscreen build/bin/tst_canvaslimits lastPageCanBeReached`.
+- **Why it happens**: `resize(getWidgetGeometry().size())` with `getWidgetGeometry()` = `QRect(QPoint(0, 0), pageLayout().canvasSize())`; `QWidget::resize` bounds the size by the maximum size, `QWIDGETSIZE_MAX` by default. `canvasSize()` sums the heights in an `int`, which is the next limit (2^31).
+- **Suggested fix**: for 1.0, bound the zoom by the document: in `Widget::setZoom` clamp to the largest zoom at which `canvasSize().height() <= QWIDGETSIZE_MAX`, and say so in the status bar when the bound is reached (also after pages are added). The real cure is a canvas that is not as tall as the document: a widget of the viewport's size (or a `QAbstractScrollArea` subclass) that maps a 64-bit scroll position to pages itself; with cached page tops this also answers F-054.
+- **Test to add**: the evidence function in `tst_commands` (canvas on a real `Widget`): after `pageLast()` in a 6,000-page document at zoom 3.4, `currentPage()` is the last page (or, with the zoom bound, the zoom is below 3.4 and the last page is reached).
+- **Related**: ADRs 0039-0041 (long documents are a stated goal); F-054; F-006 (page sizes from a file: one very tall page passes the same limit).
+- **Format impact**: no
+- **Verification**: read `resize(getWidgetGeometry().size())` at the three places and `PageLayout::canvasSize`; re-ran the evidence function (widget 16,777,215 px high where 17,237,990 are needed; the scroll bar ends at 16,776,631, and Last Page and `scrollDocumentToPageNum(last)` both end on page 5,840 of 6,000). Checked that the zoom is reached through the interface and what the largest zoom is (10; real-size zoom can exceed it only on a screen reporting over 360 logical pixels an inch with the calibration at its limit of 2). Page counts added for zoom 1, fit-width and 10. Severity lowered from medium to low: it takes 2,000 pages at the largest zoom, or 4,700 and more at the opening zoom on a large screen; zooming out is the way round, and nothing is lost. If the owner counts the 5,421-page stress file as supported use, this is medium: that file loses its last pages at an everyday zoom.
+
+### F-060 · low · Canvas and drawing · UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)
+
+- **Where**: `src/app/canvas/widget.cpp:1495`, `:1499` (`Widget::eventFilter`), `:1552` (`Widget::viewEvent`); the fixture at `tests/tst_commands.cpp:143` (and the same in `tests/tst_drawing.cpp`)
+- **Status**: proven (ASan)
+- **What is wrong**: `Widget` filters the events of `m_scrollArea->viewport()` and, for every event, calls `m_scrollArea->viewport()` again to compare. When the scroll area is destroyed as a visible top-level window, `~QWidget` hides it, the hide sends events (`WindowDeactivate`, `Hide`) to the viewport, and the filter then makes a member call on an object whose `QAbstractScrollArea` part is already destroyed. That is undefined behaviour by the letter (in practice harmless: `viewport()` is not virtual and reads the d-pointer, which lives until `~QObject`).
+- **How it fails**: only where the scroll area is a visible top-level window when it dies, which is what the tests' `Canvas` fixture does (`QScrollArea area;` by value, `area.show()`): the ASan+UBSan run prints the three reports in `tst_commands`, `tst_drawing` and `tst_commands_scaled`. Judged by reading and by test for the real window: `MainWindow` makes the scroll area its central widget (`mainwindow.cpp:150-151`), so it is never a top-level window; when the main window is hidden or closed the events reach the viewport while the scroll area is whole, and when the main window is destroyed its children are already hidden and get no such event. The evidence test shows no report for that ownership, closed first or destroyed while shown. Today the question does not even arise, as a closed `MainWindow` is never deleted (F-043). So: no user-visible effect; the cost is noise that hides real UBSan reports, and a trap for whoever embeds the canvas otherwise.
+- **Evidence**: `review/evidence/F-060/` (`tst_canvasteardown.cpp`, README with the report and stack). `UBSAN_OPTIONS=print_stacktrace=1 build-asan/bin/tst_canvasteardown scrollAreaIsTheWindow` prints the reports; `... scrollAreaIsTheCentralWidget` prints none.
+- **Why it happens**: `if (watched == m_scrollArea->viewport() && event->type() == QEvent::Paint)` (1495), `if (watched == m_scrollArea->viewport() && viewEvent(event))` (1499), `QWidget *viewport = m_scrollArea->viewport();` (1552). The canvas is a child of the viewport, so it is deleted only in `~QObject` of the viewport's parent chain, after `~QWidget` of the scroll area has hidden the window; `~Widget` does not take the filter off.
+- **Suggested fix**: remember the viewport once (`QPointer<QWidget> m_viewport` set in the constructor) and compare `watched == m_viewport`; `viewEvent` can use `static_cast<QWidget *>(watched)`. Or make the tests' fixture own the scroll area as `MainWindow` does. Either removes the nine reports.
+- **Test to add**: none new; the ASan+UBSan run of `tst_commands`, `tst_drawing` and `tst_commands_scaled` is the test (it should print no `runtime error`), best made a CI job with `-fno-sanitize-recover=undefined` once the reports are gone.
+- **Related**: F-043 (area 03: closed windows are never deleted; if that is fixed with `WA_DeleteOnClose`, windows will be destroyed after `close()`, which the evidence test shows to be clean); area 12 (tests): **this finding belongs to the Tests area**, the application cannot reach it (see Verification); the main session may move it there.
+- **Format impact**: no
+- **Verification**: rebuilt the evidence with ASan+UBSan and re-ran it: `scrollAreaIsTheWindow` prints the three reports (`widget.cpp:1495:34`, `1499:34`, `1552:39`), `scrollAreaIsTheCentralWidget` (closed then deleted, and deleted while shown) prints none. Checked by reading that no ownership of the application reaches it: the scroll area is always `new QScrollArea(this)` of a `MainWindow` (`mainwindow.cpp:150`), also for New Window and Clone Window (`:2124`, `:2133`); a `MainWindow` is never deleted (F-043), a window closed during a gesture or a glide is only hidden, and at quit `~QApplication` destroys the windows' native parts without running any destructor, so the scroll area is whole whenever its viewport gets an event. In `~QWidget` (Qt 6.8.3 `qwidget.cpp:1505-1579`) the only events sent before the children are deleted go to a widget that is a visible window (`close()`), or come from `sendSyntheticEnterLeave` for a visible child; a `MainWindow` deleted while shown hides first, so its scroll area is no longer visible when its turn comes. One order would reach it and does not occur in the application: deleting the scroll area alone while its window stays shown with the pointer over the canvas. So it is test-only: low, and a matter for the tests' fixture (or the one-line change in `Widget`).
+
+### F-062 · low · Canvas and drawing · Every pen, mouse and touch event asks the window system for the keyboard state
+
+- **Where**: `src/app/canvas/widget.cpp:1099` (`Widget::handlePointer`)
+- **Status**: unproven
+- **What is wrong**: each pointer event, moves included, calls `qApp->queryKeyboardModifiers()`. Unlike `keyboardModifiers()`, which returns what Qt already knows, this asks the platform: on X11 (xcb) it is a request to the X server and a wait for its answer, per pen event, on the GUI thread, on the path ADR 0042 measures in hundredths of a millisecond.
+- **How it fails**: nothing visible on a local, idle X server, and nothing at all on Windows and macOS. With a busy or remote X server (X over the network, a server busy drawing for another program) each pen event waits for a round trip, and a 266 Hz pen queues events behind it. The offscreen platform used for all measurements here answers at once, so ADR 0042's figures and mine do not contain this cost.
+- **Evidence**: none. To prove it: on an X11 session, run the pen benchmark of `review/evidence/F-054/tst_penpathcost.cpp` with `QT_QPA_PLATFORM=xcb` (the review's rules allow offscreen only) and compare with the call replaced by `event.modifiers`; or count the X requests per pen move with `xtrace`/`strace -c`.
+- **Why it happens**: `// Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.` followed by `const ToolEvent rawEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};`. In Qt 6.8.3 `QGuiApplication::queryKeyboardModifiers()` goes to the platform's key mapper. On xcb that is `QXcbKeyboard::queryKeyboardModifiers()` (`qxcbkeyboard.cpp:387-393`), which calls `QXcbCursor::queryPointer`, whose first statement is `auto reply = Q_XCB_REPLY(xcb_query_pointer, c->xcb_connection(), root);` (`qxcbcursor.cpp:562`): one request to the X server and a wait for its reply, each call. On Windows it is four `GetKeyState` calls (`qwindowskeymapper.cpp:1323-1332`), which read the thread's own key state; on macOS `NSEvent.modifierFlags` (`qapplekeymapper.mm:358`). The comment is out of date: the xcb plugin fills a tablet event's modifiers from the XInput event itself (`keyboard()->translateModifiers(ev->mods.effective)`, `qxcbconnection_xi2.cpp:1597` and `:1676`). The Wayland plugin is in another Qt module whose sources are not on the review machine; from memory it answers from the state it already holds, which was not checked.
+- **Suggested fix**: ask once at the press (and when a key event arrives while a gesture runs) and keep the answer for the moves, or use the event's own modifiers where the platform fills them and fall back to the query only at the press.
+- **Test to add**: in `tst_input`, a pen stroke with Shift held in the synthetic events' modifiers behaves as today (whatever the tools do with Shift), so that the change is safe; the cost itself needs the benchmark on xcb.
+- **Related**: ADR 0042 (pen path); area 07 (input); F-056.
+- **Format impact**: no
+- **Verification**: decided by reading Qt 6.8.3's platform plugins, lines above: a synchronous round trip to the X server for every pen, mouse and touch event on xcb, cheap on Windows and macOS, Wayland not checked (sources absent). Real on xcb, so kept; it stays `unproven` because the cost can only be measured on an X11 session, which the review's rules exclude. On a local X server a round trip is of the order of the pen event itself or a few times it, so low is right.
 
 ### F-002 · low · Tests · The tests do not compile without warnings under Clang (6 warnings), which the macOS job uses
 
@@ -1422,6 +1754,34 @@ FF-02, FF-07 and the parts of FF-06, FF-08 and FF-10 that change what is written
 - **Picture decoding is the widest untrusted surface (v02)**: documents are decoded by whatever image plugins are installed (F-017), the `qsvg` plugin ships (F-040), and an SVG both reads local files by path (F-040) and is a cheap pixel bomb (F-021). The single rule "a document's pictures are PNG or JPEG, told by signature, and nothing else" (F-017's fix) closes F-017, F-040, and the SVG arm of F-021 at once, and is the most valuable single change in this area.
 - **Two parsers for one question** (`pdfBackgroundSize`, F-007; and the byte-level cutting of ADR 0039's `XmlPieces`): wherever raw bytes are searched to predict what the XML reader will see, a crafted file can make the two disagree. The `XmlPieces` cut falls back to the single-thread reader in the cases I tried by reading (`<pdf`, non-UTF-8, content in the head), and a02fuzz compares the two readers by fuzzing; I found no disagreement there, but the pattern deserves a comment in the ADR.
 
+#### From `review/areas/03-threads.md`
+
+- **Let the compiler keep ADR 0040's promise.** The ADR says the compiler makes every change go
+  through `edit()`. It does not: a `const Page` gives out elements that are not `const`, and
+  two of `Element`'s virtual functions that only read (`toXml`, `containedInPolygon`) are not
+  `const`. F-041 is what slipped through. With `const` elements from
+  a `const` page, the next such slip is a compile error instead of a race.
+- **Exceptions on worker threads.** Only the qpdf part of `PdfExport::write` catches
+  (`pdfexport.cpp`, `catch (const std::exception &)`). A `std::bad_alloc` (or anything else)
+  thrown in a read-pool task (`ReadThreads::run`: `readPiece`, `notesOf`), in the function
+  `BackgroundOpen` runs, in `PdfRenderQueue::run` (a `std::thread`), in `PageDrawQueue::work` or
+  in a writer job ends the whole application with `std::terminate`. On the window's thread that
+  is no different, but opening, exporting and saving a very large document are exactly where a
+  big allocation fails, and there the other windows and their unsaved work go down with it. A
+  `try`/`catch` at the top of those jobs that fails the one operation ("not enough memory to open
+  this file") would be cheap. Not proven by a test (I did not inject allocation failures).
+- **The password prompt is asked while a lock is held.** `readPagePart` (`document.cpp`) holds
+  `reading.pdfsLock` across `Pdf::open(..., reading.prompt)`, so while the user types a password
+  every other pool thread that needs a PDF waits. No deadlock (the prompt runs on the window's
+  thread, which holds no lock), only idle threads; taking the prompt out of the lock would need
+  a second look-up after it.
+- **`PdfRenderQueue::run` destroys poppler documents under `m_mutex`** (`std::erase_if(readers, ...)`):
+  the window's thread can wait in `request()` for as long as closing a large PDF takes.
+- **`unshared()` in `text.cpp`** (ADR 0041) makes a font of its own with
+  `own.fromString(font.toString())`. If `fromString` fails (I did not find an input that makes
+  it fail), `own` stays a default font that shares the application font's data; the ADR's
+  reason for the copy would then not hold for that text. Unverified, noted only.
+
 #### From `review/areas/04-model-undo.md`
 
 1. **Redo of a merged move is not bit-exact.** `TransformSelectionCommand::undo` restores a kept
@@ -1457,6 +1817,35 @@ FF-02, FF-07 and the parts of FF-06, FF-08 and FF-10 that change what is written
 6. **`ReleaseSelectionCommand::redo` reads the page from the editor's selection into a local
    `pageNum` that hides the member** `undo` uses (`commands.cpp:149–182`). Both are equal on every
    path, so it is only confusing.
+
+#### From `review/areas/05-canvas-drawing.md`
+
+Proposals, not bugs.
+
+- **`PageLayout` computes everything from the pages each time.** `pageTop` walks the pages before,
+  `pageLeft`, `widestPage`, `pageAt` and `canvasSize` walk all pages, and a `PageLayout` is made
+  for nearly every question. That is fine for 50 pages and is the root of F-054 and of the
+  O(pages) part of each pen event. A layout that keeps the page tops and the widest width,
+  remade when the document's revision or the zoom changes, makes every question O(1) or
+  O(log pages) and costs 8 bytes a page.
+- **Two paint branches.** `paintEvent` places and copies pages twice, once for `State::DRAWING`
+  and once for everything else. F-054 exists only because the drawing branch does it
+  differently, and F-053 is worse for it. One function that paints a page with the event's clip,
+  used by both, would remove F-054 (the raster engine clips per span, so the small repaint stays
+  cheap); for F-053 that function must also put the page's picture on a whole device pixel
+  (verifier: without that, Qt itself places a picture at a fractional position differently
+  from one paint event to the next).
+- **One picture per whole page at zoom x display scale** (ADR 0042, CLAUDE.md). It makes the pen
+  path simple, and it makes memory a product of page size, zoom and scale (F-059, F-006). A
+  bound on the picture's pixels with stretching beyond it keeps the architecture; tiles or a
+  picture of the visible part would be the real answer for zoom 10 on a 200 % display, and need
+  the owner's decision.
+- **The canvas as one widget as tall as the document** inside a `QScrollArea` (F-057) limits
+  pages x zoom. Scrolling handled by the canvas itself would lift that and would also let the
+  canvas sit on whole device pixels at fractional scales.
+- **The selection's picture** (F-058) is a second, larger copy of the selected ink kept only so
+  that dragging is cheap. Drawing the selected elements through a painter transform while they
+  are few, and a bounded picture when they are many, would do without the 2 x factor.
 
 #### From `review/areas/14-format-freeze.md`
 
@@ -1527,6 +1916,52 @@ Nothing of its own; see `review/tools.md` for the builds and runs.
 - **Deep XML nesting and quadratic inputs**: entity expansion is refused by `QXmlStreamReader` (tested: a billion-laughs `.qink` is refused in 54 ms). Deeply nested elements and very long attribute lists were not timed.
 - **Not read**: `recoverywriter`, the rest of `mainwindow.cpp` and `widget.cpp` outside the lines listed under "Files read", `docs/line-based-file-format.md` (a01's F-027 covers it).
 
+#### From `review/areas/03-threads.md`
+
+- Read only in part: `src/app/canvas/widget.cpp` (lines 980-2585 not read: the zoom, settle and
+  pixel-ratio paths that ask the queues for pages), `src/app/ui/mainwindow.cpp` outside the
+  ranges listed, `src/core/formats/recovery.cpp` and `xopp.cpp` outside the ranges listed. Not
+  read: `src/app/panels/savedlist.cpp`, `snippetstore.cpp`, `src/core/model/selection.cpp`,
+  `strokeoutline.cpp`, `src/core/formats/gzip.cpp`.
+- The first TSan run (Qt not instrumented, about 20,000 reports) was not triaged group by group;
+  see "TSan triage".
+- Stale results, shutdown and deadlocks were judged by reading and by the suite's own tests under
+  TSan. I wrote no stress tests of my own for: destroying a `Widget`, `PageDrawQueue` or
+  `PdfRenderQueue` with work queued; replacing the document with results in flight; a PDF export
+  while the same pages are drawn; two documents sharing pictures, fonts and PDF sources painted
+  on several threads. The usage budget ran out before these.
+- `tst_commands`, `tst_commands_scaled`, `tst_input` and `tst_input_scaled` under TSan with the
+  instrumented Qt were run once by the main session only (I triaged their reports); `tst_fileformat`
+  once by me; no ASan runs of lifetime scenarios beyond the F-041 evidence.
+- Linux only: nothing was run on macOS or Windows, where thread priorities, the native file
+  dialog and the frame clock differ.
+
+Added by the verifier (v03), so that the final report can say it plainly:
+
+- **Nobody read the files listed above as not read or read in part**; the verifier read only
+  what the two findings, the triage and the spot-checks needed (listed under "Files read").
+- **Nobody triaged the first TSan run** (Qt not instrumented, about 20,000 reports, 76 groups in
+  the part that was grouped). It is set aside as noise on the strength of the second run only.
+- **Of the four "answered by reading" claims, two were re-checked**: shutdown (found wrong and
+  corrected, see "Shutdown" and F-043) and the copy-on-write of `PageList::edit` (holds, by
+  reading). "No stale result gets through" and "no deadlock" rest on the reviewer's reading
+  alone, with no stress test by anyone.
+- **What happens at quit in the application is tested by nothing**: the suite destroys its
+  windows, the application never does. A crash at quit while pages are being drawn or a PDF
+  page is being rendered is possible by reading and was not reproduced (12 runs of
+  `/opt/qink-review/scratch/v03/src/quit_while_drawing.cpp`, a scratch program not kept as
+  evidence: no worker was busy when `exec()` returned).
+- **F-041**: not shown in a run: garbage actually written into a file (the crash in the next
+  write was shown instead), effect (3) on a painting thread, and the two-window case with the
+  windows' own timers (the evidence starts both writers in the same instant). The odds per
+  write in the application are an estimate, not a measurement.
+- **F-043**: the memory kept by a closed window that showed a large PDF was not measured.
+- **TSan with the instrumented Qt**: in the suite run `tst_input` was killed after 134 s
+  (probably memory) and finished only in its separate run; the verifier re-ran under it only
+  the F-041 evidence. Qt's platform and image plugins were not checked for time or environment
+  calls.
+- Exceptions on worker threads (Design notes) were not tested by anyone.
+
 #### From `review/areas/04-model-undo.md`
 
 **What the claim "undo is exact" rests on, and what it does not** (corrected by the verifier after
@@ -1579,6 +2014,39 @@ Otherwise not covered:
   offscreen platform never reports that QInk owns the clipboard (the Copy Page form was run).
   The files in "Files read" were not all read again; the verifier read the lines each finding
   names, their callers, and the random test.
+
+#### From `review/areas/05-canvas-drawing.md`
+
+- **Other platforms**: every proof ran on the offscreen platform. F-053 depends on the raster
+  paint engine, which xcb, Wayland and Windows windows use as well; it was not seen on a real
+  screen, and how strongly a 1-pixel step shows on a given panel was not judged by eye.
+  F-062 could not be measured at all (it needs xcb); the verifier settled it by reading Qt's
+  xcb, Windows and macOS plugins; the Wayland plugin's sources were not on the machine.
+- **A change of display scale while running** (`QEvent::DevicePixelRatioChange`, a window moved
+  between screens): read only. The handler asks for all pages again and returns early while the
+  zoom settles; the offscreen platform has one screen of a fixed scale, so it was not exercised.
+  (Verifier, by reading: `Widget::event`, `widget.cpp:1484`, calls `updateAllPageBuffers()`,
+  whose `renderSettings()` carry the new ratio, so `PageRenderer::requestPages` drops the
+  regions and draws every page in view again; until then both paint branches stretch the old
+  picture; `ToolOverlay::fit` compares the ratio too. Nothing wrong seen. The selection's
+  picture does not depend on the ratio at all, which is F-058.)
+- **Out of memory** (null pixmaps and images, F-059's last part): from reading only, by the
+  reviewer and again by the verifier (same conclusion: blank paper and no ink shown, no null
+  picture dereferenced; see F-059's Verification).
+- **`pagedrawqueue.cpp` and `pdfrenderqueue.cpp`**: their interfaces only (area 03 has them).
+  PDF page backgrounds on the canvas, and `pdfPictureReady` arriving while a zoom settles, were
+  not tested.
+- **Ruler and real-size maths** (`ruler.cpp`, `rulerlayer.cpp`, `realsize.cpp`): read once, no
+  defect noted, nothing run beyond the project's own `tst_ruler`.
+- **Re-entrancy** (a dialog or the quick menu opened from a press, `setDocument` during a
+  gesture, a glide or a text edit): read in the first pass without a defect noted; not exercised
+  by tests of mine.
+- **Kinetic scrolling, pinch zoom, the hand tool, the scroll position kept across a zoom**: read
+  only.
+- **`docs/QInkDoc.md`**: its statements about zoom and the canvas were not compared with the code.
+- **The tools' own logic** (area 06), **input** (area 07), **thumbnails and panels** (area 08).
+- **Debug-build timings**: not used; all times are from the optimized build in the review's
+  scratch folder.
 
 #### From `review/areas/14-format-freeze.md`
 

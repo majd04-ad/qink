@@ -169,5 +169,13 @@
   },
   "_unused": {
     "F-022": "taken by a second reviewer for the defect that is F-004 and never used"
+  },
+  "F-041": {
+    "fix_group": "G-09",
+    "depends_on": []
+  },
+  "F-043": {
+    "fix_group": "G-09",
+    "depends_on": []
   }
 }

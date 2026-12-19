@@ -226,6 +226,35 @@
     "format_impact": true
   },
   {
+    "id": "F-041",
+    "severity": "high",
+    "area": "Threads",
+    "title": "Writing a save or a recovery copy changes the strokes the window is still using: a stroke can end up pointing into freed memory, and two windows of one document writing at once crash",
+    "where": [
+      "src/core/model/stroke.cpp:329",
+      "src/core/model/document.cpp:777",
+      "src/core/formats/recovery.cpp:304",
+      "src/core/formats/recoverywriter.cpp:170",
+      "src/core/model/element.h:25",
+      "src/core/model/page.h:81",
+      "src/core/model/pagelist.cpp:36",
+      "page.cpp:37",
+      "stroke.cpp:61",
+      "src/app/canvas/widget.cpp:238"
+    ],
+    "status": "proven (ASan)",
+    "evidence": "review/evidence/F-041/",
+    "fix_group": "G-09",
+    "depends_on": [],
+    "related": [
+      "F-018",
+      "ADR 0032",
+      "ADR 0040",
+      "CLAUDE.md section 4"
+    ],
+    "format_impact": false
+  },
+  {
     "id": "F-012",
     "severity": "medium",
     "area": "Saving and loading",
@@ -382,6 +411,75 @@
     "related": [
       "ADR 0011",
       "ADR 0030"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-053",
+    "severity": "medium",
+    "area": "Canvas and drawing",
+    "title": "On a display scaled 125 %, 150 %, 175 % or 250 %, writing that is already there jumps by a pixel in the areas repainted while one writes or draws a shape",
+    "where": [
+      "src/app/canvas/widget.cpp:870-889"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-053/tst_repaintvsidle.cpp",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-054",
+      "F-055",
+      "ADR 0042",
+      "CLAUDE.md section 5"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-058",
+    "severity": "medium",
+    "area": "Canvas and drawing",
+    "title": "Select All at a high zoom takes hundreds of megabytes and stops the window for over a second; on a 250 % display the selected ink is blurred",
+    "where": [
+      "src/core/model/selection.cpp:177-189",
+      "src/app/canvas/widget.cpp"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-058/README.md",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-006",
+      "F-021",
+      "F-059",
+      "ADR 0042",
+      "CLAUDE.md section 5"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-059",
+    "severity": "medium",
+    "area": "Canvas and drawing",
+    "title": "At the largest zoom one visible A4 page takes 800 MB on a 200 % display and 1.25 GB at 250 %: visible pages have no memory limit",
+    "where": [
+      "src/app/canvas/pagerenderer.cpp:175-186",
+      "src/core/model/page.cpp",
+      "Page::pixelWidth/pixelHeight",
+      "src/app/canvas/pagerenderer.h:44",
+      "src/app/canvas/tools/tooloverlay.cpp:21",
+      "renderer.emptyOverlay(pageNum)"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-059/README.md",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-006",
+      "F-018",
+      "F-021",
+      "F-058",
+      "ADR 0042",
+      "CLAUDE.md section 1"
     ],
     "format_impact": false
   },
@@ -658,6 +756,26 @@
     "format_impact": false
   },
   {
+    "id": "F-043",
+    "severity": "low",
+    "area": "Threads",
+    "title": "A closed window is never deleted: its document, its page pictures and its PDF threads stay until QInk quits",
+    "where": [
+      "src/app/ui/mainwindow.cpp:1955-1984",
+      "src/main.cpp:25"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-043/",
+    "fix_group": "G-09",
+    "depends_on": [],
+    "related": [
+      "ADR 0034",
+      "ADR 0042",
+      "CLAUDE.md section 4"
+    ],
+    "format_impact": false
+  },
+  {
     "id": "F-035",
     "severity": "low",
     "area": "Document model and undo",
@@ -721,6 +839,123 @@
     "depends_on": [],
     "related": [
       "F-018"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-054",
+    "severity": "low",
+    "area": "Canvas and drawing",
+    "title": "In a document of several thousand pages the ink lags behind the pen: every repaint while the pen is down costs 2 ms at 1,000 pages, 20 ms at 3,000 and 65 ms at 5,421",
+    "where": [
+      "src/app/canvas/widget.cpp:867-897",
+      "src/core/view/pagelayout.cpp:26-41"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-054/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-053",
+      "F-056",
+      "ADR 0039",
+      "ADR 0042"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-055",
+    "severity": "low",
+    "area": "Canvas and drawing",
+    "title": "The edge of a thick stroke is cut off on the screen until the pen is lifted, and a stroke that left the page looks different until then",
+    "where": [
+      "src/app/canvas/tools/pentool.cpp:147-150",
+      "src/app/canvas/tools/pentool.cpp:91-97"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-055/README.md",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-053",
+      "ADR 0042"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-056",
+    "severity": "low",
+    "area": "Canvas and drawing",
+    "title": "A pen event costs more the longer the stroke already is: ten times ADR 0042's figure after 8,000 points",
+    "where": [
+      "src/core/model/stroke.cpp:123-140",
+      "src/app/canvas/pagerenderer.cpp:726"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-056/README.md",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-054",
+      "ADR 0042"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-057",
+    "severity": "low",
+    "area": "Canvas and drawing",
+    "title": "In a document of thousands of pages the last pages cannot be reached once the zoomed canvas is taller than 16,777,215 pixels",
+    "where": [
+      "src/app/canvas/widget.cpp:130-152",
+      "resize(getWidgetGeometry().size())",
+      "src/core/view/pagelayout.cpp:69-79"
+    ],
+    "status": "proven (test)",
+    "evidence": "review/evidence/F-057/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-006",
+      "F-054",
+      "ADR 0039"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-060",
+    "severity": "low",
+    "area": "Canvas and drawing",
+    "title": "UBSan reports in three test programs: the canvas' event filter calls into its scroll area while the scroll area is being destroyed (the application itself does not reach it)",
+    "where": [
+      "src/app/canvas/widget.cpp:1495",
+      "tests/tst_commands.cpp:143",
+      "tests/tst_drawing.cpp"
+    ],
+    "status": "proven (ASan)",
+    "evidence": "review/evidence/F-060/",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-043"
+    ],
+    "format_impact": false
+  },
+  {
+    "id": "F-062",
+    "severity": "low",
+    "area": "Canvas and drawing",
+    "title": "Every pen, mouse and touch event asks the window system for the keyboard state",
+    "where": [
+      "src/app/canvas/widget.cpp:1099"
+    ],
+    "status": "unproven",
+    "evidence": "review/evidence/F-054/tst_penpathcost.cpp",
+    "fix_group": "",
+    "depends_on": [],
+    "related": [
+      "F-056",
+      "ADR 0042"
     ],
     "format_impact": false
   },

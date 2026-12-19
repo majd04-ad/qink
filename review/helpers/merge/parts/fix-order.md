@@ -13,4 +13,5 @@ Fix one group on one small branch at a time, in this order. Inside a group, fix 
 | G-06 | Recovery copies: gaps and silent failures | F-014, F-015, F-030, F-033 | |
 | G-07 | Xournal++ export fidelity | F-031, F-032 | |
 | G-08 | Undo steps and the model's traps | F-034, F-035, F-036, F-037, F-038 | |
+| G-09 | Threads and the life of a window: writing a file must not change shared pages; a closed window is deleted | F-041, F-043 | |
 | G-20 | The tests themselves | F-001, F-003, F-002 | |
