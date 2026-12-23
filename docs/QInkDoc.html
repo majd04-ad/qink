@@ -237,7 +237,7 @@ start, with the pen, the mouse or a finger, and click or tap outside the
 text to finish. Click or tap on existing text to change it. On a touch
 screen the on-screen keyboard comes up while you write, where your
 system has one, such as Plasma's, and goes away when you finish. Choose
-the font with <b>Tools › Select Font</b>.</td>
+the font with <b>Tools › Select Font…</b>.</td>
 </tr>
 <tr>
 <td
@@ -260,10 +260,11 @@ style="text-align: center;"><img src="../artwork/toolbar/edit-select-lasso.svg" 
 <td style="text-align: left;">Select</td>
 <td style="text-align: left;">Draw a loop around what you want to
 select. Drawn clockwise, it selects everything it touches; drawn
-counterclockwise, only what lies wholly inside it. Selected strokes,
-text and images can be moved, resized, rotated, copied, cut, and
-deleted. Let go outside its page, a selection comes back far enough to
-be seen.</td>
+counterclockwise, only what lies wholly inside it. A tap selects what is
+under the pen, and <b>Edit › Select All</b> everything on the page.
+Selected strokes, text and images can be moved, resized, rotated,
+copied, cut, and deleted. Let go outside its page, a selection comes
+back far enough to be seen.</td>
 </tr>
 <tr>
 <td
@@ -271,7 +272,7 @@ style="text-align: center;"><img src="../artwork/toolbar/select-rectangular.svg"
 <td style="text-align: left;">Rectangular Select</td>
 <td style="text-align: left;">Select with a rectangle. Drag to the right
 to select only what lies wholly inside it, or to the left to also select
-what it touches.</td>
+what it touches. A tap selects what is under the pen.</td>
 </tr>
 <tr>
 <td
@@ -386,6 +387,40 @@ square, ellipse, circle, both triangles and a polygon you close. Lines,
 arrows, axes and a polygon left open are not filled. QInk remembers your
 choice. Filled shapes and flat or square line ends from Xournal++
 documents keep their look in QInk and when exported again.</p>
+<p><strong>Color, width, pattern and cursor</strong></p>
+<p>The toolbar has eleven colors: black, red, green, blue, gray, light
+blue, light green, magenta, orange, yellow and white. <b>Tools › Pen
+Width</b> has the widths, from Very Fine to Very Thick, and <b>Tools ›
+Line Pattern</b> the lines: solid, dashed, dash and dot, or dotted. They
+count for what you draw next with the Pen, the Highlighter and the
+Shapes. While something is selected, choosing a color, a width, a
+pattern or a font changes the selection too; one undo takes that
+back.</p>
+<p><b>Tools › Pen Cursor</b> chooses what the pointer looks like with
+the Pen: a pencil or a dot.</p>
+<p><strong>Working with a selection</strong></p>
+<ul>
+<li>Drag it to move it. Drag an edge or a corner of the box around it to
+make it larger or smaller, and the circle above the box to turn it.
+<b>Edit › Rotate…</b> turns it by the degrees you type. With <b>View ›
+Snap to Grid</b> on, it moves from one point of the grid to the next and
+turns in steps of 5°.</li>
+<li><b>Edit › To the Back</b> puts it under everything else on its page,
+for example a picture under what you wrote on it.</li>
+<li><b>Delete</b>, <b>Cut</b> and <b>Copy</b> are in the Edit menu, on
+the toolbar and in the quick menu. <b>Paste</b> puts what you copied in
+the middle of the view, selected, so you can move it at once.</li>
+</ul>
+<p><strong>Pictures and text from other programs</strong></p>
+<p>To put a photo of the blackboard on a page, drag its file from your
+file manager onto the page, or copy the picture in another program and
+choose <b>Edit › Paste Image</b>. It comes in at half its size and
+selected, so you can move and resize it at once. QInk reads PNG, JPEG
+and the other kinds of picture your system's Qt reads; it keeps a JPEG
+or PNG file as it is, and shows a photo upright.</p>
+<p><b>Edit › Paste Text</b> puts text copied in another program on the
+page, selected too, so that <b>Tools › Select Font…</b> gives it the
+font you want.</p>
 <p><strong>Pressure</strong></p>
 <p><img src="../artwork/toolbar/draw-brush.svg" width="32" alt="Pressure">
 <strong>Pressure</strong>, on the toolbar after the pen widths, in
@@ -419,7 +454,7 @@ the tool the button lends, whichever end it is.</p>
 entry for each of the eraser end, the first side button, the second side
 button and Press and Hold. Each can:</p>
 <ul>
-<li>lend any tool while it is held;</li>
+<li>lend a tool while it is held: any but the Polygon;</li>
 <li>open the quick menu;</li>
 <li>undo the last change;</li>
 <li>do nothing.</li>
@@ -438,6 +473,38 @@ as on many 2-in-1 laptops, reaches the quick menu this way.</li>
 <li><strong>Pens with fewer buttons:</strong> if your pen lacks some of
 the buttons, their entries simply do nothing.</li>
 </ul>
+<p><strong>Quick menu</strong></p>
+<p>The quick menu opens where the pen is, with what you need most, so
+that you need not reach for the toolbar:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;"></th>
+<th style="text-align: left;">In the quick menu</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Tools</td>
+<td style="text-align: left;">Pen, Highlighter, Line, Circle, Rectangle,
+Text, Eraser, Stroke Eraser, Select, Rectangular Select, Hand</td>
+</tr>
+<tr>
+<td style="text-align: left;">Colors</td>
+<td style="text-align: left;">black, red, green, blue, gray, light
+blue</td>
+</tr>
+<tr>
+<td style="text-align: left;">Edit</td>
+<td style="text-align: left;">Undo, Redo, Cut, Copy, Paste, Delete</td>
+</tr>
+<tr>
+<td style="text-align: left;">View and pen</td>
+<td style="text-align: left;">Full Screen, Snap to Grid, Pressure</td>
+</tr>
+</tbody>
+</table>
+<p>Tap beside it to close it without choosing anything.</p>
 <p><strong>Touch and zoom</strong></p>
 <p>On a touch screen, drag one finger to move the document. Pinch two
 fingers apart or together to zoom in or out around the point between
@@ -472,12 +539,12 @@ view may show its paper for a moment before its ink. A very long
 document, of one or two thousand pages and more, zooms in less far than
 a short one, so that its last page can still be reached; the status bar
 says so.</p>
-<p>At 100%, a page shows at its paper's real size: an A4 page is as wide
-on the screen as a sheet of A4. QInk reads the size of the screen from
-your system. If a ruler held against the screen disagrees, choose
-<b>View › Calibrate Real Size…</b> and move the slider until the line is
-10 cm long by the ruler; QInk remembers this for each screen. <b>View ›
-Real Size</b> zooms to 100%.</p>
+<p>You can zoom from 10% to 1000%. At 100%, a page shows at its paper's
+real size: an A4 page is as wide on the screen as a sheet of A4. QInk
+reads the size of the screen from your system. If a ruler held against
+the screen disagrees, choose <b>View › Calibrate Real Size…</b> and move
+the slider until the line is 10 cm long by the ruler; QInk remembers
+this for each screen. <b>View › Real Size</b> zooms to 100%.</p>
 <p><strong>Ruler</strong></p>
 <p><b>View › Ruler</b> (<kbd>Shift</kbd>+<kbd>R</kbd>) lays a ruler on
 the page in the middle of the view; choose it again to put the ruler
@@ -502,8 +569,22 @@ ruler never catches the pen by accident. The other tools ignore the
 ruler.</p>
 <p>The ruler is not part of the document: it is not saved, printed or
 exported, and starting or opening a document puts it away.</p>
+<p><strong>Pages</strong></p>
+<p>A new document has one page. The <b>Page</b> menu adds pages: <b>New
+Page Before</b>, <b>New Page After</b>, <b>New Page at Beginning</b> and
+<b>New Page at End</b>. The <b>Add Page</b> button on the toolbar adds
+one after the page you are on; its arrow offers the other places.
+<b>Page › Remove Current Page</b> takes the page away with all that is
+on it; the last page left cannot be removed. Each is one undo.</p>
+<p><b>First Page</b>, <b>Page Up</b>, <b>Page Down</b> and <b>Last
+Page</b> on the toolbar go through the document. On the last page,
+<b>Page Down</b> adds a new page after it, also with the <kbd>Down</kbd>
+key, so that you can write on without stopping; the button says <b>Page
+Down (Add Page)</b> there. One undo takes the page away again.</p>
+<p>To see every page, and to move, copy and duplicate pages, use the
+Side Panel (below).</p>
 <p><strong>Paper</strong></p>
-<p>Each page has its own paper, chosen in <b>Page › Page Settings</b>
+<p>Each page has its own paper, chosen in <b>Page › Page Settings…</b>
 under <b>Paper</b>. These are Xournal++'s papers, drawn as Xournal++
 draws them: Plain, Ruled, Ruled with vertical line (on the left or on
 the right), Staves, Graph, Dotted, Isometric Dotted, Isometric Graph,
@@ -584,9 +665,21 @@ draws (the pen width, the line pattern unless it is solid, the pressure
 for the pen, the fill for a shape with an inside, the font and size for
 text); the page in view out of all pages, its paper (A4, Letter and the
 other sizes of the page settings, or its size in millimetres) and the
-zoom; and <b>Saved</b>, <b>Unsaved</b> or <b>Saving…</b>. It only shows:
+zoom; and whether the document is saved: <b>New</b> (nothing to save
+yet), <b>Saved</b>, <b>Unsaved</b> or <b>Saving…</b>. It only shows:
 nothing in it can be clicked. A tool a pen button lends while you hold
 it is not shown. <kbd>S</kbd> shows and hides it.</p>
+<p><strong>Windows</strong></p>
+<p><b>File › New Window</b> opens an empty window, and <b>File › Clone
+Window</b> one with a copy of this window's document, at the same place.
+The copy has no file yet: Save asks where. The windows do not follow
+each other: what you write in one is not in the other.</p>
+<p><b>Exit</b> closes every window. If any has unsaved work, QInk asks
+about each first, and closes nothing until all have an answer:
+<b>Cancel</b> at any of them leaves every window open.</p>
+<p><b>View › Toolbar</b>, <b>Status Bar</b> and <b>Full Screen</b> give
+the page more room. If the toolbar is gone, <kbd>T</kbd> brings it
+back.</p>
 <p><strong>Files</strong></p>
 <p>QInk saves your documents as <code>.qink</code> files. A
 <code>.qink</code> file is a ZIP archive: the pages, with their strokes
@@ -626,20 +719,24 @@ lost: <b>Save</b> asks for another name.</p>
 <p>Saving never holds you up: you can keep writing while QInk writes the
 file, and the status bar says <b>Saving…</b> until it is written. What
 you write meanwhile is not in it, so the document stays unsaved. If the
-file cannot be written, QInk says so and the document keeps its changes,
-and its copy (below). Closing a window, or opening or starting another
-document, waits for a save under way first.</p>
+file cannot be written, QInk says so, the file stays as it was, and the
+document keeps its changes, and its copy (below). Closing a window, or
+opening or starting another document, waits for a save under way
+first.</p>
 <p>Opening never holds the window up either: a file that takes a while
 to open, such as a large PDF or a document of many pages, shows how far
 it has come, and <b>Cancel</b> stops opening it and leaves the window as
 it was (if stopping takes a moment, QInk says "Stopping…"). While a file
 opens, the windows wait for it, and closing one stops opening the file,
 then closes the window.</p>
+<p>Choose several files in your file manager and open them with QInk, or
+type <code>qink lecture.qink notes.pdf</code> in a terminal: each gets a
+window of its own. A file that cannot be opened is named, with the
+reason. <code>qink --help</code> and <code>qink --version</code> say how
+to start QInk and which version you have; so does <b>Help ›
+About</b>.</p>
 <p><strong>PDFs</strong></p>
-<p>Choose several files in your file manager and open them with QInk:
-each gets a window of its own. A file that cannot be opened is named,
-with the reason.</p>
-<p><b>File › Open file</b> opens a PDF as a new document to write on:
+<p><b>File › Open File…</b> opens a PDF as a new document to write on:
 one page for each page of the PDF, at its size, with the PDF under your
 notes. <b>File › Insert PDF…</b> adds every page of a PDF after the page
 you are on; one undo takes them away. A document can show any number of
@@ -648,7 +745,7 @@ pictures and annotations stay as they are.</p>
 <p>A document opened from a PDF is not saved yet: Save asks where. The
 PDF is kept inside the <code>.qink</code> file, so the file opens
 without the PDF beside it. A page you add after a PDF page takes its
-size, with plain paper; <b>Page Settings</b> cannot change a PDF page's
+size, with plain paper; <b>Page Settings…</b> cannot change a PDF page's
 size or paper. Duplicated, copied and pasted PDF pages keep their PDF,
 also when pasted into another document.</p>
 <p>A PDF with a password asks for it each time it is opened, also when
@@ -660,7 +757,7 @@ scrolling never wait for them: a page may show its paper for a moment
 before its PDF appears, and after zooming it sharpens a moment later.
 Nothing new is drawn into a page while your pen is on it. A PDF page
 QInk cannot draw shows its paper.</p>
-<p><b>File › Export PDF</b> writes the document as a PDF: each PDF page
+<p><b>File › Export PDF…</b> writes the document as a PDF: each PDF page
 is the original page, its text, links and annotations kept, with your
 notes laid over it; other pages are your notes on their paper. Exported
 from a PDF with a password, the export needs the same password. A
@@ -672,6 +769,15 @@ complete. If the export fails, QInk says why.</p>
 an export that takes a while shows how far it has come, and
 <b>Cancel</b> stops it and leaves no file, and any file of that name as
 it was. While a document is exported, its window waits for it.</p>
+<p><strong>Xournal++ and Xournal</strong></p>
+<p><b>File › Import Xournal++ or Xournal File…</b> opens a
+<code>.xopp</code> or <code>.xoj</code> file as a new document, and so
+does <b>File › Open File…</b>; the file itself is never changed. <b>File
+› Export Xournal++ File…</b> writes the document as a <code>.xopp</code>
+file. QInk and Xournal++ do not have all the same things: layers become
+one, for example, and recordings and LaTeX formulas are left out or
+become pictures. Each time something could not be kept, QInk lists
+what.</p>
 <p>A Xournal++ document drawn on a PDF opens with its PDF if the PDF is
 where the document says, or beside the document under the same name. If
 that is outside the document's folder, QInk shows you where and asks
@@ -708,9 +814,49 @@ later: if you discarded something by mistake, open it from there. It
 opens as a document not saved yet, and Save asks where to keep it.
 Discard closes the window at once, so the copy may lack what you wrote
 in the last seconds before it. A copy of a document that shows PDFs
-keeps them in a folder beside it, named as the copy with
-<code>.pdfs</code> at the end, each PDF written once rather than with
-every copy; the folder goes wherever its copy goes.</p>
+keeps them in a folder beside it, with the copy's name and
+<code>.pdfs</code> in place of <code>.qink</code>, each PDF written once
+rather than with every copy; the folder goes wherever its copy goes.</p>
+<p><strong>Where QInk keeps things</strong></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;"></th>
+<th style="text-align: left;">Linux</th>
+<th style="text-align: left;">macOS</th>
+<th style="text-align: left;">Windows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Copies of unsaved work</td>
+<td
+style="text-align: left;"><code>~/.local/share/QInk/recovery</code></td>
+<td
+style="text-align: left;"><code>~/Library/Application Support/QInk/recovery</code></td>
+<td style="text-align: left;"><code>%APPDATA%\QInk\recovery</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Drawings kept in the Side Panel</td>
+<td
+style="text-align: left;"><code>~/.local/share/QInk/snippets</code></td>
+<td
+style="text-align: left;"><code>~/Library/Application Support/QInk/snippets</code></td>
+<td style="text-align: left;"><code>%APPDATA%\QInk\snippets</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">Settings</td>
+<td style="text-align: left;"><code>~/.config/QInk/QInk.conf</code></td>
+<td
+style="text-align: left;"><code>~/Library/Preferences/QInk/QInk.conf</code></td>
+<td
+style="text-align: left;"><code>%LOCALAPPDATA%\QInk\QInk.conf</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each kept drawing is a <code>.qink</code> file of its own. Copy the
+folder to keep them safe or to take them to another computer; QInk shows
+what is put there at once.</p>
 <p><strong>Very large documents</strong></p>
 <p>A document that unpacks to more than 1 GB asks before it opens: it
 may need several GB of memory. <strong>Yes</strong> opens it,
@@ -727,6 +873,9 @@ this computer could no longer open, QInk tells you first;
 leaves it unsaved. Saving asks once a document: its later saves are
 written without asking, until it is small enough again. Exporting to
 Xournal++ asks each time.</p>
+<p>If there is not enough memory left for a file you open, save or
+export, QInk says so and gives up only that; your windows and what is in
+them stay. Close other documents or programs, then try again.</p>
 <h2 id="keyboard-shortcuts">Keyboard shortcuts</h2>
 <p>QInk makes heavy use of keyboard shortcuts; these tables list all of
 them. On macOS, press <kbd>Cmd</kbd> where they say <kbd>Ctrl</kbd>.</p>
@@ -865,7 +1014,7 @@ it touches.</p>
 <td style="text-align: left;"><kbd>Ctrl</kbd>+<kbd>S</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Save File as</td>
+<td style="text-align: left;">Save File As</td>
 <td
 style="text-align: left;"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td>
 </tr>
@@ -934,7 +1083,7 @@ or <kbd>Ctrl</kbd>+<kbd>Y</kbd> on Windows</td>
 <td style="text-align: left;"><kbd>Del</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Rotate the selection</td>
+<td style="text-align: left;">Rotate</td>
 <td style="text-align: left;"><kbd>Ctrl</kbd>+<kbd>R</kbd></td>
 </tr>
 </tbody>
@@ -961,11 +1110,11 @@ or <kbd>Ctrl</kbd>+<kbd>Y</kbd> on Windows</td>
 <td style="text-align: left;"><kbd>Ctrl</kbd>+mouse wheel</td>
 </tr>
 <tr>
-<td style="text-align: left;">Zoom to fit width</td>
+<td style="text-align: left;">Zoom to Fit Width</td>
 <td style="text-align: left;"><kbd>Z</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Zoom to fit height</td>
+<td style="text-align: left;">Zoom to Fit Height</td>
 <td style="text-align: left;"><kbd>X</kbd></td>
 </tr>
 <tr>
@@ -977,19 +1126,20 @@ or <kbd>Ctrl</kbd>+<kbd>Y</kbd> on Windows</td>
 <td style="text-align: left;"><kbd>Up</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Page Down</td>
+<td style="text-align: left;">Page Down (on the last page, adds a
+page)</td>
 <td style="text-align: left;"><kbd>Down</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Toggle Toolbar</td>
+<td style="text-align: left;">Toolbar</td>
 <td style="text-align: left;"><kbd>T</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Toggle Statusbar</td>
+<td style="text-align: left;">Status Bar</td>
 <td style="text-align: left;"><kbd>S</kbd></td>
 </tr>
 <tr>
-<td style="text-align: left;">Toggle Fullscreen</td>
+<td style="text-align: left;">Full Screen</td>
 <td style="text-align: left;"><kbd>F</kbd></td>
 </tr>
 <tr>

@@ -39,6 +39,8 @@
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QHash>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -48,6 +50,7 @@
 #include <QPlainTextEdit>
 #include <QPointingDevice>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
@@ -749,6 +752,7 @@ private slots:
     void dropDownButtonLightsOnlyThePartUnderThePointer();
     void dropDownButtonIsUnlitAfterItsListCloses();
     void windowHoldsEveryShortcut();
+    void manualListsEveryShortcut();
     void shapesButtonShowsTheShapeUsedLast();
     void keyTwoChoosesLineAtFirst();
     void toolsMenuHasTheShapesInASubmenu();
@@ -5278,6 +5282,67 @@ void TestInput::windowHoldsEveryShortcut()
     // Every key the system has for it, as Ctrl+W beside Ctrl+F4 on Windows.
     QAction *close = w.action(QStringLiteral("Close Window"));
     QCOMPARE(close->shortcuts(), QKeySequence::keyBindings(QKeySequence::Close));
+}
+
+// The manual says its tables list every shortcut, so they do, under the names the menus show.
+void TestInput::manualListsEveryShortcut()
+{
+    QFile manual(QStringLiteral(QINK_TEST_DATA_DIR "/../../docs/QInkDoc.md"));
+    QVERIFY(manual.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(manual.readAll());
+    const QString tables = text.mid(text.indexOf(QStringLiteral("\n## Keyboard shortcuts")));
+    QHash<QString, QString> names; // by shortcut
+    const QRegularExpression row(QStringLiteral("^\\| ([^|]+) \\| (<kbd>.*) \\|$"), QRegularExpression::MultilineOption);
+    const QRegularExpression keys(QStringLiteral("<kbd>[^<]+</kbd>(?:\\+<kbd>[^<]+</kbd>)*"));
+    QStringList notOnWindows;
+    for (const QRegularExpressionMatch &found : row.globalMatch(tables)) {
+        const QString name = found.captured(1).section(QStringLiteral(" ("), 0, 0);
+        if (found.captured(2).contains(QStringLiteral("mouse wheel"))) {
+            continue; // no key
+        }
+        if (found.captured(2).contains(QStringLiteral("(not on Windows)"))) {
+            notOnWindows.append(name);
+        }
+        for (const QRegularExpressionMatch &key : keys.globalMatch(found.captured(2))) {
+            const QString shortcut = key.captured().remove(QStringLiteral("<kbd>")).remove(QStringLiteral("</kbd>"));
+            QVERIFY2(!names.contains(shortcut), qPrintable(shortcut));
+            names.insert(shortcut, name);
+        }
+    }
+    QVERIFY(names.size() > 40);
+
+    Window w;
+    QStringList missing;
+    QStringList listed;
+    for (const QAction *action : w.window.actions()) {
+        if (action->shortcuts().isEmpty()) {
+            continue;
+        }
+        // Without what is in brackets: Page Down is "Page Down (Add Page)" on the last page.
+        QString name = action->text().remove(QLatin1Char('&')).remove(QStringLiteral("…")).section(QStringLiteral(" ("), 0, 0);
+        if (name == QStringLiteral("Last Shape")) {
+            name = QStringLiteral("The shape chosen last"); // in no menu
+        }
+        const QList<QKeySequence> shortcuts = action->shortcuts();
+        // One the manual gives is enough: some systems have more for the same.
+        const bool there = std::any_of(shortcuts.cbegin(), shortcuts.cend(), [&](const QKeySequence &shortcut) {
+            return names.value(shortcut.toString()).compare(name, Qt::CaseInsensitive) == 0;
+        });
+        if (there) {
+            listed.append(name.toLower());
+        } else {
+            missing.append(name + QStringLiteral(" (") + QKeySequence::listToString(shortcuts) + QLatin1Char(')'));
+        }
+    }
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+    // Nor does it list one there is not.
+    QStringList gone;
+    for (const QString &name : std::as_const(names)) {
+        if (!listed.contains(name.toLower()) && !notOnWindows.contains(name)) {
+            gone.append(name);
+        }
+    }
+    QVERIFY2(gone.isEmpty(), qPrintable(gone.join(QStringLiteral(", "))));
 }
 
 void TestInput::shapesButtonShowsTheShapeUsedLast()
