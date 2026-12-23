@@ -492,6 +492,9 @@ private:
     void rulerTouch(const QTouchEvent &touch);
 
     QScrollArea *m_scrollArea;
+    // Its viewport, whose events the canvas filters: known without asking the scroll area, which
+    // is half gone when the last of them come.
+    QWidget *m_viewport;
     QPointer<QWidget> m_dropArea; // where a selection dragged leaves the page
 
     qreal m_zoom;

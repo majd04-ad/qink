@@ -59,6 +59,7 @@ void deleteSharedClipboard()
 Widget::Widget(QScrollArea *scrollArea)
     : m_renderer(m_editor.document())
     , m_scrollArea(scrollArea)
+    , m_viewport(scrollArea->viewport())
 {
     m_currentState = State::IDLE;
     m_renderer.setPdfPictures(&m_pdfQueue);
@@ -1492,11 +1493,11 @@ bool Widget::event(QEvent *p_event)
 
 bool Widget::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_scrollArea->viewport() && event->type() == QEvent::Paint) {
+    if (watched == m_viewport && event->type() == QEvent::Paint) {
         paintDesk(*static_cast<QPaintEvent *>(event));
         return true;
     }
-    if (watched == m_scrollArea->viewport() && viewEvent(event)) {
+    if (watched == m_viewport && viewEvent(event)) {
         return true;
     }
     return QWidget::eventFilter(watched, event);
@@ -1549,7 +1550,7 @@ void Widget::paintDesk(const QPaintEvent &event)
 
 bool Widget::viewEvent(QEvent *event)
 {
-    QWidget *viewport = m_scrollArea->viewport();
+    QWidget *viewport = m_viewport;
     switch (event->type()) {
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
