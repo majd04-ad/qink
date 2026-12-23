@@ -7,7 +7,6 @@
 #include "core/logging.h"
 #include "version.h"
 #include <QFileOpenEvent>
-#include <QMessageBox>
 #include <QThread>
 
 #include <algorithm>
@@ -41,15 +40,9 @@ int TabletApplication::run(const QStringList &files)
 {
     auto *window = new MainWindow();
     addWindow(window);
-    // Shown first, so that what opening the file asks has a window to belong to.
+    // Shown first, so that what opening a file asks has a window to belong to.
     window->show();
-    if (files.size() == 1) {
-        if (!window->loadFile(files.first()) && !window->wasCancelled()) {
-            QMessageBox errMsgBox;
-            errMsgBox.setText("Couldn't open file");
-            errMsgBox.exec();
-        }
-    }
+    MainWindow::openFiles(window, files);
     window->updateGUI();
     if (!m_windows.empty()) {
         MainWindow::offerRecovery(window);

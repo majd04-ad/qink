@@ -253,6 +253,8 @@ add_library(QInkApp STATIC
     src/app/ui/pagesettingsdialog.cpp
     src/app/ui/passwordprompt.cpp
     src/app/ui/passwordprompt.h
+    src/app/ui/plaintext.cpp
+    src/app/ui/plaintext.h
     src/app/ui/recoverydialog.cpp
     src/app/ui/recoverydialog.h
     src/app/ui/statuslabel.cpp

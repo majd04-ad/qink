@@ -22,7 +22,7 @@ public:
     // application.
     ~TabletApplication() override;
 
-    // Shows the first window, with the file if one is given, offers the copies of unsaved work, and
+    // Shows the first window, with the files given, each further one in a window of its own, offers the copies of unsaved work, and
     // runs until the last window closed. The program's exit status.
     int run(const QStringList &files);
 

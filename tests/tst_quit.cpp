@@ -5,6 +5,7 @@
 // what goes wrong as the program ends shows only in its exit status, which ctest checks.
 //   tst_quit drawing    closes the only window while its pages are being drawn
 //   tst_quit windows    closes a second window, also under a dialog of its own, and goes on
+//   tst_quit files      is given several files, one of which there is not
 
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/widget.h"
@@ -182,6 +183,32 @@ int main(int argc, char *argv[])
                     [&app]() {
                         app.windows().front()->close();
                         check(app.windows().empty(), "the window closes");
+                    });
+            });
+    } else if (mode == "files") {
+        for (const char *name : {"one.qink", "two.qink"}) {
+            files << dir.filePath(QString::fromLatin1(name));
+            check(QInkDoc::Document().saveQInk(files.last()), "the document can be written");
+        }
+        files.insert(1, dir.filePath(QStringLiteral("missing.qink")));
+        when(
+            "the missing file is told",
+            []() {
+                const auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                return box && box->text().contains(QStringLiteral("missing.qink"));
+            },
+            [&app]() {
+                QApplication::activeModalWidget()->close();
+                when(
+                    "each other file has a window",
+                    [&app]() {
+                        const std::vector<MainWindow *> windows = app.windows();
+                        return windows.size() == 2 && windows[0]->windowTitle().contains(QStringLiteral("one"))
+                            && windows[1]->windowTitle().contains(QStringLiteral("two"));
+                    },
+                    [&app]() {
+                        app.exit();
+                        check(app.windows().empty(), "the windows close");
                     });
             });
     } else {

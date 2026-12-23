@@ -146,6 +146,8 @@ Opening never holds the window up either: a file that takes a while to open, suc
 
 **PDFs**
 
+Choose several files in your file manager and open them with QInk: each gets a window of its own. A file that cannot be opened is named, with the reason.
+
 <b>File › Open file</b> opens a PDF as a new document to write on: one page for each page of the PDF, at its size, with the PDF under your notes. <b>File › Insert PDF…</b> adds every page of a PDF after the page you are on; one undo takes them away. A document can show any number of PDFs. QInk never changes a PDF: you write over its pages, and its text, pictures and annotations stay as they are.
 
 A document opened from a PDF is not saved yet: Save asks where. The PDF is kept inside the `.qink` file, so the file opens without the PDF beside it. A page you add after a PDF page takes its size, with plain paper; <b>Page Settings</b> cannot change a PDF page's size or paper. Duplicated, copied and pasted PDF pages keep their PDF, also when pasted into another document.

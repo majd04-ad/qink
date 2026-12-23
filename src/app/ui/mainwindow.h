@@ -64,6 +64,9 @@ public:
     // Opens a file the system asks QInk to open (macOS), in a window of its own, and says so if it
     // cannot; while a window reads a file, it waits for that to end.
     static void openFromSystem(const QString &fileName);
+    // Opens the files QInk is started with: one in first, while it shows a new, empty document, the
+    // others in windows of their own. Those that cannot be opened are told, each by its name.
+    static void openFiles(MainWindow *first, const QStringList &fileNames);
     // The window showing the document of this file, if one of this QInk's does.
     static MainWindow *windowShowing(const QString &fileName);
     void bringToFront();
@@ -331,7 +334,14 @@ private:
     StatusLabel m_pageStatus{StatusLabel::Width::Widest};
     StatusLabel m_savedStatus;
     void updateToolStatus();
+    // Changes since the last save, text being typed among them.
+    bool hasUnsavedWork() const;
+    // Whether it shows a new document without anything in it.
+    bool isFresh() const;
+    // In the status bar and by the title's mark.
     void updateSavedStatus();
+    // Says which file could not be opened, and why as far as can be told.
+    void tellOpenFailed(const QString &fileName);
 
     // actions
     QAction *m_newWindowAct;

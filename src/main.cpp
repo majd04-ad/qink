@@ -15,7 +15,7 @@ int main(int argc, char *argv[])
 
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument("file", QCoreApplication::translate("main", "File to open."));
+    parser.addPositionalArgument("files", QCoreApplication::translate("main", "Files to open, each in a window of its own."), "[files...]");
 
     parser.process(a);
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/ui/backgroundopen.h"
+#include "app/ui/plaintext.h"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -9,7 +10,6 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLocale>
-#include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QThread>
@@ -36,6 +36,7 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
                            0,
                            100,
                            m_window);
+    showPlainText(dialog);
     // Every window waits for the file: what is done in one meanwhile could be lost to it.
     dialog.setWindowModality(Qt::ApplicationModal);
     // Shown by showTimer below, or before a password is asked, never by the dialog itself: it
@@ -117,7 +118,7 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
                 }
                 show();
                 const QLocale locale;
-                QMessageBox box(
+                MessageBox box(
                     QMessageBox::Question,
                     QCoreApplication::translate("BackgroundOpen", "Very Large Document"),
                     // A PDF alone is not unpacked: its size is said as it is.
@@ -145,15 +146,14 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
                     return;
                 }
                 show();
-                QMessageBox box(QMessageBox::Question,
-                                QCoreApplication::translate("BackgroundOpen", "PDF in Another Folder"),
-                                QCoreApplication::translate("BackgroundOpen",
-                                                            "%1 is written on this PDF, which is in another folder:\n\n%2\n\n"
-                                                            "Use it? The whole PDF then becomes part of the document, and of every file you save from it.")
-                                    .arg(m_name, QDir::toNativeSeparators(path)),
-                                QMessageBox::Yes | QMessageBox::No,
-                                m_window);
-                box.setTextFormat(Qt::PlainText); // the path is the file's word
+                MessageBox box(QMessageBox::Question,
+                               QCoreApplication::translate("BackgroundOpen", "PDF in Another Folder"),
+                               QCoreApplication::translate("BackgroundOpen",
+                                                           "%1 is written on this PDF, which is in another folder:\n\n%2\n\n"
+                                                           "Use it? The whole PDF then becomes part of the document, and of every file you save from it.")
+                                   .arg(m_name, QDir::toNativeSeparators(path)),
+                               QMessageBox::Yes | QMessageBox::No,
+                               m_window);
                 box.button(QMessageBox::Yes)->setText(QCoreApplication::translate("BackgroundOpen", "Use the PDF"));
                 box.button(QMessageBox::No)->setText(QCoreApplication::translate("BackgroundOpen", "Leave the Pages Blank"));
                 box.setDefaultButton(QMessageBox::No);

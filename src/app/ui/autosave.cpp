@@ -3,6 +3,7 @@
 
 #include "app/ui/autosave.h"
 #include "app/canvas/widget.h"
+#include "app/ui/plaintext.h"
 #include "core/formats/gzip.h"
 
 #include <QEventLoop>
@@ -246,6 +247,7 @@ void Autosave::finishSaves()
         return;
     }
     QProgressDialog dialog(tr("Saving %1…").arg(QFileInfo(m_saving.begin()->second.fileName).fileName()), QString(), 0, 100, m_canvas.window());
+    showPlainText(dialog);
     dialog.setCancelButton(nullptr); // the file is written whole, or the save fails
     dialog.setWindowModality(Qt::ApplicationModal);
     // Shown by the timer below, not by the dialog itself.

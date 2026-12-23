@@ -48,6 +48,7 @@
 #include "app/ui/icons.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
+#include "app/ui/plaintext.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/recoverydialog.h"
@@ -285,7 +286,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     connect(m_autosave, &Autosave::saveFinished, this, &MainWindow::saveFinished);
     m_autosave->setTooLargeQuestion([this](const QString &fileName, const QInkDoc::SizeLimit::Size &size) {
         const QLocale locale;
-        QMessageBox box(
+        MessageBox box(
             QMessageBox::Warning,
             tr("Save Very Large Document"),
             tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
@@ -343,7 +344,7 @@ void MainWindow::setTitle()
     }
     QString title = PRODUCT_NAME;
     title.append(" - ");
-    title.append(docName);
+    title.append(docName.replace(QLatin1String("[*]"), QLatin1String("[*][*]"))); // Qt's way to show one
     title.append("[*]");
     setWindowTitle(title);
     updateSavedStatus();
@@ -1104,9 +1105,7 @@ void MainWindow::openFile()
     }
 
     if (!loadFile(fileName) && !wasCancelled()) {
-        QMessageBox errMsgBox;
-        errMsgBox.setText("Couldn't open file");
-        errMsgBox.exec();
+        tellOpenFailed(fileName);
     }
 }
 
@@ -1136,11 +1135,11 @@ QString MainWindow::askForFileName()
         if (!proposed.exists()) {
             return proposed.filePath();
         }
-        const auto answer = QMessageBox::warning(this,
-                                                 tr("Save"),
-                                                 tr("%1 already exists.\nDo you want to replace it?").arg(proposed.fileName()),
-                                                 QMessageBox::Yes | QMessageBox::No,
-                                                 QMessageBox::No);
+        const auto answer = MessageBox::warning(this,
+                                                tr("Save"),
+                                                tr("%1 already exists.\nDo you want to replace it?").arg(proposed.fileName()),
+                                                QMessageBox::Yes | QMessageBox::No,
+                                                QMessageBox::No);
         if (answer == QMessageBox::Yes) {
             return proposed.filePath();
         }
@@ -1198,7 +1197,7 @@ void MainWindow::showSaveWarnings()
         return;
     }
     // Open, not run: the window goes on while it shows.
-    auto box = new QMessageBox(QMessageBox::Warning, tr("Save"), m_saveWarnings.join(QLatin1Char('\n')), QMessageBox::Ok, this);
+    auto box = new MessageBox(QMessageBox::Warning, tr("Save"), m_saveWarnings.join(QLatin1Char('\n')), QMessageBox::Ok, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
     m_saveWarnings.clear();
     box->open();
@@ -1211,13 +1210,13 @@ void MainWindow::showCopyWarning()
         return;
     }
     m_copyFailureShown = true;
-    auto box = new QMessageBox(QMessageBox::Warning,
-                               tr("Unsaved Work"),
-                               tr("%1.\n\nIf QInk closes unexpectedly, changes you have not saved are lost. Save often until the status bar "
-                                  "no longer says \"No recovery copy\".")
-                                   .arg(m_copyWarning),
-                               QMessageBox::Ok,
-                               this);
+    auto box = new MessageBox(QMessageBox::Warning,
+                              tr("Unsaved Work"),
+                              tr("%1.\n\nIf QInk closes unexpectedly, changes you have not saved are lost. Save often until the status bar "
+                                 "no longer says \"No recovery copy\".")
+                                  .arg(m_copyWarning),
+                              QMessageBox::Ok,
+                              this);
     box->setObjectName(QStringLiteral("noRecoveryCopy"));
     box->setAttribute(Qt::WA_DeleteOnClose);
     m_copyWarning.clear();
@@ -1244,13 +1243,13 @@ bool MainWindow::saveFile(SaveWait wait)
         return saveFileAs(wait);
     }
     if (fileChangedOnDisk()) {
-        QMessageBox box(QMessageBox::Warning,
-                        tr("File Changed"),
-                        tr("%1 has changed since it was opened or saved in this window: another window, program or computer saved it.\n"
-                           "Overwriting it loses those changes.")
-                            .arg(QDir::toNativeSeparators(fileName)),
-                        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
-                        this);
+        MessageBox box(QMessageBox::Warning,
+                       tr("File Changed"),
+                       tr("%1 has changed since it was opened or saved in this window: another window, program or computer saved it.\n"
+                          "Overwriting it loses those changes.")
+                           .arg(QDir::toNativeSeparators(fileName)),
+                       QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                       this);
         box.button(QMessageBox::Yes)->setText(tr("Overwrite"));
         box.button(QMessageBox::No)->setText(tr("Save As…"));
         box.setDefaultButton(QMessageBox::No);
@@ -1342,7 +1341,7 @@ bool MainWindow::exportPdfTo(const QString &fileName)
     if (!written) {
         // Cancelled, or refused while another file is read: nothing more to say.
         if (!m_cancelled) {
-            QMessageBox::warning(this, tr("Export PDF"), tr("Could not export %1.\n%2").arg(QDir::toNativeSeparators(fileName), error));
+            MessageBox::warning(this, tr("Export PDF"), tr("Could not export %1.\n%2").arg(QDir::toNativeSeparators(fileName), error));
         }
         return false;
     }
@@ -1375,9 +1374,7 @@ void MainWindow::importXournal()
     if (loaded) {
         showDocument(std::move(openDocument), losses);
     } else if (!wasCancelled()) {
-        QMessageBox errMsgBox;
-        errMsgBox.setText("Couldn't open file");
-        errMsgBox.exec();
+        tellOpenFailed(fileName);
     }
 }
 
@@ -1390,7 +1387,7 @@ void MainWindow::insertPdfFile()
         return;
     }
     if (!insertPdf(fileName) && !wasCancelled()) {
-        QMessageBox::warning(this, tr("Insert PDF"), tr("%1 could not be read.").arg(QDir::toNativeSeparators(fileName)));
+        MessageBox::warning(this, tr("Insert PDF"), tr("%1 could not be read.").arg(QDir::toNativeSeparators(fileName)));
     }
 }
 
@@ -1421,9 +1418,9 @@ bool MainWindow::isPdfTooLarge(const QInkDoc::Pdf::OpenedFile &opened, const QSt
         return std::max(size.width(), size.height()) > QInkDoc::Page::MaxSide + Rounding;
     });
     if (tooLarge) {
-        QMessageBox::warning(this,
-                             tr("Page Too Large"),
-                             tr("%1 has a page longer or wider than 5 m (200 inches), which is more than a page may be.").arg(QFileInfo(fileName).fileName()));
+        MessageBox::warning(this,
+                            tr("Page Too Large"),
+                            tr("%1 has a page longer or wider than 5 m (200 inches), which is more than a page may be.").arg(QFileInfo(fileName).fileName()));
         m_cancelled = true;
     }
     return tooLarge;
@@ -1502,8 +1499,44 @@ void MainWindow::openFromSystem(const QString &fileName)
         }
         window.release(); // deleted once closed
     } else if (!window->wasCancelled()) {
-        QMessageBox::warning(nullptr, tr("Open File"), tr("Couldn't open file"));
+        window->tellOpenFailed(fileName);
     }
+}
+
+void MainWindow::openFiles(MainWindow *first, const QStringList &fileNames)
+{
+    const auto *app = dynamic_cast<TabletApplication *>(qApp);
+    for (const QString &fileName : fileNames) {
+        if (app && app->windows().empty()) {
+            return; // closed while a file was read: QInk ends
+        }
+        if (!first->isVisible() || !first->isFresh()) {
+            openFromSystem(fileName);
+        } else if (first->loadFile(fileName)) {
+            first->updateGUI();
+        } else if (!first->wasCancelled()) {
+            first->tellOpenFailed(fileName);
+        }
+    }
+}
+
+void MainWindow::tellOpenFailed(const QString &fileName)
+{
+    const QFileInfo file(fileName);
+    const QStringList known = {QStringLiteral("qink"), QStringLiteral("moj"), QStringLiteral("pdf"), QStringLiteral("xopp"), QStringLiteral("xoj")};
+    QString why;
+    if (!file.exists()) {
+        why = tr("There is no such file.");
+    } else if (file.isDir()) {
+        why = tr("It is a folder.");
+    } else if (!known.contains(file.suffix(), Qt::CaseInsensitive)) {
+        why = tr("QInk opens .qink, .moj and .pdf files, and imports .xopp and .xoj files.");
+    } else if (QFile content(fileName); !content.open(QIODevice::ReadOnly)) {
+        why = content.errorString();
+    } else {
+        why = tr("It is damaged, or not the kind of file its name says.");
+    }
+    MessageBox::warning(this, tr("Open File"), tr("%1 could not be opened.\n%2").arg(QDir::toNativeSeparators(fileName), why));
 }
 
 bool MainWindow::wasCancelled() const
@@ -1591,7 +1624,7 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
     if (purpose == BackgroundOpen::Purpose::Open && opening.progress().stoppedForSize && opening.progress().measured) {
         // Not opened, and said why here: no other message follows.
         const QLocale locale;
-        QMessageBox box(
+        MessageBox box(
             QMessageBox::Warning,
             tr("Document Too Large"),
             tr("%1 needs about %2 of memory; this computer has %3. It was not opened, and the file is unchanged.")
@@ -1667,12 +1700,12 @@ bool MainWindow::exportXournalppTo(const QString &fileName)
     // Asked here, on the main thread, once the thread has ended.
     if (!written && tooLarge) {
         const QLocale locale;
-        QMessageBox box(QMessageBox::Warning,
-                        tr("Export Very Large Document"),
-                        tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
-                            .arg(name, locale.formattedDataSize(tooLarge->needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
-                        QMessageBox::Save | QMessageBox::Cancel,
-                        this);
+        MessageBox box(QMessageBox::Warning,
+                       tr("Export Very Large Document"),
+                       tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
+                           .arg(name, locale.formattedDataSize(tooLarge->needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
+                       QMessageBox::Save | QMessageBox::Cancel,
+                       this);
         box.setDefaultButton(QMessageBox::Save);
         box.setObjectName(QStringLiteral("exportVeryLargeDocument"));
         if (box.exec() != QMessageBox::Save) {
@@ -1690,7 +1723,7 @@ bool MainWindow::exportXournalppTo(const QString &fileName)
         return false; // cancelled, or refused while another file is read: nothing more to say
     }
     if (!written) {
-        QMessageBox::warning(this, tr("Export Xournal++ File"), tr("Couldn't write %1.").arg(QDir::toNativeSeparators(fileName)));
+        MessageBox::warning(this, tr("Export Xournal++ File"), tr("Couldn't write %1.").arg(QDir::toNativeSeparators(fileName)));
         return false;
     }
     tellXoppLosses(tr("Exported with changes"), tr("Xournal++ cannot show some of this document as it is:"), losses);
@@ -1760,7 +1793,7 @@ void MainWindow::tellXoppLosses(const QString &title, const QString &intro, cons
 {
     const QString message = xoppLossMessage(losses);
     if (!message.isEmpty()) {
-        QMessageBox::information(this, title, intro + QStringLiteral("\n\n") + message);
+        MessageBox::information(this, title, intro + QStringLiteral("\n\n") + message);
     }
 }
 
@@ -1895,7 +1928,6 @@ void MainWindow::font()
 
 void MainWindow::modified()
 {
-    setWindowModified(m_mainWidget->editor().isModified());
     updateSavedStatus();
     updatePageActions();
 }
@@ -2152,11 +2184,11 @@ bool MainWindow::maybeSave()
     waitForSaves();
     if (m_mainWidget->editor().isModified()) {
         QMessageBox::StandardButton ret;
-        ret = QMessageBox::warning(this,
-                                   tr("Application"),
-                                   tr("The document has been modified.\n"
-                                      "Do you want to save your changes?"),
-                                   QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+        ret = MessageBox::warning(this,
+                                  tr("Application"),
+                                  tr("The document has been modified.\n"
+                                     "Do you want to save your changes?"),
+                                  QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
         if (ret == QMessageBox::Save) {
             return saveFile(SaveWait::Yes);
         } else if (ret != QMessageBox::Discard) {
@@ -2248,13 +2280,25 @@ void MainWindow::updateToolStatus()
     m_toolDetailStatus.setText(StatusText::toolDetails(tool, pen, m_mainWidget->pressureEnabled()));
 }
 
+bool MainWindow::hasUnsavedWork() const
+{
+    return m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText();
+}
+
+bool MainWindow::isFresh() const
+{
+    return m_mainWidget->editor().document().docName().isEmpty() && !hasUnsavedWork();
+}
+
 void MainWindow::updateSavedStatus()
 {
-    m_copyStatus.setVisible(m_copiesFail && (m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText()));
+    const bool unsaved = hasUnsavedWork();
+    setWindowModified(unsaved);
+    m_copyStatus.setVisible(m_copiesFail && unsaved);
     // Saved where it has a file; an untitled document with nothing to keep is new.
     if (m_autosave && m_autosave->isSaving()) {
         m_savedStatus.setText(tr("Saving…"));
-    } else if (m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText()) {
+    } else if (unsaved) {
         m_savedStatus.setText(tr("Unsaved"));
     } else if (m_mainWidget->editor().document().docName().isEmpty()) {
         m_savedStatus.setText(tr("New"));
@@ -2331,11 +2375,11 @@ bool MainWindow::loadFile(const QString &fileName)
     }
     if (leftover) {
         const QString when = QLocale().toString(leftover->info.written.toLocalTime(), QLocale::ShortFormat);
-        QMessageBox box(QMessageBox::Question,
-                        tr("Unsaved Changes"),
-                        tr("QInk has unsaved changes to this file from %1. Open them?").arg(when),
-                        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
-                        this);
+        MessageBox box(QMessageBox::Question,
+                       tr("Unsaved Changes"),
+                       tr("QInk has unsaved changes to this file from %1. Open them?").arg(when),
+                       QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                       this);
         box.setDefaultButton(QMessageBox::Yes);
         box.button(QMessageBox::No)->setText(tr("Discard Them"));
         box.button(QMessageBox::Cancel)->setText(tr("Keep for Later"));
@@ -2345,9 +2389,9 @@ bool MainWindow::loadFile(const QString &fileName)
             if (restore(*leftover)) {
                 return true;
             }
-            QMessageBox::warning(this,
-                                 tr("Unsaved Changes"),
-                                 tr("The unsaved changes could not be opened. They are kept in %1.").arg(QDir::toNativeSeparators(folder)));
+            MessageBox::warning(this,
+                                tr("Unsaved Changes"),
+                                tr("The unsaved changes could not be opened. They are kept in %1.").arg(QDir::toNativeSeparators(folder)));
         } else if (answer == QMessageBox::No) {
             QInkDoc::Recovery::discardLeftover(folder, *leftover);
         }
@@ -2382,11 +2426,11 @@ bool MainWindow::loadFile(const QString &fileName)
     });
     if (!loaded) {
         if (document.needsNewerVersion()) {
-            QMessageBox::warning(this,
-                                 tr("Newer Document Version"),
-                                 tr("%1 was saved by a newer version of QInk and can only be opened with that version or a later one. "
-                                    "The file is unchanged.")
-                                     .arg(QFileInfo(fileName).fileName()));
+            MessageBox::warning(this,
+                                tr("Newer Document Version"),
+                                tr("%1 was saved by a newer version of QInk and can only be opened with that version or a later one. "
+                                   "The file is unchanged.")
+                                    .arg(QFileInfo(fileName).fileName()));
             m_cancelled = true; // said why here: no other message follows
         }
         return false;
@@ -2459,8 +2503,7 @@ void MainWindow::offerRecovery(MainWindow *first)
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    const QInkDoc::Editor &editor = first->m_mainWidget->editor();
-    bool firstFree = editor.document().docName().isEmpty() && !editor.isModified() && !first->m_mainWidget->hasUnsavedText();
+    bool firstFree = first->isFresh();
     QStringList unreadable;
     for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
         if (!QFile::exists(leftover.copyPath)) {
@@ -2492,7 +2535,7 @@ void MainWindow::offerRecovery(MainWindow *first)
         window.release(); // deleted once closed
     }
     if (!unreadable.isEmpty()) {
-        QMessageBox::warning(
+        MessageBox::warning(
             first,
             tr("Unsaved Work"),
             tr("These could not be opened. They are kept in %1:\n%2").arg(QDir::toNativeSeparators(folder), unreadable.join(QLatin1Char('\n'))));
@@ -2528,19 +2571,19 @@ void MainWindow::showDocument(QInkDoc::Document document,
 
 void MainWindow::warnAboutNewerVersion()
 {
-    QMessageBox::warning(this,
-                         tr("Newer Document Version"),
-                         tr("This file was saved by a newer version of QInk, or holds something this version does not know. "
-                            "Parts of it may not be shown, and a file saved by this version will not have them. "
-                            "So that the file keeps them, Save asks for another name."));
+    MessageBox::warning(this,
+                        tr("Newer Document Version"),
+                        tr("This file was saved by a newer version of QInk, or holds something this version does not know. "
+                           "Parts of it may not be shown, and a file saved by this version will not have them. "
+                           "So that the file keeps them, Save asks for another name."));
 }
 
 void MainWindow::warnAboutRepairs()
 {
-    QMessageBox::warning(this,
-                         tr("File Repaired"),
-                         tr("Parts of this file could not be used, such as numbers that make no sense or a page longer than 5 m. "
-                            "They were put right or left out. So that the file stays as it is, Save asks for another name."));
+    MessageBox::warning(this,
+                        tr("File Repaired"),
+                        tr("Parts of this file could not be used, such as numbers that make no sense or a page longer than 5 m. "
+                           "They were put right or left out. So that the file stays as it is, Save asks for another name."));
 }
 
 void MainWindow::warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged)
@@ -2554,31 +2597,30 @@ void MainWindow::warnAboutUnreadablePictures(const std::vector<size_t> &pages, b
     if (pages.size() > MostNamed) {
         list += QStringLiteral(", …");
     }
-    QMessageBox::warning(this,
-                         tr("Pictures Not Shown"),
-                         tr("Pictures on these pages cannot be shown: %1. They are missing, damaged, or of a kind or size QInk does not read. "
-                            "Crossed frames are in their places.")
-                                 .arg(list)
-                             + u' '
-                             + (damaged ? tr("So that the file keeps what is left of them, Save asks for another name.")
-                                        : tr("What the file holds of them stays in it when you save.")));
+    MessageBox::warning(this,
+                        tr("Pictures Not Shown"),
+                        tr("Pictures on these pages cannot be shown: %1. They are missing, damaged, or of a kind or size QInk does not read. "
+                           "Crossed frames are in their places.")
+                                .arg(list)
+                            + u' '
+                            + (damaged ? tr("So that the file keeps what is left of them, Save asks for another name.")
+                                       : tr("What the file holds of them stays in it when you save.")));
 }
 
 void MainWindow::showPictureUnreadable(const QString &name)
 {
-    QMessageBox::warning(this,
-                         tr("Picture Not Added"),
-                         name.isEmpty() ? tr("The picture could not be read.") : tr("%1 could not be read as a picture.").arg(name));
+    MessageBox::warning(this,
+                        tr("Picture Not Added"),
+                        name.isEmpty() ? tr("The picture could not be read.") : tr("%1 could not be read as a picture.").arg(name));
 }
 
 void MainWindow::showPictureMadeSmaller(QSize from, QSize to)
 {
     const QLocale locale;
-    QMessageBox::information(
-        this,
-        tr("Picture Made Smaller"),
-        tr("The picture is larger than QInk keeps, so it was made smaller: from %1 × %2 to %3 × %4 pixels.")
-            .arg(locale.toString(from.width()), locale.toString(from.height()), locale.toString(to.width()), locale.toString(to.height())));
+    MessageBox::information(this,
+                            tr("Picture Made Smaller"),
+                            tr("The picture is larger than QInk keeps, so it was made smaller: from %1 × %2 to %3 × %4 pixels.")
+                                .arg(locale.toString(from.width()), locale.toString(from.height()), locale.toString(to.width()), locale.toString(to.height())));
 }
 
 Widget::Tool MainWindow::currentTool()

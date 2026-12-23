@@ -21,6 +21,7 @@
 #include "app/ui/backgroundopen.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
+#include "app/ui/passwordprompt.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/recoverydialog.h"
 #include "core/editing/commands.h"
@@ -52,6 +53,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -699,6 +701,13 @@ private Q_SLOTS:
     void windowOpensFilesByExtension();
     void windowShowsTheFileItOpened();
     void windowKeepsItsDocumentWhenOpeningFails();
+    void openFailureNamesTheFileAndWhy_data();
+    void openFailureNamesTheFileAndWhy();
+    void fileThatDoesNotOpenIsToldInTheWindow();
+    void filesGivenAtStartEachGetAWindow();
+    void namesInDialogsArePlainText();
+    void titleShowsAFileNameWithThePlaceholder();
+    void titleMarkFollowsTextBeingTyped();
     void savingAMojFileAsksForAQInkName();
     void saveWritesTheFileThatWasNamed_data();
     void saveWritesTheFileThatWasNamed();
@@ -3945,6 +3954,191 @@ void TestCommands::windowKeepsItsDocumentWhenOpeningFails()
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     QCOMPARE(window.findChild<Widget *>()->editor().document().pages.size(), size_t(1));
+}
+
+namespace
+{
+
+// Presses OK in the next box, keeping what it said.
+struct Told {
+    QString text;
+    Qt::TextFormat format = Qt::AutoText;
+    QPointer<QWidget> parent;
+    std::function<void(QWidget *)> answer()
+    {
+        return [this](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
+            QVERIFY(box);
+            text = box->text();
+            format = box->textFormat();
+            parent = box->parentWidget();
+            box->button(QMessageBox::Ok)->click();
+        };
+    }
+};
+
+void writeBytes(const QString &fileName, const QByteArray &bytes)
+{
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(bytes);
+}
+
+}
+
+void TestCommands::openFailureNamesTheFileAndWhy_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("why");
+    QTest::newRow("damaged") << "broken.qink" << "damaged";
+    QTest::newRow("missing") << "missing.qink" << "no such file";
+    QTest::newRow("folder") << "folder.qink" << "folder";
+    QTest::newRow("another kind") << "notes.txt" << ".pdf";
+}
+
+void TestCommands::openFailureNamesTheFileAndWhy()
+{
+    emptyRecoveryFolder();
+    QFETCH(QString, name);
+    QFETCH(QString, why);
+    QTemporaryDir dir;
+    writeBytes(dir.filePath(QStringLiteral("broken.qink")), "this is not a QInk document");
+    writeBytes(dir.filePath(QStringLiteral("notes.txt")), "notes");
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("folder.qink")));
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    Told told;
+    {
+        const auto answering = answerModals({told.answer()});
+        MainWindow::openFromSystem(dir.filePath(name));
+    }
+    QVERIFY2(told.text.contains(QDir::toNativeSeparators(dir.filePath(name))), qPrintable(told.text));
+    QVERIFY2(told.text.section(u'\n', 1).contains(why), qPrintable(told.text));
+    QVERIFY(otherWindows(before).isEmpty()); // the window made for it is gone
+}
+
+// File > Open and the import say it alike, in a box of their window.
+void TestCommands::fileThatDoesNotOpenIsToldInTheWindow()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    for (const QString &name : {QStringLiteral("broken.qink"), QStringLiteral("broken.xopp")}) {
+        const QString fileName = dir.filePath(name);
+        writeBytes(fileName, "this is no document");
+        Told told;
+        const auto answering = answerModals({chooseFile(fileName), told.answer()});
+        if (name.endsWith(QStringLiteral(".qink"))) {
+            openFile(w.window);
+        } else {
+            for (QAction *action : w.window.findChildren<QAction *>()) {
+                if (action->text() == QStringLiteral("Import Xournal++ or Xournal File")) {
+                    action->trigger();
+                }
+            }
+        }
+        QVERIFY2(told.text.contains(name), qPrintable(told.text));
+        QCOMPARE(told.parent.data(), &w.window);
+    }
+}
+
+void TestCommands::filesGivenAtStartEachGetAWindow()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const auto file = [&dir](const QString &name) {
+        return dir.filePath(name);
+    };
+    QVERIFY(documentWith(1).saveQInk(file(QStringLiteral("one.qink"))));
+    QVERIFY(documentWith(2).saveQInk(file(QStringLiteral("two.qink"))));
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    Window first;
+    Told told;
+    {
+        const auto answering = answerModals({told.answer()});
+        // The first cannot be opened: the window stays free for the next. One given twice is
+        // opened once.
+        MainWindow::openFiles(
+            &first.window,
+            {file(QStringLiteral("missing.qink")), file(QStringLiteral("one.qink")), file(QStringLiteral("two.qink")), file(QStringLiteral("one.qink"))});
+    }
+    QVERIFY2(told.text.contains(QStringLiteral("missing.qink")), qPrintable(told.text));
+    QCOMPARE(told.parent.data(), &first.window);
+    QCOMPARE(first.widget->editor().document().docName(), QStringLiteral("one"));
+    QList<MainWindow *> others = otherWindows(before);
+    others.removeAll(&first.window);
+    QCOMPARE(others.size(), 1);
+    const std::unique_ptr<MainWindow> second(others.first());
+    QCOMPARE(second->findChild<Widget *>()->editor().document().docName(), QStringLiteral("two"));
+    QVERIFY(second->close());
+}
+
+// A name that looks like HTML is shown as it is, and what follows it stays on its own line.
+void TestCommands::namesInDialogsArePlainText()
+{
+    emptyRecoveryFolder();
+    Window w;
+    const QString name = QStringLiteral("<b>notes <img src=x>.pdf");
+    Told told;
+    {
+        const auto answering = answerModals({told.answer()});
+        QVERIFY(!w.window.exportPdfTo(QStringLiteral("/no-such-folder/") + name));
+    }
+    QVERIFY(told.text.contains(name));
+    QCOMPARE(told.format, Qt::PlainText);
+
+    // Questions, the progress and the password too.
+    QList<Qt::TextFormat> formats;
+    const auto labelFormats = [&formats, &name](const QWidget *dialog) {
+        for (const QLabel *label : dialog->findChildren<QLabel *>()) {
+            if (label->text().contains(name)) {
+                formats << label->textFormat();
+            }
+        }
+    };
+    BackgroundOpen opening(&w.window, name);
+    const auto answering = answerModals({[&labelFormats, &w](QWidget *modal) {
+        labelFormats(modal);
+        labelFormats(w.window.findChild<QProgressDialog *>());
+        auto *dialog = qobject_cast<QInputDialog *>(modal);
+        QVERIFY(dialog);
+        QCOMPARE(dialog->textEchoMode(), QLineEdit::Password);
+        dialog->setTextValue(QStringLiteral("secret"));
+        dialog->accept();
+    }});
+    std::optional<QByteArray> password;
+    QVERIFY(opening.run(askPdfPassword(&w.window), [&](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &ask) {
+        password = ask(name, false);
+        return true;
+    }));
+    QCOMPARE(password, std::optional<QByteArray>("secret"));
+    QCOMPARE(formats, QList<Qt::TextFormat>({Qt::PlainText, Qt::PlainText}));
+}
+
+void TestCommands::titleShowsAFileNameWithThePlaceholder()
+{
+    // [*] is where Qt puts the modified mark; one in the name is the name's.
+    Window w;
+    w.widget->editor().document().setFileName(QStringLiteral("/notes/a[*]b.qink"));
+    w.window.setTitle();
+    QTRY_VERIFY2(w.window.windowHandle()->title().contains(QStringLiteral("a[*]b")), qPrintable(w.window.windowHandle()->title()));
+    QVERIFY(!w.window.windowHandle()->title().contains(QStringLiteral("b[*]")));
+}
+
+void TestCommands::titleMarkFollowsTextBeingTyped()
+{
+    emptyRecoveryFolder();
+    Window w;
+    QVERIFY(!w.window.isWindowModified());
+    w.window.setTool(Widget::Tool::TEXT);
+    QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    auto *edit = w.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    QTest::keyClicks(edit, QStringLiteral("notes"));
+    QVERIFY(w.window.isWindowModified());
+    // Taken away again, there is nothing to save.
+    edit->clear();
+    w.widget->finishEditing();
+    QVERIFY(!w.window.isWindowModified());
 }
 
 // A file opened as .moj is not overwritten, nor is a .qink file beside it: the first save asks for
