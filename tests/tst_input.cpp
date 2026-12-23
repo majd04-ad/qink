@@ -619,6 +619,9 @@ private slots:
     void rulerMoveStartsNoGlide();
     void glideStopsAtTheEnd();
     void newDocumentStopsGlide();
+    void newFileStopsGlide();
+    void pageJumpStopsGlide();
+    void frameClockAsksForOneFrameATick();
     void handToolFlickGlides();
     void handToolSlowDragDoesNotGlide();
     void touchpadFlickGlides();
@@ -7468,6 +7471,73 @@ void TestInput::wheelStopsGlide()
     QVERIFY(!w.canvas->isGliding());
     w.now += 1000;
     QTRY_COMPARE(bar->value(), 600 + notchStep(w)); // the notch's step from where the glide stopped
+}
+
+void TestInput::newFileStopsGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+    w.canvas->newFile();
+    QVERIFY(!w.canvas->isGliding());
+}
+
+void TestInput::pageJumpStopsGlide()
+{
+    // To a page tapped in the Pages tab, or by Page Down: the view stays at its top.
+    Window w;
+    w.showPages(12);
+    w.useTestClock();
+    QPointingDevice *screen = QTest::createTouchDevice();
+    w.flickUp(screen);
+    QVERIFY(w.canvas->isGliding());
+    w.canvas->scrollDocumentToPageNum(5);
+    QVERIFY(!w.canvas->isGliding());
+    const int top = w.verticalScrollBar()->value();
+    QCOMPARE(top, static_cast<int>(w.canvas->pageLayout().pageTop(5)));
+    w.now += 500;
+    QTest::qWait(50);
+    QCOMPARE(w.verticalScrollBar()->value(), top);
+}
+
+namespace
+{
+
+// Counts the frames a window is asked for.
+class FrameCounter : public QObject
+{
+public:
+    int frames = 0;
+
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        frames += event->type() == QEvent::UpdateRequest ? 1 : 0;
+        return false;
+    }
+};
+
+}
+
+void TestInput::frameClockAsksForOneFrameATick()
+{
+    // Where Qt's frame clock is its own timer, as here and on X11 and Windows, its frames come
+    // early: the tick waits for the screen's, and does not cost another frame, which came late.
+    Window w;
+    QCoreApplication::processEvents();
+    FrameClock clock(w.canvas);
+    int ticks = 0;
+    connect(&clock, &FrameClock::tick, &clock, [&ticks] {
+        ++ticks;
+    });
+    clock.start();
+    FrameCounter counter; // after the clock, whose own filter lets no frame through
+    w.window.windowHandle()->installEventFilter(&counter);
+    QTRY_VERIFY(ticks >= 20);
+    clock.stop();
+    QVERIFY2(counter.frames <= ticks + 3, qPrintable(QStringLiteral("%1 frames for %2 ticks").arg(counter.frames).arg(ticks)));
 }
 
 void TestInput::hideStopsGlide()

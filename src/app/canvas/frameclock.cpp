@@ -17,7 +17,7 @@ FrameClock::FrameClock(QWidget *widget)
 {
     m_wait.setSingleShot(true);
     m_wait.setTimerType(Qt::PreciseTimer);
-    connect(&m_wait, &QTimer::timeout, this, &FrameClock::requestFrame);
+    connect(&m_wait, &QTimer::timeout, this, &FrameClock::tickNow);
 }
 
 void FrameClock::start()
@@ -77,19 +77,24 @@ bool FrameClock::eventFilter(QObject *watched, QEvent *event)
     m_requested = false;
     if (m_running) {
         // A frame sooner than the screen's next, as from the timer Qt uses where the system has
-        // no frame clock, or from a compositor with nothing new shown: the next is asked for when
-        // the screen's is due.
+        // no frame clock, or from a compositor with nothing new shown: the tick waits until the
+        // screen's is due. Asking for another frame then would come late by that timer.
         const qreal period = framePeriodMs();
         const qint64 since = m_sinceTick.isValid() ? m_sinceTick.elapsed() : qint64(period);
         if (since < period * 0.75) {
             m_wait.start(qMax(1, qRound(period - since)));
             return true;
         }
-        m_sinceTick.start();
-        emit tick();
-        if (m_running && !m_wait.isActive()) { // a tick that stops the clock asks for no further frame
-            requestFrame();
-        }
+        tickNow();
     }
     return true; // the clock's own frame: the widgets paint on theirs
+}
+
+void FrameClock::tickNow()
+{
+    m_sinceTick.start();
+    emit tick();
+    if (m_running && !m_wait.isActive()) { // a tick that stops the clock asks for no further frame
+        requestFrame();
+    }
 }

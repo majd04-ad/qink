@@ -1868,6 +1868,7 @@ QInkDoc::PageLayout Widget::pageLayout() const
 
 void Widget::newFile()
 {
+    stopGlide();
     finishEditing();
     setRulerShown(false);
 
@@ -2186,6 +2187,7 @@ void Widget::scrollDocumentToPageNum(size_t pageNum)
     if (pageNum >= m_editor.document().pages.size()) {
         return; // page doesn't exist
     }
+    stopGlide(); // it would go on from there
     m_scrollArea->verticalScrollBar()->setValue(static_cast<int>(pageLayout().pageTop(pageNum)));
 }
 

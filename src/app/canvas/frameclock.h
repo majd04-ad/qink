@@ -37,6 +37,7 @@ protected:
 
 private:
     void requestFrame();
+    void tickNow(); // and asks for the next frame
     qreal framePeriodMs() const; // the screen's, from its refresh rate
 
     QWidget *m_widget;

@@ -65,8 +65,9 @@ stronger one only. Its glide starts at `ScrollEnd`.
 
 **What stops a glide or a notch's move:** any touch, the pen pressing (it
 then writes as ever) or coming near, a notch, a touchpad scroll, a zoom,
-another document, the scroll bars used, the window hidden or losing
-focus, and the document's end on that axis (the other goes on).
+another document, a jump to a page, the scroll bars used, the window
+hidden or losing focus, and the document's end on that axis (the other
+goes on).
 
 **The clock: Qt's frame clock.** Ticks come from
 `QWindow::requestUpdate()`, caught by an event filter on the window's
@@ -75,9 +76,9 @@ Wayland and macOS and stop while the window is hidden. The filter takes
 the `UpdateRequest`s it asked for: passed on, Qt's `QWidgetWindow`
 repaints the whole window for each. Ticks come at most at the screen's
 reported refresh rate (30 to 480 Hz): where Qt's frame clock is a timer
-of its own (X11, Windows) a frame that comes early waits on a precise
-timer. Requested only while something moves, never in the pen's drawing
-path.
+of its own (X11, Windows) the tick of a frame that comes early waits on
+a precise timer, until the screen's frame is due. Requested only while
+something moves, never in the pen's drawing path.
 
 Set aside:
 
