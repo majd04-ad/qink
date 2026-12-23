@@ -57,6 +57,9 @@ public:
     // Shows a copy of elements on a page, moved by offset (page units), as the selection, after
     // letting go of a shown selection.
     void paste(const Selection &elements, size_t pageNum, QPointF offset);
+    // Moves the shown selection back onto its page if it was let go outside it, where it could not
+    // be seen: part of the move, resize or turn before it, not an undo step of its own.
+    void keepSelectionOnPage();
     // Takes the shown selection off into clipboard.
     void cut(Selection &clipboard);
     void deleteSelection();

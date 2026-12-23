@@ -98,9 +98,10 @@ void ShapeTool::press(const ToolEvent &event)
         pressCorner(event);
         return;
     }
-    m_pageNum = m_host.pageLayout().pageAt(event.pos.y());
+    const QInkDoc::PageLayout layout = m_host.pageLayout();
+    m_pageNum = layout.pageAt(event.pos.y());
     m_host.paintingOn(m_pageNum);
-    m_firstMousePos = event.pos;
+    m_start = limitToPage(snapped(layout.toPage(event.pos, m_pageNum)));
 
     const PenStyle style = m_host.penStyle();
     m_stroke = QInkDoc::Stroke();
@@ -197,7 +198,7 @@ void ShapeTool::updateStroke(QPointF mousePos, bool keepProportions)
 {
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     // The shape starts where the pen went down, on its page.
-    const QPointF start = limitToPage(snapped(layout.toPage(m_firstMousePos, m_pageNum)));
+    const QPointF start = m_start;
     QPointF end = snapped(layout.toPage(mousePos, m_pageNum));
 
     switch (m_shape) {

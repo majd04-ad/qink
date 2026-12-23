@@ -80,6 +80,7 @@ void Editor::setSaved()
 
 bool Editor::selectAll(size_t pageNum)
 {
+    releaseSelection(); // before the elements are looked for: it may hold some of the page's
     QRectF selectRect;
     for (const auto &element : m_document.pages.at(pageNum).elements()) {
         selectRect = selectRect.united(element->boundingRect());
@@ -106,12 +107,28 @@ void Editor::paste(const Selection &elements, size_t pageNum, QPointF offset)
     Selection pasted = elements;
     pasted.setPageNum(pageNum);
     pasted.transform(QTransform::fromTranslate(offset.x(), offset.y()), pageNum);
+    const Page &page = m_document.pages.at(pageNum);
+    if (const QPointF back = pasted.offsetOntoPage(QSizeF(page.width(), page.height())); !back.isNull()) {
+        pasted.transform(QTransform::fromTranslate(back.x(), back.y()), pageNum);
+    }
     pasted.finalize();
 
     m_undoStack.beginMacro(QStringLiteral("Paste"));
     releaseSelection();
     m_undoStack.push(new PasteCommand(this, pasted));
     m_undoStack.endMacro();
+}
+
+void Editor::keepSelectionOnPage()
+{
+    if (!m_selectionShown) {
+        return;
+    }
+    const Page &page = m_document.pages.at(m_selection.pageNum());
+    if (const QPointF back = m_selection.offsetOntoPage(QSizeF(page.width(), page.height())); !back.isNull()) {
+        // Merged into the change before it, as all changes of a selection's place are.
+        m_undoStack.push(new TransformSelectionCommand(this, m_selection.pageNum(), QTransform::fromTranslate(back.x(), back.y())));
+    }
 }
 
 void Editor::cut(Selection &clipboard)

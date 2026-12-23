@@ -8,7 +8,9 @@
 
 #include <QtMath>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace QInkDoc
 {
@@ -299,6 +301,48 @@ void Selection::transform(QTransform transform, size_t pageNum)
     m_angle = 0.0;
 
     setPageNum(pageNum);
+}
+
+QPointF Selection::offsetOntoPage(QSizeF pageSize) const
+{
+    // How much of an element is on the page at least, across and down: enough to see it and take
+    // hold of it. All of an element smaller than that.
+    constexpr qreal Shown = 10.0;
+
+    // The offsets along one side of the page with which something from low to high meets it.
+    struct Offsets {
+        qreal least = -std::numeric_limits<qreal>::infinity();
+        qreal most = std::numeric_limits<qreal>::infinity();
+
+        void meet(qreal low, qreal high, qreal page)
+        {
+            const qreal shown = std::min({Shown, high - low, page});
+            least = std::max(least, shown - high);
+            most = std::min(most, page - shown - low);
+        }
+    };
+    const auto offset = [](const Offsets &each, const Offsets &whole) {
+        const Offsets &offsets = each.least <= each.most ? each : whole;
+        return std::clamp(0.0, offsets.least, offsets.most);
+    };
+
+    if (m_elements.empty()) {
+        return QPointF();
+    }
+    QRectF all;
+    Offsets x;
+    Offsets y;
+    for (const auto &element : m_elements) {
+        const QRectF box = element->boundingRect();
+        all = all.united(box);
+        x.meet(box.left(), box.right(), pageSize.width());
+        y.meet(box.top(), box.bottom(), pageSize.height());
+    }
+    Offsets wholeX;
+    Offsets wholeY;
+    wholeX.meet(all.left(), all.right(), pageSize.width());
+    wholeY.meet(all.top(), all.bottom(), pageSize.height());
+    return QPointF(offset(x, wholeX), offset(y, wholeY));
 }
 
 void Selection::finalize()

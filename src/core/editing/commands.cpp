@@ -135,6 +135,8 @@ void CreateSelectionCommand::undo()
 
 void CreateSelectionCommand::redo()
 {
+    // One shown already would lose its elements: whoever selects lets it go first.
+    Q_ASSERT(!m_editor->isSelectionShown());
     for (auto &sAndP : m_elementsAndPositions) {
         m_editor->document().pages.edit(m_pageNum).removeElementAt(sAndP.second);
     }

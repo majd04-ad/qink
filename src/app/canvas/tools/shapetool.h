@@ -59,7 +59,7 @@ private:
     Shape m_shape;
     bool m_drawing = false;
     size_t m_pageNum = 0;
-    QPointF m_firstMousePos;
+    QPointF m_start; // where the shape starts, on its page: a zoom meanwhile leaves it there
     QInkDoc::Stroke m_stroke;
     // Where on the canvas the outline shown lies: repainted when it changes.
     QList<QRect> m_shown;

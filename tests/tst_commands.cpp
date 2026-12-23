@@ -32,6 +32,7 @@
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "dragevents.h"
 #include "pagesummary.h"
 #include "pdffixtures.h"
 #include "photofixture.h"
@@ -128,18 +129,6 @@ QByteArray snapshot(const QInkDoc::Document &document)
         all.append(snapshot(page));
     }
     return all;
-}
-
-// A drag of the data entering the canvas at a position. Newer Qt takes the position as QPointF and
-// deprecates the QPoint constructor, which older Qt (as on CI) has alone.
-template<typename Event = QDragEnterEvent>
-std::unique_ptr<Event> dragEnter(QPointF pos, const QMimeData *data)
-{
-    if constexpr (std::is_constructible_v<Event, QPointF, Qt::DropActions, const QMimeData *, Qt::MouseButtons, Qt::KeyboardModifiers>) {
-        return std::make_unique<Event>(pos, Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
-    } else {
-        return std::make_unique<Event>(pos.toPoint(), Qt::CopyAction, data, Qt::LeftButton, Qt::NoModifier);
-    }
 }
 
 // A Widget wired up like MainWindow does it, showing a sample document (or an

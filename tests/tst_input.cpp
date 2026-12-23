@@ -32,6 +32,7 @@
 #include "core/formats/recovery.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "dragevents.h"
 #include "lookcompare.h"
 
 #include <QApplication>
@@ -612,6 +613,21 @@ private slots:
     void touchpadBeginMoves();
     void fineWheelStaysFine();
     void scrollBarStopsWheelMove();
+    void shortcutDuringAGestureKeepsTheInk_data();
+    void shortcutDuringAGestureKeepsTheInk();
+    void imageDroppedDuringAGestureIsShown();
+    void deleteDuringADragDeletesTheSelection();
+    void selectToolPressLetsGoAShownSelection();
+    void writingOnAnotherPageLeavesTheSelection();
+    void selectionReachingOverTheNextPageMovesFromThere();
+    void selectionLetGoOutsideItsPageComesBack_data();
+    void selectionLetGoOutsideItsPageComesBack();
+    void everyElementLetGoMeetsItsPage();
+    void resizedOrRotatedSelectionMeetsItsPage();
+    void pastedOutsideItsPageComesBack();
+    void imageDroppedOutsideItsPageComesBack();
+    void zoomDuringADragKeepsItsStart_data();
+    void zoomDuringADragKeepsItsStart();
     void touchpadPinchZoomsAroundIt();
     void pinchApartZoomsIn();
     void pinchTogetherZoomsOut();
@@ -7129,6 +7145,345 @@ void TestInput::scrollBarStopsWheelMove()
     w.now += 500;
     QTest::qWait(50);
     QCOMPARE(bar->value(), moved);
+}
+
+namespace
+{
+
+// The elements the document has, those of a selection shown among them: what Save writes.
+size_t savedElements(const Widget *canvas)
+{
+    size_t count = 0;
+    for (const QInkDoc::Page &page : canvas->snapshot().pages) {
+        count += page.elements().size();
+    }
+    return count;
+}
+
+// Whether each element of the selection shown meets its page, so that some of it can be seen.
+bool selectionMeetsItsPage(const Widget *canvas)
+{
+    const QInkDoc::Selection &selection = canvas->editor().selection();
+    const QInkDoc::Page &page = canvas->editor().document().pages.at(selection.pageNum());
+    const QRectF paper(0.0, 0.0, page.width(), page.height());
+    return std::all_of(selection.elements().begin(), selection.elements().end(), [&paper](const auto &element) {
+        return element->boundingRect().intersects(paper);
+    });
+}
+
+}
+
+void TestInput::shortcutDuringAGestureKeepsTheInk_data()
+{
+    QTest::addColumn<Widget::Tool>("tool");
+    QTest::addColumn<bool>("onSelection"); // the gesture drags a selection of the first stroke
+    QTest::addColumn<Qt::Key>("key");
+    QTest::addColumn<size_t>("elements");
+    QTest::newRow("Select All while writing") << Tool::PEN << false << Qt::Key_A << size_t(3);
+    QTest::newRow("Paste while writing") << Tool::PEN << false << Qt::Key_V << size_t(4);
+    QTest::newRow("Select All while highlighting") << Tool::HIGHLIGHTER << false << Qt::Key_A << size_t(3);
+    QTest::newRow("Select All while drawing a shape") << Tool::LINE << false << Qt::Key_A << size_t(3);
+    QTest::newRow("Select All in a lasso") << Tool::SELECT << false << Qt::Key_A << size_t(2);
+    QTest::newRow("Paste in a lasso") << Tool::SELECT << false << Qt::Key_V << size_t(3);
+    QTest::newRow("Select All in a rectangle") << Tool::RECT_SELECT << false << Qt::Key_A << size_t(2);
+    QTest::newRow("Select All while erasing") << Tool::STROKE_ERASER << false << Qt::Key_A << size_t(2);
+    QTest::newRow("Paste while scrolling") << Tool::HAND << false << Qt::Key_V << size_t(3);
+    QTest::newRow("Select All while a selection is dragged") << Tool::RECT_SELECT << true << Qt::Key_A << size_t(2);
+    QTest::newRow("Paste while a selection is dragged") << Tool::RECT_SELECT << true << Qt::Key_V << size_t(3);
+}
+
+void TestInput::shortcutDuringAGestureKeepsTheInk()
+{
+    // Key shortcuts arrive while the pen is down too: the gesture ends there, and the canvas and
+    // the editor agree about the selection, so that no later press can throw its elements away.
+    QFETCH(Tool, tool);
+    QFETCH(bool, onSelection);
+    QFETCH(Qt::Key, key);
+    QFETCH(size_t, elements);
+    Window w;
+    w.tabletStroke({{100, 100}, {150, 101}, {200, 100}}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(&w.window, Qt::Key_C, Qt::ControlModifier);
+    w.canvas->letGoSelection();
+    w.tabletStroke({{100, 200}, {150, 201}, {200, 200}}, {1, 1, 1});
+    if (onSelection) {
+        w.canvas->setCurrentTool(Tool::RECT_SELECT);
+        w.tabletStroke({{50, 80}, {250, 120}}, {1, 1});
+        QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    }
+    w.canvas->setCurrentTool(tool);
+    const QPointF from = onSelection ? QPointF(150, 100) : QPointF(100, 300);
+    w.tablet(QEvent::TabletPress, from);
+    w.tablet(QEvent::TabletMove, from + QPointF(40, 10));
+    QTest::keyClick(&w.window, key, Qt::ControlModifier);
+    w.tablet(QEvent::TabletMove, from + QPointF(80, 15));
+    w.tablet(QEvent::TabletRelease, from + QPointF(80, 15), 0.0);
+
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QVERIFY(w.canvas->editor().isSelectionShown());
+    QCOMPARE(savedElements(w.canvas), elements);
+
+    // Another selection on empty paper, then the first one again: all is still there.
+    w.canvas->setCurrentTool(Tool::RECT_SELECT);
+    w.tabletStroke({{450, 600}, {500, 650}}, {1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(savedElements(w.canvas), elements);
+    QCOMPARE(w.canvas->editor().selection().elements().size(), elements);
+}
+
+void TestInput::imageDroppedDuringAGestureIsShown()
+{
+    // As a drawing from the Saved tab, dropped with a finger while the pen writes.
+    Window w;
+    w.tablet(QEvent::TabletPress, {100, 300});
+    w.tablet(QEvent::TabletMove, {150, 300});
+    QMimeData data;
+    QImage image(40, 40, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    data.setImageData(image);
+    QApplication::sendEvent(w.canvas, dragEnter(QPointF(300, 300), &data).get());
+    QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &drop);
+    w.tablet(QEvent::TabletRelease, {200, 300}, 0.0);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QCOMPARE(savedElements(w.canvas), size_t(2));
+    w.canvas->letGoSelection();
+
+    w.canvas->setCurrentTool(Tool::PEN);
+    w.tablet(QEvent::TabletPress, {100, 400});
+    w.tablet(QEvent::TabletMove, {150, 400});
+    w.canvas->pasteSelectionAt(QInkDoc::Editor::imageSelection(image), QPointF(300, 400));
+    w.tablet(QEvent::TabletRelease, {200, 400}, 0.0);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QCOMPARE(savedElements(w.canvas), size_t(4));
+}
+
+void TestInput::deleteDuringADragDeletesTheSelection()
+{
+    for (const auto remove : {&Widget::deleteSlot, &Widget::cut}) {
+        Window w;
+        w.tabletStroke({{100, 100}, {150, 101}, {200, 100}}, {1, 1, 1});
+        QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+        w.tablet(QEvent::TabletPress, {150, 100});
+        w.tablet(QEvent::TabletMove, {160, 120});
+        (w.canvas->*remove)();
+        w.tablet(QEvent::TabletMove, {170, 140});
+        w.tablet(QEvent::TabletRelease, {170, 140}, 0.0);
+        QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
+        QVERIFY(!w.canvas->editor().isSelectionShown());
+        QCOMPARE(savedElements(w.canvas), size_t(0));
+    }
+}
+
+void TestInput::selectToolPressLetsGoAShownSelection()
+{
+    // Whatever left a selection shown that the canvas does not know of: a select tool never writes
+    // over the elements it holds.
+    Window w;
+    w.tabletStroke({{100, 100}, {150, 101}, {200, 100}}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    w.canvas->setCurrentTool(Tool::RECT_SELECT);
+    w.canvas->setCurrentState(Widget::State::IDLE);
+    w.tabletStroke({{450, 600}, {500, 650}}, {1, 1});
+    QCOMPARE(savedElements(w.canvas), size_t(1));
+
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    w.canvas->setCurrentState(Widget::State::IDLE);
+    QVERIFY(w.canvas->editor().selectAll(0));
+    QCOMPARE(savedElements(w.canvas), size_t(1));
+    w.canvas->setCurrentState(Widget::State::IDLE);
+    w.canvas->letGoSelection();
+    QVERIFY(!w.canvas->editor().isSelectionShown());
+    QCOMPARE(w.elements().size(), size_t(1));
+}
+
+void TestInput::writingOnAnotherPageLeavesTheSelection()
+{
+    // Pressed at the place of another page where the selection lies on its own: not on it.
+    Window w;
+    w.showPages(2);
+    w.tabletStroke({{100, 100}, {150, 101}, {200, 100}}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    const QPointF below(0.0, w.canvas->pageLayout().pageTop(1));
+    w.canvas->scrollDocumentToPageNum(1);
+    w.tabletStroke({below + QPointF(150, 100), below + QPointF(170, 101), below + QPointF(180, 130)}, {1, 1, 1});
+    QCOMPARE(w.elements(0).size(), size_t(1));
+    QCOMPARE(w.elements(1).size(), size_t(1));
+    QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
+}
+
+void TestInput::selectionReachingOverTheNextPageMovesFromThere()
+{
+    // A selection reaching over the gap is taken where it is seen, also over the next page, and
+    // follows the pen from there.
+    Window w;
+    w.showPages(2);
+    const qreal height = w.canvas->editor().document().pages.at(0).height();
+    const qreal nextTop = w.canvas->pageLayout().pageTop(1);
+    Stroke stroke;
+    stroke.points = {QPointF(100, height - 20), QPointF(200, height + 60)};
+    stroke.pressures = {1.0, 1.0};
+    w.canvas->editor().document().pages.edit(0).appendElement(stroke.clone());
+    QVERIFY(w.canvas->editor().selectAll(0));
+    w.canvas->scrollDocumentToPageNum(1);
+    const QRectF box = w.canvas->editor().selection().boundingRect();
+    const QPointF from(150, nextTop + 20);
+    w.tablet(QEvent::TabletPress, from);
+    w.tablet(QEvent::TabletMove, from + QPointF(5, 40));
+    w.tablet(QEvent::TabletRelease, from + QPointF(5, 40), 0.0);
+    const QInkDoc::Selection &selection = w.canvas->editor().selection();
+    QCOMPARE(selection.pageNum(), size_t(1));
+    const QPointF seen = w.canvas->pageLayout().toCanvas(selection.boundingRect().topLeft(), 1);
+    QVERIFY(QLineF(seen, box.topLeft() + QPointF(5, 40)).length() < 0.01);
+}
+
+void TestInput::selectionLetGoOutsideItsPageComesBack_data()
+{
+    QTest::addColumn<QPointF>("travel");
+    QTest::newRow("right of the page") << QPointF(500, 0);
+    QTest::newRow("left of the page") << QPointF(-220, 0);
+    QTest::newRow("in the gap below") << QPointF(0, 565);
+    QTest::newRow("past the corner") << QPointF(500, 565);
+}
+
+void TestInput::selectionLetGoOutsideItsPageComesBack()
+{
+    QFETCH(QPointF, travel);
+    Window w;
+    w.window.resize(1400, 1000);
+    w.canvas->zoomTo(1.0);
+    QCoreApplication::processEvents();
+    const QInkDoc::Page &page = w.canvas->editor().document().pages.at(0);
+    const QPointF start(150, page.height() - 550);
+    w.tabletStroke({start - QPointF(30, 0), start, start + QPointF(30, 0)}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    const QRectF box = w.canvas->editor().selection().boundingRect();
+    const int steps = w.canvas->editor().undoStack().count();
+    w.tablet(QEvent::TabletPress, start);
+    w.tablet(QEvent::TabletMove, start + travel / 2);
+    w.tablet(QEvent::TabletMove, start + travel);
+    w.tablet(QEvent::TabletRelease, start + travel, 0.0);
+    QVERIFY(w.canvas->editor().selection().boundingRect() != box);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+    // Moved and brought back in one step.
+    QCOMPARE(w.canvas->editor().undoStack().count(), steps + 1);
+    w.canvas->undo();
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), box);
+}
+
+void TestInput::everyElementLetGoMeetsItsPage()
+{
+    // Not only the selection's box: of two strokes far apart, the one that left comes back too.
+    Window w;
+    w.tabletStroke({{100, 100}, {120, 101}, {140, 100}}, {1, 1, 1});
+    w.tabletStroke({{400, 100}, {420, 101}, {440, 100}}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    w.tabletStroke({{120, 100}, {200, 100}, {420, 100}}, {1, 1, 1});
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+
+    // Moved partly over the edge, it stays where it was let go.
+    w.canvas->undo();
+    const QPointF before = w.canvas->editor().selection().boundingRect().topLeft();
+    w.tabletStroke({{120, 100}, {200, 100}, {290, 100}}, {1, 1, 1});
+    QVERIFY(QLineF(w.canvas->editor().selection().boundingRect().topLeft(), before + QPointF(170, 0)).length() < 0.01);
+}
+
+void TestInput::resizedOrRotatedSelectionMeetsItsPage()
+{
+    // A wide stroke at the bottom edge, and a small one at its end: stretched to the right or
+    // turned, the small one leaves the page.
+    Window w;
+    w.tabletStroke({{100, 300}, {200, 301}, {300, 300}}, {1, 1, 1});
+    w.tabletStroke({{480, 300}, {490, 301}, {500, 300}}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    QRectF box = w.canvas->editor().selection().boundingRect();
+    const QPointF side(box.right() + 5, box.center().y());
+    w.tabletStroke({side, side + QPointF(100, 0), side + QPointF(180, 0)}, {1, 1, 1});
+    QVERIFY(w.canvas->editor().selection().boundingRect().width() > box.width() + 150);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+    w.canvas->undo();
+
+    // Near the top, turned upright.
+    const QPointF middle = w.canvas->editor().selection().boundingRect().center();
+    w.tabletStroke({middle, middle - QPointF(0, 100), middle - QPointF(0, 200)}, {1, 1, 1});
+    w.canvas->rotateSelection(90);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+    w.canvas->undo();
+
+    // The same by the rotate handle, above the box.
+    box = w.canvas->editor().selection().boundingRect();
+    QVERIFY(box.width() > 300);
+    const QPointF handle(box.center().x(), box.top() - 30);
+    w.tabletStroke({handle, box.center() + QPointF(-100, -100), box.center() + QPointF(-150, 0)}, {1, 1, 1});
+    QVERIFY(w.canvas->editor().selection().boundingRect().height() > 300);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+}
+
+void TestInput::pastedOutsideItsPageComesBack()
+{
+    // Two strokes far apart, dropped at the page's corner.
+    Window w;
+    w.tabletStroke({{100, 100}, {120, 101}, {140, 100}}, {1, 1, 1});
+    w.tabletStroke({{400, 100}, {420, 101}, {440, 100}}, {1, 1, 1});
+    QTest::keyClick(&w.window, Qt::Key_A, Qt::ControlModifier);
+    const QInkDoc::Selection both = w.canvas->editor().selection();
+    w.canvas->letGoSelection();
+    w.canvas->pasteSelectionAt(both, QPointF(590, 5));
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+}
+
+void TestInput::imageDroppedOutsideItsPageComesBack()
+{
+    // In the gap between two pages.
+    Window w;
+    w.showPages(2);
+    const QPointF gap(300, w.canvas->pageLayout().pageTop(1) - 1);
+    w.canvas->scrollDocumentToPageNum(1);
+    QMimeData data;
+    QImage image(4, 4, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    data.setImageData(image);
+    QApplication::sendEvent(w.canvas, dragEnter(gap, &data).get());
+    QDropEvent drop(gap, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(w.canvas, &drop);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QVERIFY(selectionMeetsItsPage(w.canvas));
+}
+
+void TestInput::zoomDuringADragKeepsItsStart_data()
+{
+    QTest::addColumn<Widget::Tool>("tool");
+    QTest::newRow("line") << Tool::LINE;
+    QTest::newRow("rectangle") << Tool::RECT;
+    QTest::newRow("ellipse") << Tool::ELLIPSE;
+    QTest::newRow("rectangular select") << Tool::RECT_SELECT;
+}
+
+void TestInput::zoomDuringADragKeepsItsStart()
+{
+    QFETCH(Tool, tool);
+    Window w;
+    if (tool == Tool::RECT_SELECT) {
+        // Inside what is dragged over, but left of the start the zoom would move it to.
+        w.tabletStroke({{202, 202}, {204, 204}, {206, 202}}, {1, 1, 1});
+    }
+    w.canvas->setCurrentTool(tool);
+    w.mouse(QEvent::MouseButtonPress, {200, 200});
+    w.mouse(QEvent::MouseMove, {260, 240});
+    w.canvas->zoomTo(0.5);
+    w.mouse(QEvent::MouseMove, {150, 140});
+    w.mouse(QEvent::MouseButtonRelease, {150, 140});
+    if (tool == Tool::RECT_SELECT) {
+        QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+        return;
+    }
+    QCOMPARE(w.elements().size(), size_t(1));
+    const QRectF box = w.stroke(0)->points.boundingRect();
+    QVERIFY(QLineF(box.topLeft(), QPointF(200, 200)).length() < 1.0);
+    QVERIFY(QLineF(box.bottomRight(), QPointF(300, 280)).length() < 1.0);
 }
 
 #include "tst_input.moc"

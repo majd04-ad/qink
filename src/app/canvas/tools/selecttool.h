@@ -28,7 +28,7 @@ private:
     Shape m_shape;
     bool m_selecting = false;
     size_t m_pageNum = 0;
-    QPointF m_firstMousePos;
+    QPointF m_start; // on its page: a zoom meanwhile leaves it there
 };
 
 // Moves, rotates or resizes the selection shown, by the part of it the pen goes down on: its

@@ -60,6 +60,11 @@ public:
 
     void finalize();
 
+    // How far to move the elements so that each of them meets a page of this size, and a part of it
+    // can be seen there; none if they all do. Where the page is too small for all of them at once,
+    // so far that the selection as a whole does.
+    QPointF offsetOntoPage(QSizeF pageSize) const;
+
     void updateBuffer(qreal zoom);
 
     const QImage &buffer() const;

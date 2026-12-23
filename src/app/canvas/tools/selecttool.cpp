@@ -30,9 +30,11 @@ void SelectTool::press(const ToolEvent &event)
     newSelection.setWidth(page.width());
     newSelection.setHeight(page.height());
     newSelection.appendToSelectionPolygon(pagePos);
+    // One still shown would lose its elements.
+    m_host.editor().releaseSelection();
     m_host.editor().selection() = newSelection;
 
-    m_firstMousePos = event.pos;
+    m_start = pagePos;
     m_pageNum = pageNum;
     m_selecting = true;
     m_host.setCurrentState(CanvasState::SELECTING);
@@ -45,7 +47,7 @@ void SelectTool::move(const ToolEvent &event)
     }
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     const QPointF pagePos = layout.toPage(event.pos, m_pageNum);
-    const QPointF firstPagePos = layout.toPage(m_firstMousePos, m_pageNum);
+    const QPointF firstPagePos = m_start;
     QInkDoc::Selection &selection = m_host.editor().selection();
 
     if (m_shape == Shape::Lasso) {
@@ -109,9 +111,10 @@ SelectionTransformTool::SelectionTransformTool(ToolHost &host)
 
 QInkDoc::Selection::GrabZone SelectionTransformTool::grabZoneAt(QPointF mousePos) const
 {
-    const QInkDoc::PageLayout layout = m_host.pageLayout();
-    const QPointF pagePos = layout.toPage(mousePos, layout.pageAt(mousePos.y()));
-    return m_host.editor().selection().grabZone(pagePos, m_host.zoom());
+    // Where it is seen: on its own page and past that page's edges, not at the same place of the
+    // page under the pen.
+    QInkDoc::Selection &selection = m_host.editor().selection();
+    return selection.grabZone(m_host.pageLayout().toPage(mousePos, selection.pageNum()), m_host.zoom());
 }
 
 QPointF SelectionTransformTool::snapped(QPointF pagePos) const
@@ -130,9 +133,9 @@ void SelectionTransformTool::press(const ToolEvent &event)
 
     if (grabZone == GrabZone::Move) {
         m_transform = Transform::Move;
-        m_previousPagePos = snapped(layout.toPage(event.pos, layout.pageAt(event.pos.y())));
-        m_pressPagePos = m_previousPagePos;
         m_startPageNum = m_host.editor().selection().pageNum();
+        m_previousPagePos = snapped(layout.toPage(event.pos, m_startPageNum));
+        m_pressPagePos = m_previousPagePos;
         m_startBox = m_host.editor().selection().boundingRect();
         m_startedAtDropArea = m_host.touchesDropArea(seenAt(event.pos));
         m_moved = QPointF();
@@ -180,6 +183,8 @@ void SelectionTransformTool::release(const ToolEvent &event)
         if (m_out) {
             m_out = false;
             m_host.dragSelectionOut(ToolHost::DragOut::Dropped, event.pos, seenAt(event.pos));
+        } else if (!m_moved.isNull()) {
+            m_host.editor().keepSelectionOnPage();
         }
         break;
     case Transform::Rotate: {
@@ -193,6 +198,7 @@ void SelectionTransformTool::release(const ToolEvent &event)
         selection.setAngle(0.0);
         m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), selection.pageNum(), transform));
         selection.finalize();
+        m_host.editor().keepSelectionOnPage();
         selection.updateBuffer(m_host.zoom());
         m_transform = Transform::None;
         m_host.setCurrentState(CanvasState::SELECTED);
@@ -202,6 +208,7 @@ void SelectionTransformTool::release(const ToolEvent &event)
     case Transform::Resize:
         resizeTo(event.pos);
         selection.finalize();
+        m_host.editor().keepSelectionOnPage();
         selection.updateBuffer(m_host.zoom());
         break;
     }

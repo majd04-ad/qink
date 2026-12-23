@@ -822,8 +822,7 @@ bool Widget::gestureUnderWay() const
 QInkDoc::Document Widget::snapshot() const
 {
     QInkDoc::Document document = m_editor.document();
-    if (m_editor.isSelectionShown()) {
-        const QInkDoc::Selection &selection = m_editor.selection();
+    if (const QInkDoc::Selection &selection = m_editor.selection(); m_editor.isSelectionShown() && selection.pageNum() < document.pages.size()) {
         for (const auto &element : selection.elements()) {
             document.pages.edit(selection.pageNum()).appendElement(element->clone());
         }
@@ -1803,7 +1802,8 @@ void Widget::tapText(QPointF globalPos)
 
 void Widget::letGoSelection()
 {
-    if (currentState() == State::SELECTED) {
+    // By the editor's word, not the canvas's state: it is the editor that holds the elements.
+    if (m_editor.isSelectionShown()) {
         // Its strokes painted onto the page at once: they are no longer drawn as the selection,
         // and the page's region may wait for the gesture this begins.
         const size_t pageNum = m_editor.selection().pageNum();
@@ -2223,9 +2223,8 @@ void Widget::selectAll()
         return;
     }
 
-    if (m_currentState == State::SELECTED) {
-        letGoSelection();
-    }
+    endGesture(); // a shortcut pressed while drawing: what is drawn is selected too
+    letGoSelection();
 
     if (m_editor.selectAll(currentPage())) {
         update();
@@ -2287,6 +2286,7 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
     if (elements.empty() || m_currentState == State::TEXTING) {
         return;
     }
+    endGesture(); // a shortcut pressed while drawing: its end would hide what is pasted
     // Centered in the view, on the page in its middle.
     const size_t pageNum = currentPage();
     const QPoint viewCenter = mapFromGlobal(parentWidget()->mapToGlobal(QPoint(parentWidget()->width() / 2, parentWidget()->height() / 2)));
@@ -2345,6 +2345,7 @@ void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvas
     if (m_currentState == State::TEXTING) {
         finishEditing();
     }
+    endGesture(); // dropped with a finger while the pen draws
     const QInkDoc::PageLayout layout = pageLayout();
     const auto &pages = m_editor.document().pages;
     size_t pageNum = layout.pageAt(canvasPos.y());
@@ -2385,6 +2386,7 @@ void Widget::pasteText()
 
 void Widget::cut()
 {
+    endGesture();
     if (!m_editor.isSelectionShown()) {
         return;
     }
@@ -2397,6 +2399,7 @@ void Widget::cut()
 
 void Widget::deleteSlot()
 {
+    endGesture();
     m_editor.deleteSelection();
 }
 
@@ -2491,6 +2494,7 @@ void Widget::rotateSelection(qreal angle)
     TransformSelectionCommand *transCommand = new TransformSelectionCommand(&m_editor, m_editor.selection().pageNum(), rotateTrans);
     m_editor.undoStack().push(transCommand);
     m_editor.selection().finalize();
+    m_editor.keepSelectionOnPage();
     m_editor.selection().updateBuffer(m_zoom);
     update();
 }
@@ -2539,6 +2543,7 @@ void Widget::dropEvent(QDropEvent *event)
         return;
     }
     if (event->mimeData()->hasImage() || (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1)) {
+        endGesture();
         letGoSelection();
 
         auto mousePos = event->position().toPoint();
@@ -2576,14 +2581,14 @@ void Widget::dropEvent(QDropEvent *event)
         myTrans = myTrans.translate(pagePos.x(), pagePos.y());
 
         tmpSelection.transform(myTrans, tmpSelection.pageNum());
+        const QInkDoc::Page &page = m_editor.document().pages.at(pageNum);
+        const QPointF back = tmpSelection.offsetOntoPage(QSizeF(page.width(), page.height()));
+        tmpSelection.transform(QTransform::fromTranslate(back.x(), back.y()), pageNum);
 
         tmpSelection.finalize();
         tmpSelection.updateBuffer(m_zoom);
 
         m_editor.undoStack().beginMacro("Drop image");
-        if (m_currentState == State::SELECTED) {
-            letGoSelection();
-        }
         PasteCommand *pasteCommand = new PasteCommand(&m_editor, tmpSelection);
         m_editor.undoStack().push(pasteCommand);
         m_editor.undoStack().endMacro();
