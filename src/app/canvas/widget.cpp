@@ -2151,8 +2151,8 @@ void Widget::copyPage(size_t pageNum)
 void Widget::pastePage(size_t pageNum)
 {
     finishEditing();
-    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
-    if (!data || pageNum > m_editor.document().pages.size()) {
+    const QMimeData *copied = QGuiApplication::clipboard()->mimeData();
+    if (!copied || pageNum > m_editor.document().pages.size()) {
         return;
     }
     // A PDF this document shows already is shared, and its password not asked again.
@@ -2164,7 +2164,7 @@ void Widget::pastePage(size_t pageNum)
         }
         return nullptr;
     };
-    if (const std::optional<QInkDoc::Page> page = QInkDoc::Clipboard::page(*data, m_passwordPrompt, known)) {
+    if (const std::optional<QInkDoc::Page> page = QInkDoc::Clipboard::page(*copied, m_passwordPrompt, known)) {
         m_editor.undoStack().push(new InsertPageCommand(&m_editor, pageNum, *page));
         update();
     }
@@ -2266,10 +2266,10 @@ void Widget::paste()
     // What another QInk process copied last; this one's own copy as it was (a turned selection's
     // box and all) while the clipboard is still its own.
     const QClipboard *clipboard = QGuiApplication::clipboard();
-    const QMimeData *data = clipboard->mimeData();
+    const QMimeData *copied = clipboard->mimeData();
     const bool ours = clipboard->ownsClipboard() && !m_clipboard.elements().empty();
-    if (!ours && data && data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))) {
-        if (const std::optional<QInkDoc::Selection> elements = QInkDoc::Clipboard::elements(*data)) {
+    if (!ours && copied && copied->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))) {
+        if (const std::optional<QInkDoc::Selection> elements = QInkDoc::Clipboard::elements(*copied)) {
             pasteSelection(*elements);
             return;
         }

@@ -341,12 +341,16 @@ namespace
 
 // What reading a document's pages shares, between the threads reading them when there are several.
 struct PageReading {
-    PageReading(const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt, const PdfLookup &known, SizeLimit::Gate &gate)
-        : source(source)
-        , entries(entries)
-        , prompt(prompt)
-        , known(known)
-        , gate(gate)
+    PageReading(const QString &newSource,
+                const EntryLookup &newEntries,
+                const Pdf::PasswordPrompt &newPrompt,
+                const PdfLookup &newKnown,
+                SizeLimit::Gate &newGate)
+        : source(newSource)
+        , entries(newEntries)
+        , prompt(newPrompt)
+        , known(newKnown)
+        , gate(newGate)
     {
     }
     const QString &source;

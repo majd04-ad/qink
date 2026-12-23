@@ -221,14 +221,14 @@ void Stroke::paintSegmentsWithEnds(QPainter &painter, QPen pen, qreal zoom) cons
         return;
     }
     // The side of an end the stroke lies on, as far as a disc of radius reaches.
-    const auto inFront = [](QPointF end, QPointF direction, qreal reach) {
-        const QPointF across(-direction.y(), direction.x());
+    const auto inFront = [](QPointF tip, QPointF outward, qreal reach) {
+        const QPointF across(-outward.y(), outward.x());
         QPainterPath side;
-        side.addPolygon(QPolygonF({end + across * reach,
-                                   end + across * reach + direction * 2 * reach,
-                                   end - across * reach + direction * 2 * reach,
-                                   end - across * reach,
-                                   end + across * reach}));
+        side.addPolygon(QPolygonF({tip + across * reach,
+                                   tip + across * reach + outward * 2 * reach,
+                                   tip - across * reach + outward * 2 * reach,
+                                   tip - across * reach,
+                                   tip + across * reach}));
         return side;
     };
     painter.setPen(Qt::NoPen);

@@ -182,7 +182,6 @@ void ReleaseSelectionCommand::undo()
 
 void ReleaseSelectionCommand::redo()
 {
-    size_t pageNum = editor->selection().pageNum();
     if (m_toTheBack) {
         editor->document().pages.edit(pageNum).prependElements(editor->selection().elements());
     } else {

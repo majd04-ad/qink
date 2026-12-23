@@ -410,9 +410,9 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
             QPDFPageObjectHelper added(out.getAllPages().back());
             // Annotations and form fields of its own, as copying the page leaves them shared.
             outForms.fixCopiedAnnotations(added.getObjectHandle(), from.getObjectHandle(), *source.forms);
-            const QPDFObjectHandle notes = notesForm(out, notesPages[i]);
-            pictures.merge(notes.getDict().getKey("/Resources"));
-            overlay(out, added, notes, suffix);
+            const QPDFObjectHandle form = notesForm(out, notesPages[i]);
+            pictures.merge(form.getDict().getKey("/Resources"));
+            overlay(out, added, form, suffix);
         }
 
         if (!file.open(QIODevice::WriteOnly)) {

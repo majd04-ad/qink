@@ -249,9 +249,9 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     m_savedStatus.setObjectName(QStringLiteral("savedStatus"));
     m_savedStatus.reserveFor({tr("Saved"), tr("Unsaved"), tr("New")});
     const auto gap = [] {
-        auto gap = new QWidget();
-        gap->setFixedWidth(10);
-        return gap;
+        auto space = new QWidget();
+        space->setFixedWidth(10);
+        return space;
     };
     statusBar()->addPermanentWidget(&m_statusStatus);
     statusBar()->addPermanentWidget(gap());
@@ -909,13 +909,13 @@ void MainWindow::createMenus()
     m_penButtonsMenu->setObjectName(QStringLiteral("penButtonsMenu"));
     for (const auto &entry : penButtons) {
         QMenu *menu = m_penButtonsMenu->addMenu(tr(entry.name));
-        QMenu *shapes = nullptr;
+        QMenu *lentShapes = nullptr;
         for (const auto &[choice, action] : m_penButtonActions.at(static_cast<size_t>(entry.button))) {
             if (choice.kind == PenButtons::Action::Kind::QuickMenu) {
                 menu->addSeparator(); // after the tools
             }
             if (choice.kind == PenButtons::Action::Kind::LendTool) {
-                addToolAction(menu, shapes, choice.tool, action);
+                addToolAction(menu, lentShapes, choice.tool, action);
             } else {
                 menu->addAction(action);
             }
@@ -2339,8 +2339,8 @@ void MainWindow::updateEditActions()
     for (QAction *action : {m_cutAct, m_copyAct, m_deleteAct, m_toTheBackAct, m_rotateAct, m_saveToPanelAct}) {
         action->setEnabled(selected);
     }
-    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
-    m_pasteAct->setEnabled(!Widget::clipboard().empty() || (data && data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))));
+    const QMimeData *copied = QGuiApplication::clipboard()->mimeData();
+    m_pasteAct->setEnabled(!Widget::clipboard().empty() || (copied && copied->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))));
 }
 
 void MainWindow::rotate()
@@ -2856,10 +2856,10 @@ void MainWindow::pageSettingsOf(size_t pageNum)
                           << pageDialog.background().styleName() << pageDialog.background().configString() << "all pages" << pageDialog.applyToAllPages();
             QInkDoc::Editor &editor = m_mainWidget->editor();
             const auto changes = [&](size_t i) {
-                const QInkDoc::Page &page = editor.document().pages[i];
-                return (pageDialog.applyToAllPages() || i == pageNum) && !page.hasPdf() // which keeps the PDF's
-                    && !(QSizeF(page.width(), page.height()) == pageDialog.currentPageSize && page.backgroundColor() == pageDialog.backgroundColor
-                         && page.background() == pageDialog.background());
+                const QInkDoc::Page &other = editor.document().pages[i];
+                return (pageDialog.applyToAllPages() || i == pageNum) && !other.hasPdf() // which keeps the PDF's
+                    && !(QSizeF(other.width(), other.height()) == pageDialog.currentPageSize && other.backgroundColor() == pageDialog.backgroundColor
+                         && other.background() == pageDialog.background());
             };
             // All pages change in one undo step; none if OK changes nothing.
             QList<size_t> changed;

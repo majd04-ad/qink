@@ -1140,15 +1140,15 @@ void TestXopp::exportTellsWhatItChanges_data()
     const auto text = [](const std::function<void(QInkDoc::Text &)> &change) {
         QFont font(QStringLiteral("DejaVu Sans"));
         font.setPointSizeF(12);
-        QInkDoc::Text text = makeText(QStringLiteral("Hello"), font, QColor(0, 0, 255), QTransform());
-        change(text);
-        return std::shared_ptr<QInkDoc::Element>(text.clone());
+        QInkDoc::Text made = makeText(QStringLiteral("Hello"), font, QColor(0, 0, 255), QTransform());
+        change(made);
+        return std::shared_ptr<QInkDoc::Element>(made.clone());
     };
     const auto stroke = [](int alpha, int fill) {
-        Stroke stroke =
+        Stroke made =
             makeStroke(QPolygonF({QPointF(0, 0), QPointF(50, 0), QPointF(50, 50)}), {1.0, 1.0, 1.0}, QColor(255, 0, 0, alpha), 2.0, QInkDoc::solidLinePattern);
-        stroke.fill = fill;
-        return std::shared_ptr<QInkDoc::Element>(stroke.clone());
+        made.fill = fill;
+        return std::shared_ptr<QInkDoc::Element>(made.clone());
     };
     const XoppLosses style = {XoppLoss::TextStyle};
     const XoppLosses color = {XoppLoss::SeeThroughColor};

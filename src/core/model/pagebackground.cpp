@@ -413,27 +413,27 @@ void PageBackground::paint(QPainter &painter, QSizeF pageSize, const QColor &pag
         // The lines whose number is (bold) or is not (thin) a multiple of the bold interval; all
         // of them without bold lines.
         const auto lines = [&](bool boldOnes) {
-            QPainterPath lines;
+            QPainterPath ones;
             const auto wanted = [&](int i) {
                 return bold <= 0 || (i % bold == 0) == boldOnes;
             };
             if (minY < maxY) {
                 for (int i = firstX; i <= lastX; ++i) {
                     if (wanted(i)) {
-                        lines.moveTo(i * squareSize, minY);
-                        lines.lineTo(i * squareSize, maxY);
+                        ones.moveTo(i * squareSize, minY);
+                        ones.lineTo(i * squareSize, maxY);
                     }
                 }
             }
             if (minX < maxX) {
                 for (int i = firstY; i <= lastY; ++i) {
                     if (wanted(i)) {
-                        lines.moveTo(minX, i * squareSize);
-                        lines.lineTo(maxX, i * squareSize);
+                        ones.moveTo(minX, i * squareSize);
+                        ones.lineTo(maxX, i * squareSize);
                     }
                 }
             }
-            return lines;
+            return ones;
         };
         strokeLines(painter, lines(false), foreground, lw, Qt::SquareCap);
         if (bold > 0) {
