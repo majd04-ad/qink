@@ -13,6 +13,7 @@
 #include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/xmlpieces.h"
+#include "core/formats/xmltext.h"
 #include "version.h"
 
 #include <QBuffer>
@@ -134,10 +135,11 @@ qreal readThrough(const QXmlStreamReader &reader, const QByteArray &xml)
 
 bool Document::loadXOJ(QString fileName, LoadProgress *progress)
 {
-    const std::optional<QByteArray> xml = readXml(fileName, progress);
+    std::optional<QByteArray> xml = readXml(fileName, progress);
     if (!xml) {
         return false;
     }
+    XmlText::clean(*xml); // a control character in a text, which QInk does not import, refuses no file
     // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all.
     QBuffer device;
     device.setData(*xml);

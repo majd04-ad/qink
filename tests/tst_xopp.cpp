@@ -257,6 +257,9 @@ private Q_SLOTS:
     void exportWritesEveryPaper();
     void exportRoundTripKeepsBackgrounds();
     void importReadsPages();
+    void importReadsTextWithControlCharacters_data();
+    void importReadsTextWithControlCharacters();
+    void importOfOtherEncodingsIsNotCleaned();
     void importReadsStrokes();
     void importReadsPressures();
     void strokeNumbersReadAsXournalppWritesThem();
@@ -325,6 +328,90 @@ void TestXopp::importReadsPages()
     // An imported document has no name and has not been saved as a QInk document yet.
     QVERIFY(doc.docName().isEmpty());
     QVERIFY(doc.documentChanged());
+}
+
+void TestXopp::importReadsTextWithControlCharacters_data()
+{
+    QTest::addColumn<QByteArray>("written");
+    QTest::addColumn<QString>("read");
+    QTest::addColumn<bool>("cleaned");
+    const QString lines = QStringLiteral("a\nb");
+    const QString joined = QStringLiteral("ab");
+    QTest::newRow("vertical tab") << QByteArray(
+        "a\x0b"
+        "b") << lines << true;
+    QTest::newRow("form feed") << QByteArray(
+        "a\x0c"
+        "b") << lines << true;
+    QTest::newRow("U+0001") << QByteArray(
+        "a\x01"
+        "b") << joined << true;
+    QTest::newRow("escape") << QByteArray(
+        "a\x1b"
+        "b") << joined << true;
+    QTest::newRow("U+FFFE") << QByteArray(
+        "a\xef\xbf\xbe"
+        "b") << joined << true;
+    QTest::newRow("U+FFFF") << QByteArray(
+        "a\xef\xbf\xbf"
+        "b") << joined << true;
+    QTest::newRow("several") << QByteArray(
+        "\x01"
+        "a\x0b\x02"
+        "b\x03") << lines << true;
+    QTest::newRow("reference to a vertical tab") << QByteArray("a&#xb;b") << lines << true;
+    QTest::newRow("decimal reference to a form feed") << QByteArray("a&#12;b") << lines << true;
+    QTest::newRow("reference to U+0001") << QByteArray("a&#x0001;b") << joined << true;
+    QTest::newRow("reference to half a pair") << QByteArray("a&#xD83D;b") << joined << true;
+    QTest::newRow("reference to a line feed") << QByteArray("a&#10;b") << lines << false;
+    QTest::newRow("reference to a letter") << QByteArray("a&#x62;") << joined << false;
+    QTest::newRow("an escaped &#11;") << QByteArray("a&amp;#11;b") << QStringLiteral("a&#11;b") << false;
+    QTest::newRow("U+FFFD") << QByteArray(
+        "a\xef\xbf\xbd"
+        "b") << (QStringLiteral("a") + QChar(0xfffd) + QStringLiteral("b"))
+                            << false;
+    QTest::newRow("U+0085") << QByteArray(
+        "a\xc2\x85"
+        "b") << (QStringLiteral("a") + QChar(0x85) + QStringLiteral("b"))
+                            << false;
+}
+
+// Xournal++ writes a control character pasted into a text as it is, which XML does not allow: the
+// document is imported without it, and the user told.
+void TestXopp::importReadsTextWithControlCharacters()
+{
+    QFETCH(QByteArray, written);
+    QFETCH(QString, read);
+    QFETCH(bool, cleaned);
+    QTemporaryDir dir;
+    const QByteArray text = R"(<text font="Sans" size="12" x="10" y="10" color="#000000ff">)" + written + "</text>";
+    const QString fileName = writeFile(dir, xournal(page(layer(text))));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(1));
+    const auto *element = dynamic_cast<const QInkDoc::Text *>(doc.pages.at(0).elements().at(0).get());
+    QVERIFY(element);
+    QCOMPARE(element->m_text, read);
+    QCOMPARE(losses, cleaned ? XoppLosses{QInkDoc::XoppLoss::ControlCharacters} : XoppLosses{});
+}
+
+// In UTF-16 most bytes of plain text are zero: they are no control characters.
+void TestXopp::importOfOtherEncodingsIsNotCleaned()
+{
+    const QString xml = QStringLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?><xournal><page width=\"200\" height=\"300\"><layer>"
+        "<text font=\"Sans\" size=\"12\" x=\"10\" y=\"10\" color=\"#000000ff\">ab</text></layer></page></xournal>");
+    QStringEncoder encoder(QStringConverter::Utf16, QStringConverter::Flag::WriteBom);
+    const QByteArray bytes = encoder.encode(xml);
+    QTemporaryDir dir;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, bytes), losses));
+    const auto *element = dynamic_cast<const QInkDoc::Text *>(doc.pages.at(0).elements().at(0).get());
+    QVERIFY(element);
+    QCOMPARE(element->m_text, QStringLiteral("ab"));
+    QVERIFY(losses.empty());
 }
 
 void TestXopp::importReadsStrokes()

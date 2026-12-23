@@ -4,6 +4,7 @@
 
 #include "app/canvas/tools/texttool.h"
 #include "core/editing/commands.h"
+#include "core/formats/xmltext.h"
 #include "core/logging.h"
 
 #include <QFontMetrics>
@@ -30,7 +31,7 @@ TextTool::TextTool(ToolHost &host, QWidget *canvas)
         geometry.setWidth(textRect.width() + 5 * m_host.zoom());
         geometry.setHeight(textRect.height() + 5 * m_host.zoom());
         m_edit->setGeometry(geometry.toRect());
-        m_text.m_text = m_edit->toPlainText();
+        m_text.m_text = QInkDoc::XmlText::cleaned(m_edit->toPlainText());
         m_host.editedTextChanged();
     });
     m_edit->hide();
@@ -137,7 +138,7 @@ void TextTool::finish()
 {
     qCDebug(lcUi) << "Text editing stopped";
 
-    m_text.m_text = m_edit->toPlainText();
+    m_text.m_text = QInkDoc::XmlText::cleaned(m_edit->toPlainText());
 
     if (m_text.m_text.size() != 0) {
         auto addElem = new AddElementCommand(&m_host.editor(), m_pageNum, m_text.clone());

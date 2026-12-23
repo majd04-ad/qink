@@ -29,6 +29,7 @@ enum class XoppLoss {
     ImageLeftOut, // import: images stored in a form QInk cannot read, such as zip attachments
     UprightText, // export: rotated or stretched text, saved upright: Xournal++ 1.3 cannot turn text
     PdfAsPicture, // export: pages of a second PDF, saved as pictures: Xournal++ shows one PDF a document
+    ControlCharacters, // import: characters XML cannot hold, left out or made line breaks (XmlText)
     PdfUnreadable, // import: pages drawn on a PDF found but damaged, or on a page it lacks, which come in blank
 };
 using XoppLosses = std::set<XoppLoss>;

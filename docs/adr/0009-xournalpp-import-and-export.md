@@ -34,6 +34,14 @@ QInk can draw, including turned text, which `.xopp` cannot hold.
   stores pressures relative to the pen width. The import divides by the pen
   width and gives the last point the pressure before it, so an export and
   import keep every pressure but the last point's.
+- Characters XML 1.0 cannot hold (control characters but tab and line ends,
+  U+FFFE, U+FFFF, halves of a surrogate pair) are cleaned from the bytes
+  before they are parsed, raw or as references: Xournal++ writes a control
+  character pasted into a text as it is, and Qt's reader refuses the whole
+  file for one. Vertical tabs and form feeds become line breaks, the others
+  are left out, and the import says so. The same rule (`formats/xmltext`)
+  cleans texts as they are pasted into QInk and as they are written, to
+  `.qink` and `.xopp` alike: one such character would fail the whole save.
 - The code is in `src/xopp.cpp` (`QInkDoc::loadXopp`, `QInkDoc::saveXopp`),
   tested in `tests/tst_xopp.cpp` with documents written as Xournal++ writes
   them.

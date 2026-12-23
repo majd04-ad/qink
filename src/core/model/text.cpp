@@ -3,6 +3,7 @@
 
 #include "core/model/text.h"
 #include "core/formats/qinkdoc.h"
+#include "core/formats/xmltext.h"
 #include "core/geometry.h"
 #include "core/logging.h"
 #include <QImage>
@@ -66,7 +67,8 @@ void Text::toXml(QXmlStreamWriter &writer)
     writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
     writer.writeAttribute(QXmlStreamAttribute("color", QInkDoc::toRGBA(m_color.name(QColor::HexArgb))));
     writer.writeAttribute(QXmlStreamAttribute("font", m_font.toString()));
-    writer.writeCharacters(m_text);
+    // Cleaned: one character XML cannot hold would fail the whole document.
+    writer.writeCharacters(XmlText::cleaned(m_text));
     writer.writeEndElement();
 }
 

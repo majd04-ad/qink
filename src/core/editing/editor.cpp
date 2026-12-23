@@ -3,6 +3,7 @@
 
 #include "core/editing/editor.h"
 #include "core/editing/commands.h"
+#include "core/formats/xmltext.h"
 #include "core/model/image.h"
 #include "core/model/text.h"
 
@@ -148,7 +149,7 @@ Selection Editor::imageSelection(const QImage &image)
 Selection Editor::textSelection(const QString &text)
 {
     Text element;
-    element.m_text = text;
+    element.m_text = XmlText::cleaned(text);
     Selection selection;
     selection.appendElement(element.clone());
     selection.finalize();

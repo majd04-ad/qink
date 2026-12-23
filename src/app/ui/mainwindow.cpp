@@ -1583,6 +1583,9 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
         case XoppLoss::PdfAsPicture:
             lines.append(tr("Pages of a second PDF: saved as pictures, as Xournal++ shows one PDF a document."));
             break;
+        case XoppLoss::ControlCharacters:
+            lines.append(tr("Control characters in texts: left out, or made line breaks."));
+            break;
         case XoppLoss::PdfUnreadable:
             lines.append(tr("PDF backgrounds: the PDF could not be read, or lacks those pages, so those pages are blank."));
             break;

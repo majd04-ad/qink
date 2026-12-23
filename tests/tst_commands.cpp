@@ -529,6 +529,9 @@ private Q_SLOTS:
     void dialogDiscardMovesToDiscarded();
     void offerRecoveryRestoresIntoTheFirstWindow();
     void typingAcrossIdleIsProtected();
+    void pastedControlCharactersDoNotStopSaving_data();
+    void pastedControlCharactersDoNotStopSaving();
+    void pastingOnlyControlCharactersAddsNothing();
     void leftoverRestoredOnOpenIsNotOfferedAgain();
     void unreadableCopyOnOpenIsKept();
     void unreadableCopyAtStartIsTold();
@@ -3546,6 +3549,7 @@ void TestCommands::xoppLossMessageListsEveryLoss()
                                  XoppLoss::ImageLeftOut,
                                  XoppLoss::UprightText,
                                  XoppLoss::PdfAsPicture,
+                                 XoppLoss::ControlCharacters,
                                  XoppLoss::PdfUnreadable};
     QSet<QString> lines;
     for (XoppLoss loss : all) {
@@ -4826,6 +4830,61 @@ void TestCommands::typingAcrossIdleIsProtected()
     QTest::qWait(150);
     QTest::keyClicks(edit, QStringLiteral("cd"));
     QTRY_COMPARE((w.window.autosave().finish(), textInCopy(folder)), QStringLiteral("abcd"));
+}
+
+void TestCommands::pastedControlCharactersDoNotStopSaving_data()
+{
+    QTest::addColumn<bool>("intoTheTextBox");
+    QTest::newRow("into the text box") << true;
+    QTest::newRow("Paste Text") << false;
+}
+
+// A line break copied from a slide is a vertical tab, which the file cannot hold: the document is
+// saved, and copied for recovery, all the same, with a line break in its place.
+void TestCommands::pastedControlCharactersDoNotStopSaving()
+{
+    QFETCH(bool, intoTheTextBox);
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("slides.qink"));
+    Window w;
+    QSignalSpy failed(&w.window.autosave(), &Autosave::failed);
+    QGuiApplication::clipboard()->setText(QStringLiteral("first line\vsecond\x01 line"));
+    if (intoTheTextBox) {
+        w.window.setTool(Widget::Tool::TEXT);
+        QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+        auto edit = w.widget->findChild<QPlainTextEdit *>();
+        QVERIFY(edit && edit->isVisible());
+        edit->paste();
+        QTRY_COMPARE((w.window.autosave().finish(), textInCopy(folder)), QStringLiteral("first line\nsecond line")); // still open
+        w.widget->finishEditing();
+    } else {
+        w.widget->pasteText();
+        w.widget->letGoSelection();
+        QTRY_COMPARE((w.window.autosave().finish(), textInCopy(folder)), QStringLiteral("first line\nsecond line"));
+    }
+    QCOMPARE(failed.size(), 0);
+
+    QVERIFY(w.window.saveAs(fileName));
+    w.window.autosave().finishSaves();
+    QInkDoc::Document saved;
+    QVERIFY(saved.loadQInk(fileName));
+    QCOMPARE(saved.pages.at(0).elements().size(), size_t(1));
+    const auto *text = dynamic_cast<const QInkDoc::Text *>(saved.pages.at(0).elements().at(0).get());
+    QVERIFY(text);
+    QCOMPARE(text->m_text, QStringLiteral("first line\nsecond line"));
+}
+
+// Nothing is left of such a text: no empty text is added, which nobody could see or select.
+void TestCommands::pastingOnlyControlCharactersAddsNothing()
+{
+    Canvas canvas;
+    const size_t before = canvas.page().elements().size();
+    QGuiApplication::clipboard()->setText(QStringLiteral("\x01\x02"));
+    canvas.widget->pasteText();
+    QVERIFY(!canvas.widget->editor().isSelectionShown());
+    QCOMPARE(canvas.page().elements().size(), before);
+    QVERIFY(!canvas.stack().canUndo());
 }
 
 // A copy restored when its file is opened (as from the command line) is not offered again at start.

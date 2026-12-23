@@ -7,6 +7,7 @@
 #include "core/formats/numbertext.h"
 #include "core/formats/readthreads.h"
 #include "core/formats/xmlpieces.h"
+#include "core/formats/xmltext.h"
 #include "core/logging.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
@@ -631,7 +632,8 @@ void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke)
 
 void writeText(QXmlStreamWriter &writer, const Text &text, XoppLosses &losses)
 {
-    if (text.m_text.isEmpty()) {
+    const QString content = XmlText::cleaned(text.m_text);
+    if (content.isEmpty()) {
         return;
     }
     // Xournal++ 1.3 places text upright at a point. Text that is only enlarged or shrunk keeps its
@@ -658,7 +660,7 @@ void writeText(QXmlStreamWriter &writer, const Text &text, XoppLosses &losses)
     writer.writeAttribute(QStringLiteral("x"), decimal(position.x()));
     writer.writeAttribute(QStringLiteral("y"), decimal(position.y()));
     writer.writeAttribute(QStringLiteral("color"), colorName(text.m_color, 255));
-    writer.writeCharacters(text.m_text);
+    writer.writeCharacters(content);
     writer.writeEndElement();
 }
 
@@ -815,9 +817,14 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         progress->setPart(0.0, 0.10);
     }
     SizeLimit::Gate gate(progress);
-    const std::optional<QByteArray> xml = readXml(fileName, gate);
+    std::optional<QByteArray> xml = readXml(fileName, gate);
     if (!xml) {
         return false;
+    }
+    XoppLosses found;
+    // Xournal++ writes a control character in a text as it is, and reads it back.
+    if (XmlText::clean(*xml)) {
+        found.insert(XoppLoss::ControlCharacters);
     }
     // Its PDF too, in the one estimate, before the long reading of its pages.
     if (const qint64 pdfSize = pdfBackgroundSize(*xml, fileName); pdfSize > 0 && !gate.allow({xml->size(), pdfSize})) {
@@ -828,7 +835,6 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         progress->setPart(0.10, 0.95);
     }
     std::vector<Page> pages;
-    XoppLosses found;
     PdfBackgrounds pdfs;
     if (const std::optional<bool> threaded = importOnThreads(*xml, pages, found, pdfs, progress)) {
         if (!*threaded) {

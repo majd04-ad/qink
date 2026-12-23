@@ -5,6 +5,7 @@
 // documents, save/load round trips for .qink, and loading .xoj. They pin the current
 // behavior so that later changes cannot silently break existing documents.
 
+#include "core/editing/editor.h"
 #include "core/formats/clipboardformat.h"
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
@@ -16,6 +17,7 @@
 #include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/xmlpieces.h"
+#include "core/formats/xopp.h"
 #include "core/geometry.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
@@ -232,6 +234,8 @@ private Q_SLOTS:
     void qinkLoadScalesTextOfOlderVersions();
     void qinkSaveWritesAppVersion();
     void qinkRoundTripPreservesAllElementTypes();
+    void textIsKeptAsXmlCanHoldIt_data();
+    void textIsKeptAsXmlCanHoldIt();
     void qinkKeepsFillAndLineEnds();
     void qinkKeepsBackgrounds_data();
     void qinkKeepsBackgrounds();
@@ -247,6 +251,7 @@ private Q_SLOTS:
     void qinkWriteReportsProgress();
     void qinkWriteStops();
     void containerBuildReportsProgressAndStops();
+    void xojWithControlCharactersIsRead();
     void xojReadStops();
     void malformedFilesAreRefused_data();
     void malformedFilesAreRefused();
@@ -936,6 +941,24 @@ void TestFileFormat::containerBuildReportsProgressAndStops()
         }
     };
     QVERIFY(!QInkDoc::Container::build(entries, &stopping));
+}
+
+// Xournal's texts are not imported, but a control character in one does not refuse the file.
+void TestFileFormat::xojWithControlCharactersIsRead()
+{
+    QTemporaryDir folder;
+    QFile xoj(folder.filePath(QStringLiteral("text.xoj")));
+    QVERIFY(xoj.open(QIODevice::WriteOnly));
+    xoj.write(
+        "<?xml version=\"1.0\" standalone=\"no\"?>\n<xournal version=\"0.4.8\">\n"
+        "<page width=\"595\" height=\"842\"><background type=\"solid\" color=\"white\" style=\"plain\"/><layer>"
+        "<text font=\"Sans\" size=\"12\" x=\"10\" y=\"10\" color=\"black\">a\x0b"
+        "b&#1;</text>"
+        "<stroke tool=\"pen\" color=\"black\" width=\"2 2\">10 10 100 100 200 50</stroke></layer></page>\n</xournal>\n");
+    xoj.close();
+    Document doc;
+    QVERIFY(doc.loadXOJ(xoj.fileName()));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(1));
 }
 
 void TestFileFormat::xojReadStops()
@@ -3746,6 +3769,79 @@ void TestFileFormat::fileTooLargeStopsBeforeReading()
     QVERIFY(!doc.loadQInk(fileName, {}, &progress));
     QVERIFY(progress.stoppedForSize);
     QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(SizeLimit::Size{0, fileSize}));
+}
+
+void TestFileFormat::textIsKeptAsXmlCanHoldIt_data()
+{
+    QTest::addColumn<QString>("pasted");
+    QTest::addColumn<QString>("kept");
+    const auto with = [](char16_t character) {
+        return QStringLiteral("a") + QChar(character) + QStringLiteral("b");
+    };
+    const QString lines = QStringLiteral("a\nb");
+    const QString joined = QStringLiteral("ab");
+    QTest::newRow("line feed") << lines << lines;
+    QTest::newRow("tab") << with(u'\t') << with(u'\t');
+    QTest::newRow("carriage return") << with(u'\r') << lines;
+    QTest::newRow("Windows line end") << QStringLiteral("a\r\nb") << lines;
+    QTest::newRow("vertical tab") << with(0x0b) << lines; // PowerPoint's line break
+    QTest::newRow("form feed") << with(0x0c) << lines;
+    QTest::newRow("NUL") << with(0) << joined;
+    QTest::newRow("U+0001") << with(1) << joined;
+    QTest::newRow("backspace") << with(8) << joined;
+    QTest::newRow("escape") << with(0x1b) << joined;
+    QTest::newRow("U+001F") << with(0x1f) << joined;
+    QTest::newRow("U+007F") << with(0x7f) << with(0x7f);
+    QTest::newRow("U+0085") << with(0x85) << with(0x85);
+    QTest::newRow("U+FFFD") << with(0xfffd) << with(0xfffd);
+    QTest::newRow("U+FFFE") << with(0xfffe) << joined;
+    QTest::newRow("U+FFFF") << with(0xffff) << joined;
+    QTest::newRow("first half of a pair") << with(0xd83d) << joined;
+    QTest::newRow("second half of a pair") << with(0xde00) << joined;
+    QTest::newRow("halves the wrong way round") << QStringLiteral("a") + QChar(0xde00) + QChar(0xd83d) + QStringLiteral("b") << joined;
+    QTest::newRow("half at the end") << QStringLiteral("ab") + QChar(0xd83d) << joined;
+    const QString emoji = QStringLiteral("a") + QChar(0xd83d) + QChar(0xde00) + QStringLiteral("b");
+    QTest::newRow("a pair") << emoji << emoji;
+}
+
+// Whatever a text holds, the document is saved and exported: a character XML cannot hold is left
+// out, or a line break where it broke the line, and never costs the user the document.
+void TestFileFormat::textIsKeptAsXmlCanHoldIt()
+{
+    QFETCH(QString, pasted);
+    QFETCH(QString, kept);
+    Document doc;
+    doc.pages.edit(0).appendElement(blackLine());
+    QInkDoc::Text text;
+    text.m_text = pasted;
+    text.m_color = Qt::black;
+    text.m_font = QFont(QStringLiteral("Sans Serif"), 14);
+    doc.pages.edit(0).appendElement(text.clone());
+
+    const auto textOf = [](const Document &document) {
+        const auto &elements = document.pages.at(0).elements();
+        const auto *read = elements.size() == 2 ? dynamic_cast<const QInkDoc::Text *>(elements.at(1).get()) : nullptr;
+        return read ? read->m_text : QStringLiteral("(no text)");
+    };
+    QTemporaryDir dir;
+    const QString qink = dir.filePath(QStringLiteral("text.qink"));
+    QVERIFY(doc.saveQInk(qink));
+    Document reloaded;
+    QVERIFY(reloaded.loadQInk(qink));
+    QCOMPARE(textOf(reloaded), kept);
+
+    const QString xopp = dir.filePath(QStringLiteral("text.xopp"));
+    QInkDoc::XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, xopp, losses));
+    Document imported;
+    QVERIFY(QInkDoc::loadXopp(imported, xopp, losses));
+    QCOMPARE(textOf(imported), kept);
+
+    // Pasted as an element of its own, it is so from the start.
+    const QInkDoc::Selection selection = QInkDoc::Editor::textSelection(pasted);
+    const auto *element = dynamic_cast<const QInkDoc::Text *>(selection.elements().at(0).get());
+    QVERIFY(element);
+    QCOMPARE(element->m_text, kept);
 }
 
 QTEST_MAIN(TestFileFormat)

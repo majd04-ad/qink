@@ -8,6 +8,7 @@
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
+#include "core/formats/xmltext.h"
 #include "core/logging.h"
 #include "core/model/image.h"
 
@@ -2376,8 +2377,9 @@ void Widget::pasteImage()
 void Widget::pasteText()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();
-    if (mimeData->hasText()) {
-        pasteSelection(QInkDoc::Editor::textSelection(mimeData->text()));
+    // Nothing, if the text holds only characters a document cannot.
+    if (const QString text = QInkDoc::XmlText::cleaned(mimeData->text()); !text.isEmpty()) {
+        pasteSelection(QInkDoc::Editor::textSelection(text));
     }
 }
 
