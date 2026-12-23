@@ -8,8 +8,10 @@
 #include <QRectF>
 #include <QTransform>
 
+#include <array>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace QInk
 {
@@ -20,6 +22,37 @@ bool polygonIsClockwise(const QPolygonF &polygon);
 // True if a segment of the open line crosses an edge of the closed polygon, including
 // the edge from the polygon's last point back to its first.
 bool polygonLinesIntersect(const QPolygonF &line, const QPolygonF &polygon);
+
+// A lasso (closed, from its last point back to its first), ready to be asked about many points: a
+// lasso drawn by hand has hundreds of edges and a page hundreds of thousands of points, and only
+// the edges at a point's height matter to it. Its answers are those of QPolygonF::containsPoint()
+// with Qt::OddEvenFill, polygonIsClockwise() and polygonLinesIntersect().
+class Lasso
+{
+public:
+    Lasso(const QPolygonF &polygon); // implicit: any polygon will do as one
+
+    const QPolygonF &polygon() const;
+    bool isClockwise() const;
+    bool containsPoint(QPointF point) const;
+    // Whether a segment of the open line crosses or touches an edge.
+    bool crossedBy(const QPolygonF &line) const;
+
+private:
+    struct Edge {
+        QPointF from;
+        QPointF to;
+    };
+    static constexpr size_t Bands = 256;
+    // The band of a height within the lasso's.
+    size_t bandAt(qreal y) const;
+
+    QPolygonF m_polygon;
+    QRectF m_box;
+    bool m_clockwise = false;
+    std::vector<Edge> m_edges;
+    std::array<std::vector<size_t>, Bands> m_bands; // the edges in each band of its height
+};
 
 // The part of the line from `from` to `to` that lies in `rect`, given as the fractions t0 <= t1 of
 // the way from `from` to `to` where it enters and leaves the rectangle (Liang-Barsky clipping),

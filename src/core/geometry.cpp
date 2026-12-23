@@ -88,6 +88,94 @@ bool QInk::polygonLinesIntersect(const QPolygonF &line, const QPolygonF &polygon
     return false;
 }
 
+QInk::Lasso::Lasso(const QPolygonF &polygon)
+    : m_polygon(polygon)
+    , m_box(polygon.boundingRect())
+    , m_clockwise(polygonIsClockwise(polygon))
+{
+    const qsizetype count = polygon.size();
+    m_edges.reserve(static_cast<size_t>(count));
+    for (qsizetype i = 0; i < count; ++i) {
+        const Edge edge{polygon.at(i), polygon.at(i + 1 < count ? i + 1 : 0)};
+        if (edge.from == edge.to) {
+            continue; // a point again, as a closed polygon's first
+        }
+        const size_t last = bandAt(std::max(edge.from.y(), edge.to.y()));
+        for (size_t band = bandAt(std::min(edge.from.y(), edge.to.y())); band <= last; ++band) {
+            m_bands[band].push_back(m_edges.size());
+        }
+        m_edges.push_back(edge);
+    }
+}
+
+const QPolygonF &QInk::Lasso::polygon() const
+{
+    return m_polygon;
+}
+
+bool QInk::Lasso::isClockwise() const
+{
+    return m_clockwise;
+}
+
+size_t QInk::Lasso::bandAt(qreal y) const
+{
+    if (m_box.height() <= 0.0) {
+        return 0;
+    }
+    const qreal band = (y - m_box.top()) / m_box.height() * static_cast<qreal>(Bands);
+    return static_cast<size_t>(std::clamp(band, 0.0, static_cast<qreal>(Bands - 1)));
+}
+
+bool QInk::Lasso::containsPoint(QPointF point) const
+{
+    if (point.y() < m_box.top() || point.y() > m_box.bottom()) {
+        return false;
+    }
+    bool inside = false;
+    for (const size_t i : m_bands[bandAt(point.y())]) {
+        // As Qt counts: an edge has its upper end but not its lower one, and a level one counts
+        // for nothing.
+        QPointF upper = m_edges[i].from;
+        QPointF lower = m_edges[i].to;
+        if (lower.y() < upper.y()) {
+            std::swap(upper, lower);
+        }
+        if (point.y() >= upper.y() && point.y() < lower.y()
+            && upper.x() + (lower.x() - upper.x()) / (lower.y() - upper.y()) * (point.y() - upper.y()) <= point.x()) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool QInk::Lasso::crossedBy(const QPolygonF &line) const
+{
+    for (qsizetype i = 0; i + 1 < line.size(); ++i) {
+        const QLineF segment(line.at(i), line.at(i + 1));
+        const qreal left = std::min(segment.x1(), segment.x2());
+        const qreal right = std::max(segment.x1(), segment.x2());
+        const qreal top = std::min(segment.y1(), segment.y2());
+        const qreal bottom = std::max(segment.y1(), segment.y2());
+        if (bottom < m_box.top() || top > m_box.bottom() || right < m_box.left() || left > m_box.right()) {
+            continue;
+        }
+        const size_t last = bandAt(bottom);
+        for (size_t band = bandAt(top); band <= last; ++band) {
+            for (const size_t e : m_bands[band]) {
+                const Edge &edge = m_edges[e];
+                if (std::max(edge.from.x(), edge.to.x()) < left || std::min(edge.from.x(), edge.to.x()) > right) {
+                    continue;
+                }
+                if (segment.intersects(QLineF(edge.from, edge.to), nullptr) == QLineF::BoundedIntersection) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 QTransform QInk::reallyScaleTransform(QTransform transform, qreal factor)
 {
     qreal m11 = transform.m11() * factor;

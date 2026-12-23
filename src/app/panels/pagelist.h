@@ -116,6 +116,8 @@ private:
     // The selection shown on a page, as a page of its elements to draw over it; the same copy
     // while the selection is unchanged. Null if none is shown there.
     std::shared_ptr<const QInkDoc::Page> selectionOver(size_t pageNum);
+    // A page's thumbnail in a list of this width.
+    static QSizeF thumbnailSize(const QInkDoc::Page &page, qreal width);
     // The zoom a page's thumbnail is drawn at.
     qreal thumbnailZoom(size_t pageNum) const;
     void scheduleRefresh();
@@ -137,7 +139,8 @@ private:
     void pdfPictureReady(const QString &entryName, int pageIndex, QSize size);
     // Asks for the pictures of the PDF pages whose thumbnails are in sight.
     void requestPdfPages();
-    std::vector<QRectF> m_rects;
+    std::vector<QRectF> m_rects; // the thumbnails
+    std::vector<QRectF> m_boxes; // each page's place, over the list's width, its number below it
     std::vector<Thumbnail> m_thumbnails;
     size_t m_currentPage = 0;
     QTimer m_refreshTimer;

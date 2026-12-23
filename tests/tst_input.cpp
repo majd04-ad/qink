@@ -484,6 +484,9 @@ private slots:
     void selectionDroppedOnTheSavedTabIsKept();
     void sweepingOverTheSavedTabDoesNotSwitch();
     void selectionDraggedOutGoesBackExactly();
+    void dragOfASelectionIsShownThenDone_data();
+    void dragOfASelectionIsShownThenDone();
+    void selectionLetGoKeepsNoPicture();
     void pageMenuActsOnThatPage();
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
@@ -6251,6 +6254,69 @@ void TestInput::pageMenuActsOnThatPage()
     }});
     w.choose("Page Settings…");
     QCOMPARE(shownSize, QSizeF(104, 60));
+}
+
+void TestInput::dragOfASelectionIsShownThenDone_data()
+{
+    QTest::addColumn<QPointF>("grab"); // from the box's corner, in its size
+    QTest::newRow("moved") << QPointF(0.5, 0.5);
+    QTest::newRow("resized") << QPointF(1.0, 1.0);
+}
+
+void TestInput::dragOfASelectionIsShownThenDone()
+{
+    // The pen's moves cost the same however much is selected: the elements are changed once, when
+    // the pen is lifted, by one undo step (F-063).
+    QFETCH(QPointF, grab);
+    Window w;
+    w.showPages(1);
+    w.tabletStroke({{100, 200}, {200, 300}}, {1.0, 1.0});
+    w.canvas->selectAll();
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    const QInkDoc::Selection &selection = w.canvas->editor().selection();
+    const QUndoStack &stack = w.canvas->editor().undoStack();
+    const QRectF before = selection.elements()[0]->boundingRect();
+    const QRectF box = selection.boundingRect();
+    const int steps = stack.count();
+    QPointF at = box.topLeft() + QPointF(box.width() * grab.x(), box.height() * grab.y());
+    if (grab.x() == 1.0) {
+        at += QPointF(5, 5); // on the corner's handle
+    }
+
+    w.tablet(QEvent::TabletPress, at);
+    for (int i = 1; i <= 10; ++i) {
+        w.tablet(QEvent::TabletMove, at + QPointF(5 * i, 3 * i));
+    }
+    QCOMPARE(stack.count(), steps);
+    QCOMPARE(selection.elements()[0]->boundingRect(), before);
+    QVERIFY(selection.boundingRect() != box);
+    // A copy of the document written now has it where it is seen.
+    const QInkDoc::Document copy = w.canvas->snapshot();
+    const QRectF seen = copy.pages.at(0).elements()[0]->boundingRect();
+    QVERIFY(seen != before);
+
+    w.tablet(QEvent::TabletRelease, at + QPointF(50, 30), 0.0);
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QCOMPARE(stack.count(), steps + 1);
+    QVERIFY(selection.pendingTransform().isIdentity());
+    const QRectF after = selection.elements()[0]->boundingRect();
+    QVERIFY(QLineF(after.topLeft(), seen.topLeft()).length() < 1e-6 && QLineF(after.bottomRight(), seen.bottomRight()).length() < 1e-6);
+    w.canvas->undo();
+    QCOMPARE(selection.elements()[0]->boundingRect(), before);
+    QCOMPARE(stack.index(), steps);
+}
+
+void TestInput::selectionLetGoKeepsNoPicture()
+{
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 300}}, {1.0, 1.0});
+    w.canvas->selectAll();
+    QVERIFY(!w.canvas->editor().selection().buffer().isNull());
+    w.canvas->letGoSelection();
+    QVERIFY(w.canvas->editor().selection().buffer().isNull());
+    w.canvas->undo(); // selected again
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QVERIFY(!w.canvas->editor().selection().buffer().isNull());
 }
 
 QTEST_MAIN(TestInput)

@@ -4,6 +4,7 @@
 #include "core/editing/commands.h"
 #include "core/model/element.h"
 #include <QCoreApplication>
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -119,11 +120,17 @@ CreateSelectionCommand::CreateSelectionCommand(QInkDoc::Editor *editor, size_t p
 
     m_elementsAndPositions = editor->document().pages[pageNum].getElements(m_selectionPolygon);
 
-    for (auto &sAndP : m_elementsAndPositions) {
-        m_selection.prependElement(sAndP.first->clone());
-    }
+    // Last first, as they are found; in the page's order in the selection.
+    std::for_each(m_elementsAndPositions.crbegin(), m_elementsAndPositions.crend(), [this](const auto &found) {
+        m_selection.appendElement(found.first->clone());
+    });
     m_selection.turnBoxToElements();
     m_selection.finalize();
+}
+
+bool CreateSelectionCommand::selectsNothing() const
+{
+    return m_elementsAndPositions.empty();
 }
 
 void CreateSelectionCommand::undo()
@@ -155,6 +162,7 @@ ReleaseSelectionCommand::ReleaseSelectionCommand(QInkDoc::Editor *newEditor, siz
 
     editor = newEditor;
     selection = editor->selection();
+    selection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     pageNum = newPageNum;
     m_toTheBack = toTheBack;
 }
@@ -195,6 +203,7 @@ TransformSelectionCommand::TransformSelectionCommand(QInkDoc::Editor *newEditor,
     editor = newEditor;
     pageNum = newPageNum;
     selection = editor->selection();
+    selection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     transform = newTransform;
 }
 
@@ -231,6 +240,7 @@ ChangeFontOfSelectionCommand::ChangeFontOfSelectionCommand(QInkDoc::Editor *edit
 
     m_editor = editor;
     m_selection = m_editor->selection();
+    m_selection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     m_font = font;
 }
 
@@ -257,6 +267,7 @@ ChangeColorOfSelectionCommand::ChangeColorOfSelectionCommand(QInkDoc::Editor *ed
 
     m_editor = editor;
     m_selection = m_editor->selection();
+    m_selection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     m_color = color;
 }
 
@@ -283,6 +294,7 @@ ChangePatternOfSelectionCommand::ChangePatternOfSelectionCommand(QInkDoc::Editor
 
     m_editor = editor;
     m_selection = m_editor->selection();
+    m_selection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     m_pattern = pattern;
 }
 
@@ -309,6 +321,7 @@ ChangePenWidthOfSelectionCommand::ChangePenWidthOfSelectionCommand(QInkDoc::Edit
 
     editor = newEditor;
     selection = editor->selection();
+    selection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     m_penWidth = penWidth;
 }
 
@@ -439,6 +452,7 @@ PasteCommand::PasteCommand(QInkDoc::Editor *newEditor, const QInkDoc::Selection 
     editor = newEditor;
     pasteSelection = newSelection;
     previousSelection = editor->selection();
+    previousSelection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     previousShown = editor->isSelectionShown();
 }
 
@@ -465,6 +479,7 @@ CutCommand::CutCommand(QInkDoc::Editor *newEditor, QInkDoc::Selection &clipboard
     setText(commandText("Cut"));
     editor = newEditor;
     previousSelection = editor->selection();
+    previousSelection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     previousShown = editor->isSelectionShown();
 }
 
@@ -491,6 +506,7 @@ DeleteCommand::DeleteCommand(QInkDoc::Editor *newEditor, QUndoCommand *parent)
     setText(commandText("Delete"));
     editor = newEditor;
     previousSelection = editor->selection();
+    previousSelection.dropBuffer(); // drawn again when shown: an undo step keeps no picture
     previousShown = editor->isSelectionShown();
 }
 

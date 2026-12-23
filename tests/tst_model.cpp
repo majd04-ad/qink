@@ -26,6 +26,7 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QPicture>
+#include <QRandomGenerator>
 #include <QTest>
 #include <QThread>
 
@@ -163,6 +164,16 @@ private Q_SLOTS:
     void bendsBehindAFlatEndAreJoined();
     void squareEndedTapIsASquare();
     void imageGeometryFollowsTransform();
+    void lassoAnswersAsQtDoes_data();
+    void lassoAnswersAsQtDoes();
+    void selectionPictureIsOnThePagesPixels_data();
+    void selectionPictureIsOnThePagesPixels();
+    void selectionPictureIsBounded();
+    void selectionWithoutAPictureIsSeen();
+    void selectionMovedStaysSharp_data();
+    void selectionMovedStaysSharp();
+    void shownTransformIsLaterDone();
+    void pictureMadeDuringAGestureShowsIt();
     void textGeometryFollowsTransform();
     void textIsMeasuredInPoints();
     void textPaintsInPointsOnAnyDevice();
@@ -2096,6 +2107,247 @@ void TestModel::writingADocumentLeavesItsStrokesAlone()
 // The compiler keeps the rule: what a page hands out cannot be changed.
 static_assert(std::is_same_v<decltype(*std::declval<const QInkDoc::Page &>().elements()[0]), const QInkDoc::Element &>);
 static_assert(std::is_same_v<decltype(*std::declval<QInkDoc::Page &>().elements()[0]), const QInkDoc::Element &>);
+
+void TestModel::lassoAnswersAsQtDoes_data()
+{
+    QTest::addColumn<int>("corners");
+    QTest::addColumn<int>("step"); // of the grid the points are on, 0 for none
+    QTest::newRow("by hand") << 400 << 0;
+    QTest::newRow("on a grid") << 40 << 10; // points on edges, corners and level edges
+    QTest::newRow("a triangle") << 3 << 5;
+    QTest::newRow("two points") << 2 << 5;
+    QTest::newRow("one point") << 1 << 5;
+    QTest::newRow("none") << 0 << 0;
+}
+
+void TestModel::lassoAnswersAsQtDoes()
+{
+    QFETCH(int, corners);
+    QFETCH(int, step);
+    QRandomGenerator random(20261223);
+    const auto anywhere = [&random, step](int from, int to) {
+        const auto one = [&] {
+            const qreal value = from + random.generateDouble() * (to - from);
+            return step > 0 ? std::round(value / step) * step : value;
+        };
+        const qreal x = one();
+        return QPointF(x, one());
+    };
+    int inside = 0;
+    int crossing = 0;
+    for (int round = 0; round < 20; ++round) {
+        QPolygonF polygon;
+        for (int i = 0; i < corners; ++i) {
+            polygon.append(anywhere(0, 100));
+        }
+        if (round % 2 == 1 && corners > 2) {
+            polygon.append(polygon.first()); // closed already
+        }
+        const QInk::Lasso lasso(polygon);
+        QCOMPARE(lasso.isClockwise(), QInk::polygonIsClockwise(polygon));
+        for (int i = 0; i < 300; ++i) {
+            const QPointF point = anywhere(-20, 120);
+            QCOMPARE(lasso.containsPoint(point), polygon.containsPoint(point, Qt::OddEvenFill));
+            inside += lasso.containsPoint(point);
+            const QPolygonF line({point, point + (anywhere(0, 100) - QPointF(50, 50)) / 5, anywhere(-20, 120)});
+            const QPolygonF part = i % 2 == 0 ? line : QPolygonF(line.first(2));
+            QCOMPARE(lasso.crossedBy(part), QInk::polygonLinesIntersect(part, polygon));
+            crossing += lasso.crossedBy(part);
+        }
+    }
+    QCOMPARE(inside > 0, corners > 2);
+    QCOMPARE(crossing > 0, corners > 1);
+}
+
+namespace
+{
+
+// A selection of strokes, as a lasso makes it: its box is around them.
+QInkDoc::Selection selectionOf(const QList<QPolygonF> &lines, qreal width = 2.0)
+{
+    QInkDoc::Selection selection;
+    for (const QPolygonF &line : lines) {
+        selection.appendElement(strokeOf(line, QVector<qreal>(line.size(), 1.0), Qt::black, width).clone());
+    }
+    selection.finalize();
+    return selection;
+}
+
+// The selection as painted on a canvas of 300 by 300 at this zoom.
+QImage shown(const QInkDoc::Selection &selection, qreal zoom = 1.0)
+{
+    QImage image(300, 300, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    selection.paint(painter, zoom);
+    return image;
+}
+
+bool isInk(const QImage &image, int x, int y)
+{
+    return image.pixelColor(x, y).lightness() < 60;
+}
+
+}
+
+void TestModel::selectionPictureIsOnThePagesPixels_data()
+{
+    QTest::addColumn<qreal>("dpr");
+    QTest::newRow("100%") << 1.0;
+    QTest::newRow("125%") << 1.25;
+    QTest::newRow("200%") << 2.0;
+    QTest::newRow("250%") << 2.5;
+}
+
+void TestModel::selectionPictureIsOnThePagesPixels()
+{
+    // One of its pixels for each of the display's, the page's own: what is selected looks as it did
+    // on the page, not soft (F-058).
+    QFETCH(qreal, dpr);
+    const qreal zoom = 1.5;
+    QInkDoc::Selection selection = selectionOf({QPolygonF({QPointF(20.3, 30.7), QPointF(80.1, 90.2)}), QPolygonF({QPointF(90, 20), QPointF(25, 85.5)})});
+    selection.updateBuffer(zoom, dpr);
+
+    const qreal scale = zoom * dpr;
+    QImage page(qCeil(120 * scale), qCeil(120 * scale), QImage::Format_ARGB32_Premultiplied);
+    page.fill(Qt::transparent);
+    QPainter painter(&page);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    for (const auto &element : selection.elements()) {
+        element->paint(painter, scale);
+    }
+    painter.end();
+    const QRectF box = selection.boundingRect();
+    const QRect pixels = QRectF(box.topLeft() * scale, box.size() * scale).toAlignedRect();
+    QCOMPARE(selection.buffer().size(), pixels.size());
+    QCOMPARE(selection.buffer(), page.copy(pixels));
+}
+
+void TestModel::selectionPictureIsBounded()
+{
+    // Select All on a page at 1000% on a 250% display: 14,000 by 20,000 pixels (F-058).
+    QInkDoc::Selection selection = selectionOf({QPolygonF({QPointF(5, 5), QPointF(590, 5)}), QPolygonF({QPointF(5, 5), QPointF(5, 837)})});
+    const auto pixels = [](const QImage &image) {
+        return qint64(image.width()) * image.height();
+    };
+    selection.updateBuffer(10.0, 2.5);
+    QVERIFY(!selection.buffer().isNull());
+    const qint64 most = QInkDoc::Selection::MaxBufferPixels * 101 / 100; // each side rounded up
+    QVERIFY2(pixels(selection.buffer()) <= most, qPrintable(QString::number(pixels(selection.buffer()))));
+    QVERIFY(pixels(selection.buffer()) > most / 2);
+    // Shown where it is, though stretched.
+    const QImage image = shown(selection, 10.0);
+    QVERIFY(isInk(image, 200, 50));
+    QVERIFY(isInk(image, 50, 200));
+    QVERIFY(!isInk(image, 200, 200));
+
+    const QImage copied = selection.picture(20.0, Qt::white);
+    QVERIFY(pixels(copied) <= most);
+    QVERIFY(pixels(copied) > most / 2);
+    QCOMPARE(copied.pixelColor(copied.width() / 2, copied.height() / 2), QColor(Qt::white));
+}
+
+void TestModel::selectionWithoutAPictureIsSeen()
+{
+    // As when there is no memory for one: its elements are not on the page while selected.
+    QInkDoc::Selection selection = selectionOf({QPolygonF({QPointF(20, 20), QPointF(100, 20)}), QPolygonF({QPointF(20, 20), QPointF(20, 100)})}, 4.0);
+    QVERIFY(selection.buffer().isNull());
+    QVERIFY(isInk(shown(selection), 60, 20));
+    QVERIFY(isInk(shown(selection, 2.0), 120, 40));
+    selection.transformShown(QTransform::fromTranslate(30, 50), 0);
+    QVERIFY(isInk(shown(selection), 90, 70));
+    QVERIFY(!isInk(shown(selection), 60, 20));
+
+    selection.updateBuffer(1.0, 1.0);
+    QVERIFY(!selection.buffer().isNull());
+    selection.dropBuffer();
+    QVERIFY(isInk(shown(selection), 90, 70));
+}
+
+void TestModel::selectionMovedStaysSharp_data()
+{
+    QTest::addColumn<qreal>("dpr");
+    QTest::newRow("100%") << 1.0;
+    QTest::newRow("125%") << 1.25;
+    QTest::newRow("200%") << 2.0;
+}
+
+void TestModel::selectionMovedStaysSharp()
+{
+    // Dragged by part of a pixel, its lines keep their pixels: not blended with those beside them,
+    // nor one left out.
+    QFETCH(qreal, dpr);
+    QInkDoc::Selection selection = selectionOf({QPolygonF({QPointF(50, 20), QPointF(50, 100)}), QPolygonF({QPointF(20, 60), QPointF(100, 60)})}, 1.6);
+    selection.updateBuffer(1.0, dpr);
+    const auto across = [&selection, dpr]() {
+        QImage image(qCeil(200 * dpr), qCeil(200 * dpr), QImage::Format_ARGB32_Premultiplied);
+        image.setDevicePixelRatio(dpr);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        selection.paint(painter, 1.0);
+        painter.end();
+        // The pixels of the line down, from side to side, without the box's own.
+        QList<int> ink;
+        for (int x = qRound(35 * dpr); x < qRound(80 * dpr); ++x) {
+            if (const int value = image.pixelColor(x, qRound(40 * dpr)).lightness();
+                value != image.pixelColor(qRound(75 * dpr), qRound(40 * dpr)).lightness()) {
+                ink.append(value);
+            }
+        }
+        return ink;
+    };
+    const QList<int> before = across();
+    QVERIFY(!before.isEmpty());
+    qreal moved = 0;
+    for (const qreal by : {0.1, 0.3, 0.17, 0.4, 5.33}) {
+        selection.transformShown(QTransform::fromTranslate(by, 0.3), 0);
+        moved += by;
+        QVERIFY2(across() == before, qPrintable(QString::number(moved)));
+    }
+}
+
+void TestModel::shownTransformIsLaterDone()
+{
+    // A gesture's steps move the box and what is seen; the elements wait for one transform, which
+    // gives what the steps would have.
+    const QInkDoc::Selection start = selectionOf({QPolygonF({QPointF(20, 20), QPointF(100, 40)}), QPolygonF({QPointF(30, 90), QPointF(80, 50)})});
+    const QList<QTransform> steps = {QTransform::fromTranslate(5, 7), QTransform::fromScale(1.5, 0.75), QTransform::fromTranslate(-3, 2)};
+    QInkDoc::Selection atOnce = start;
+    QInkDoc::Selection inSteps = start;
+    for (const QTransform &step : steps) {
+        atOnce.transform(step, 3);
+        inSteps.transformShown(step, 3);
+    }
+    QCOMPARE(inSteps.pageNum(), size_t(3));
+    QCOMPARE(inSteps.boundingRect(), atOnce.boundingRect());
+    QCOMPARE(inSteps.elements()[0]->boundingRect(), start.elements()[0]->boundingRect());
+
+    QInkDoc::Selection done = start;
+    done.transform(inSteps.pendingTransform(), 3);
+    QCOMPARE(done.boundingRect(), atOnce.boundingRect());
+    for (size_t i = 0; i < 2; ++i) {
+        const QRectF is = done.elements()[i]->boundingRect();
+        const QRectF should = atOnce.elements()[i]->boundingRect();
+        QVERIFY(QLineF(is.topLeft(), should.topLeft()).length() < 1e-9 && QLineF(is.bottomRight(), should.bottomRight()).length() < 1e-9);
+    }
+}
+
+void TestModel::pictureMadeDuringAGestureShowsIt()
+{
+    // As when fingers zoom while the pen holds the selection: the picture is drawn again before the
+    // elements are where they are seen.
+    QInkDoc::Selection selection = selectionOf({QPolygonF({QPointF(20, 20), QPointF(100, 20)}), QPolygonF({QPointF(20, 20), QPointF(20, 100)})}, 4.0);
+    selection.transformShown(QTransform::fromTranslate(30, 50), 0);
+    selection.updateBuffer(2.0, 1.0);
+    QImage image = shown(selection, 2.0);
+    QVERIFY(isInk(image, 180, 140));
+    QVERIFY(isInk(image, 100, 220));
+    selection.transformShown(QTransform::fromTranslate(-10, 0), 0);
+    image = shown(selection, 2.0);
+    QVERIFY(isInk(image, 160, 140));
+    QVERIFY(isInk(image, 80, 220));
+    QVERIFY(!isInk(image, 100, 220));
+}
 
 QTEST_MAIN(TestModel)
 void TestModel::copiedPageSharesItsPdf()

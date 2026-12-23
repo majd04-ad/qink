@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-17
+- Amended by: ADR 0048 (pictures of pages in view and of selections are
+  bounded)
 
 ## Context
 

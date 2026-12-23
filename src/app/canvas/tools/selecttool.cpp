@@ -11,6 +11,7 @@
 #include <QTransform>
 
 #include <cmath>
+#include <memory>
 
 SelectTool::SelectTool(ToolHost &host, Shape shape)
     : m_host(host)
@@ -94,9 +95,11 @@ void SelectTool::release(const ToolEvent &event)
         editor.selection().setSelectionPolygon(selectionPolygon);
     }
 
-    if (!editor.document().pages[m_pageNum].getElements(editor.selection().selectionPolygon()).empty()) {
+    // The page is searched once, by the command.
+    auto command = std::make_unique<CreateSelectionCommand>(&editor, m_pageNum, editor.selection());
+    if (!command->selectsNothing()) {
         // Shows the selection, which makes the canvas's state SELECTED.
-        editor.undoStack().push(new CreateSelectionCommand(&editor, m_pageNum, editor.selection()));
+        editor.undoStack().push(command.release());
         m_host.updateCanvas();
     } else {
         m_host.setCurrentState(CanvasState::IDLE);
@@ -130,6 +133,7 @@ void SelectionTransformTool::press(const ToolEvent &event)
         return;
     }
     const QInkDoc::PageLayout layout = m_host.pageLayout();
+    m_before = m_host.editor().selection();
 
     if (grabZone == GrabZone::Move) {
         m_transform = Transform::Move;
@@ -138,7 +142,6 @@ void SelectionTransformTool::press(const ToolEvent &event)
         m_pressPagePos = m_previousPagePos;
         m_startBox = m_host.editor().selection().boundingRect();
         m_startedAtDropArea = m_host.touchesDropArea(seenAt(event.pos));
-        m_moved = QPointF();
         m_out = false;
         m_host.setCurrentState(CanvasState::MOVING_SELECTION);
         return;
@@ -183,7 +186,7 @@ void SelectionTransformTool::release(const ToolEvent &event)
         if (m_out) {
             m_out = false;
             m_host.dragSelectionOut(ToolHost::DragOut::Dropped, event.pos, seenAt(event.pos));
-        } else if (!m_moved.isNull()) {
+        } else if (commitShown()) {
             m_host.editor().keepSelectionOnPage();
         }
         break;
@@ -199,20 +202,23 @@ void SelectionTransformTool::release(const ToolEvent &event)
         m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), selection.pageNum(), transform));
         selection.finalize();
         m_host.editor().keepSelectionOnPage();
-        selection.updateBuffer(m_host.zoom());
+        drawSelection();
         m_transform = Transform::None;
+        m_before = QInkDoc::Selection();
         m_host.setCurrentState(CanvasState::SELECTED);
         m_host.setStatusText(QString());
         return;
     }
     case Transform::Resize:
         resizeTo(event.pos);
+        commitShown();
         selection.finalize();
         m_host.editor().keepSelectionOnPage();
-        selection.updateBuffer(m_host.zoom());
+        drawSelection();
         break;
     }
     m_transform = Transform::None;
+    m_before = QInkDoc::Selection();
     m_host.setCurrentState(CanvasState::SELECTED);
 }
 
@@ -221,6 +227,7 @@ void SelectionTransformTool::cancel(const ToolEvent &event)
     if (m_transform == Transform::Move && m_out) {
         m_out = false;
         m_transform = Transform::None;
+        m_before = QInkDoc::Selection();
         m_host.dragSelectionOut(ToolHost::DragOut::Cancelled, event.pos, seenAt(event.pos));
         m_host.setCurrentState(CanvasState::SELECTED);
         return;
@@ -230,12 +237,26 @@ void SelectionTransformTool::cancel(const ToolEvent &event)
 
 void SelectionTransformTool::putBack()
 {
-    if (m_moved.isNull() && m_host.editor().selection().pageNum() == m_startPageNum) {
-        return;
+    m_host.editor().selection() = m_before;
+}
+
+bool SelectionTransformTool::commitShown()
+{
+    QInkDoc::Editor &editor = m_host.editor();
+    const QTransform transform = editor.selection().pendingTransform();
+    const size_t pageNum = editor.selection().pageNum();
+    editor.selection() = m_before;
+    if (transform.isIdentity() && pageNum == m_before.pageNum()) {
+        return false; // moved and moved back: nothing to undo
     }
-    // Merged into the move, which then does nothing and is no undo step.
-    m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), m_startPageNum, QTransform::fromTranslate(-m_moved.x(), -m_moved.y())));
-    m_moved = QPointF();
+    editor.undoStack().push(new TransformSelectionCommand(&editor, pageNum, transform));
+    return true;
+}
+
+void SelectionTransformTool::drawSelection()
+{
+    const PageRenderer::Settings settings = m_host.renderSettings();
+    m_host.editor().selection().updateBuffer(settings.zoom, settings.devicePixelRatio);
 }
 
 QRectF SelectionTransformTool::seenAt(QPointF mousePos) const
@@ -276,9 +297,9 @@ void SelectionTransformTool::moveTo(QPointF mousePos)
 
     QTransform transform;
     transform.translate(delta.x(), delta.y());
-    m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), pageNum, transform));
+    // Shown so until the pen is lifted, when it is done to the elements.
+    m_host.editor().selection().transformShown(transform, pageNum);
 
-    m_moved += delta;
     m_previousPagePos = pagePos;
 }
 
@@ -378,8 +399,7 @@ void SelectionTransformTool::resizeTo(QPointF mousePos)
     transform.translate(moveBackX, moveBackY);
     transform = toBox * transform * toBox.inverted();
 
-    TransformSelectionCommand *transSelectCommand = new TransformSelectionCommand(&m_host.editor(), pageNum, transform);
-    m_host.editor().undoStack().push(transSelectCommand);
+    selection.transformShown(transform, pageNum);
 
     m_previousPagePos = pagePos;
 }

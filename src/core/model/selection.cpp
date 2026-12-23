@@ -176,18 +176,49 @@ QRectF Selection::boundingRect() const
     return m_selectionPolygon.boundingRect();
 }
 
-void Selection::updateBuffer(qreal zoom)
+qreal Selection::boundedScale(QSizeF area, qreal scale)
 {
-    QPainter imgPainter;
-    qreal upscale = 2.0;
-    m_buffer = QImage(static_cast<int>(upscale * zoom * width()), static_cast<int>(upscale * zoom * height()), QImage::Format_ARGB32_Premultiplied);
-    m_buffer.fill(qRgba(0, 0, 0, 0));
-    m_buffer.setAlphaChannel(m_buffer);
-    imgPainter.begin(&m_buffer);
-    imgPainter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const qreal pixels = area.width() * scale * area.height() * scale;
+    const qreal most = static_cast<qreal>(MaxBufferPixels);
+    return pixels > most ? scale * std::sqrt(most / pixels) : scale;
+}
 
-    imgPainter.translate(-upscale * zoom * m_selectionPolygon.boundingRect().topLeft());
-    Page::paint(imgPainter, upscale * zoom);
+QImage Selection::drawn(const QRect &pixels, qreal scale, const QColor &background) const
+{
+    QImage image(pixels.size(), QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) {
+        return image; // nothing in it, or no memory for it
+    }
+    image.fill(background);
+    QPainter painter(&image);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    painter.translate(-pixels.topLeft());
+    Page::paint(painter, scale);
+    return image;
+}
+
+void Selection::updateBuffer(qreal zoom, qreal devicePixelRatio)
+{
+    // On the page's own pixels, so that what is selected looks as it did on the page: nothing is
+    // resampled. Where the elements are, which is not where the box is during a gesture.
+    const QRectF box = m_pending.inverted().mapRect(m_selectionPolygon.boundingRect());
+    m_bufferScale = boundedScale(box.size(), zoom * devicePixelRatio);
+    const QRect pixels = QRectF(box.topLeft() * m_bufferScale, box.size() * m_bufferScale).toAlignedRect();
+    m_bufferTopLeft = pixels.topLeft();
+    m_sinceBuffer = m_pending;
+    m_buffer = drawn(pixels, m_bufferScale, Qt::transparent);
+}
+
+void Selection::dropBuffer()
+{
+    m_buffer = QImage();
+}
+
+QImage Selection::picture(qreal pixelsPerPoint, const QColor &background) const
+{
+    const QRectF box = m_selectionPolygon.boundingRect();
+    const qreal scale = boundedScale(box.size(), pixelsPerPoint);
+    return drawn(QRectF(box.topLeft() * scale, box.size() * scale).toAlignedRect(), scale, background);
 }
 
 const QImage &Selection::buffer() const
@@ -219,7 +250,7 @@ void Selection::paint(QPainter &painter, qreal zoom, QRectF region) const
     painter.setTransform(paintTrans, true);
 
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.drawImage(scaleTrans.map(m_selectionPolygon).boundingRect(), m_buffer, QRectF(m_buffer.rect()));
+    paintElements(painter, zoom);
 
     QPen pen;
     pen.setStyle(Qt::DashLine);
@@ -274,8 +305,58 @@ void Selection::paint(QPainter &painter, qreal zoom, QRectF region) const
     painter.setTransform(paintTrans.inverted(), true);
 }
 
+void Selection::paintElements(QPainter &painter, qreal zoom) const
+{
+    painter.save();
+    if (m_buffer.isNull()) {
+        // No memory for a picture, or none made yet: slower, but nothing selected goes unseen.
+        painter.setTransform(QTransform::fromScale(1 / zoom, 1 / zoom) * m_pending * QTransform::fromScale(zoom, zoom), true);
+        Page::paint(painter, zoom);
+        painter.restore();
+        return;
+    }
+    const qreal dpr = painter.device()->devicePixelRatio();
+    if (m_sinceBuffer.type() <= QTransform::TxTranslate && qFuzzyCompare(m_bufferScale, zoom * dpr)) {
+        // Moved only: pixel for pixel, so that it stays as sharp. Not smoothed, it is laid at the
+        // nearest whole pixel.
+        const QPointF moved = QPointF(m_sinceBuffer.dx(), m_sinceBuffer.dy()) * m_bufferScale;
+        const QPointF topLeft = (QPointF(m_bufferTopLeft) + moved) / dpr;
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, m_angle != 0.0);
+        painter.drawImage(QRectF(topLeft, QSizeF(m_buffer.size()) / dpr), m_buffer);
+    } else {
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter.setTransform(QTransform::fromScale(1 / m_bufferScale, 1 / m_bufferScale) * m_sinceBuffer * QTransform::fromScale(zoom, zoom), true);
+        painter.drawImage(m_bufferTopLeft, m_buffer);
+    }
+    painter.restore();
+}
+
+void Selection::transformShown(const QTransform &transform, size_t pageNum)
+{
+    m_pending *= transform;
+    transformBox(transform);
+    setPageNum(pageNum);
+}
+
+const QTransform &Selection::pendingTransform() const
+{
+    return m_pending;
+}
+
 void Selection::transform(QTransform transform, size_t pageNum)
 {
+    Q_ASSERT(m_pending.isIdentity());
+    for (const auto &element : m_elements) {
+        element->transform(transform);
+    }
+    elementsChanged();
+    transformBox(transform);
+    setPageNum(pageNum);
+}
+
+void Selection::transformBox(const QTransform &transform)
+{
+    m_sinceBuffer *= transform;
     m_selectionPolygon = transform.map(m_selectionPolygon);
 
     // The transform as the box sees it: a turn turns the box too, a stretch along its sides
@@ -284,10 +365,6 @@ void Selection::transform(QTransform transform, size_t pageNum)
     qreal sx = inBox.m11();
     qreal sy = inBox.m22();
 
-    for (size_t i = 0; i < m_elements.size(); ++i) {
-        m_elements[i]->transform(transform);
-    }
-    elementsChanged();
     if (inBox.determinant() != 1) {
         m_x_padding *= sx;
         m_y_padding *= sy;
@@ -299,8 +376,6 @@ void Selection::transform(QTransform transform, size_t pageNum)
     }
 
     m_angle = 0.0;
-
-    setPageNum(pageNum);
 }
 
 QPointF Selection::offsetOntoPage(QSizeF pageSize) const

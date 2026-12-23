@@ -8,6 +8,7 @@
 #include "core/model/text.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace QInkDoc
 {
@@ -88,10 +89,11 @@ bool Editor::selectAll(size_t pageNum)
     Selection selection;
     selection.setPageNum(pageNum);
     selection.setSelectionPolygon(QPolygonF(selectRect));
-    if (m_document.pages[pageNum].getElements(selection.selectionPolygon()).empty()) {
+    auto command = std::make_unique<CreateSelectionCommand>(this, pageNum, selection);
+    if (command->selectsNothing()) {
         return false;
     }
-    m_undoStack.push(new CreateSelectionCommand(this, pageNum, selection));
+    m_undoStack.push(command.release());
     return true;
 }
 

@@ -112,21 +112,21 @@ std::unique_ptr<Element> Text::clone() const
     return std::make_unique<Text>(*this);
 }
 
-bool Text::containedInPolygon(QPolygonF selectionPolygon) const
+bool Text::containedInPolygon(const QInk::Lasso &lasso) const
 {
     QPolygonF poly = boundingPolygon();
 
     bool containsText;
-    if (QInk::polygonIsClockwise(selectionPolygon)) {
-        containsText = selectionPolygon.intersects(poly);
+    if (lasso.isClockwise()) {
+        containsText = lasso.polygon().intersects(poly);
     } else {
         containsText = true;
         for (auto &point : poly) {
-            if (!selectionPolygon.containsPoint(point, Qt::OddEvenFill)) {
+            if (!lasso.containsPoint(point)) {
                 containsText = false;
             }
         }
-        if (QInk::polygonLinesIntersect(poly, selectionPolygon)) {
+        if (lasso.crossedBy(poly)) {
             containsText = false;
         }
     }

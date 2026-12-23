@@ -84,6 +84,7 @@
 #include <thread>
 
 #include <memory>
+#include <mutex>
 #include <type_traits>
 
 using QInkDoc::Stroke;
@@ -449,6 +450,9 @@ private Q_SLOTS:
     void copiedPageIsNoElementsToPaste();
     void cutWithoutASelectionLeavesTheClipboard();
     void pageListShowsEveryPageInOrder();
+    void narrowPagesThumbnailIsBounded();
+    void pageTooLargeForItsPictureIsWrittenOn();
+    void pdfPageTooLargeIsDrawnAtItsPicturesSize();
     void pageListFollowsTheView();
     void thumbnailsDrawnOnlyInSightAndWhenIdle();
     void thumbnailsWaitWhileFingersPanTheCanvas();
@@ -2422,6 +2426,16 @@ void TestCommands::dragTheSelection()
     drag(box.center(), box.center() + QPointF(50, 30));
     QCOMPARE(canvas.widget->currentState(), State::SELECTED);
     QCOMPARE(line(), QRectF(150, 230, 100, 0));
+
+    // Away and back to where it began: nothing to undo.
+    const int steps = canvas.stack().count();
+    box = selection.boundingRect();
+    canvas.pen(QEvent::MouseButtonPress, box.center());
+    canvas.pen(QEvent::MouseMove, box.center() + QPointF(40, 40));
+    canvas.pen(QEvent::MouseMove, box.center());
+    canvas.pen(QEvent::MouseButtonRelease, box.center());
+    QCOMPARE(line(), QRectF(150, 230, 100, 0));
+    QCOMPARE(canvas.stack().count(), steps);
 
     // By the right edge, 100 further right: the selection's box, and the line in it, stretch from
     // the box's left side.
@@ -6575,6 +6589,123 @@ void TestCommands::offerDiscardAllMovesThem()
     QVERIFY(QInkDoc::Recovery::leftovers(folder).empty());
     QCOMPARE(QDir(folder + QStringLiteral("/discarded")).entryList({QStringLiteral("*.qink")}, QDir::Files).size(), 2);
     QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
+}
+
+void TestCommands::narrowPagesThumbnailIsBounded()
+{
+    // A page of 20 by 14400 points, which Page Settings takes: as wide as the list, its thumbnail
+    // would be 110,880 pixels high (F-089).
+    PanelWindow w({842, 14400, 842});
+    w.canvas->editor().setPageSettings(1, QSizeF(20, 14400), Qt::white, QInkDoc::PageBackground());
+    const QRectF first = w.list->thumbnailRect(0);
+    const QRectF narrow = w.list->thumbnailRect(1);
+    QVERIFY(narrow.height() <= 3 * first.width() + 1);
+    QVERIFY(qAbs(narrow.width() / narrow.height() - 20.0 / 14400) < 1e-6);
+    QVERIFY(qAbs(narrow.center().x() - first.center().x()) < 0.01);
+    QVERIFY(w.list->heightForWidth(w.list->width()) < 10 * w.list->width());
+    // Its place is as wide as any page's, to be tapped and dragged by.
+    const QPointF beside(first.left() + 5, narrow.center().y());
+    QCOMPARE(w.list->pageAt(beside), std::optional<size_t>(1));
+    w.canvas->scrollDocumentToPageNum(1);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(1));
+    const QSize pixels = w.list->thumbnail(1).size();
+    QVERIFY2(qint64(pixels.width()) * pixels.height() < 1'000'000, qPrintable(QStringLiteral("%1 x %2").arg(pixels.width()).arg(pixels.height())));
+}
+
+void TestCommands::pageTooLargeForItsPictureIsWrittenOn()
+{
+    // Its picture is coarser than the screen and shown stretched (F-059): what is written
+    // and undone shows where it is, and the page is drawn once, not over and over.
+    if (qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) {
+        QSKIP("a page of 256 MB: once is enough");
+    }
+    Canvas canvas((QString()));
+    canvas.widget->editor().setPageSettings(0, QSizeF(14400, 1200), Qt::white, QInkDoc::PageBackground());
+    canvas.widget->setMaxZoom(10.0);
+    canvas.widget->zoomTo(3.0);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.widget->setPenColor(Qt::black);
+    canvas.widget->setPenWidth(4.0);
+    const PageRenderer &renderer = canvas.widget->pageRenderer();
+    const auto settled = [&] {
+        return renderer.current(0, {canvas.widget->zoom(), canvas.widget->devicePixelRatio()});
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(settled(), 30000);
+    const QPixmap &buffer = renderer.buffers().at(0);
+    QVERIFY(qint64(buffer.width()) * buffer.height() <= PageRenderer::MaxPicturePixels);
+    QVERIFY(renderer.pictureZoom(0) < 0.9 * canvas.widget->zoom());
+
+    const auto inkAt = [&](QPoint at) {
+        const QImage image = canvas.widget->grab(QRect(at - QPoint(10, 10), QSize(21, 21))).toImage();
+        return image.pixelColor(image.width() / 2, image.height() / 2).lightness() < 100;
+    };
+    canvas.pen(QEvent::MouseButtonPress, QPointF(100, 300));
+    canvas.pen(QEvent::MouseMove, QPointF(500, 300));
+    QVERIFY(inkAt(QPoint(300, 300))); // while it is drawn
+    QVERIFY(!inkAt(QPoint(300, 330)));
+    // The small areas repainted around the pen fit what is beside them: no seams.
+    const QRect large(250, 280, 100, 40);
+    const QImage whole = canvas.widget->grab(large).toImage();
+    for (int y = 290; y < 310; ++y) {
+        const QImage small = canvas.widget->grab(QRect(290, y, 21, 5)).toImage();
+        QCOMPARE(small, whole.copy(QRect(QPoint(290, y) - large.topLeft(), QSize(21, 5))));
+    }
+    canvas.pen(QEvent::MouseButtonRelease, QPointF(500, 300));
+    QVERIFY(inkAt(QPoint(300, 300)));
+
+    canvas.widget->undo();
+    QTRY_VERIFY_WITH_TIMEOUT(!inkAt(QPoint(300, 300)), 30000);
+    canvas.widget->redo();
+    QTRY_VERIFY_WITH_TIMEOUT(inkAt(QPoint(300, 300)), 30000);
+    QTRY_VERIFY_WITH_TIMEOUT(settled(), 30000);
+    QTRY_COMPARE_WITH_TIMEOUT(canvas.widget->drawQueue().unfinished(), 0, 30000);
+    const int drawn = PageDrawQueue::drawnToTheEnd();
+    canvas.widget->updateAllPageBuffers();
+    QCOMPARE(canvas.widget->drawQueue().unfinished(), 0);
+    QCOMPARE(PageDrawQueue::drawnToTheEnd(), drawn);
+
+    // Come into view, with its paper alone, it can be written on at once.
+    QInkDoc::Document document = canvas.document();
+    PageRenderer coming(document);
+    PageDrawQueue queue;
+    coming.setQueue(&queue);
+    const PageRenderer::Settings settings{canvas.widget->zoom(), canvas.widget->devicePixelRatio()};
+    coming.requestPages(settings, 0, 0, 0, 0);
+    QCOMPARE(coming.pictureZoom(0), 0.0);
+    QCOMPARE(coming.bufferZoom(0), PageRenderer::pictureSettings(document.pages.at(0), settings).zoom);
+}
+
+void TestCommands::pdfPageTooLargeIsDrawnAtItsPicturesSize()
+{
+    // Of the size of the page's picture, for which it is drawn; not of the page's at the zoom.
+    if (qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) {
+        QSKIP("a page of 256 MB: once is enough");
+    }
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    PdfFixtures::Spec banner;
+    banner.size = QSizeF(14400, 1200);
+    const QString pdf = dir.filePath(QStringLiteral("banner.pdf"));
+    QVERIFY(PdfFixtures::write(pdf, PdfFixtures::pages({banner})));
+    std::mutex mutex;
+    QList<QSize> sizes;
+    Window w;
+    w.widget->pdfQueue().setRenderFunction([&](const QInkDoc::PdfRef &, int, QSize size, const std::atomic<bool> &) {
+        const std::lock_guard lock(mutex);
+        sizes.append(size);
+        return QImage(); // a page that cannot be drawn: its paper
+    });
+    QVERIFY(w.window.loadFile(pdf));
+    w.widget->zoomTo(3.0);
+    const QSize wanted = PageRenderer::pictureSize(w.widget->editor().document().pages.at(0), {3.0, w.widget->devicePixelRatio()});
+    QTRY_VERIFY(([&] {
+        const std::lock_guard lock(mutex);
+        return sizes.contains(wanted);
+    }()));
+    const std::lock_guard lock(mutex);
+    for (const QSize size : sizes) {
+        QVERIFY(qint64(size.width()) * size.height() <= PageRenderer::MaxPicturePixels);
+    }
 }
 
 QTEST_MAIN(TestCommands)

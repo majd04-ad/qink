@@ -382,21 +382,21 @@ std::unique_ptr<Element> Image::clone() const
     return std::make_unique<Image>(*this);
 }
 
-bool Image::containedInPolygon(QPolygonF selectionPolygon) const
+bool Image::containedInPolygon(const QInk::Lasso &lasso) const
 {
     QPolygonF poly = boundingPolygon();
 
     bool containsImage;
-    if (QInk::polygonIsClockwise(selectionPolygon)) {
-        containsImage = selectionPolygon.intersects(poly);
+    if (lasso.isClockwise()) {
+        containsImage = lasso.polygon().intersects(poly);
     } else {
         containsImage = true;
         for (auto &point : poly) {
-            if (!selectionPolygon.containsPoint(point, Qt::OddEvenFill)) {
+            if (!lasso.containsPoint(point)) {
                 containsImage = false;
             }
         }
-        if (QInk::polygonLinesIntersect(poly, selectionPolygon)) {
+        if (lasso.crossedBy(poly)) {
             containsImage = false;
         }
     }

@@ -258,7 +258,7 @@ public slots:
     // Scrolls the view to the top of the page.
     void scrollDocumentToPageNum(size_t pageNum);
     // Puts elements on the system clipboard as QInk's elements and as a picture.
-    static void putOnSystemClipboard(const QInkDoc::Selection &elements);
+    static void putOnSystemClipboard(const QInkDoc::Selection &elements, qreal zoom);
     // Copies elements as Copy copies a selection: Paste then pastes them, here or in any QInk.
     void copyElements(const QInkDoc::Selection &elements);
     // Pastes copies of elements centred on a canvas position, as the selection: on the page there,

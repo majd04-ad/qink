@@ -57,6 +57,9 @@ private:
     void moveTo(QPointF mousePos);
     // Puts the selection back where the move started, as if it had not moved.
     void putBack();
+    // What the gesture showed becomes a transform of the elements; whether it is any.
+    bool commitShown();
+    void drawSelection(); // its picture, at the canvas's zoom
     void rotateTo(QPointF mousePos);
     void resizeTo(QPointF mousePos);
     // Where the selection is seen with the pen at mousePos, on the canvas.
@@ -68,13 +71,14 @@ private:
     QInkDoc::Selection::GrabZone m_grabZone = QInkDoc::Selection::GrabZone::None;
     QPointF m_previousPagePos;
     qreal m_angle = 0.0;
-    // A move: where it started, how far the selection moved since, and whether the pen is out of
-    // the view, dragging the selection over the window (the selection is back where it started).
+    // The selection as it was when the pen went down: what is done to it until the pen is lifted
+    // is only shown, and becomes one undo step then.
+    QInkDoc::Selection m_before;
+    // A move: where it started, and whether the pen is out of the view, dragging the selection over the window (the selection is back where it started).
     QPointF m_pressPagePos;
     QRectF m_startBox; // the selection's on its page when the move started
     bool m_startedAtDropArea = false; // it reached the drop area already: only the pen counts
     size_t m_startPageNum = 0;
-    QPointF m_moved;
     bool m_out = false;
 };
 

@@ -56,6 +56,8 @@ class CreateSelectionCommand : public QUndoCommand
 {
 public:
     CreateSelectionCommand(QInkDoc::Editor *editor, size_t pageNum, const QInkDoc::Selection &selection, QUndoCommand *parent = nullptr);
+    // Whether the lasso found nothing: whoever made the command then lets it go.
+    bool selectsNothing() const;
     void undo() override;
     void redo() override;
 

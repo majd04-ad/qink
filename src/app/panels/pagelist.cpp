@@ -115,8 +115,8 @@ QRectF PageList::thumbnailRect(size_t pageNum) const
 
 std::optional<size_t> PageList::pageAt(QPointF pos) const
 {
-    for (size_t i = 0; i < m_rects.size(); ++i) {
-        if (m_rects.at(i).adjusted(0, 0, 0, labelHeight()).contains(pos)) {
+    for (size_t i = 0; i < m_boxes.size(); ++i) {
+        if (m_boxes.at(i).adjusted(0, 0, 0, labelHeight()).contains(pos)) {
             return i;
         }
     }
@@ -153,6 +153,15 @@ bool PageList::hasHeightForWidth() const
     return true;
 }
 
+QSizeF PageList::thumbnailSize(const QInkDoc::Page &page, qreal width)
+{
+    // As wide as the list, but no more than this many times as high: a page of 20 by 14400 points
+    // would make a picture of 65 MB, and a list nobody scrolls to the end of.
+    constexpr qreal MostHeights = 3.0;
+    const qreal shape = page.height() / page.width();
+    return shape > MostHeights ? QSizeF(width * MostHeights / shape, width * MostHeights) : QSizeF(width, width * shape);
+}
+
 int PageList::heightForWidth(int width) const
 {
     const auto &pages = m_editor.document().pages;
@@ -160,7 +169,7 @@ int PageList::heightForWidth(int width) const
     const int labelHeight = fontMetrics().height() + 2;
     qreal y = Margin;
     for (size_t i = 0; i < pages.size(); ++i) {
-        y += thumbnailWidth * pages.at(i).height() / pages.at(i).width() + labelHeight + Margin;
+        y += thumbnailSize(pages.at(i), thumbnailWidth).height() + labelHeight + Margin;
     }
     return qCeil(y);
 }
@@ -274,13 +283,15 @@ void PageList::layOut()
     const auto &pages = m_editor.document().pages;
     m_thumbnails.resize(pages.size()); // a new document: thumbnails are told apart by revision
     m_rects.resize(pages.size());
+    m_boxes.resize(pages.size());
     m_labelHeight = fontMetrics().height() + 2;
     const qreal width = std::max(1, this->width() - 2 * Margin);
     qreal y = Margin;
     for (size_t i = 0; i < pages.size(); ++i) {
-        const qreal height = width * pages.at(i).height() / pages.at(i).width();
-        m_rects[i] = QRectF(Margin, y, width, height);
-        y += height + labelHeight() + Margin;
+        const QSizeF size = thumbnailSize(pages.at(i), width);
+        m_boxes[i] = QRectF(Margin, y, width, size.height());
+        m_rects[i] = QRectF(QPointF(Margin + (width - size.width()) / 2, y), size);
+        y += size.height() + labelHeight() + Margin;
     }
     updateGeometry(); // heightForWidth()
     m_currentPage = std::min(m_currentPage, pages.empty() ? size_t(0) : pages.size() - 1);
@@ -439,7 +450,7 @@ void PageList::paintEvent(QPaintEvent *event)
     const QRect region = event->rect();
     for (size_t i = 0; i < pages.size() && i < m_rects.size(); ++i) {
         const QRectF rect = m_rects.at(i);
-        const QRectF label(rect.left(), rect.bottom(), rect.width(), labelHeight());
+        const QRectF label(m_boxes.at(i).left(), rect.bottom(), m_boxes.at(i).width(), labelHeight());
         if (!rect.united(label).adjusted(-3, -3, 3, 3).intersects(region)) {
             continue;
         }

@@ -65,14 +65,42 @@ public:
     // so far that the selection as a whole does.
     QPointF offsetOntoPage(QSizeF pageSize) const;
 
-    void updateBuffer(qreal zoom);
+    // Moves, turns or stretches the selection as transform() does, but leaves its elements where
+    // they are: a gesture under way costs the same whatever is selected. elements() are behind by
+    // pendingTransform() until the gesture's end, when all of it is one transform().
+    void transformShown(const QTransform &transform, size_t pageNum);
+    const QTransform &pendingTransform() const;
 
+    // The most pixels the selection's picture has: 96 MB. A page at the width of a 4K screen has
+    // fewer; one of more is drawn coarser and shown stretched.
+    static constexpr qint64 MaxBufferPixels = 24LL * 1024 * 1024;
+    // Draws the elements into the picture paint() shows, pixel for pixel at this zoom and display
+    // scale.
+    void updateBuffer(qreal zoom, qreal devicePixelRatio);
+    // The picture, null if there is none: paint() then draws the elements themselves.
     const QImage &buffer() const;
+    void dropBuffer();
+    // The elements on their own, as large as the selection's box, at this many pixels a point (or
+    // fewer, for MaxBufferPixels).
+    QImage picture(qreal pixelsPerPoint, const QColor &background) const;
 
     bool empty() const;
 
 private:
+    // Draws the elements in an area of the page, given in pixels at this scale.
+    QImage drawn(const QRect &pixels, qreal scale, const QColor &background) const;
+    // The scale at which an area of the page has MaxBufferPixels at most.
+    static qreal boundedScale(QSizeF area, qreal scale);
+    // The part of transform() that is the box's, not the elements'.
+    void transformBox(const QTransform &transform);
+    // The elements as shown, from the picture if there is one.
+    void paintElements(QPainter &painter, qreal zoom) const;
+
     QImage m_buffer;
+    qreal m_bufferScale = 0.0; // its pixels a point
+    QPoint m_bufferTopLeft; // on the page, in its pixels
+    QTransform m_sinceBuffer; // what happened to the selection since it was drawn
+    QTransform m_pending; // what is shown and not yet done to the elements
 
     qreal m_ad = 10;
 

@@ -27,7 +27,7 @@ public:
     void toXml(QXmlStreamWriter &writer) const override;
     bool fromXml(QXmlStreamReader &reader) override;
     std::unique_ptr<Element> clone() const override;
-    bool containedInPolygon(QPolygonF selectionPolygon) const override;
+    bool containedInPolygon(const QInk::Lasso &lasso) const override;
     void transform(QTransform _transform) override;
     std::optional<qreal> angle() const override;
     void finalize();

@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QRectF>
+#include <QSize>
 
 #include <atomic>
 #include <functional>
@@ -42,6 +43,14 @@ public:
     static constexpr QPainter::RenderHints RenderHints = QPainter::Antialiasing | QPainter::SmoothPixmapTransform;
     // The most the pictures of pages kept beyond the view may take, in bytes.
     static constexpr qint64 DefaultKeptBudget = 256LL * 1024 * 1024;
+
+    // The most pixels a page's picture has: 256 MB. A page of more at the canvas's zoom, as an A4
+    // page at zoom 10 on a 200% display (801 MB), is drawn at a lower zoom and shown stretched.
+    static constexpr qint64 MaxPicturePixels = 64LL * 1024 * 1024;
+    // How a page's picture is drawn for a canvas of these settings: at them, or at the zoom that
+    // gives MaxPicturePixels if it would have more.
+    static Settings pictureSettings(const QInkDoc::Page &page, const Settings &settings);
+    static QSize pictureSize(const QInkDoc::Page &page, const Settings &settings);
 
     // Renders the pages of this document, which marks the regions to render again in each page's
     // dirty rect.
@@ -84,7 +93,8 @@ public:
     void setHold(std::function<bool(size_t pageNum)> hold);
     // The pictures held back, laid in now: the pages whose buffers changed.
     std::vector<size_t> releaseHeld();
-    // The zoom of a page's picture, 0 without one (or with its paper alone), and the revision of
+    // The zoom of a page's picture (lower than the canvas's for a large one, see
+    // pictureSettings()), 0 without one (or with its paper alone), and the revision of
     // the page it shows.
     qreal pictureZoom(size_t pageNum) const;
     quint64 pictureRevision(size_t pageNum) const;
@@ -104,8 +114,8 @@ public:
 
     // Renders a page again, at once.
     void render(size_t pageNum, const Settings &settings);
-    // Renders a region of a page's buffer (in logical pixels) again, if the page has a buffer of
-    // these settings.
+    // Renders a region of a page's buffer (in the buffer's logical pixels) again, if the page has a
+    // buffer of these settings.
     void renderRegion(size_t pageNum, QRectF region, const Settings &settings);
     // Asks for the dirty rect of every page with a picture of these settings (requestRegion), and
     // clears it. A page without one is drawn again whole anyway.
@@ -153,6 +163,8 @@ private:
         qint64 pdfKey = 0; // the picture of the PDF page under it
     };
 
+    // How the page's picture is drawn at the settings asked for last.
+    Settings settingsOf(size_t pageNum) const;
     // Whether page i's buffer is its picture as the page is now, at m_settings, over this PDF
     // picture.
     bool sharp(size_t pageNum, const QImage &pdf) const;

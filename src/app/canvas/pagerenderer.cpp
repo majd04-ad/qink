@@ -12,12 +12,36 @@
 #include <QPen>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <utility>
 
 PageRenderer::PageRenderer(QInkDoc::Document &document)
     : m_document(document)
 {
+}
+
+PageRenderer::Settings PageRenderer::pictureSettings(const QInkDoc::Page &page, const Settings &settings)
+{
+    const qreal scale = settings.zoom * settings.devicePixelRatio;
+    const qreal pixels = page.width() * scale * page.height() * scale;
+    if (pixels <= static_cast<qreal>(MaxPicturePixels)) {
+        return settings;
+    }
+    // A little less, as each side is rounded up to whole pixels.
+    constexpr qreal Rounding = 0.999;
+    return {settings.zoom * std::sqrt(static_cast<qreal>(MaxPicturePixels) / pixels) * Rounding, settings.devicePixelRatio};
+}
+
+QSize PageRenderer::pictureSize(const QInkDoc::Page &page, const Settings &settings)
+{
+    const Settings own = pictureSettings(page, settings);
+    return {page.pixelWidth(own.zoom, own.devicePixelRatio), page.pixelHeight(own.zoom, own.devicePixelRatio)};
+}
+
+PageRenderer::Settings PageRenderer::settingsOf(size_t pageNum) const
+{
+    return pictureSettings(m_document.pages.at(pageNum), m_settings);
 }
 
 const std::vector<QPixmap> &PageRenderer::buffers() const
@@ -167,22 +191,22 @@ bool PageRenderer::sharp(size_t pageNum, const QImage &pdf) const
     // Its PDF page: a picture with one is not drawn again with a picture of the PDF page of another
     // size, or none (a new window's, or one the PDF pictures' budget let go): only with one of its
     // own size, newer.
-    const bool exact =
-        pdf.size() == QSize(page.pixelWidth(m_settings.zoom, m_settings.devicePixelRatio), page.pixelHeight(m_settings.zoom, m_settings.devicePixelRatio));
+    const bool exact = pdf.size() == pictureSize(page, m_settings);
     return !page.hasPdf() || picture.pdfKey == pdf.cacheKey() || (picture.pdfKey != 0 && !exact);
 }
 
 void PageRenderer::placeholder(size_t pageNum)
 {
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
-    const qreal dpr = m_settings.devicePixelRatio;
-    QPixmap pixmap(page.pixelWidth(m_settings.zoom, dpr), page.pixelHeight(m_settings.zoom, dpr));
+    const Settings own = pictureSettings(page, m_settings);
+    const qreal dpr = own.devicePixelRatio;
+    QPixmap pixmap(pictureSize(page, m_settings));
     pixmap.setDevicePixelRatio(dpr);
     // The paper's colour alone: its lines too would take 11 ms on a slow core for a page at 260% on
     // a 200% display, over the 8 ms a frame leaves. They come with the ink.
     pixmap.fill(page.backgroundColor());
     m_buffers.at(pageNum) = pixmap;
-    m_pictures.at(pageNum) = Picture{m_settings.zoom, dpr, page.revision(), false, false, 0};
+    m_pictures.at(pageNum) = Picture{own.zoom, dpr, page.revision(), false, false, 0};
 }
 
 void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept)
@@ -228,8 +252,8 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
                     continue;
                 }
                 const size_t pageNum = below ? lastVisible + d : firstVisible - d;
-                const QInkDoc::Page &page = pages.at(pageNum);
-                bytes += qint64(page.pixelWidth(settings.zoom, settings.devicePixelRatio)) * page.pixelHeight(settings.zoom, settings.devicePixelRatio) * 4;
+                const QSize size = pictureSize(pages.at(pageNum), settings);
+                bytes += qint64(size.width()) * size.height() * 4;
                 if (bytes > m_keptBudget) {
                     full = true;
                     break;
@@ -265,13 +289,14 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
         if (k < visibleCount && m_buffers[pageNum].isNull()) {
             placeholder(pageNum);
         }
+        const Settings own = settingsOf(pageNum);
         const QImage pdf = pdfPicture(pages.at(pageNum), settings);
         if (sharp(pageNum, pdf)) {
             continue;
         }
         if (std::any_of(m_held.cbegin(), m_held.cend(), [&](const auto &held) {
                 const PageDrawRequest &asked = held->request;
-                return asked.pageNum == pageNum && asked.region.isEmpty() && asked.generation == m_generation && asked.settings == settings
+                return asked.pageNum == pageNum && asked.region.isEmpty() && asked.generation == m_generation && asked.settings == own
                     && asked.page->revision() == pages.at(pageNum).revision() && asked.pdf.cacheKey() == pdf.cacheKey();
             })) {
             continue; // drawn already, and laid in once the gesture is over
@@ -282,7 +307,7 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
         }
         // One begun is let finish, and caught up with when laid in: a page changed at every pen
         // move (an eraser) would otherwise never be drawn to the end.
-        if (auto begun = m_queue->begunWhole(pageNum, m_generation, settings, pdf.cacheKey())) {
+        if (auto begun = m_queue->begunWhole(pageNum, m_generation, own, pdf.cacheKey())) {
             wanted.push_back(std::move(*begun));
             continue;
         }
@@ -290,7 +315,7 @@ void PageRenderer::requestPages(const Settings &settings, size_t firstVisible, s
         request.pageNum = pageNum;
         request.generation = m_generation;
         request.page = pages.share(pageNum);
-        request.settings = settings;
+        request.settings = own;
         request.pdf = pdf;
         wanted.push_back(std::move(request));
     }
@@ -330,11 +355,12 @@ bool PageRenderer::addRegion(size_t pageNum, QRectF region)
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
     Picture &picture = m_pictures.at(pageNum);
     const QPixmap &buffer = m_buffers.at(pageNum);
-    if (!picture.ink || picture.stale || picture.zoom != m_settings.zoom || picture.devicePixelRatio != m_settings.devicePixelRatio
-        || buffer.width() != page.pixelWidth(m_settings.zoom, m_settings.devicePixelRatio)) {
+    const Settings own = settingsOf(pageNum);
+    if (!picture.ink || picture.stale || picture.zoom != own.zoom || picture.devicePixelRatio != own.devicePixelRatio
+        || buffer.size() != pictureSize(page, m_settings)) {
         return false; // drawn again whole: the page is not current
     }
-    region = alignedRegion(region.intersected(QRectF(QPointF(0, 0), QSizeF(buffer.size()) / buffer.devicePixelRatio())), m_settings.devicePixelRatio);
+    region = alignedRegion(region.intersected(QRectF(QPointF(0, 0), QSizeF(buffer.size()) / buffer.devicePixelRatio())), own.devicePixelRatio);
     if (region.isEmpty()) {
         return false;
     }
@@ -354,7 +380,7 @@ bool PageRenderer::addRegion(size_t pageNum, QRectF region)
     request->pageNum = pageNum;
     request->generation = m_generation;
     request->page = m_document.pages.share(pageNum);
-    request->settings = m_settings;
+    request->settings = own;
     request->region = region;
     request->pdf = pdfPicture(page, m_settings);
     m_regions.push_back(std::move(request));
@@ -365,14 +391,14 @@ bool PageRenderer::take(PageDrawResult result)
 {
     const PageDrawRequest &asked = result.request;
     const size_t pageNum = asked.pageNum;
-    if (asked.generation != m_generation || !(asked.settings == m_settings) || pageNum >= m_buffers.size() || !asked.page || result.image.isNull()) {
+    if (asked.generation != m_generation || pageNum >= m_buffers.size() || !asked.page || !(asked.settings == pictureSettings(*asked.page, m_settings))
+        || result.image.isNull()) {
         return false;
     }
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
     const bool whole = asked.region.isEmpty();
     const QPixmap &buffer = m_buffers[pageNum];
-    if (!whole
-        && (buffer.width() != page.pixelWidth(m_settings.zoom, m_settings.devicePixelRatio) || buffer.devicePixelRatio() != m_settings.devicePixelRatio)) {
+    if (!whole && (buffer.size() != pictureSize(page, m_settings) || buffer.devicePixelRatio() != m_settings.devicePixelRatio)) {
         return false; // a buffer of another size: drawn again whole
     }
     if (whole && asked.page->revision() == page.revision() && sharp(pageNum, asked.pdf)) {
@@ -544,8 +570,8 @@ bool PageRenderer::current(size_t pageNum, const Settings &settings) const
         return false;
     }
     const Picture &picture = m_pictures[pageNum];
-    return picture.ink && !picture.stale && picture.zoom == settings.zoom && picture.devicePixelRatio == settings.devicePixelRatio
-        && picture.revision == m_document.pages.at(pageNum).revision();
+    return picture.ink && !picture.stale && picture.zoom == pictureSettings(m_document.pages.at(pageNum), settings).zoom
+        && picture.devicePixelRatio == settings.devicePixelRatio && picture.revision == m_document.pages.at(pageNum).revision();
 }
 
 qreal PageRenderer::bufferZoom(size_t pageNum) const
@@ -598,8 +624,9 @@ void PageRenderer::render(size_t pageNum, const Settings &settings)
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
     const QImage pdf = pdfPicture(page, settings);
     ++m_mainThreadDraws;
-    m_buffers.at(pageNum) = QPixmap::fromImage(draw(page, settings, QRectF(), pdf));
-    m_pictures.at(pageNum) = Picture{settings.zoom, settings.devicePixelRatio, page.revision(), true, false, pdf.cacheKey()};
+    const Settings own = pictureSettings(page, settings);
+    m_buffers.at(pageNum) = QPixmap::fromImage(draw(page, own, QRectF(), pdf));
+    m_pictures.at(pageNum) = Picture{own.zoom, own.devicePixelRatio, page.revision(), true, false, pdf.cacheKey()};
     forgetPage(pageNum);
 }
 
@@ -613,8 +640,7 @@ QImage PageRenderer::pdfPicture(const QInkDoc::Page &page, const Settings &setti
     if (!m_pdfPictures || !page.hasPdf()) {
         return QImage();
     }
-    const QSize size(page.pixelWidth(settings.zoom, settings.devicePixelRatio), page.pixelHeight(settings.zoom, settings.devicePixelRatio));
-    return m_pdfPictures->picture(page.pdf(), page.pdfPage(), size);
+    return m_pdfPictures->picture(page.pdf(), page.pdfPage(), pictureSize(page, settings));
 }
 
 QRectF PageRenderer::alignedRegion(QRectF region, qreal devicePixelRatio)
@@ -673,13 +699,13 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
 {
     const QInkDoc::Page &page = m_document.pages.at(pageNum);
     QPixmap &buffer = m_buffers.at(pageNum);
-    if (buffer.isNull() || buffer.width() != page.pixelWidth(settings.zoom, settings.devicePixelRatio)
-        || buffer.height() != page.pixelHeight(settings.zoom, settings.devicePixelRatio) || buffer.devicePixelRatio() != settings.devicePixelRatio) {
+    if (buffer.isNull() || buffer.size() != pictureSize(page, settings) || buffer.devicePixelRatio() != settings.devicePixelRatio) {
         return; // out of view, or of another zoom: drawn whole when wanted
     }
     region = alignedRegion(region, settings.devicePixelRatio);
     ++m_mainThreadDraws;
-    const QImage drawn = draw(page, settings, region, pdfPicture(page, settings));
+    const Settings own = pictureSettings(page, settings);
+    const QImage drawn = draw(page, own, region, pdfPicture(page, settings));
     QPainter painter(&buffer);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
     painter.drawImage(region.topLeft(), drawn);
@@ -687,7 +713,7 @@ void PageRenderer::renderRegion(size_t pageNum, QRectF region, const Settings &s
     // Every change to a page's elements marks its region dirty and is drawn so: with it drawn, a
     // picture of the page as it was is one of the page as it is.
     Picture &picture = m_pictures.at(pageNum);
-    if (picture.ink && !picture.stale && picture.zoom == settings.zoom && picture.devicePixelRatio == settings.devicePixelRatio) {
+    if (picture.ink && !picture.stale && picture.zoom == own.zoom && picture.devicePixelRatio == own.devicePixelRatio) {
         picture.revision = page.revision();
     }
 }
@@ -698,7 +724,8 @@ void PageRenderer::renderDirty(const Settings &settings)
     for (size_t pageNum = 0; pageNum < m_document.pages.size(); ++pageNum) {
         const QRectF &dirtyRect = m_document.pages.at(pageNum).dirtyRect();
         if (!dirtyRect.isNull()) {
-            const QRectF region(dirtyRect.topLeft() * settings.zoom, dirtyRect.bottomRight() * settings.zoom);
+            const qreal zoom = pictureSettings(m_document.pages.at(pageNum), settings).zoom;
+            const QRectF region(dirtyRect.topLeft() * zoom, dirtyRect.bottomRight() * zoom);
             if (!m_queue) {
                 renderRegion(pageNum, region, settings);
             } else if (settings == m_settings && pageNum < m_pictures.size()) {

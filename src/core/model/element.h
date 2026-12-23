@@ -4,6 +4,8 @@
 #ifndef ELEMENT_H
 #define ELEMENT_H
 
+#include "core/geometry.h"
+
 #include <QPainter>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -29,7 +31,7 @@ public:
     virtual std::unique_ptr<Element> clone() const = 0;
     virtual QRectF boundingRect() const = 0;
     virtual void transform(QTransform _transform) = 0;
-    virtual bool containedInPolygon(QPolygonF selectionPolygon) const = 0;
+    virtual bool containedInPolygon(const QInk::Lasso &lasso) const = 0;
     // The angle the element is turned by, in degrees as QTransform::rotate() takes them, if it has
     // a direction of its own: text and pictures have one, a stroke has none.
     virtual std::optional<qreal> angle() const = 0;

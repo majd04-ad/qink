@@ -13,6 +13,8 @@
 #include "core/model/text.h"
 #include <QSignalSpy>
 #include <QTest>
+#include <QUndoStack>
+#include <functional>
 
 #include <memory>
 
@@ -88,6 +90,8 @@ private slots:
     void addedPageTakesItsNeighboursBackground_data();
     void addedPageTakesItsNeighboursBackground();
     void selectionIsShownAndHidden();
+    void undoStepsKeepNoPictures();
+    void lassoOfNothingSelectsNothing();
     void releaseSelectionPutsElementsBack_data();
     void releaseSelectionPutsElementsBack();
     void pasteRemembersWhetherASelectionWasShown();
@@ -574,6 +578,69 @@ void TestEditor::insertPageInsertsThatPage()
     QCOMPARE(widths(editor), QList<int>({101, 102}));
     QCOMPARE(removed.size(), 1);
     QCOMPARE(removed.at(0).at(0).value<size_t>(), size_t(1));
+}
+
+void TestEditor::undoStepsKeepNoPictures()
+{
+    // A selection's picture may have 96 MB: each undo step would keep its own.
+    TwoStrokes two;
+    two.selectFirst();
+    QUndoStack &stack = two.editor.undoStack();
+    Selection clipboard;
+    const auto drawn = [&two]() {
+        two.editor.selection().updateBuffer(1.0, 1.0);
+        return !two.editor.selection().buffer().isNull();
+    };
+    const QList<std::function<QUndoCommand *()>> commands = {
+        [&] {
+            return new TransformSelectionCommand(&two.editor, 0, QTransform::fromTranslate(5, 5));
+        },
+        [&] {
+            return new ChangeColorOfSelectionCommand(&two.editor, Qt::red);
+        },
+        [&] {
+            return new ChangePatternOfSelectionCommand(&two.editor, QInkDoc::dashLinePattern);
+        },
+        [&] {
+            return new ChangePenWidthOfSelectionCommand(&two.editor, 7.0);
+        },
+        [&] {
+            return new ChangeFontOfSelectionCommand(&two.editor, QFont());
+        },
+        [&] {
+            return new ReleaseSelectionCommand(&two.editor, 0);
+        },
+        [&] {
+            return new CutCommand(&two.editor, clipboard);
+        },
+        [&] {
+            return new DeleteCommand(&two.editor);
+        },
+        [&] {
+            return new PasteCommand(&two.editor, Selection());
+        },
+    };
+    for (qsizetype i = 0; i < commands.size(); ++i) {
+        QVERIFY(drawn());
+        stack.push(commands.at(i)());
+        stack.undo();
+        QVERIFY2(two.editor.isSelectionShown() && two.editor.selection().elements().size() == 1, qPrintable(QString::number(i)));
+        QVERIFY2(two.editor.selection().buffer().isNull(), qPrintable(QString::number(i)));
+    }
+}
+
+void TestEditor::lassoOfNothingSelectsNothing()
+{
+    TwoStrokes two;
+    QVERIFY(CreateSelectionCommand(&two.editor, 0, lasso(0, QRectF(500, 500, 30, 30))).selectsNothing());
+    QVERIFY(!CreateSelectionCommand(&two.editor, 0, lasso(0, QRectF(90, 90, 30, 30))).selectsNothing());
+    Editor empty;
+    QVERIFY(!empty.selectAll(0));
+    QCOMPARE(empty.undoStack().count(), 0);
+    // In the page's order, whatever order they are found in.
+    QVERIFY(two.editor.selectAll(0));
+    QCOMPARE(two.editor.selection().elements().size(), size_t(2));
+    QVERIFY(two.editor.selection().elements()[0]->boundingRect().top() < two.editor.selection().elements()[1]->boundingRect().top());
 }
 
 QTEST_MAIN(TestEditor)

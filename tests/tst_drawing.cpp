@@ -25,6 +25,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QThread>
+#include <QWidget>
 #include <QtTest>
 
 #include <cmath>
@@ -505,6 +506,10 @@ class TestDrawing : public QObject
     Q_OBJECT
 
 private slots:
+    void seeThroughShapeIsDrawnOnlyWhereAsked();
+    void seeThroughShapeOnAWidgetIsBounded();
+    void largePagesPictureIsBounded_data();
+    void largePagesPictureIsBounded();
     void strokesLookAsBefore_data();
     void strokesLookAsBefore();
     void wrongStrokeIsNoticed_data();
@@ -1969,6 +1974,127 @@ void TestDrawing::pageListSettlesAtEveryWidth()
             QCoreApplication::processEvents();
         }
         QVERIFY2(resizes.count == 0, qPrintable(QStringLiteral("panel %1 px wide: resized %2 times more").arg(width).arg(resizes.count)));
+    }
+}
+
+namespace
+{
+
+// Half the side of a square with more bytes a row than a QImage can have: asking for one fails, and
+// takes no memory.
+constexpr qreal TooWide = 3e8;
+
+// A see-through filled square from the page's corner out, as Xournal++ marks an area.
+Stroke seeThroughSquare(qreal side)
+{
+    Stroke stroke = strokeOf(QColor(255, 0, 0, 128), 2.0);
+    stroke.points = QPolygonF({QPointF(-side, -side), QPointF(side, -side), QPointF(side, side), QPointF(-side, side), QPointF(-side, -side)});
+    stroke.pressures = QVector<qreal>(5, 1.0);
+    stroke.fill = 255;
+    return stroke;
+}
+
+}
+
+void TestDrawing::seeThroughShapeIsDrawnOnlyWhereAsked()
+{
+    // A region drawn again costs the region, not the whole shape (F-143). This one is wider than a
+    // picture can be, so that whole it could not be drawn, whatever memory there is.
+    QInkDoc::Page page;
+    page.appendElement(seeThroughSquare(TooWide).clone());
+    const PageRenderer::Settings settings{1.0, 1.0};
+    const QImage region = PageRenderer::draw(page, settings, QRectF(300, 300, 60, 60), QImage());
+    QCOMPARE(region.size(), QSize(60, 60));
+    const QColor marked = region.pixelColor(30, 30);
+    QVERIFY2(marked.red() > 250 && qAbs(marked.green() - 127) < 3, qPrintable(marked.name()));
+    QCOMPARE(region.pixelColor(0, 0), marked);
+    QCOMPARE(region.pixelColor(59, 59), marked);
+    // As fine as the page: a corner cut out of it is sharp.
+    Stroke notched = seeThroughSquare(TooWide);
+    notched.points = QPolygonF({QPointF(-TooWide, -TooWide),
+                                QPointF(TooWide, -TooWide),
+                                QPointF(TooWide, 330),
+                                QPointF(330, 330),
+                                QPointF(330, TooWide),
+                                QPointF(-TooWide, TooWide),
+                                QPointF(-TooWide, -TooWide)});
+    notched.pressures = QVector<qreal>(7, 1.0);
+    QInkDoc::Page notchedPage;
+    notchedPage.appendElement(notched.clone());
+    const QImage atNotch = PageRenderer::draw(notchedPage, settings, QRectF(300, 300, 60, 60), QImage());
+    QCOMPARE(atNotch.pixelColor(27, 27), marked);
+    QCOMPARE(atNotch.pixelColor(33, 27), marked);
+    QCOMPARE(atNotch.pixelColor(33, 33), QColor(Qt::white));
+    // Turned, as on a canvas's selection.
+    QImage turned(60, 60, QImage::Format_ARGB32_Premultiplied);
+    turned.fill(Qt::white);
+    QPainter painter(&turned);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    painter.rotate(30);
+    seeThroughSquare(TooWide).paint(painter, 1.0);
+    painter.end();
+    QCOMPARE(turned.pixelColor(30, 30), marked);
+    QCOMPARE(turned.pixelColor(1, 58), marked);
+}
+
+void TestDrawing::seeThroughShapeOnAWidgetIsBounded()
+{
+    // Where the device does not tell what part of it is drawn, the shape's picture is made coarser.
+    if (qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) {
+        QSKIP("256 MB: once is enough");
+    }
+    class Canvas : public QWidget
+    {
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter painter(this);
+            painter.fillRect(rect(), Qt::white);
+            seeThroughSquare(TooWide).paint(painter, 1.0);
+        }
+    };
+    Canvas canvas;
+    canvas.resize(50, 50);
+    const QColor marked = canvas.grab().toImage().pixelColor(25, 25);
+    QVERIFY2(marked.red() > 250 && qAbs(marked.green() - 127) < 3, qPrintable(marked.name()));
+}
+
+void TestDrawing::largePagesPictureIsBounded_data()
+{
+    QTest::addColumn<QSizeF>("page");
+    QTest::addColumn<qreal>("zoom");
+    QTest::addColumn<qreal>("dpr");
+    QTest::addColumn<bool>("bounded");
+    const QSizeF a4(595, 842);
+    QTest::newRow("A4 at 100%") << a4 << 1.0 << 1.0 << false;
+    QTest::newRow("A4 at 260% on a 200% display") << a4 << 2.6 << 2.0 << false;
+    QTest::newRow("A4 at 1000%") << a4 << 10.0 << 1.0 << false;
+    QTest::newRow("A4 at 1000% on a 200% display") << a4 << 10.0 << 2.0 << true; // 801 MB (F-059)
+    QTest::newRow("A4 at 1000% on a 250% display") << a4 << 10.0 << 2.5 << true;
+    QTest::newRow("the largest page") << QSizeF(14400, 14400) << 1.0 << 1.0 << true;
+    QTest::newRow("a banner") << QSizeF(14400, 300) << 10.0 << 1.25 << true;
+}
+
+void TestDrawing::largePagesPictureIsBounded()
+{
+    QFETCH(QSizeF, page);
+    QFETCH(qreal, zoom);
+    QFETCH(qreal, dpr);
+    QFETCH(bool, bounded);
+    QInkDoc::Page drawn;
+    drawn.setWidth(page.width());
+    drawn.setHeight(page.height());
+    const PageRenderer::Settings settings{zoom, dpr};
+    const PageRenderer::Settings own = PageRenderer::pictureSettings(drawn, settings);
+    const QSize size = PageRenderer::pictureSize(drawn, settings);
+    const qint64 pixels = qint64(size.width()) * size.height();
+    QCOMPARE(own.devicePixelRatio, dpr);
+    QVERIFY(pixels <= PageRenderer::MaxPicturePixels);
+    if (bounded) {
+        QVERIFY(own.zoom < zoom);
+        QVERIFY(pixels > PageRenderer::MaxPicturePixels * 99 / 100);
+    } else {
+        QCOMPARE(own.zoom, zoom);
+        QCOMPARE(size, QSize(qCeil(page.width() * zoom * dpr), qCeil(page.height() * zoom * dpr)));
     }
 }
 

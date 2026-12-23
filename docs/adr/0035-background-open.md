@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-11
+- Amended by: ADR 0047 (Cancel is heeded within a page, and "Stopping…"
+  shows if that takes long)
 
 ## Context
 

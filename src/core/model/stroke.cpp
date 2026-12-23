@@ -260,20 +260,32 @@ void Stroke::paintSeeThroughFilled(QPainter &painter, qreal zoom) const
     if (painter.hasClipping()) {
         area &= painter.clipBoundingRect();
     }
-    if (area.isEmpty()) {
+    const QTransform toDevice = painter.deviceTransform();
+    // No more of it than a picture has room for: a region drawn again on a page, 20 points of it,
+    // would otherwise cost the whole shape. A widget's place on its window is not known here.
+    QRectF onDevice = toDevice.mapRect(area);
+    if (const QPaintDevice *device = painter.device(); device && (device->devType() == QInternal::Image || device->devType() == QInternal::Pixmap)) {
+        onDevice &= QRectF(0, 0, device->width(), device->height());
+    }
+    if (area.isEmpty() || onDevice.isEmpty()) {
         return;
     }
     // Whole device pixels, so that the layer is laid on without being resampled.
-    const QTransform toDevice = painter.deviceTransform();
-    area = toDevice.inverted().mapRect(QRectF(toDevice.mapRect(area).toAlignedRect()));
+    area = toDevice.inverted().mapRect(QRectF(onDevice.toAlignedRect()));
     const QPaintEngine *engine = painter.paintEngine();
     const bool screen = engine && engine->type() == QPaintEngine::Raster;
-    const qreal scale = std::sqrt(std::abs(toDevice.determinant())) * (screen ? 1.0 : 4.0);
+    // Coarser where it would be larger than any page's picture: a shape far larger than its page.
+    constexpr qreal MostPixels = 64.0 * 1024 * 1024;
+    const qreal wanted = std::sqrt(std::abs(toDevice.determinant())) * (screen ? 1.0 : 4.0);
+    const qreal scale = std::min(wanted, std::sqrt(MostPixels / area.width() / area.height()));
     const QSize size = (area.size() * scale).toSize();
     if (size.isEmpty()) {
         return;
     }
     QImage layer(size, QImage::Format_ARGB32_Premultiplied);
+    if (layer.isNull()) {
+        return; // no memory for it
+    }
     layer.fill(Qt::transparent);
     QPainter layerPainter(&layer);
     layerPainter.setRenderHints(painter.renderHints());
@@ -406,29 +418,29 @@ std::unique_ptr<Element> Stroke::clone() const
     return std::make_unique<Stroke>(*this);
 }
 
-bool Stroke::containedInPolygon(QPolygonF selectionPolygon) const
+bool Stroke::containedInPolygon(const QInk::Lasso &lasso) const
 {
     bool containsStroke;
-    if (QInk::polygonIsClockwise(selectionPolygon)) {
+    if (lasso.isClockwise()) {
         containsStroke = false;
         for (int j = 0; j < points.size(); ++j) {
-            if (selectionPolygon.containsPoint(points.at(j), Qt::OddEvenFill)) {
+            if (lasso.containsPoint(points.at(j))) {
                 containsStroke = true;
                 break;
             }
         }
-        if (QInk::polygonLinesIntersect(points, selectionPolygon)) {
+        if (lasso.crossedBy(points)) {
             containsStroke = true;
         }
     } else {
         containsStroke = true;
         for (int j = 0; j < points.size(); ++j) {
-            if (!selectionPolygon.containsPoint(points.at(j), Qt::OddEvenFill)) {
+            if (!lasso.containsPoint(points.at(j))) {
                 containsStroke = false;
                 break;
             }
         }
-        if (QInk::polygonLinesIntersect(points, selectionPolygon)) {
+        if (lasso.crossedBy(points)) {
             containsStroke = false;
         }
     }

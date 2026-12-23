@@ -158,7 +158,9 @@ Widget::Widget(QScrollArea *scrollArea)
     });
     connect(&m_editor, &QInkDoc::Editor::selectionShown, this, [this](bool shown) {
         if (shown) {
-            m_editor.selection().updateBuffer(m_zoom);
+            m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        } else {
+            m_editor.selection().dropBuffer(); // tens of megabytes, for nothing seen
         }
         setCurrentState(shown ? State::SELECTED : State::IDLE);
         update();
@@ -296,11 +298,10 @@ void Widget::requestPdfPages(size_t firstVisible, size_t lastVisible, size_t fir
     const QInkDoc::PageList &pages = m_editor.document().pages;
     std::vector<PdfRenderQueue::Request> wanted;
     if (!pages.empty()) {
-        const qreal dpr = devicePixelRatio();
         const auto want = [&](size_t i) {
             const QInkDoc::Page &page = pages[i];
             if (page.hasPdf()) {
-                wanted.push_back({page.pdf(), page.pdfPage(), QSize(page.pixelWidth(m_zoom, dpr), page.pixelHeight(m_zoom, dpr))});
+                wanted.push_back({page.pdf(), page.pdfPage(), PageRenderer::pictureSize(page, renderSettings())});
             }
         };
         // Those in view first, then those kept beyond it, nearest first: their pages are drawn
@@ -511,7 +512,7 @@ void Widget::setPenColor(const QColor &color)
     m_pen.color = color;
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangeColorOfSelectionCommand(&m_editor, color));
-        m_editor.selection().updateBuffer(m_zoom);
+        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
         update();
     }
     emit penChanged();
@@ -527,7 +528,7 @@ void Widget::setPenWidth(qreal width)
     m_pen.width = width;
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangePenWidthOfSelectionCommand(&m_editor, width));
-        m_editor.selection().updateBuffer(m_zoom);
+        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
         update();
     }
     emit penChanged();
@@ -538,7 +539,7 @@ void Widget::setPenPattern(const QVector<qreal> &pattern)
     m_pen.pattern = pattern;
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangePatternOfSelectionCommand(&m_editor, pattern));
-        m_editor.selection().updateBuffer(m_zoom);
+        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
         update();
     }
     emit penChanged();
@@ -550,7 +551,7 @@ void Widget::setPenFont(const QFont &font)
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangeFontOfSelectionCommand(&m_editor, font));
         m_editor.selection().finalize();
-        m_editor.selection().updateBuffer(m_zoom);
+        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
         update();
     }
     emit penChanged();
@@ -825,7 +826,9 @@ QInkDoc::Document Widget::snapshot() const
     QInkDoc::Document document = m_editor.document();
     if (const QInkDoc::Selection &selection = m_editor.selection(); m_editor.isSelectionShown() && selection.pageNum() < document.pages.size()) {
         for (const auto &element : selection.elements()) {
-            document.pages.edit(selection.pageNum()).appendElement(element->clone());
+            std::unique_ptr<QInkDoc::Element> shown = element->clone();
+            shown->transform(selection.pendingTransform()); // a gesture under way
+            document.pages.edit(selection.pageNum()).appendElement(std::move(shown));
         }
     }
     if (const auto text = m_textTool.openText(); text && text->first < document.pages.size()) {
@@ -879,7 +882,8 @@ void Widget::paintEvent(QPaintEvent *event)
             const QRectF rectTarget = pageRect.intersected(event->rect());
             if (!rectTarget.isEmpty()) {
                 // A picture of another size, as of a page changed whole and drawn again on a
-                // thread, is stretched until its new one comes.
+                // thread, is stretched until its new one comes; one of a page too large for a
+                // picture at this zoom always.
                 const qreal scaleX = buffer.width() / pageRect.width();
                 const qreal scaleY = buffer.height() / pageRect.height();
                 const QRectF rectSource((rectTarget.left() - pageRect.left()) * scaleX,
@@ -889,8 +893,10 @@ void Widget::paintEvent(QPaintEvent *event)
                 if (buffer.isNull()) {
                     painter.fillRect(rectTarget, page.backgroundColor());
                 } else if (rectSource.size() != rectTarget.size() * dpr) {
+                    // The whole of it, of which the painter shows the repainted area: a part drawn
+                    // alone is blended with nothing at its edges, which would show as seams.
                     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-                    painter.drawPixmap(rectTarget, buffer, rectSource);
+                    painter.drawPixmap(pageRect, buffer, QRectF(buffer.rect()));
                     painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
                 } else {
                     painter.drawPixmap(rectTarget, buffer, rectSource);
@@ -935,7 +941,8 @@ void Widget::paintEvent(QPaintEvent *event)
             // Not drawn yet, as a page coming into view during zoom steps: blank paper until it is.
             painter.fillRect(rectTarget, page.backgroundColor());
         } else if (rectSource.size() != rectTarget.size() * dpr) {
-            // Drawn at another zoom, during zoom steps: stretched until it is drawn sharp.
+            // Drawn at another zoom, during zoom steps: stretched until it is drawn sharp, or as
+            // sharp as a picture may be.
             painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
             painter.drawPixmap(rectTarget, buffer, rectSource);
             painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
@@ -1953,7 +1960,7 @@ void Widget::settleZoom()
     // Its picture is large, so it is not made for each zoom step, nor for a selection let go.
     if (m_currentState == State::SELECTED || m_currentState == State::MOVING_SELECTION || m_currentState == State::RESIZING_SELECTION
         || m_currentState == State::ROTATING_SELECTION) {
-        m_editor.selection().updateBuffer(m_zoom);
+        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
     }
     updateAllPageBuffers();
     readyOverlay(); // of the new zoom's size
@@ -2246,10 +2253,9 @@ void Widget::copyElements(const QInkDoc::Selection &elements)
 {
     m_clipboard = elements;
     // Kept elements were never shown: other applications get them at their size.
-    if (m_clipboard.buffer().isNull()) {
-        m_clipboard.updateBuffer(1.0);
-    }
-    putOnSystemClipboard(m_clipboard);
+    const qreal zoom = m_clipboard.buffer().isNull() ? 1.0 : m_zoom;
+    m_clipboard.dropBuffer(); // drawn again when pasted
+    putOnSystemClipboard(m_clipboard, zoom);
     emit clipboardChanged();
 }
 
@@ -2269,17 +2275,11 @@ void Widget::paste()
     pasteSelection(m_clipboard);
 }
 
-void Widget::putOnSystemClipboard(const QInkDoc::Selection &elements)
+void Widget::putOnSystemClipboard(const QInkDoc::Selection &elements, qreal zoom)
 {
-    // A picture on white for other applications, beside the elements for any QInk.
-    const QImage selectionBuffer = elements.buffer();
-    QImage picture = selectionBuffer;
-    if (!picture.isNull()) {
-        picture.fill(QColor(255, 255, 255));
-        QPainter painter(&picture);
-        painter.drawImage(0, 0, selectionBuffer);
-    }
-    QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::elementsData(elements, picture));
+    // A picture on white for other applications, twice as fine as it is seen, beside the elements
+    // for any QInk.
+    QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::elementsData(elements, elements.picture(2.0 * zoom, Qt::white)));
 }
 
 void Widget::pasteSelection(const QInkDoc::Selection &elements)
@@ -2401,7 +2401,7 @@ void Widget::cut()
     }
     m_editor.cut(m_clipboard);
     if (!m_clipboard.elements().empty()) {
-        putOnSystemClipboard(m_clipboard);
+        putOnSystemClipboard(m_clipboard, m_zoom);
     }
     emit clipboardChanged();
 }
@@ -2439,7 +2439,9 @@ void Widget::undo()
     canvasTool(m_currentTool)->leave();
     if (m_editor.undoStack().canUndo()) {
         m_editor.undoStack().undo();
-        m_editor.selection().updateBuffer(m_zoom);
+        if (m_editor.isSelectionShown()) {
+            m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        }
         updateAllDirtyBuffers();
     }
 }
@@ -2452,7 +2454,9 @@ void Widget::redo()
     canvasTool(m_currentTool)->leave(); // as for undo
     if (m_editor.undoStack().canRedo()) {
         m_editor.undoStack().redo();
-        m_editor.selection().updateBuffer(m_zoom);
+        if (m_editor.isSelectionShown()) {
+            m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        }
         updateAllDirtyBuffers();
     }
 }
@@ -2504,7 +2508,7 @@ void Widget::rotateSelection(qreal angle)
     m_editor.undoStack().push(transCommand);
     m_editor.selection().finalize();
     m_editor.keepSelectionOnPage();
-    m_editor.selection().updateBuffer(m_zoom);
+    m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
     update();
 }
 
@@ -2625,7 +2629,6 @@ void Widget::dropEvent(QDropEvent *event)
         tmpSelection.transform(QTransform::fromTranslate(back.x(), back.y()), pageNum);
 
         tmpSelection.finalize();
-        tmpSelection.updateBuffer(m_zoom);
 
         m_editor.undoStack().beginMacro("Drop image");
         PasteCommand *pasteCommand = new PasteCommand(&m_editor, tmpSelection);
