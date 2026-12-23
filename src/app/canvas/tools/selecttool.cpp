@@ -199,10 +199,12 @@ void SelectionTransformTool::release(const ToolEvent &event)
         transform.rotate(m_angle);
         transform.translate(-center.x(), -center.y());
         selection.setAngle(0.0);
-        m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), selection.pageNum(), transform));
-        selection.finalize();
-        m_host.editor().keepSelectionOnPage();
-        drawSelection();
+        if (!transform.isIdentity()) {
+            m_host.editor().undoStack().push(new TransformSelectionCommand(&m_host.editor(), selection.pageNum(), transform));
+            selection.finalize();
+            m_host.editor().keepSelectionOnPage();
+            drawSelection();
+        }
         m_transform = Transform::None;
         m_before = QInkDoc::Selection();
         m_host.setCurrentState(CanvasState::SELECTED);
@@ -211,10 +213,11 @@ void SelectionTransformTool::release(const ToolEvent &event)
     }
     case Transform::Resize:
         resizeTo(event.pos);
-        commitShown();
-        selection.finalize();
-        m_host.editor().keepSelectionOnPage();
-        drawSelection();
+        if (commitShown()) {
+            selection.finalize();
+            m_host.editor().keepSelectionOnPage();
+            drawSelection();
+        }
         break;
     }
     m_transform = Transform::None;

@@ -38,7 +38,7 @@ public:
     QPolygonF points;
     QVector<qreal> pressures;
     QVector<qreal> pattern;
-    qreal penWidth;
+    qreal penWidth = 0.0;
     QColor color;
     // How the stroke's two ends look: round for every stroke drawn in QInk, flat or square for some
     // from Xournal++.

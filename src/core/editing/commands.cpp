@@ -195,8 +195,9 @@ void ReleaseSelectionCommand::redo()
 ** TransformSelectionCommand
 */
 
-TransformSelectionCommand::TransformSelectionCommand(QInkDoc::Editor *newEditor, size_t newPageNum, QTransform newTransform, QUndoCommand *parent)
+TransformSelectionCommand::TransformSelectionCommand(QInkDoc::Editor *newEditor, size_t newPageNum, QTransform newTransform, Part newPart, QUndoCommand *parent)
     : QUndoCommand(parent)
+    , part(newPart)
 {
     setText(commandText("Transform Selection"));
 
@@ -219,10 +220,15 @@ void TransformSelectionCommand::redo()
 
 bool TransformSelectionCommand::mergeWith(const QUndoCommand *other)
 {
-    if (other->id() != id())
+    if (other->id() != id()) {
         return false;
-    transform *= static_cast<const TransformSelectionCommand *>(other)->transform;
-    pageNum = static_cast<const TransformSelectionCommand *>(other)->pageNum;
+    }
+    const auto *end = static_cast<const TransformSelectionCommand *>(other);
+    if (end->part != Part::EndOfGesture) {
+        return false;
+    }
+    transform *= end->transform;
+    pageNum = end->pageNum;
     // Moved and moved back: nothing to undo.
     setObsolete(transform.isIdentity() && pageNum == selection.pageNum());
 
@@ -472,9 +478,8 @@ void PasteCommand::redo()
 ** CutCommand
 */
 
-CutCommand::CutCommand(QInkDoc::Editor *newEditor, QInkDoc::Selection &clipboard, QUndoCommand *parent)
+CutCommand::CutCommand(QInkDoc::Editor *newEditor, QUndoCommand *parent)
     : QUndoCommand(parent)
-    , m_clipboard(clipboard)
 {
     setText(commandText("Cut"));
     editor = newEditor;
@@ -491,7 +496,6 @@ void CutCommand::undo()
 
 void CutCommand::redo()
 {
-    m_clipboard = previousSelection;
     editor->selection() = QInkDoc::Selection();
     editor->setSelectionShown(false);
 }

@@ -56,6 +56,9 @@ Page::Page(const Page &page)
 
 Page &Page::operator=(Page const &page)
 {
+    if (this == &page) {
+        return *this;
+    }
     m_elements.clear();
     size_t numElements = page.m_elements.size();
     for (size_t i = 0; i < numElements; i++) {

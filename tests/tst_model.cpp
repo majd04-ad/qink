@@ -29,6 +29,9 @@
 #include <QRandomGenerator>
 #include <QTest>
 #include <QThread>
+#include <array>
+#include <cstddef>
+#include <new>
 
 #include <algorithm>
 #include <cmath>
@@ -164,6 +167,8 @@ private Q_SLOTS:
     void bendsBehindAFlatEndAreJoined();
     void squareEndedTapIsASquare();
     void imageGeometryFollowsTransform();
+    void newStrokeHasAPenWidth();
+    void assignedToItselfKeepsItsElements();
     void lassoAnswersAsQtDoes_data();
     void lassoAnswersAsQtDoes();
     void selectionPictureIsOnThePagesPixels_data();
@@ -2347,6 +2352,30 @@ void TestModel::pictureMadeDuringAGestureShowsIt()
     QVERIFY(isInk(image, 160, 140));
     QVERIFY(isInk(image, 80, 220));
     QVERIFY(!isInk(image, 100, 220));
+}
+
+void TestModel::newStrokeHasAPenWidth()
+{
+    // Whatever was in its memory before (F-107).
+    alignas(Stroke) std::array<std::byte, sizeof(Stroke)> memory;
+    memory.fill(std::byte{0x7f});
+    auto *stroke = new (memory.data()) Stroke;
+    const qreal width = stroke->penWidth;
+    std::destroy_at(stroke);
+    QCOMPARE(width, 0.0);
+}
+
+void TestModel::assignedToItselfKeepsItsElements()
+{
+    QInkDoc::Page page;
+    page.appendElement(strokeOf(QPolygonF({QPointF(1, 2), QPointF(3, 4)}), {1.0, 1.0}, Qt::black, 2.0).clone());
+    const QInkDoc::Page &same = page;
+    page = same;
+    QCOMPARE(page.elements().size(), size_t(1));
+    QInkDoc::Selection selection = selectionOf({QPolygonF({QPointF(1, 2), QPointF(30, 40)})});
+    const QInkDoc::Selection &sameSelection = selection;
+    selection = sameSelection;
+    QCOMPARE(selection.elements().size(), size_t(1));
 }
 
 QTEST_MAIN(TestModel)

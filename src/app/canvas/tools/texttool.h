@@ -36,9 +36,9 @@ public:
     bool editorContains(QPointF canvasPos) const;
     // Whether the editor is open with text changed from what it opened with.
     bool hasUnsavedText() const;
-    // The text in the open editor and the page it is on; std::nullopt when the editor is closed or
-    // empty.
-    std::optional<std::pair<size_t, QInkDoc::Text>> openText() const;
+    // Puts the text in the open editor, if there is any, on its page of a copy of the document, where
+    // it will be when the editor closes.
+    void putOpenTextOn(QInkDoc::Document &document) const;
 
 private:
     void startNew(QPointF mousePos);
@@ -53,9 +53,14 @@ private:
     QMetaObject::Connection m_editChanged;
     QInkDoc::Text m_text;
     size_t m_pageNum = 0; // the page the text is on
-    // Whether existing text is being edited: taking it off the page and putting it back are one
-    // undo step.
-    bool m_editingExisting = false;
+    // The text being edited, if it was on the page before: as it was, and its place among the
+    // page's elements. It is off the page while the editor shows it, which is no undo step.
+    struct Existing {
+        QInkDoc::Text text;
+        size_t index;
+        QString inEditor; // as the editor gave it back when it opened: a no-break space as a space
+    };
+    std::optional<Existing> m_existing;
 };
 
 #endif // TEXTTOOL_H

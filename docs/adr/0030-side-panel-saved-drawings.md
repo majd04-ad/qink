@@ -45,9 +45,9 @@ While it is dragged, a picture of it at the canvas's zoom follows the pen
 (`DragPicture`, a child widget of the window, never a window of its own).
 
 **Keeping one.** A selection moved out of the canvas's view becomes a drag
-over the window: it goes back where it was at once, with no undo step (the
-reverse move merges into the move, and a merged `TransformSelectionCommand`
-that ends where it began is obsolete, so `QUndoStack` drops it). Let go
+over the window: it goes back where it was at once, with no undo step (what
+a gesture does is only shown until the pen is lifted, ADR 0048; each gesture
+is then one undo step, and one that ends where it began is none). Let go
 over the Saved list or the Saved tab's name, it is kept; resting 500 ms on
 the tab while Pages shows opens it; brought back over the view, the move
 goes on. **Edit › Save to Side Panel** keeps the selection without

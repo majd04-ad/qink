@@ -128,15 +128,20 @@ void Editor::keepSelectionOnPage()
     }
     const Page &page = m_document.pages.at(m_selection.pageNum());
     if (const QPointF back = m_selection.offsetOntoPage(QSizeF(page.width(), page.height())); !back.isNull()) {
-        // Merged into the change before it, as all changes of a selection's place are.
-        m_undoStack.push(new TransformSelectionCommand(this, m_selection.pageNum(), QTransform::fromTranslate(back.x(), back.y())));
+        // Merged into the change before it, which put it there.
+        m_undoStack.push(new TransformSelectionCommand(this,
+                                                       m_selection.pageNum(),
+                                                       QTransform::fromTranslate(back.x(), back.y()),
+                                                       TransformSelectionCommand::Part::EndOfGesture));
     }
 }
 
 void Editor::cut(Selection &clipboard)
 {
     if (m_selectionShown) {
-        m_undoStack.push(new CutCommand(this, clipboard));
+        clipboard = m_selection;
+        clipboard.dropBuffer(); // drawn again when pasted
+        m_undoStack.push(new CutCommand(this));
     }
 }
 

@@ -15,6 +15,8 @@
 #include <QTransform>
 #include <QWidget>
 
+#include <utility>
+
 TextTool::TextTool(ToolHost &host, QWidget *canvas)
     : m_host(host)
     , m_canvas(canvas)
@@ -140,15 +142,23 @@ void TextTool::finish()
 
     m_text.m_text = QInkDoc::XmlText::cleaned(m_edit->toPlainText());
 
-    if (m_text.m_text.size() != 0) {
-        auto addElem = new AddElementCommand(&m_host.editor(), m_pageNum, m_text.clone());
-        m_host.editor().undoStack().push(addElem);
+    QInkDoc::Editor &editor = m_host.editor();
+    if (m_existing) {
+        const Existing existing = *std::exchange(m_existing, std::nullopt);
+        // Back where it was, under what was drawn over it.
+        editor.document().pages.edit(m_pageNum).insertElement(existing.index, existing.text.clone());
+        if (m_edit->toPlainText() != existing.inEditor) {
+            editor.undoStack().beginMacro(QStringLiteral("Edit text"));
+            editor.undoStack().push(new RemoveElementCommand(&editor, m_pageNum, existing.index));
+            if (!m_text.m_text.isEmpty()) {
+                editor.undoStack().push(new AddElementCommand(&editor, m_pageNum, m_text.clone(), false, existing.index));
+            }
+            editor.undoStack().endMacro();
+        }
         m_host.updateCanvas();
-    }
-
-    if (m_editingExisting) {
-        m_host.editor().undoStack().endMacro();
-        m_editingExisting = false;
+    } else if (!m_text.m_text.isEmpty()) {
+        editor.undoStack().push(new AddElementCommand(&editor, m_pageNum, m_text.clone()));
+        m_host.updateCanvas();
     }
 
     m_edit->hide();
@@ -158,12 +168,14 @@ void TextTool::finish()
     m_host.editedTextChanged(); // in the document now, or nothing
 }
 
-std::optional<std::pair<size_t, QInkDoc::Text>> TextTool::openText() const
+void TextTool::putOpenTextOn(QInkDoc::Document &document) const
 {
-    if (!m_edit->isVisible() || m_text.m_text.isEmpty()) {
-        return std::nullopt;
+    const QInkDoc::Text &text = m_existing && m_edit->toPlainText() == m_existing->inEditor ? m_existing->text : m_text;
+    if (!m_edit->isVisible() || text.m_text.isEmpty() || m_pageNum >= document.pages.size()) {
+        return;
     }
-    return std::pair{m_pageNum, m_text};
+    QInkDoc::Page &page = document.pages.edit(m_pageNum);
+    page.insertElement(m_existing ? m_existing->index : page.elements().size(), text.clone());
 }
 
 bool TextTool::hasUnsavedText() const
@@ -193,12 +205,8 @@ void TextTool::startEditing(QPointF mousePos, size_t index)
     m_text.m_text = text->m_text;
     m_text.m_color = text->m_color;
     m_text.m_transform = text->m_transform;
-    text = nullptr;
-
-    m_host.editor().undoStack().beginMacro("Edit text");
-    m_editingExisting = true;
-    auto remElem = new RemoveElementCommand(&m_host.editor(), pageNum, index);
-    m_host.editor().undoStack().push(remElem);
+    m_existing = Existing{*text, index, QString()};
+    m_host.editor().document().pages.edit(pageNum).removeElementAt(index);
 
     mousePos = m_host.pageLayout().toCanvas(QPointF(m_text.m_transform.m31(), m_text.m_transform.m32()), pageNum);
 
@@ -206,6 +214,7 @@ void TextTool::startEditing(QPointF mousePos, size_t index)
     m_edit->setFont(editorFont(m_text.m_font));
     styleEditor(pageNum);
     m_edit->setPlainText(m_text.m_text);
+    m_existing->inEditor = m_edit->toPlainText();
     m_edit->setFocus();
     m_edit->show();
     QGuiApplication::inputMethod()->show(); // the on-screen keyboard, where there is one

@@ -810,6 +810,7 @@ QString fiftyPages(const QTemporaryDir &folder)
         QInkDoc::Page page;
         for (int j = 0; j < 20; ++j) {
             Stroke stroke;
+            stroke.penWidth = 1.41;
             stroke.points = QPolygonF({QPointF(10 + j, 10), QPointF(100, 50 + j), QPointF(200, 80)});
             stroke.pressures = {1.0, 0.8, 0.6};
             page.appendElement(stroke.clone());
@@ -3573,6 +3574,7 @@ QString writtenQink(const QTemporaryDir &dir, qint64 *xmlSize = nullptr)
     Document doc;
     for (int i = 0; i < 20; ++i) {
         Stroke stroke;
+        stroke.penWidth = 1.41;
         stroke.points = {QPointF(i, 0), QPointF(i, 100)};
         stroke.pressures = {1.0, 1.0};
         doc.pages.edit(0).appendElement(std::make_unique<Stroke>(stroke));
@@ -3720,6 +3722,7 @@ QByteArray strokesXml()
     Document doc;
     for (int i = 0; i < 20; ++i) {
         Stroke stroke;
+        stroke.penWidth = 1.41;
         stroke.points = {QPointF(i, 0), QPointF(i, 100)};
         stroke.pressures = {1.0, 1.0};
         doc.pages.edit(0).appendElement(std::make_unique<Stroke>(stroke));

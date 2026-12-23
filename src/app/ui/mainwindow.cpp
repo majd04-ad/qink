@@ -2779,16 +2779,27 @@ void MainWindow::pageSettingsOf(size_t pageNum)
             qCDebug(lcUi) << "Page settings accepted: size" << pageDialog.currentPageSize << "background" << pageDialog.backgroundColor << "paper"
                           << pageDialog.background().styleName() << pageDialog.background().configString() << "all pages" << pageDialog.applyToAllPages();
             QInkDoc::Editor &editor = m_mainWidget->editor();
-            // All pages change in one undo step.
-            editor.undoStack().beginMacro(tr("Page Settings"));
-            const size_t pageCount = editor.document().pages.size();
-            for (size_t i = 0; i < pageCount; ++i) {
-                if (pageDialog.applyToAllPages() || i == pageNum) {
+            const auto changes = [&](size_t i) {
+                const QInkDoc::Page &page = editor.document().pages[i];
+                return (pageDialog.applyToAllPages() || i == pageNum)
+                    && !(QSizeF(page.width(), page.height()) == pageDialog.currentPageSize && page.backgroundColor() == pageDialog.backgroundColor
+                         && page.background() == pageDialog.background());
+            };
+            // All pages change in one undo step; none if OK changes nothing.
+            QList<size_t> changed;
+            for (size_t i = 0; i < editor.document().pages.size(); ++i) {
+                if (changes(i)) {
+                    changed.append(i);
+                }
+            }
+            if (!changed.isEmpty()) {
+                editor.undoStack().beginMacro(tr("Page Settings"));
+                for (const size_t i : changed) {
                     editor.undoStack().push(
                         new ChangePageSettingsCommand(&editor, i, pageDialog.currentPageSize, pageDialog.backgroundColor, pageDialog.background()));
                 }
+                editor.undoStack().endMacro();
             }
-            editor.undoStack().endMacro();
         }
     }
 }

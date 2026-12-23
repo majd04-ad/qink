@@ -91,6 +91,10 @@ private slots:
     void addedPageTakesItsNeighboursBackground();
     void selectionIsShownAndHidden();
     void undoStepsKeepNoPictures();
+    void eachSelectionChangeIsUndoneAlone_data();
+    void eachSelectionChangeIsUndoneAlone();
+    void eachTransformIsAStepOfItsOwn();
+    void cutRedoneLeavesTheClipboard();
     void lassoOfNothingSelectsNothing();
     void releaseSelectionPutsElementsBack_data();
     void releaseSelectionPutsElementsBack();
@@ -325,7 +329,7 @@ void TestEditor::cutPutsTheSelectionOnTheClipboard()
     two.selectFirst();
     Selection clipboard;
 
-    two.editor.undoStack().push(new CutCommand(&two.editor, clipboard));
+    two.editor.cut(clipboard);
     QVERIFY(!two.editor.isSelectionShown());
     QCOMPARE(clipboard.elements().size(), size_t(1));
     QCOMPARE(two.elements().size(), size_t(1));
@@ -592,31 +596,31 @@ void TestEditor::undoStepsKeepNoPictures()
         return !two.editor.selection().buffer().isNull();
     };
     const QList<std::function<QUndoCommand *()>> commands = {
-        [&] {
+        [&]() -> QUndoCommand * {
             return new TransformSelectionCommand(&two.editor, 0, QTransform::fromTranslate(5, 5));
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new ChangeColorOfSelectionCommand(&two.editor, Qt::red);
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new ChangePatternOfSelectionCommand(&two.editor, QInkDoc::dashLinePattern);
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new ChangePenWidthOfSelectionCommand(&two.editor, 7.0);
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new ChangeFontOfSelectionCommand(&two.editor, QFont());
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new ReleaseSelectionCommand(&two.editor, 0);
         },
-        [&] {
-            return new CutCommand(&two.editor, clipboard);
+        [&]() -> QUndoCommand * {
+            return new CutCommand(&two.editor);
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new DeleteCommand(&two.editor);
         },
-        [&] {
+        [&]() -> QUndoCommand * {
             return new PasteCommand(&two.editor, Selection());
         },
     };
@@ -641,6 +645,146 @@ void TestEditor::lassoOfNothingSelectsNothing()
     QVERIFY(two.editor.selectAll(0));
     QCOMPARE(two.editor.selection().elements().size(), size_t(2));
     QVERIFY(two.editor.selection().elements()[0]->boundingRect().top() < two.editor.selection().elements()[1]->boundingRect().top());
+}
+
+namespace
+{
+
+// What the commands change, of the selected stroke and the selected text.
+struct Look {
+    QColor strokeColor;
+    qreal penWidth = 0;
+    QVector<qreal> pattern;
+    QPointF firstPoint;
+    QColor textColor;
+    QFont font;
+    bool operator==(const Look &) const = default;
+};
+
+Look lookOf(Editor &editor)
+{
+    Look look;
+    for (const auto &element : editor.selection().elements()) {
+        if (const auto *stroke = dynamic_cast<const Stroke *>(element.get())) {
+            look.strokeColor = stroke->color;
+            look.penWidth = stroke->penWidth;
+            look.pattern = stroke->pattern;
+            look.firstPoint = stroke->points.first();
+        } else if (const auto *text = dynamic_cast<const QInkDoc::Text *>(element.get())) {
+            look.textColor = text->m_color;
+            look.font = text->m_font;
+        }
+    }
+    return look;
+}
+
+}
+
+void TestEditor::eachSelectionChangeIsUndoneAlone_data()
+{
+    QTest::addColumn<int>("change");
+    QTest::newRow("colour") << 0;
+    QTest::newRow("pen width") << 1;
+    QTest::newRow("pattern") << 2;
+    QTest::newRow("font") << 3;
+    QTest::newRow("transform") << 4;
+}
+
+void TestEditor::eachSelectionChangeIsUndoneAlone()
+{
+    QFETCH(int, change);
+    Editor editor;
+    Stroke stroke;
+    stroke.points = QPolygonF({QPointF(100, 100), QPointF(110, 105)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.color = QInkDoc::blue;
+    stroke.penWidth = 1.41;
+    stroke.pattern = QInkDoc::solidLinePattern;
+    editor.undoStack().push(new AddElementCommand(&editor, 0, stroke.clone()));
+    QInkDoc::Text text;
+    text.m_text = QStringLiteral("text");
+    text.m_color = QInkDoc::blue;
+    text.m_font = QFont(QStringLiteral("Sans Serif"), 12);
+    text.m_transform = QTransform::fromTranslate(100, 200);
+    editor.undoStack().push(new AddElementCommand(&editor, 0, text.clone()));
+    QVERIFY(editor.selectAll(0));
+    QCOMPARE(editor.selection().elements().size(), size_t(2));
+
+    const Look before = lookOf(editor);
+    switch (change) {
+    case 0:
+        editor.undoStack().push(new ChangeColorOfSelectionCommand(&editor, QInkDoc::red));
+        break;
+    case 1:
+        editor.undoStack().push(new ChangePenWidthOfSelectionCommand(&editor, 5.0));
+        break;
+    case 2:
+        editor.undoStack().push(new ChangePatternOfSelectionCommand(&editor, QInkDoc::dashLinePattern));
+        break;
+    case 3:
+        editor.undoStack().push(new ChangeFontOfSelectionCommand(&editor, QFont(QStringLiteral("Serif"), 20)));
+        break;
+    default:
+        editor.undoStack().push(new TransformSelectionCommand(&editor, 0, QTransform::fromTranslate(10, 20)));
+        break;
+    }
+    const Look after = lookOf(editor);
+    QVERIFY2(!(after == before), "the command changed nothing");
+
+    editor.undoStack().undo();
+    QVERIFY2(lookOf(editor) == before, "undo did not bring back what was there");
+    editor.undoStack().redo();
+    QVERIFY2(lookOf(editor) == after, "redo did not make the change again");
+    editor.undoStack().undo();
+    QVERIFY2(lookOf(editor) == before, "the second undo did not bring back what was there");
+}
+
+void TestEditor::eachTransformIsAStepOfItsOwn()
+{
+    // A drag, a turn and a stretch, one after another: Undo takes back the last alone (F-034). Only
+    // the end of a gesture, which brings the selection back onto its page, belongs to it.
+    TwoStrokes two;
+    two.selectFirst();
+    QUndoStack &stack = two.editor.undoStack();
+    const int steps = stack.count();
+    const auto first = [&two]() {
+        return dynamic_cast<const Stroke *>(two.editor.selection().elements().at(0).get())->points.first();
+    };
+    stack.push(new TransformSelectionCommand(&two.editor, 0, QTransform::fromTranslate(200, 0)));
+    stack.push(new TransformSelectionCommand(&two.editor, 0, QTransform().rotate(90)));
+    QCOMPARE(stack.count(), steps + 2);
+    stack.undo();
+    QCOMPARE(first(), QPointF(300, 100));
+    stack.push(new TransformSelectionCommand(&two.editor, 0, QTransform::fromTranslate(2000, 0)));
+    two.editor.keepSelectionOnPage();
+    QCOMPARE(stack.count(), steps + 2);
+    const QPointF kept = first();
+    QVERIFY(kept.x() < 595);
+    stack.undo();
+    QCOMPARE(first(), QPointF(300, 100));
+    stack.redo();
+    QCOMPARE(first(), kept);
+    stack.undo();
+    stack.undo();
+    QCOMPARE(first(), QPointF(100, 100));
+}
+
+void TestEditor::cutRedoneLeavesTheClipboard()
+{
+    // What was copied after the cut was undone stays on the clipboard (F-036).
+    TwoStrokes two;
+    two.selectFirst();
+    Selection clipboard;
+    two.editor.selection().updateBuffer(1.0, 1.0);
+    two.editor.cut(clipboard);
+    QVERIFY(clipboard.buffer().isNull()); // drawn again when pasted
+    QCOMPARE(clipboard.elements().size(), size_t(1));
+    two.editor.undoStack().undo();
+    clipboard.appendElement(strokeAt(5, 5));
+    two.editor.undoStack().redo();
+    QVERIFY(!two.editor.isSelectionShown());
+    QCOMPARE(two.elements().size(), size_t(1));
+    QCOMPARE(clipboard.elements().size(), size_t(2));
 }
 
 QTEST_MAIN(TestEditor)

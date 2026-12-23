@@ -477,7 +477,7 @@ private Q_SLOTS:
     void createSelection();
     void releaseSelection_data();
     void releaseSelection();
-    void transformSelectionMerges();
+    void endOfAGestureMerges();
     void changeSelectionProperties();
     void rotatingNothingIsNoUndoStep();
     void addPage();
@@ -552,6 +552,11 @@ private Q_SLOTS:
     void turnedSelectionKeepsItsBox();
     void textGoesOnThePageItWasStartedOn();
     void textIsOneUndoStep();
+    void textOpenedAndClosedIsUnchanged_data();
+    void textOpenedAndClosedIsUnchanged();
+    void editedTextStaysInItsPlace();
+    void cutRedoneAfterACopiedPagePastesNoElements();
+    void pageSettingsUnchangedAreNoUndoStep();
     void editsMarkTheDocumentModified_data();
     void editsMarkTheDocumentModified();
     void undoingToTheSavedStateIsUnmodified();
@@ -871,7 +876,7 @@ void TestCommands::releaseSelection()
     QCOMPARE(canvas.widget->editor().selection().elements().size(), size_t(2));
 }
 
-void TestCommands::transformSelectionMerges()
+void TestCommands::endOfAGestureMerges()
 {
     Canvas canvas{QString()};
     canvas.page().appendElement(strokeAt(10, 10));
@@ -879,9 +884,10 @@ void TestCommands::transformSelectionMerges()
     const QByteArray original = snapshot(canvas.widget->editor().selection());
     const int depth = canvas.stack().count();
 
-    // Consecutive transforms (as while dragging) merge into one undo step.
+    // What ends a gesture merges with it into one undo step.
     canvas.stack().push(new TransformSelectionCommand(&canvas.widget->editor(), 0, QTransform::fromTranslate(5, 0)));
-    canvas.stack().push(new TransformSelectionCommand(&canvas.widget->editor(), 0, QTransform::fromTranslate(0, 7)));
+    canvas.stack().push(
+        new TransformSelectionCommand(&canvas.widget->editor(), 0, QTransform::fromTranslate(0, 7), TransformSelectionCommand::Part::EndOfGesture));
     QCOMPARE(canvas.stack().count(), depth + 1);
     const auto stroke = [&canvas]() {
         return dynamic_cast<const Stroke *>(canvas.widget->editor().selection().elements().at(0).get());
@@ -1849,7 +1855,7 @@ void TestCommands::pasteCutDelete()
     const QByteArray selected = snapshot(canvas.widget->editor().selection());
 
     // Cut moves the selection to the clipboard.
-    canvas.stack().push(new CutCommand(&canvas.widget->editor(), Widget::clipboard()));
+    canvas.widget->cut();
     QCOMPARE(canvas.widget->currentState(), State::IDLE);
     QVERIFY(canvas.widget->editor().selection().empty());
     QCOMPARE(snapshot(Widget::clipboard()), selected);
@@ -2427,13 +2433,23 @@ void TestCommands::dragTheSelection()
     QCOMPARE(canvas.widget->currentState(), State::SELECTED);
     QCOMPARE(line(), QRectF(150, 230, 100, 0));
 
-    // Away and back to where it began: nothing to undo.
+    // Each is an undo step.
+    canvas.widget->undo();
+    QCOMPARE(line(), QRectF(100, 200, 100, 0));
+    canvas.widget->redo();
+    // Away and back to where it began, or its handles only tapped: nothing to undo.
     const int steps = canvas.stack().count();
     box = selection.boundingRect();
     canvas.pen(QEvent::MouseButtonPress, box.center());
     canvas.pen(QEvent::MouseMove, box.center() + QPointF(40, 40));
     canvas.pen(QEvent::MouseMove, box.center());
     canvas.pen(QEvent::MouseButtonRelease, box.center());
+    QCOMPARE(line(), QRectF(150, 230, 100, 0));
+    for (const QPointF at : {box.center(), QPointF(box.right() + 5, box.center().y()), QPointF(box.center().x(), box.top() - 30)}) {
+        canvas.pen(QEvent::MouseButtonPress, at);
+        canvas.pen(QEvent::MouseButtonRelease, at);
+        QCOMPARE(canvas.widget->currentState(), State::SELECTED);
+    }
     QCOMPARE(line(), QRectF(150, 230, 100, 0));
     QCOMPARE(canvas.stack().count(), steps);
 
@@ -4599,20 +4615,21 @@ void TestCommands::snapshotOfExistingTextBeingEdited()
     text.m_font.setPointSizeF(12);
     text.m_transform = QTransform::fromTranslate(100, 100);
     canvas.page().appendElement(text.clone());
+    canvas.page().appendElement(strokeAt(300, 300)); // drawn after it: over it in a copy too
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
     const QPointF onText = canvas.widget->pageLayout().toCanvas(canvas.page().elements().at(0)->boundingRect().center(), 0);
     QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onText.toPoint());
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
-    QVERIFY(canvas.page().elements().empty()); // off the page while it is edited
+    QCOMPARE(canvas.page().elements().size(), size_t(1)); // off the page while it is edited
 
     QInkDoc::Document snapshot = canvas.widget->snapshot();
-    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(2));
     QCOMPARE(dynamic_cast<const QInkDoc::Text *>(snapshot.pages.at(0).elements().at(0).get())->m_text, QStringLiteral("Hello"));
 
     edit->setPlainText(QStringLiteral("Hello again"));
     snapshot = canvas.widget->snapshot();
-    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(snapshot.pages.at(0).elements().size(), size_t(2));
     QCOMPARE(dynamic_cast<const QInkDoc::Text *>(snapshot.pages.at(0).elements().at(0).get())->m_text, QStringLiteral("Hello again"));
 }
 
@@ -6708,6 +6725,141 @@ void TestCommands::pdfPageTooLargeIsDrawnAtItsPicturesSize()
     }
 }
 
+namespace
+{
+
+QInkDoc::Text textAt(const QString &string, QPointF at)
+{
+    QInkDoc::Text text;
+    text.m_text = string;
+    text.m_font.setPointSizeF(12);
+    text.m_transform = QTransform::fromTranslate(at.x(), at.y());
+    return text;
+}
+
+// The page's elements by kind, in its order.
+QString kinds(const QInkDoc::Page &page)
+{
+    QString all;
+    for (const auto &element : page.elements()) {
+        all += dynamic_cast<const QInkDoc::Text *>(element.get()) ? u'T' : u'S';
+    }
+    return all;
+}
+
+// Opens the first text of the first page with a tap of the text tool.
+QPlainTextEdit *openText(Canvas &canvas)
+{
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    const QPointF at = canvas.widget->pageLayout().toCanvas(canvas.document().pages.at(0).elements().at(0)->boundingRect().center(), 0);
+    canvas.pen(QEvent::MouseButtonPress, at);
+    canvas.pen(QEvent::MouseButtonRelease, at);
+    return canvas.widget->findChild<QPlainTextEdit *>();
+}
+
+}
+
+void TestCommands::textOpenedAndClosedIsUnchanged_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<bool>("typedAndTakenBack");
+    QTest::newRow("looked at") << QStringLiteral("Hello") << false;
+    QTest::newRow("typed and taken back") << QStringLiteral("Hello") << true;
+    QTest::newRow("with a no-break space") << QStringLiteral("5\u00a0km") << false; // the editor gives a plain one
+}
+
+void TestCommands::textOpenedAndClosedIsUnchanged()
+{
+    // It stays under what was drawn over it, and there is nothing to undo or save (F-035).
+    QFETCH(QString, text);
+    QFETCH(bool, typedAndTakenBack);
+    Canvas canvas{QString()};
+    canvas.page().appendElement(textAt(text, {100, 100}).clone());
+    canvas.page().appendElement(strokeAt(300, 300));
+    const QByteArray before = snapshot(canvas.page());
+    QPlainTextEdit *edit = openText(canvas);
+    QVERIFY(edit && edit->isVisible());
+    QCOMPARE(kinds(canvas.page()), QStringLiteral("S"));
+    QVERIFY(!canvas.widget->editor().isModified());
+    QCOMPARE(snapshot(canvas.widget->snapshot().pages.at(0)), before);
+    if (typedAndTakenBack) {
+        edit->insertPlainText(QStringLiteral("x"));
+        edit->textCursor().deletePreviousChar();
+        QCOMPARE(edit->toPlainText(), text);
+    }
+    canvas.widget->finishEditing();
+    QVERIFY(!edit->isVisible());
+    QCOMPARE(snapshot(canvas.page()), before);
+    QCOMPARE(canvas.stack().count(), 0);
+    QVERIFY(!canvas.widget->editor().isModified());
+}
+
+void TestCommands::editedTextStaysInItsPlace()
+{
+    Canvas canvas{QString()};
+    canvas.page().appendElement(textAt(QStringLiteral("Hello"), {100, 100}).clone());
+    canvas.page().appendElement(strokeAt(300, 300));
+    const QByteArray before = snapshot(canvas.page());
+    openText(canvas)->setPlainText(QStringLiteral("Hello again"));
+    canvas.widget->finishEditing();
+    QCOMPARE(kinds(canvas.page()), QStringLiteral("TS"));
+    QCOMPARE(dynamic_cast<const QInkDoc::Text *>(canvas.page().elements().at(0).get())->m_text, QStringLiteral("Hello again"));
+    QCOMPARE(canvas.stack().count(), 1);
+    canvas.widget->undo();
+    QCOMPARE(snapshot(canvas.page()), before);
+    // Emptied, it is gone, in one step too.
+    openText(canvas)->clear();
+    canvas.widget->finishEditing();
+    QCOMPARE(kinds(canvas.page()), QStringLiteral("S"));
+    canvas.widget->undo();
+    QCOMPARE(snapshot(canvas.page()), before);
+}
+
+void TestCommands::cutRedoneAfterACopiedPagePastesNoElements()
+{
+    // Cut, Undo, Copy Page, Redo: a page is what was copied last, not the elements cut (F-036).
+    Canvas canvas{QString()};
+    canvas.page().appendElement(strokeAt(10, 10));
+    canvas.select(QRectF(0, 0, 100, 100));
+    canvas.widget->cut();
+    QVERIFY(!Widget::clipboard().empty());
+    canvas.widget->undo();
+    Canvas other{QString()};
+    other.widget->copyPage(0);
+    canvas.widget->redo();
+    QVERIFY(Widget::clipboard().empty());
+    const int steps = canvas.stack().count();
+    canvas.widget->paste();
+    QCOMPARE(canvas.stack().count(), steps);
+    QGuiApplication::clipboard()->clear();
+}
+
+void TestCommands::pageSettingsUnchangedAreNoUndoStep()
+{
+    MainWindow window;
+    auto *widget = window.findChild<Widget *>();
+    widget->pageAddEnd();
+    QInkDoc::Editor &editor = widget->editor();
+    editor.setPageSettings(1, QSizeF(400, 300), Qt::white, QInkDoc::PageBackground());
+    const int steps = editor.undoStack().count();
+    const auto settings = [&window](bool all) {
+        const auto answering = answerModals({[all](QWidget *modal) {
+            modal->findChild<QCheckBox *>(QStringLiteral("applyToAll"))->setChecked(all);
+            qobject_cast<QDialog *>(modal)->accept();
+        }});
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->text() == u"Page Settings") {
+                action->trigger();
+                return;
+            }
+        }
+    };
+    settings(false);
+    QCOMPARE(editor.undoStack().count(), steps);
+    settings(true); // the other page's are another size's
+    QCOMPARE(editor.undoStack().count(), steps + 1);
+}
+
 QTEST_MAIN(TestCommands)
 
 // Not an undo command either: the text editor shows text as large as the page will, and where it
@@ -6956,18 +7108,23 @@ void TestCommands::saveOnExitShowsProgress()
     Window w(60000, 60000);
     QVERIFY(w.window.loadFile(file));
     w.draw(100);
-    // The writer held longer than a save is waited for before its progress shows: a slow save on
-    // any machine.
+    // A slow save: the writer is held until the progress shows, however busy the machine is; or for
+    // 20 seconds, if it never does.
     Blocker blocker;
     blocker.block(w.window.autosave().writer());
-    std::thread releaser([&blocker]() {
-        QThread::msleep(Autosave::ShowSavingAfterMilliseconds + 300);
-        blocker.release.release();
-    });
     ProgressWatch watch;
+    QElapsedTimer waited;
+    waited.start();
+    QTimer releaser;
+    connect(&releaser, &QTimer::timeout, this, [&] {
+        if (!watch.events.isEmpty() || waited.hasExpired(20000)) {
+            releaser.stop();
+            blocker.release.release();
+        }
+    });
+    releaser.start(10);
     const auto answering = answerModals({clickButton(QMessageBox::Save)});
     QVERIFY(w.window.close());
-    releaser.join();
     QVERIFY2(!watch.events.isEmpty() && watch.events.first().first == QEvent::Show, "no progress shown");
     QInkDoc::Document saved;
     QVERIFY(saved.loadQInk(file));

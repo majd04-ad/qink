@@ -1372,6 +1372,7 @@ void TestXopp::xoppReadReportsProgressAndStops()
     for (int i = 0; i < 50; ++i) {
         QInkDoc::Page page;
         QInkDoc::Stroke stroke;
+        stroke.penWidth = 1.41;
         stroke.points = QPolygonF({QPointF(10, 10), QPointF(100, 50), QPointF(200, 80)});
         stroke.pressures = {1.0, 0.8, 0.6};
         page.appendElement(stroke.clone());

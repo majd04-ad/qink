@@ -31,7 +31,7 @@ more is drawn at the zoom that gives as many (`PageRenderer::
 pictureSettings`) and shown stretched, as pages are while a zoom goes on.
 Everything that goes with the picture (its PDF page, the regions drawn
 again, the overlay of the highlighter and shapes, what tools paint onto
-it) uses that zoom. An A4 page is sharp up to 1000 % on a 100 % display,
+it) uses that zoom. An A4 page is sharp up to zoom 10, the most, on a 100 % display,
 zoom 5.8 on one of 200 %, 4.6 on one of 250 %; beyond, it is as sharp as
 at that zoom. Sharper needs pictures of parts of a page (tiles), which
 come with infinite pages.

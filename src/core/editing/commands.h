@@ -86,7 +86,17 @@ private:
 class TransformSelectionCommand : public QUndoCommand
 {
 public:
-    TransformSelectionCommand(QInkDoc::Editor *newEditor, size_t newPageNum, QTransform newTransform, QUndoCommand *parent = nullptr);
+    // Each is an undo step of its own, except the end of a gesture: a transform that belongs to the
+    // one just pushed (the selection brought back onto its page), and is merged into it.
+    enum class Part {
+        Gesture,
+        EndOfGesture
+    };
+    TransformSelectionCommand(QInkDoc::Editor *newEditor,
+                              size_t newPageNum,
+                              QTransform newTransform,
+                              Part newPart = Part::Gesture,
+                              QUndoCommand *parent = nullptr);
     void undo() override;
     void redo() override;
     int id() const override
@@ -100,6 +110,7 @@ private:
     QInkDoc::Selection selection;
     QTransform transform;
     size_t pageNum;
+    Part part;
 };
 
 class ChangeFontOfSelectionCommand : public QUndoCommand
@@ -225,14 +236,14 @@ private:
 class CutCommand : public QUndoCommand
 {
 public:
-    // Puts the selection on clipboard.
-    CutCommand(QInkDoc::Editor *newEditor, QInkDoc::Selection &clipboard, QUndoCommand *parent = nullptr);
+    // Takes the selection away; Editor::cut() puts it on the clipboard, once: redone, the cut
+    // leaves what was copied since.
+    explicit CutCommand(QInkDoc::Editor *newEditor, QUndoCommand *parent = nullptr);
     void undo() override;
     void redo() override;
 
 private:
     QInkDoc::Editor *editor;
-    QInkDoc::Selection &m_clipboard;
     QInkDoc::Selection previousSelection;
     bool previousShown;
 };

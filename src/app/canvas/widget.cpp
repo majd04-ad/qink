@@ -831,9 +831,7 @@ QInkDoc::Document Widget::snapshot() const
             document.pages.edit(selection.pageNum()).appendElement(std::move(shown));
         }
     }
-    if (const auto text = m_textTool.openText(); text && text->first < document.pages.size()) {
-        document.pages.edit(text->first).appendElement(text->second.clone());
-    }
+    m_textTool.putOpenTextOn(document);
     return document;
 }
 

@@ -7478,7 +7478,8 @@ void TestInput::resizedOrRotatedSelectionMeetsItsPage()
     w.tabletStroke(toTheTop, {1, 1, 1});
     w.canvas->rotateSelection(90);
     QVERIFY(selectionMeetsItsPage(w.canvas));
-    w.canvas->undo(); // the move and the turn are one step
+    w.canvas->undo(); // the turn
+    w.canvas->undo(); // the move
 
     // The same by the rotate handle, above the box.
     w.tabletStroke(toTheTop, {1, 1, 1});
