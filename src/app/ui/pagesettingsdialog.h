@@ -26,6 +26,7 @@ public:
                                 const QColor &newBackgroundColor,
                                 const QInkDoc::PageBackground &newBackground,
                                 QWidget *parent = nullptr);
+    // The page's own until changed; always one a page can have.
     QSizeF currentPageSize;
     QColor backgroundColor;
     // The paper chosen: the page's own until one of Xournal++'s is chosen, with the spacing and
@@ -68,6 +69,7 @@ private:
     void chooseLineColor();
     QCheckBox *applyToAllCheckBox;
     QLabel *pdfLabel;
+    QLabel *sizeLabel; // shown while a size typed cannot be taken
 
     QPushButton *okButton;
     QPushButton *cancelButton;

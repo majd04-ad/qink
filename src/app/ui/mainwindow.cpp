@@ -2847,7 +2847,7 @@ void MainWindow::pageSettingsOf(size_t pageNum)
             QInkDoc::Editor &editor = m_mainWidget->editor();
             const auto changes = [&](size_t i) {
                 const QInkDoc::Page &page = editor.document().pages[i];
-                return (pageDialog.applyToAllPages() || i == pageNum)
+                return (pageDialog.applyToAllPages() || i == pageNum) && !page.hasPdf() // which keeps the PDF's
                     && !(QSizeF(page.width(), page.height()) == pageDialog.currentPageSize && page.backgroundColor() == pageDialog.backgroundColor
                          && page.background() == pageDialog.background());
             };

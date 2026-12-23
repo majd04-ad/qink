@@ -1,30 +1,21 @@
 // SPDX-FileCopyrightText: 2015-2021 Thomas Leitz and MrWriter contributors
+// SPDX-FileCopyrightText: 2026 Majd Abu Diab
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #ifndef COLORBUTTON_H
 #define COLORBUTTON_H
 
-#include <QLabel>
-#include <QMouseEvent>
+#include <QColor>
+#include <QPushButton>
 
-class ColorButton : public QLabel
+// A button showing a color, which clicking it lets one choose.
+class ColorButton : public QPushButton
 {
     Q_OBJECT
 public:
     explicit ColorButton(QWidget *parent = nullptr);
 
-    void setColor(QColor newColor);
-
-signals:
-    void clicked();
-
-protected:
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
-
-private:
-    QColor m_color;
-    bool m_leftButtonDown = false;
+    void setColor(const QColor &color);
 };
 
 #endif // COLORBUTTON_H

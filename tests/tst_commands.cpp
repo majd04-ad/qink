@@ -47,6 +47,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -62,6 +63,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPageSize>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressDialog>
@@ -71,6 +73,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSemaphore>
+#include <QSet>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -516,6 +519,9 @@ private Q_SLOTS:
     void selectionMovesByTheGrid();
     void changePageSettings();
     void pageSettingsDialogChecksTheSize();
+    void pageSettingsTakesOnlyASizeAPageCanHave();
+    void pageSettingsKeepsASizeItRounds();
+    void pageSettingsColoursTakeTheKeyboard();
     void pageSettingsApplyToAllPages();
     void pageSettingsDialogOffersXournalsPapers();
     void pageSettingsLineColourFollowsThePageColour();
@@ -750,6 +756,7 @@ private Q_SLOTS:
     void pageAddedAfterAPdfPageTakesItsSize();
     void pageSettingsKeepAPdfPagesPaper();
     void pageSettingsDialogLocksAPdfPage();
+    void pageSettingsForAllSkipPdfPages();
     void pdfPageShowsOnTheCanvas();
     void strokesStayOverThePdf();
     void noPdfPictureWhileThePenIsDown();
@@ -1589,6 +1596,90 @@ void TestCommands::pageSettingsDialogChecksTheSize()
         }
     }
     QVERIFY(!dialog.findChild<QCheckBox *>(QStringLiteral("scaleContent")));
+}
+
+void TestCommands::pageSettingsTakesOnlyASizeAPageCanHave()
+{
+    // OK is off, and the range told, while a field holds what the validator only lets be typed.
+    PageSettingsDialog dialog(QSizeF(595, 842), Qt::white, QInkDoc::PageBackground());
+    dialog.show();
+    auto *ok = [&dialog]() -> QPushButton * {
+        for (auto *button : dialog.findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("OK")) {
+                return button;
+            }
+        }
+        return nullptr;
+    }();
+    QVERIFY(ok && ok->isEnabled());
+    const auto *hint = dialog.findChild<QLabel *>(QStringLiteral("sizeHint"));
+    for (const char *name : {"width", "height"}) {
+        auto *field = dialog.findChild<QLineEdit *>(QString::fromLatin1(name));
+        const QString before = field->text();
+        for (const char *text : {"0.4", "0", "", "14401", "84200", "99999"}) {
+            field->selectAll();
+            QTest::keyClick(field, Qt::Key_Delete);
+            QTest::keyClicks(field, QString::fromLatin1(text));
+            QCOMPARE(field->text(), QString::fromLatin1(text));
+            QVERIFY2(!ok->isEnabled(), text);
+            QVERIFY(hint->isVisible());
+            QTest::keyClick(field, Qt::Key_Return);
+            QVERIFY(dialog.isVisible());
+            // As it was, or as it was while "14401" was still "1440".
+            QVERIFY(QRectF(1, 1, 14399, 14399).contains(QPointF(dialog.currentPageSize.width(), dialog.currentPageSize.height())));
+        }
+        field->setText(before);
+        QVERIFY(ok->isEnabled());
+        QVERIFY(!hint->isVisible());
+    }
+    // A standard size chosen puts a wrong one right.
+    dialog.findChild<QLineEdit *>(QStringLiteral("width"))->setText(QStringLiteral("0"));
+    for (auto *box : dialog.findChildren<QComboBox *>()) {
+        if (const int a5 = box->findText(QPageSize(QPageSize::A5).name()); a5 >= 0) {
+            box->setCurrentIndex(a5);
+        }
+    }
+    QVERIFY(ok->isEnabled());
+    QCOMPARE(dialog.currentPageSize, QSizeF(QPageSize(QPageSize::A5).sizePoints()));
+}
+
+void TestCommands::pageSettingsKeepsASizeItRounds()
+{
+    // An A4 page of another program is 595.27559 points wide, more than the field shows.
+    const QSizeF exact(595.275590551, 841.88976378);
+    PageSettingsDialog dialog(exact, Qt::white, QInkDoc::PageBackground());
+    QCOMPARE(dialog.currentPageSize, exact);
+    dialog.findChild<QLineEdit *>(QStringLiteral("width"))->setText(QStringLiteral("400"));
+    QCOMPARE(dialog.currentPageSize.width(), 400.0);
+}
+
+void TestCommands::pageSettingsColoursTakeTheKeyboard()
+{
+    PageSettingsDialog dialog(QSizeF(595, 842), Qt::white, QInkDoc::PageBackground::fromXournal(u"graph", u""));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowActive(&dialog));
+    QSet<QString> reached;
+    for (int i = 0; i < 20; ++i) {
+        QTest::keyClick(&dialog, Qt::Key_Tab);
+        reached << dialog.focusWidget()->objectName();
+    }
+    for (const char *name : {"backgroundColor", "lineColor"}) {
+        QVERIFY2(reached.contains(QString::fromLatin1(name)), name);
+        auto *button = dialog.findChild<ColorButton *>(QString::fromLatin1(name));
+        QWidget *parent = nullptr;
+        const auto answering = answerModals({[&parent](QWidget *modal) {
+            auto *chooser = qobject_cast<QColorDialog *>(modal);
+            QVERIFY(chooser);
+            parent = chooser->parentWidget();
+            chooser->setCurrentColor(Qt::red);
+            chooser->accept();
+        }});
+        button->setFocus();
+        QTest::keyClick(button, Qt::Key_Space);
+        QCOMPARE(parent, &dialog);
+        QCOMPARE(button->icon().pixmap(button->iconSize()).toImage().pixelColor(5, 5), QColor(Qt::red));
+    }
+    QCOMPARE(dialog.backgroundColor, QColor(Qt::red));
 }
 
 // "Apply to all pages" gives every page the size and background, paper included, as one undo
@@ -8151,6 +8242,36 @@ void TestCommands::pageSettingsDialogLocksAPdfPage()
         told = told || label->text().contains(QStringLiteral("PDF"));
     }
     QVERIFY(told);
+}
+
+void TestCommands::pageSettingsForAllSkipPdfPages()
+{
+    // A PDF page keeps its own whatever is chosen: there is nothing to undo of it.
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    QVERIFY(w.window.loadFile(pdfFile(dir, QStringLiteral("sheet.pdf"), {QSizeF(300, 200)})));
+    w.widget->pageAddAfter();
+    w.widget->scrollDocumentToPageNum(1);
+    QInkDoc::Editor &editor = w.widget->editor();
+    const int steps = editor.undoStack().count();
+    const quint64 revision = editor.document().pages[0].revision();
+    const auto apply = [&w](const QString &width) {
+        const auto answering = answerModals({[&width](QWidget *modal) {
+            if (!width.isEmpty()) {
+                modal->findChild<QLineEdit *>(QStringLiteral("width"))->setText(width);
+            }
+            modal->findChild<QCheckBox *>(QStringLiteral("applyToAll"))->setChecked(true);
+            qobject_cast<QDialog *>(modal)->accept();
+        }});
+        actionNamed(w.window, u"Page Settings")->trigger();
+    };
+    apply(QString()); // as the page is
+    QCOMPARE(editor.undoStack().count(), steps);
+    apply(QStringLiteral("400"));
+    QCOMPARE(editor.undoStack().count(), steps + 1);
+    QCOMPARE(editor.document().pages[1].width(), 400.0);
+    QCOMPARE(editor.document().pages[0].revision(), revision);
 }
 
 namespace

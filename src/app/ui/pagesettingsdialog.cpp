@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/ui/pagesettingsdialog.h"
+#include "core/model/page.h"
 
 #include <QColorDialog>
 #include <QDoubleValidator>
@@ -50,7 +51,7 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
 
     // From 1 point to the largest page a PDF can have, 200 inches, written with a dot as the sizes
     // are shown and read.
-    auto validator = new QDoubleValidator(1.0, 14400.0, 3, this);
+    auto validator = new QDoubleValidator(QInkDoc::Page::MinSide, QInkDoc::Page::MaxSide, 3, this);
     validator->setNotation(QDoubleValidator::StandardNotation);
     validator->setLocale(QLocale::c());
 
@@ -67,7 +68,13 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
     swapWidthHeightButton = new QPushButton(tr("Swap width and height"), this);
     connect(swapWidthHeightButton, &QAbstractButton::clicked, this, &PageSettingsDialog::swapWidthHeight);
 
+    sizeLabel = new QLabel(tr("Width and height can be from %1 to %2 points.").arg(QInkDoc::Page::MinSide).arg(QInkDoc::Page::MaxSide), this);
+    sizeLabel->setObjectName(QStringLiteral("sizeHint"));
+    sizeLabel->setWordWrap(true);
+    sizeLabel->hide();
+
     colorButton = new ColorButton();
+    colorButton->setObjectName(QStringLiteral("backgroundColor"));
     colorButton->setColor(backgroundColor);
     connect(colorButton, &ColorButton::clicked, this, &PageSettingsDialog::chooseBackgroundColor);
 
@@ -120,6 +127,7 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
     formLayout->addRow(tr("Standard paper sizes:"), standardPaperSizesComboBox);
     formLayout->addRow(tr("&Width (pt):"), widthLineEdit);
     formLayout->addRow(tr("&Height (pt):"), heightLineEdit);
+    formLayout->addRow(sizeLabel);
     formLayout->addRow(tr("Orientation:"), swapWidthHeightButton);
     formLayout->addRow(tr("Background Color:"), colorButton);
     formLayout->addRow(tr("&Paper:"), paperComboBox);
@@ -134,6 +142,7 @@ PageSettingsDialog::PageSettingsDialog(const QSizeF &newPageSize,
 
     widthLineEdit->setText(QString::number(newPageSize.width()));
     heightLineEdit->setText(QString::number(newPageSize.height()));
+    currentPageSize = newPageSize; // unless changed: the fields round it
 
     connect(cancelButton, &QAbstractButton::clicked, this, &PageSettingsDialog::reject);
     connect(okButton, &QAbstractButton::clicked, this, &PageSettingsDialog::accept);
@@ -146,6 +155,14 @@ bool PageSettingsDialog::applyToAllPages() const
 
 void PageSettingsDialog::textChanged()
 {
+    // A validator lets what may still become a number in its range be typed, and holds back no
+    // button: a size is taken, and the dialog closed with OK, only once both are in the range.
+    const bool acceptable = widthLineEdit->hasAcceptableInput() && heightLineEdit->hasAcceptableInput();
+    sizeLabel->setVisible(!acceptable);
+    okButton->setEnabled(acceptable);
+    if (!acceptable) {
+        return;
+    }
     qreal width = widthLineEdit->text().toDouble();
     qreal height = heightLineEdit->text().toDouble();
     currentPageSize = QSizeF(width, height);
@@ -170,22 +187,15 @@ void PageSettingsDialog::textChanged()
 void PageSettingsDialog::standardPaperSizesComboChanged()
 {
     if (standardPaperSizesComboBox->currentIndex() != myStandardPageSizes.size() - 1) {
-        widthLineEdit->blockSignals(true);
-        heightLineEdit->blockSignals(true);
         QSizeF tmpPageSize = myStandardPageSizes[standardPaperSizesComboBox->currentIndex()];
         widthLineEdit->setText(QString::number(tmpPageSize.width()));
         heightLineEdit->setText(QString::number(tmpPageSize.height()));
-        widthLineEdit->blockSignals(false);
-        heightLineEdit->blockSignals(false);
-
-        currentPageSize = tmpPageSize;
     }
 }
 
 void PageSettingsDialog::chooseBackgroundColor()
 {
-    QColorDialog colorDialog;
-    QColor newBackgroundColor = colorDialog.getColor(backgroundColor);
+    const QColor newBackgroundColor = QColorDialog::getColor(backgroundColor, this);
     if (newBackgroundColor.isValid()) {
         backgroundColor = newBackgroundColor;
         colorButton->setColor(backgroundColor);
@@ -253,6 +263,10 @@ void PageSettingsDialog::swapWidthHeight()
 void PageSettingsDialog::setPdfPage(bool pdfPage)
 {
     pdfLabel->setVisible(pdfPage);
+    if (pdfPage) {
+        sizeLabel->hide();
+        okButton->setEnabled(true);
+    }
     for (QWidget *widget : std::initializer_list<QWidget *>{standardPaperSizesComboBox,
                                                             widthLineEdit,
                                                             heightLineEdit,
