@@ -10,8 +10,35 @@
 #include <QLineF>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <functional>
 #include <vector>
+
+namespace
+{
+
+// How wide and high the square of the eraser's cursor is (eraserCursor.png), in logical pixels.
+constexpr qreal CursorSize = 10.0;
+
+// Where the eraser meets a stroke's middle line as it touches the stroke's ink: the eraser's square,
+// larger on every side by half the pen's width. What is cut there leaves, between the round ends of
+// the two parts, a gap as wide as the eraser.
+struct Square {
+    Square(QPointF centre, qreal width)
+        : rect(centre - QPointF(width, width) / 2.0, QSizeF(width, width))
+        , sides{QLineF(rect.topLeft(), rect.bottomLeft()),
+                QLineF(rect.bottomLeft(), rect.bottomRight()),
+                QLineF(rect.bottomRight(), rect.topRight()),
+                QLineF(rect.topRight(), rect.topLeft())}
+    {
+    }
+
+    QRectF rect;
+    std::array<QLineF, 4> sides;
+};
+
+}
 
 EraserTool::EraserTool(ToolHost &host, Mode mode)
     : m_host(host)
@@ -28,13 +55,36 @@ void EraserTool::press(const ToolEvent &event)
 {
     m_erasing = true;
     erase(event.pos, wholeStrokes(event));
+    m_host.renderDirtyPages();
+    keepPosition(event.pos);
 }
 
 void EraserTool::move(const ToolEvent &event)
 {
-    if (m_erasing) {
-        erase(event.pos, wholeStrokes(event));
+    if (!m_erasing) {
+        return;
     }
+    // Along the way from where it was: a quick pen moves on by more than the eraser is wide.
+    const QLineF way(m_position ? m_host.pageLayout().toCanvas(m_position->second, m_position->first) : event.pos, event.pos);
+    const int steps = std::max(1, static_cast<int>(std::ceil(way.length() / (CursorSize / 2.0))));
+    for (int i = 1; i <= steps; ++i) {
+        erase(way.pointAt(static_cast<qreal>(i) / steps), wholeStrokes(event));
+    }
+    m_host.renderDirtyPages();
+    keepPosition(event.pos);
+}
+
+void EraserTool::keepPosition(QPointF pos)
+{
+    const QInkDoc::PageLayout layout = m_host.pageLayout();
+    const size_t pageNum = layout.pageAt(pos.y());
+    m_position = std::make_pair(pageNum, layout.toPage(pos, pageNum));
+}
+
+void EraserTool::aboutToZoom()
+{
+    // The pen is then over another point of the page, and did not go there.
+    m_position.reset();
 }
 
 void EraserTool::release(const ToolEvent &event)
@@ -73,54 +123,27 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
         return m_host.editor().document().pages[pageNum];
     };
 
-    // 10 points at zoom 1 and 100%, growing with the zoom and the display scale.
-    qreal eraserWidth = 10 * m_host.zoom() * m_host.renderSettings().devicePixelRatio;
-
-    QLineF lineA = QLineF(pagePos + QPointF(-eraserWidth, -eraserWidth) / 2.0, pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0);
-    QLineF lineB = QLineF(pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, eraserWidth) / 2.0);
-    QLineF lineC = QLineF(pagePos + QPointF(eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0);
-    QLineF lineD = QLineF(pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0, pagePos + QPointF(-eraserWidth, -eraserWidth) / 2.0); // lineA B C D form a square
-
-    QRectF rectE = QRectF(pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0);
+    // As large on the screen as its cursor shows it, at every zoom.
+    const qreal eraserWidth = CursorSize / m_host.zoom();
 
     std::vector<size_t> strokesToDelete;
-    QPointF iPoint;
-
-    QPointF iPointA;
-    QPointF iPointB;
-    QPointF iPointC;
-    QPointF iPointD;
 
     if (!wholeStrokes) {
-        bool intersected;
         for (size_t i = page().elements().size(); i-- > 0;) // reverse loop for size_t
         {
             auto stroke = dynamic_cast<const QInkDoc::Stroke *>(page().elements().at(i).get());
             if (nullptr != stroke) {
                 // The box the page keeps, the pen's width around the points: a straight stroke
                 // without width gives it no height, and boxesMeet still counts it.
-                if (QInk::boxesMeet(rectE, page().elementBounds(i))) {
+                const Square square(pagePos, eraserWidth + stroke->penWidth);
+                if (QInk::boxesMeet(square.rect, page().elementBounds(i))) {
                     for (int j = 0; j < stroke->points.length() - 1; ++j) {
                         QLineF line = QLineF(stroke->points.at(j), stroke->points.at(j + 1));
-                        if (line.intersects(lineA, &iPointA) == QLineF::BoundedIntersection && iPointA != stroke->points.first()
-                            && iPointA != stroke->points.last()) {
-                            iPoint = iPointA;
-                            intersected = true;
-                        } else if (line.intersects(lineB, &iPointB) == QLineF::BoundedIntersection && iPointB != stroke->points.first()
-                                   && iPointB != stroke->points.last()) {
-                            iPoint = iPointB;
-                            intersected = true;
-                        } else if (line.intersects(lineC, &iPointC) == QLineF::BoundedIntersection && iPointC != stroke->points.first()
-                                   && iPointC != stroke->points.last()) {
-                            iPoint = iPointC;
-                            intersected = true;
-                        } else if (line.intersects(lineD, &iPointD) == QLineF::BoundedIntersection && iPointD != stroke->points.first()
-                                   && iPointD != stroke->points.last()) {
-                            iPoint = iPointD;
-                            intersected = true;
-                        } else {
-                            intersected = false;
-                        }
+                        QPointF iPoint;
+                        const bool intersected = std::any_of(square.sides.cbegin(), square.sides.cend(), [&](const QLineF &side) {
+                            return line.intersects(side, &iPoint) == QLineF::BoundedIntersection && iPoint != stroke->points.first()
+                                && iPoint != stroke->points.last();
+                        });
 
                         if (intersected) {
                             {
@@ -155,24 +178,17 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
         }
     }
 
-    eraserWidth = eraserWidth * 0.99;
-    lineA = QLineF(pagePos + QPointF(-eraserWidth, -eraserWidth) / 2.0, pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0);
-
-    lineB = QLineF(pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, eraserWidth) / 2.0);
-    lineC = QLineF(pagePos + QPointF(eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0);
-    lineD = QLineF(pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0, pagePos + QPointF(-eraserWidth, -eraserWidth) / 2.0); // lineA B C D form a square
-
-    rectE = QRectF(pagePos + QPointF(-eraserWidth, eraserWidth) / 2.0, pagePos + QPointF(eraserWidth, -eraserWidth) / 2.0);
-
     for (size_t i = 0; i < page().elements().size(); ++i) {
         auto stroke = dynamic_cast<const QInkDoc::Stroke *>(page().elements().at(i).get());
         if (nullptr != stroke) {
             // The box the page keeps, the pen's width around the points: a straight stroke
             // without width gives it no height, and boxesMeet still counts it.
-            if (QInk::boxesMeet(rectE, page().elementBounds(i))) {
+            // A hair smaller than what was cut, whose ends lie on the square.
+            const Square square(pagePos, (eraserWidth + stroke->penWidth) * 0.99);
+            if (QInk::boxesMeet(square.rect, page().elementBounds(i))) {
                 bool foundStrokeToDelete = false;
                 for (int j = 0; j < stroke->points.length(); ++j) {
-                    if (rectE.contains(stroke->points.at(j))) {
+                    if (square.rect.contains(stroke->points.at(j))) {
                         strokesToDelete.push_back(i);
                         foundStrokeToDelete = true;
                         break;
@@ -181,9 +197,9 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
                 if (foundStrokeToDelete == false) {
                     for (int j = 0; j < stroke->points.length() - 1; ++j) {
                         QLineF line = QLineF(stroke->points.at(j), stroke->points.at(j + 1));
-                        if (line.intersects(lineA, &iPoint) == QLineF::BoundedIntersection || line.intersects(lineB, &iPoint) == QLineF::BoundedIntersection
-                            || line.intersects(lineC, &iPoint) == QLineF::BoundedIntersection
-                            || line.intersects(lineD, &iPoint) == QLineF::BoundedIntersection) {
+                        if (std::any_of(square.sides.cbegin(), square.sides.cend(), [&line](const QLineF &side) {
+                                return line.intersects(side) == QLineF::BoundedIntersection;
+                            })) {
                             strokesToDelete.push_back(i);
                             break;
                         }
@@ -200,5 +216,4 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
             push(removeCommand);
         }
     }
-    m_host.renderDirtyPages();
 }

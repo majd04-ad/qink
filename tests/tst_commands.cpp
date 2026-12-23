@@ -499,6 +499,15 @@ private Q_SLOTS:
     void erasedStrokeShowsTheBackgroundAgain();
     void pageChangedOutOfViewIsDrawnWhenItComesIntoView();
     void eraserThatErasesNothingIsNoUndoStep();
+    void eraserReachesAsFarAsItsCursor_data();
+    void eraserReachesAsFarAsItsCursor();
+    void eraserCutsAGapAsWideAsItsCursor_data();
+    void eraserCutsAGapAsWideAsItsCursor();
+    void eraserTouchesTheInkOfAThickStroke();
+    void quickEraserMissesNothingOnItsWay();
+    void eraserDoesNotEraseTheWayAZoomMakes();
+    void snapToGridSnapsToFiveMillimetres();
+    void selectionMovesByTheGrid();
     void changePageSettings();
     void pageSettingsDialogChecksTheSize();
     void pageSettingsApplyToAllPages();
@@ -666,8 +675,6 @@ private Q_SLOTS:
     void dropOfNoPictureChangesNothing();
     void tooLargePictureIsMadeSmallerAndSaysSo();
     void cloneOfWindowWritingText();
-    void eraserGrowsWithZoom_data();
-    void eraserGrowsWithZoom();
     void quickMenuIsPopupAtPen_data();
     void quickMenuIsPopupAtPen();
     void windowClosesWithQuickMenuOpen();
@@ -1274,6 +1281,155 @@ void TestCommands::eraserThatErasesNothingIsNoUndoStep()
     }
     canvas.stack().redo();
     QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+}
+
+void TestCommands::eraserReachesAsFarAsItsCursor_data()
+{
+    QTest::addColumn<qreal>("zoom");
+    for (const int percent : {25, 50, 100, 200, 400, 1000}) {
+        QTest::addRow("%d%%", percent) << percent / 100.0;
+    }
+}
+
+void TestCommands::eraserReachesAsFarAsItsCursor()
+{
+    // Its cursor is a square of 10 pixels at every zoom and display scale: a line within it is
+    // erased, and one beyond it is not.
+    QFETCH(qreal, zoom);
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(zoom);
+    canvas.widget->setPenWidth(0.1); // next to nothing, for the middle of the line to count
+    for (const auto &[tool, distance, erased] : {std::tuple{Widget::Tool::STROKE_ERASER, 4.0, true},
+                                                 std::tuple{Widget::Tool::STROKE_ERASER, 6.5, false},
+                                                 std::tuple{Widget::Tool::ERASER, 4.0, true},
+                                                 std::tuple{Widget::Tool::ERASER, 6.5, false}}) {
+        canvas.widget->setCurrentTool(Widget::Tool::PEN);
+        canvas.draw({{20, 60}, {120, 60}});
+        const int steps = canvas.stack().count();
+        canvas.widget->setCurrentTool(tool);
+        canvas.draw({{70, 60 + distance}});
+        QCOMPARE(canvas.stack().count(), erased ? steps + 1 : steps);
+        while (canvas.stack().canUndo()) {
+            canvas.stack().undo();
+        }
+        QVERIFY(canvas.page().elements().empty());
+    }
+}
+
+void TestCommands::eraserCutsAGapAsWideAsItsCursor_data()
+{
+    QTest::addColumn<qreal>("zoom");
+    QTest::newRow("50%") << 0.5;
+    QTest::newRow("100%") << 1.0;
+    QTest::newRow("400%") << 4.0;
+}
+
+void TestCommands::eraserCutsAGapAsWideAsItsCursor()
+{
+    // Between the round ends of what is left, whatever the width of the pen.
+    QFETCH(qreal, zoom);
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(zoom);
+    for (const qreal width : {0.5, 4.0}) {
+        canvas.widget->setPenWidth(width);
+        canvas.widget->setCurrentTool(Widget::Tool::PEN);
+        canvas.draw({{20, 60}, {120, 60}});
+        canvas.widget->setCurrentTool(Widget::Tool::ERASER);
+        canvas.draw({{70, 60}});
+        QCOMPARE(canvas.page().elements().size(), size_t(2));
+        const qreal left = canvas.stroke(0, 0)->points.boundingRect().right();
+        const qreal right = canvas.stroke(0, 1)->points.boundingRect().left();
+        const qreal gap = (right - left - width) * zoom;
+        QVERIFY2(qAbs(gap - 10.0) < 0.01, qPrintable(QString::number(gap)));
+        canvas.stack().undo();
+        canvas.stack().undo();
+        QVERIFY(canvas.page().elements().empty());
+    }
+}
+
+void TestCommands::eraserTouchesTheInkOfAThickStroke()
+{
+    // Zoomed in, a thick stroke is far wider than the eraser: touching its edge is touching it.
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(4.0);
+    canvas.widget->setPenWidth(10.0); // 40 pixels
+    canvas.draw({{20, 100}, {220, 100}});
+    canvas.widget->setCurrentTool(Widget::Tool::STROKE_ERASER);
+    canvas.draw({{120, 130}}); // beside it
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+    canvas.draw({{120, 122}}); // over its edge
+    QVERIFY(canvas.page().elements().empty());
+}
+
+void TestCommands::quickEraserMissesNothingOnItsWay()
+{
+    // A quick pen is seen every so many pixels: what lies between two of its positions is erased
+    // too, by both erasers, and as one step.
+    for (const Widget::Tool tool : {Widget::Tool::STROKE_ERASER, Widget::Tool::ERASER}) {
+        Canvas canvas{QString()};
+        canvas.widget->zoomTo(1.0);
+        for (int x = 100; x <= 300; x += 20) {
+            canvas.draw({{qreal(x), 100}, {qreal(x), 106}});
+        }
+        const int steps = canvas.stack().count();
+        canvas.widget->setCurrentTool(tool);
+        canvas.draw({{80, 103}, {200, 103}, {320, 103}});
+        QVERIFY(canvas.page().elements().empty());
+        QCOMPARE(canvas.stack().count(), steps + 1);
+    }
+}
+
+void TestCommands::eraserDoesNotEraseTheWayAZoomMakes()
+{
+    // Zooming with the eraser down puts it over another point of the page, which it did not go to.
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.draw({{200, 150}, {200, 250}});
+    canvas.widget->setCurrentTool(Widget::Tool::STROKE_ERASER);
+    canvas.pen(QEvent::MouseButtonPress, {300, 200});
+    canvas.widget->zoomTo(2.0); // at page position 150, 100
+    canvas.pen(QEvent::MouseMove, {300, 400}); // 150, 200
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+    canvas.pen(QEvent::MouseMove, {420, 400}); // over the line
+    canvas.pen(QEvent::MouseButtonRelease, {420, 400});
+    QVERIFY(canvas.page().elements().empty());
+}
+
+void TestCommands::snapToGridSnapsToFiveMillimetres()
+{
+    // The corners lie on the lines of Graph paper, not in the middle between two.
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->toggleSnapToGrid();
+    constexpr qreal mm = 72.0 / 25.4;
+    canvas.widget->setCurrentTool(Widget::Tool::LINE);
+    canvas.draw({QPointF(37, 52) * mm, QPointF(63, 78) * mm});
+    canvas.widget->setCurrentTool(Widget::Tool::RECT);
+    canvas.draw({QPointF(42, 18) * mm, QPointF(97, 88) * mm});
+    QCOMPARE(canvas.page().elements().size(), size_t(2));
+    const auto near = [](QPointF a, QPointF b) {
+        return QLineF(a, b).length() < 0.01;
+    };
+    QVERIFY(near(canvas.stroke(0, 0)->points.first(), QPointF(35, 50) * mm));
+    QVERIFY(near(canvas.stroke(0, 0)->points.last(), QPointF(65, 80) * mm));
+    const QRectF box = canvas.stroke(0, 1)->points.boundingRect();
+    QVERIFY(near(box.topLeft(), QPointF(40, 20) * mm));
+    QVERIFY(near(box.bottomRight(), QPointF(95, 90) * mm));
+}
+
+void TestCommands::selectionMovesByTheGrid()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.draw({{200, 200}, {300, 300}});
+    canvas.widget->selectAll();
+    canvas.widget->toggleSnapToGrid();
+    constexpr qreal mm = 72.0 / 25.4;
+    const QPointF from = QPointF(90, 90) * mm;
+    canvas.draw({from, from + QPointF(12, 17) * mm});
+    canvas.widget->letGoSelection();
+    const QPointF moved = canvas.stroke(0, 0)->points.first() - QPointF(200, 200);
+    QVERIFY2(QLineF(moved, QPointF(10, 15) * mm).length() < 0.01, qPrintable(QStringLiteral("%1, %2").arg(moved.x() / mm).arg(moved.y() / mm)));
 }
 
 void TestCommands::changePageSettings()
@@ -3305,38 +3461,6 @@ void TestCommands::drawingIsSmoothWhileItIsDrawn()
     }
     QVERIFY(ink > 0);
     QVERIFY2(between > ink / 4, qPrintable(QStringLiteral("%1 ink pixels, %2 between").arg(ink).arg(between)));
-}
-
-void TestCommands::eraserGrowsWithZoom_data()
-{
-    QTest::addColumn<qreal>("zoom");
-    QTest::newRow("zoom 1") << 1.0;
-    QTest::newRow("zoom 2") << 2.0;
-}
-
-void TestCommands::eraserGrowsWithZoom()
-{
-    // The eraser is a square of 10 points at zoom 1 and a display scale of 100%. It grows with the
-    // zoom and with the display scale, so it reaches 5 points times both from the pen.
-    QFETCH(qreal, zoom);
-    Canvas canvas{QString()};
-    canvas.twoPages();
-    canvas.widget->zoomTo(zoom);
-    const qreal reach = 5.0 * zoom * canvas.widget->devicePixelRatio();
-    for (const qreal x : {100 + 0.8 * reach, 100 + 1.2 * reach}) {
-        Stroke stroke;
-        stroke.points = QPolygonF({QPointF(x, 50), QPointF(x, 150)});
-        stroke.pressures = {1.0, 1.0};
-        stroke.penWidth = 1.0;
-        canvas.stack().push(new AddElementCommand(&canvas.widget->editor(), 0, stroke.clone()));
-    }
-
-    canvas.widget->setCurrentTool(Widget::Tool::STROKE_ERASER);
-    canvas.draw({canvas.widget->pageLayout().toCanvas(QPointF(100, 80), 0), canvas.widget->pageLayout().toCanvas(QPointF(100, 120), 0)});
-    QCOMPARE(canvas.page().elements().size(), size_t(1));
-    const auto kept = dynamic_cast<const Stroke *>(canvas.page().elements().at(0).get());
-    QVERIFY(kept);
-    QCOMPARE(kept->points.first().x(), 100 + 1.2 * reach);
 }
 
 void TestCommands::pagesFillTheirPlace()

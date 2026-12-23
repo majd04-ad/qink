@@ -1834,8 +1834,8 @@ void Widget::finishEditing()
 QPointF Widget::pagePosToGrid(QPointF pagePos) const
 {
     QPointF pagePosOnGrid;
-    pagePosOnGrid.setX(round(pagePos.x() / (m_gridWidth / 2.0)) * (m_gridWidth / 2.0));
-    pagePosOnGrid.setY(round(pagePos.y() / (m_gridWidth / 2.0)) * (m_gridWidth / 2.0));
+    pagePosOnGrid.setX(round(pagePos.x() / m_gridWidth) * m_gridWidth);
+    pagePosOnGrid.setY(round(pagePos.y() / m_gridWidth) * m_gridWidth);
     return pagePosOnGrid;
 }
 
