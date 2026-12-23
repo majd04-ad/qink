@@ -52,6 +52,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -552,6 +553,10 @@ private Q_SLOTS:
     void turnedSelectionKeepsItsBox();
     void textGoesOnThePageItWasStartedOn();
     void textIsOneUndoStep();
+    void wordStillComposedGoesOnThePage();
+    void blankTextIsNotAdded_data();
+    void blankTextIsNotAdded();
+    void textEditedToBlankIsRemoved();
     void textOpenedAndClosedIsUnchanged_data();
     void textOpenedAndClosedIsUnchanged();
     void editedTextStaysInItsPlace();
@@ -6757,6 +6762,95 @@ QPlainTextEdit *openText(Canvas &canvas)
     return canvas.widget->findChild<QPlainTextEdit *>();
 }
 
+}
+
+void TestCommands::wordStillComposedGoesOnThePage()
+{
+    // An on-screen keyboard, or an input method, composes a word in the editor and gives it only
+    // when it is done, such as at the next space. A text that ends first keeps the word.
+    Canvas canvas{QString()};
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    auto edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit);
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(200, 200));
+    QTest::keyClicks(edit, QStringLiteral("hello !"));
+    QTest::keyClick(edit, Qt::Key_Left);
+    QInputMethodEvent compose(QStringLiteral("world"), {});
+    QApplication::sendEvent(edit, &compose);
+    QCOMPARE(edit->toPlainText(), QStringLiteral("hello !")); // not in the text yet
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(500, 500));
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+    QCOMPARE(dynamic_cast<const QInkDoc::Text *>(canvas.page().elements().at(0).get())->m_text, QStringLiteral("hello world!"));
+
+    // The only word, ended by another tool. Nothing of the first text comes along.
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(200, 400));
+    QApplication::sendEvent(edit, &compose);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QCOMPARE(canvas.page().elements().size(), size_t(2));
+    QCOMPARE(dynamic_cast<const QInkDoc::Text *>(canvas.page().elements().at(1).get())->m_text, QStringLiteral("world"));
+}
+
+void TestCommands::blankTextIsNotAdded_data()
+{
+    QTest::addColumn<QString>("typed");
+    QTest::newRow("nothing") << QString();
+    QTest::newRow("a space") << QStringLiteral(" ");
+    QTest::newRow("a line break") << QStringLiteral("\n");
+    QTest::newRow("spaces, a tab and line breaks") << QStringLiteral("  \t\n \n");
+}
+
+void TestCommands::blankTextIsNotAdded()
+{
+    // Nothing of it would show: it is no element, no undo step, and in no recovery copy.
+    QFETCH(QString, typed);
+    Canvas canvas{QString()};
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(200, 200));
+    auto edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    edit->insertPlainText(typed);
+    QVERIFY(canvas.widget->snapshot().pages.at(0).elements().empty());
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QVERIFY(!edit->isVisible());
+    QVERIFY(canvas.page().elements().empty());
+    QCOMPARE(canvas.stack().count(), 0);
+}
+
+void TestCommands::textEditedToBlankIsRemoved()
+{
+    // As a text emptied is. One that was blank before, from an older file, stays while it is not
+    // changed.
+    Canvas canvas{QString()};
+    QInkDoc::Text text;
+    text.m_font.setPointSizeF(12);
+    text.m_transform = QTransform::fromTranslate(100, 100);
+    text.m_text = QStringLiteral("Hello");
+    canvas.page().appendElement(text.clone());
+    auto edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit);
+    const auto open = [&] {
+        canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+        const QPointF onText = canvas.widget->pageLayout().toCanvas(canvas.page().elements().at(0)->boundingRect().center(), 0);
+        QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onText.toPoint());
+    };
+    open();
+    QCOMPARE(edit->toPlainText(), QStringLiteral("Hello"));
+    edit->setPlainText(QStringLiteral(" \n"));
+    QVERIFY(canvas.widget->snapshot().pages.at(0).elements().empty());
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QVERIFY(canvas.page().elements().empty());
+    canvas.stack().undo();
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+
+    canvas.page().removeElementAt(0);
+    text.m_text = QStringLiteral("    \n    ");
+    canvas.page().appendElement(text.clone());
+    open();
+    QVERIFY(edit->isVisible());
+    QCOMPARE(edit->toPlainText(), text.m_text);
+    QCOMPARE(canvas.widget->snapshot().pages.at(0).elements().size(), size_t(1));
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
 }
 
 void TestCommands::textOpenedAndClosedIsUnchanged_data()

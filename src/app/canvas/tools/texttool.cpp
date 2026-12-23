@@ -10,12 +10,26 @@
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QInputMethod>
+#include <QInputMethodEvent>
 #include <QPlainTextEdit>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QTransform>
 #include <QWidget>
 
 #include <utility>
+
+namespace
+{
+
+// Whether nothing of a text would show on the page: it has no characters but white space.
+bool isBlank(const QString &text)
+{
+    return text.trimmed().isEmpty();
+}
+
+}
 
 TextTool::TextTool(ToolHost &host, QWidget *canvas)
     : m_host(host)
@@ -136,10 +150,25 @@ void TextTool::styleEditor(size_t pageNum)
                               .arg(border.name(QColor::HexArgb), text.name(QColor::HexArgb), background.name(QColor::HexArgb)));
 }
 
+void TextTool::commitComposing()
+{
+    if (m_edit->hasFocus()) {
+        QGuiApplication::inputMethod()->commit();
+    }
+    // What the input method has not given by itself is still in the editor, underlined.
+    const QString composing = m_edit->textCursor().block().layout()->preeditAreaText();
+    if (!composing.isEmpty()) {
+        QInputMethodEvent commit;
+        commit.setCommitString(composing);
+        QCoreApplication::sendEvent(m_edit, &commit);
+    }
+}
+
 void TextTool::finish()
 {
     qCDebug(lcUi) << "Text editing stopped";
 
+    commitComposing();
     m_text.m_text = QInkDoc::XmlText::cleaned(m_edit->toPlainText());
 
     QInkDoc::Editor &editor = m_host.editor();
@@ -150,13 +179,13 @@ void TextTool::finish()
         if (m_edit->toPlainText() != existing.inEditor) {
             editor.undoStack().beginMacro(QStringLiteral("Edit text"));
             editor.undoStack().push(new RemoveElementCommand(&editor, m_pageNum, existing.index));
-            if (!m_text.m_text.isEmpty()) {
+            if (!isBlank(m_text.m_text)) {
                 editor.undoStack().push(new AddElementCommand(&editor, m_pageNum, m_text.clone(), false, existing.index));
             }
             editor.undoStack().endMacro();
         }
         m_host.updateCanvas();
-    } else if (!m_text.m_text.isEmpty()) {
+    } else if (!isBlank(m_text.m_text)) {
         editor.undoStack().push(new AddElementCommand(&editor, m_pageNum, m_text.clone()));
         m_host.updateCanvas();
     }
@@ -170,8 +199,9 @@ void TextTool::finish()
 
 void TextTool::putOpenTextOn(QInkDoc::Document &document) const
 {
-    const QInkDoc::Text &text = m_existing && m_edit->toPlainText() == m_existing->inEditor ? m_existing->text : m_text;
-    if (!m_edit->isVisible() || text.m_text.isEmpty() || m_pageNum >= document.pages.size()) {
+    const bool unchanged = m_existing && m_edit->toPlainText() == m_existing->inEditor;
+    const QInkDoc::Text &text = unchanged ? m_existing->text : m_text;
+    if (!m_edit->isVisible() || (!unchanged && isBlank(text.m_text)) || m_pageNum >= document.pages.size()) {
         return;
     }
     QInkDoc::Page &page = document.pages.edit(m_pageNum);

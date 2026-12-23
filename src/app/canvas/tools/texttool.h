@@ -29,7 +29,8 @@ public:
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
 
-    // Ends editing: the text goes on the page, unless it is empty.
+    // Ends editing: the text goes on the page, unless it is empty or only white space, which no one
+    // could see there.
     void finish();
     // Whether a canvas position lies on the editor while it is open: the pen and fingers there are
     // the editor's, to put the cursor or select text.
@@ -41,6 +42,8 @@ public:
     void putOpenTextOn(QInkDoc::Document &document) const;
 
 private:
+    // The word an input method is still composing, such as an on-screen keyboard's, becomes text.
+    void commitComposing();
     void startNew(QPointF mousePos);
     void startEditing(QPointF mousePos, size_t index);
     // The editor's font for a text in font, at the current zoom.
