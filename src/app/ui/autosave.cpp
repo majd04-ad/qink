@@ -38,6 +38,7 @@ Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     connect(&editor, &QInkDoc::Editor::modifiedChanged, this, &Autosave::modifiedChanged);
     connect(&m_canvas, &Widget::stateChanged, this, &Autosave::writeIfDue);
     connect(&m_canvas, &Widget::gestureFinished, this, &Autosave::writeIfDue);
+    connect(&m_canvas, &Widget::hidden, this, &Autosave::windowLeft);
     connect(&m_canvas, &Widget::stateChanged, this, &Autosave::askHeldTooLarge);
     connect(&m_canvas, &Widget::gestureFinished, this, &Autosave::askHeldTooLarge);
 }
@@ -95,6 +96,12 @@ void Autosave::writeNow()
 {
     m_due = true;
     writeIfDue();
+}
+
+void Autosave::windowLeft()
+{
+    m_due = true;
+    writeDue();
 }
 
 void Autosave::finish()
@@ -384,7 +391,14 @@ void Autosave::modifiedChanged()
 
 void Autosave::writeIfDue()
 {
-    if (!m_writer || !m_due || m_canvas.gestureUnderWay()) {
+    if (!m_canvas.gestureUnderWay()) {
+        writeDue();
+    }
+}
+
+void Autosave::writeDue()
+{
+    if (!m_writer || !m_due) {
         return;
     }
     m_due = false;

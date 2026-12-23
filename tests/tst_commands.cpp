@@ -627,6 +627,9 @@ private Q_SLOTS:
     void mojFileIsOfferedItsCopy();
     void writerStopsWhenTheWindowCloses();
     void focusLossWritesACopy();
+    void leavingInMidStrokeWritesACopy();
+    void hidingWritesTheStrokeUnderWay();
+    void windowDeletedInMidStroke();
     void saveAsNamesTheNewFile();
     void backgroundSaveMarksSavedOnceWritten();
     void changesDuringSaveStayUnsaved();
@@ -5824,6 +5827,50 @@ void TestCommands::focusLossWritesACopy()
     other.activateWindow();
     QTRY_VERIFY(!w.window.isActiveWindow());
     QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+}
+
+void TestCommands::leavingInMidStrokeWritesACopy()
+{
+    // The window is left with the mouse or pen still down, whose release may go elsewhere: what was
+    // drawn before is kept at once. The stroke goes on, should more of it come.
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.window.activateWindow();
+    QTRY_VERIFY(w.window.isActiveWindow());
+    w.draw(100);
+    w.pen(QEvent::MouseButtonPress, {100, 300});
+    w.pen(QEvent::MouseMove, {200, 300});
+    QWidget other;
+    other.show();
+    other.activateWindow();
+    QTRY_VERIFY(!w.window.isActiveWindow());
+    QCOMPARE(w.elementsInCopy(folder), size_t(1));
+    QVERIFY(w.widget->gestureUnderWay());
+    w.pen(QEvent::MouseButtonRelease, {200, 300});
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(2));
+}
+
+void TestCommands::hidingWritesTheStrokeUnderWay()
+{
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.draw(100);
+    w.pen(QEvent::MouseButtonPress, {100, 300});
+    w.pen(QEvent::MouseMove, {200, 300});
+    w.window.hide();
+    QVERIFY(!w.widget->gestureUnderWay());
+    QCOMPARE(w.elementsInCopy(folder), size_t(2));
+}
+
+void TestCommands::windowDeletedInMidStroke()
+{
+    // The canvas, hidden as its window goes, must not tell a window that is half gone.
+    auto w = std::make_unique<Window>(60000, 60000);
+    w->pen(QEvent::MouseButtonPress, {100, 300});
+    w->pen(QEvent::MouseMove, {200, 300});
+    QSignalSpy pushed(&w->widget->editor().undoStack(), &QUndoStack::indexChanged);
+    w.reset();
+    QCOMPARE(pushed.count(), 1);
 }
 
 void TestCommands::saveAsNamesTheNewFile()

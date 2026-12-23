@@ -305,6 +305,8 @@ signals:
     // The canvas may no longer be busy: a gesture ended, the fingers lifted, the zoom settled or
     // the state changed.
     void settled();
+    // The canvas is out of sight, its window closed or minimized: any gesture has ended.
+    void hidden();
 
     /*******************************************************************************
      * PROTECTED FUNCTIONS

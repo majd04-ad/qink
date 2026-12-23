@@ -51,6 +51,9 @@ public:
     // Writes a copy now if changes are not in one, unless a stroke or drag is under way (then
     // when it ends).
     void writeNow();
+    // The window was left or hidden: writes a copy as writeNow() does, but at once, even with a
+    // stroke or drag under way. Its end may never come, and no one is drawing here.
+    void windowLeft();
     // Returns once every copy asked for is written; copies due later are still written then.
     void finish();
     // Writes what was asked, then no more copies: the window closed.
@@ -106,6 +109,8 @@ private:
     void modifiedChanged();
     // Writes if a copy is due, needed, and no gesture is under way.
     void writeIfDue();
+    // Writes if a copy is due and needed, whatever is under way.
+    void writeDue();
     void write();
     void saveDone();
     void finishSave(const QString &fileName,

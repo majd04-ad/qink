@@ -41,7 +41,9 @@ the same work.
 typed into a text), and when changes have gone on for 45 seconds without
 a pause, at the next change; also when the window loses focus. Never
 while the pen is down: a stroke, shape, lasso, drag or erasing; a copy
-due then is written when it ends. Nothing new runs in the pen path.
+due then is written when it ends. But a window that is left or hidden
+writes at once whatever is under way, as the end of a stroke may be lost
+with it; hidden, it also ends the stroke. Nothing new runs in the pen path.
 
 **How** (`core/formats/recoverywriter`, `app/ui/autosave`). The main
 thread only takes a snapshot: a copy of the document (0.5 to 1.6 ms for

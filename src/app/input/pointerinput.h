@@ -77,6 +77,8 @@ public:
 
     // Whether the pen touches the screen, from its press to its release.
     bool penDown() const;
+    // The pen is out of reach: it no longer touches the screen, though its release may never come.
+    void penLeft();
 
 private:
     // Where a touch point was at the last touch event.

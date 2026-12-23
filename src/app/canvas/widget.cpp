@@ -1096,6 +1096,16 @@ void Widget::handlePointer(const PointerEvent &event)
         }
     });
 
+    // The side button lending the tool let go, whatever goes on: the tool goes back, once the tip's
+    // gesture, if any, has ended.
+    if (event.phase == Phase::Release && event.button != Qt::NoButton && event.button == m_lendingButton) {
+        m_lendingButton = Qt::NoButton;
+        if (!m_gestureTool) {
+            stopLendingTool();
+        }
+        return;
+    }
+
     if (!inputEnabled()) {
         // The text editor is open: lifting the pen ends editing.
         if (m_currentState == State::TEXTING && event.phase == Phase::Release) {
@@ -1122,15 +1132,6 @@ void Widget::handlePointer(const PointerEvent &event)
     const ToolEvent toolEvent = event.phase == Phase::Press ? rawEvent : onRulerEdge(rawEvent);
     m_lastToolEvent = toolEvent;
     m_lastRawToolEvent = rawEvent;
-    // The side button lending the tool let go: the tool goes back, once the tip's gesture, if any,
-    // has ended.
-    if (event.phase == Phase::Release && event.button != Qt::NoButton && event.button == m_lendingButton) {
-        m_lendingButton = Qt::NoButton;
-        if (!m_gestureTool) {
-            stopLendingTool();
-        }
-        return;
-    }
     if (m_gestureTool) {
         if (event.phase == Phase::Move) {
             // A pen tip that moves more than a hand's tremor is writing, not being held.
@@ -1154,9 +1155,12 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
     // The eraser end and the side buttons (the mouse's right and middle buttons too) do what they
     // are mapped to; the pen tip and the mouse's left button use the current tool.
     std::optional<PenButtons::Button> button;
-    if (event.pointerType == QPointingDevice::PointerType::Eraser) {
+    const bool eraserEnd = event.pointerType == QPointingDevice::PointerType::Eraser;
+    const bool sideButton = event.button == Qt::RightButton || event.button == Qt::MiddleButton;
+    const bool inTheAir = event.fromTablet && event.pressure <= 0.0;
+    if (eraserEnd && !(sideButton && inTheAir)) { // it touches the screen
         button = PenButtons::Button::EraserEnd;
-    } else if (event.pointerType != QPointingDevice::PointerType::Pen) {
+    } else if (!eraserEnd && event.pointerType != QPointingDevice::PointerType::Pen) {
         return;
     } else if (event.button == Qt::RightButton) {
         button = PenButtons::Button::First;
@@ -1164,13 +1168,24 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
         button = PenButtons::Button::Second;
     }
     std::optional<Tool> lent;
-    if (button) {
+    // A side button held in the air lends its tool to the end that touches the screen, whichever
+    // it is. Not held any more, its release was lost.
+    const bool touches = !button || button == PenButtons::Button::EraserEnd;
+    if (touches && m_lendingButton != Qt::NoButton) {
+        if (event.buttons.testFlag(m_lendingButton)) {
+            lent = m_lentTool;
+        } else {
+            m_lendingButton = Qt::NoButton;
+            stopLendingTool();
+        }
+    }
+    if (button && !lent) {
         const PenButtons::Action action = buttonAction(*button);
         switch (action.kind) {
         case PenButtons::Action::Kind::LendTool:
             // A side button pressed with the pen in the air picks the tool, and the tip draws with
             // it. Pressed with the tip on the screen, as some drivers report it, it draws at once.
-            if (event.fromTablet && event.pressure <= 0.0 && *button != PenButtons::Button::EraserEnd) {
+            if (inTheAir && *button != PenButtons::Button::EraserEnd) {
                 m_lendingButton = event.button;
                 lendTool(action.tool);
                 return;
@@ -1186,14 +1201,6 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
             return;
         case PenButtons::Action::Kind::Nothing:
             return;
-        }
-    }
-    if (!button && m_lendingButton != Qt::NoButton) {
-        if (event.buttons.testFlag(m_lendingButton)) {
-            lent = m_lentTool; // the tip, with the side button held
-        } else {
-            m_lendingButton = Qt::NoButton; // its release was lost
-            stopLendingTool();
         }
     }
     m_gestureButton = event.button;
@@ -1275,6 +1282,7 @@ void Widget::endGesture()
 
 void Widget::penLeft()
 {
+    m_input.penLeft();
     const bool lending = m_lendingButton != Qt::NoButton;
     m_lendingButton = Qt::NoButton;
     if (m_gestureTool && m_gestureFromTablet) {
@@ -1482,7 +1490,12 @@ bool Widget::event(QEvent *p_event)
         repaintShadowRing();
         placeRulerLayer();
         break;
-    case QEvent::Hide:
+    case QEvent::Hide: // no release may come any more: what is drawn is kept as it is
+        stopGlide();
+        penLeft();
+        endGesture(); // the mouse's too
+        emit hidden();
+        break;
     case QEvent::WindowDeactivate: // the view stays where it was left
         stopGlide();
         break;

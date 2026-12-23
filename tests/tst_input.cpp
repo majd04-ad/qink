@@ -560,6 +560,13 @@ private slots:
     void sideButtonLetGoWhileDrawingLendsUntilTheTipLifts();
     void penGestureEndsWhenThePenLeaves();
     void sideButtonInTheAirThenLeavingGivesTheToolBack();
+    void fingerScrollsAfterThePenLeftWithoutARelease();
+    void mouseDrawsAfterThePenLeftWithoutARelease();
+    void sideButtonWithTheEraserEndInTheAirErasesNothing();
+    void sideButtonHeldLendsToTheEraserEndToo();
+    void lentToolIsGivenBackWhenItsButtonIsLetGoUnderTheQuickMenu();
+    void strokeEndsWhenTheCanvasIsHidden_data();
+    void strokeEndsWhenTheCanvasIsHidden();
     void sideButtonLetGoOutsideTheWindowGivesTheToolBackAtTheNextPress();
     void releaseUnderAnotherButtonEndsTheStroke();
     void mouseStrokeOutlivesThePenLeaving();
@@ -2056,6 +2063,133 @@ void TestInput::sideButtonInTheAirThenLeavingGivesTheToolBack()
     QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
     Window::proximity(false);
     QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::fingerScrollsAfterThePenLeftWithoutARelease()
+{
+    // The pen left in the middle of a stroke, as on Wayland when it runs off the window: its
+    // release never comes, and a finger is a finger again, not the palm of a hand that writes.
+    static QPointingDevice *screen = QTest::createTouchDevice();
+    Window w;
+    w.showPages(3);
+    Window::proximity(true);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {150, 100});
+    Window::proximity(false);
+    QCOMPARE(w.elements().size(), size_t(1)); // the stroke is kept
+
+    QScrollBar *bar = w.scrollArea()->verticalScrollBar();
+    QWidget *viewport = w.scrollArea()->viewport();
+    const int before = bar->value();
+    QTest::touchEvent(viewport, screen).press(0, QPoint(300, 400), viewport);
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 350), viewport);
+    QTest::touchEvent(viewport, screen).move(0, QPoint(300, 300), viewport);
+    const int after = bar->value();
+    QTest::touchEvent(viewport, screen).release(0, QPoint(300, 300), viewport);
+    QCOMPARE(after, before + 100);
+}
+
+void TestInput::mouseDrawsAfterThePenLeftWithoutARelease()
+{
+    Window w;
+    Window::proximity(true);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {150, 100});
+    Window::proximity(false);
+    QCOMPARE(w.elements().size(), size_t(1));
+    w.mouseStroke({{100, 300}, {200, 300}});
+    QCOMPARE(w.elements().size(), size_t(2));
+}
+
+void TestInput::sideButtonWithTheEraserEndInTheAirErasesNothing()
+{
+    // With the pen turned round, over ink: its side buttons do what they do with the tip.
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->setButtonAction(PenButtons::Button::First, {PenButtons::Action::Kind::LendTool, Tool::SELECT});
+    const auto eraser = QPointingDevice::PointerType::Eraser;
+    for (const auto &[button, tool] : {std::pair{Qt::RightButton, Tool::SELECT}, std::pair{Qt::MiddleButton, Tool::HAND}}) {
+        w.tablet(QEvent::TabletPress, {150, 200}, 0.0, eraser, button);
+        QCOMPARE(w.canvas->currentTool(), tool);
+        w.tablet(QEvent::TabletMove, {152, 200}, 0.0, eraser, button);
+        w.tablet(QEvent::TabletRelease, {152, 200}, 0.0, eraser, button);
+        QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+        QCOMPARE(w.canvas->editor().undoStack().count(), 1);
+    }
+    // Touching the screen it erases, whatever button the driver names.
+    w.tablet(QEvent::TabletPress, {150, 200}, 0.5, eraser, Qt::RightButton);
+    w.tablet(QEvent::TabletRelease, {150, 200}, 0.0, eraser, Qt::RightButton);
+    QCOMPARE(w.elements().size(), size_t(2)); // cut in two
+}
+
+void TestInput::sideButtonHeldLendsToTheEraserEndToo()
+{
+    // What the toolbar shows is what draws: the tool the side button lends, not the eraser.
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::LINE});
+    const auto eraser = QPointingDevice::PointerType::Eraser;
+    const auto side = Qt::MiddleButton;
+    w.tablet(QEvent::TabletPress, {150, 150}, 0.0, eraser, side);
+    w.tablet(QEvent::TabletPress, {150, 150}, 1.0, eraser, Qt::LeftButton, side);
+    QCOMPARE(w.canvas->currentTool(), Tool::LINE);
+    w.tablet(QEvent::TabletMove, {150, 250}, 1.0, eraser, Qt::LeftButton, side);
+    w.tablet(QEvent::TabletRelease, {150, 250}, 0.0, eraser, Qt::LeftButton, side);
+    QCOMPARE(w.elements().size(), size_t(2)); // the line drawn across
+    QCOMPARE(w.canvas->currentTool(), Tool::LINE);
+    w.tablet(QEvent::TabletRelease, {150, 250}, 0.0, eraser, side);
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+    // Without the button it erases again.
+    w.tablet(QEvent::TabletPress, {150, 200}, 0.5, eraser);
+    QCOMPARE(w.canvas->currentTool(), Tool::ERASER);
+    w.tablet(QEvent::TabletRelease, {150, 200}, 0.0, eraser);
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::lentToolIsGivenBackWhenItsButtonIsLetGoUnderTheQuickMenu()
+{
+    Window w;
+    const auto pen = QPointingDevice::PointerType::Pen;
+    const auto side = Qt::MiddleButton; // lends the Hand
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, side);
+    QCOMPARE(w.canvas->currentTool(), Tool::HAND);
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, Qt::RightButton, side); // the quick menu
+    const QPointer<QuickMenu> menu = w.window.findChild<QuickMenu *>();
+    QVERIFY(menu);
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0, pen, Qt::RightButton, side);
+    QCOMPARE(w.canvas->currentTool(), Tool::HAND); // still held
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0, pen, side);
+    menu->close();
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+    QCOMPARE(w.checkedTool(), QStringLiteral("Pen"));
+}
+
+void TestInput::strokeEndsWhenTheCanvasIsHidden_data()
+{
+    QTest::addColumn<bool>("withPen");
+    QTest::newRow("pen") << true;
+    QTest::newRow("mouse") << false;
+}
+
+void TestInput::strokeEndsWhenTheCanvasIsHidden()
+{
+    // The release may go elsewhere then: the stroke is kept as it is, and the canvas is free.
+    QFETCH(bool, withPen);
+    Window w;
+    if (withPen) {
+        w.tablet(QEvent::TabletPress, {100, 100});
+        w.tablet(QEvent::TabletMove, {150, 100});
+    } else {
+        w.mouse(QEvent::MouseButtonPress, {100, 100});
+        w.mouse(QEvent::MouseMove, {150, 100});
+    }
+    QVERIFY(w.canvas->gestureUnderWay());
+    w.window.hide();
+    QVERIFY(!w.canvas->gestureUnderWay());
+    QCOMPARE(w.elements().size(), size_t(1));
+    w.window.show();
+    w.mouseStroke({{100, 300}, {200, 300}});
+    QCOMPARE(w.elements().size(), size_t(2));
 }
 
 void TestInput::sideButtonLetGoOutsideTheWindowGivesTheToolBackAtTheNextPress()

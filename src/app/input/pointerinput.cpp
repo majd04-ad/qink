@@ -136,6 +136,11 @@ bool PointerInput::touching() const
     return !m_lastTouch.isEmpty();
 }
 
+void PointerInput::penLeft()
+{
+    m_penDown = false;
+}
+
 bool PointerInput::penDown() const
 {
     return m_penDown;

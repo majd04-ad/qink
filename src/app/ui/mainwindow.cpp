@@ -307,6 +307,8 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    // Hidden as it goes, the canvas would end a gesture and tell a window that is half gone.
+    m_mainWidget->finishEditing();
 }
 
 Autosave &MainWindow::autosave()
@@ -318,7 +320,7 @@ void MainWindow::changeEvent(QEvent *event)
 {
     // Away from the window: whatever was changed is kept now.
     if (m_autosave && event->type() == QEvent::ActivationChange && !isActiveWindow()) {
-        m_autosave->writeNow();
+        m_autosave->windowLeft();
     }
     QMainWindow::changeEvent(event);
 }
