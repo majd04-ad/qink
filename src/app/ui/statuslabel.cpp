@@ -26,9 +26,14 @@ QSize StatusLabel::sizeHint() const
         m_widest = std::max(m_widest, size.width());
     }
     // In the font it has now: the status bar's, once it is in it.
-    const int frame = size.width() - fontMetrics().horizontalAdvance(text());
+    // Measured as QLabel measures its text: by its box, which in some fonts is a pixel or two off
+    // how far the text advances, by another amount for each word.
+    const auto widthOf = [this](const QString &word) {
+        return fontMetrics().boundingRect(QRect(0, 0, QWIDGETSIZE_MAX, QWIDGETSIZE_MAX), static_cast<int>(alignment()), word).width();
+    };
+    const int frame = size.width() - widthOf(text());
     for (const QString &reserved : m_reserved) {
-        size.setWidth(std::max(size.width(), fontMetrics().horizontalAdvance(reserved) + frame));
+        size.setWidth(std::max(size.width(), widthOf(reserved) + frame));
     }
     size.setWidth(std::max(size.width(), m_widest));
     return size;
