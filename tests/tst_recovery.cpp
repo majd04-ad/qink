@@ -187,6 +187,10 @@ private slots:
     void discardedCopyIsKeptAWeekFromItsDiscard();
     void failedWriteKeepsTheCopyBefore();
     void leftoverForFindsByOriginal();
+    void claimedLeftoverIsNotOffered();
+    void longNamesAreCut_data();
+    void longNamesAreCut();
+    void isInFolderFindsCopies();
     void writerWritesOnItsThread();
     void newestWriteWins();
     void waitingSnapshotIsReplaced();
@@ -485,6 +489,76 @@ void TestRecovery::leftoverForFindsByOriginal()
     QVERIFY(Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), dir.path() + QStringLiteral("/./doc.qink")));
     QVERIFY(!Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), dir.filePath(QStringLiteral("other.qink"))));
     QVERIFY(!Recovery::leftoverFor(dir.path() + QStringLiteral("/recovery"), QString()));
+}
+
+void TestRecovery::claimedLeftoverIsNotOffered()
+{
+    QTemporaryDir dir;
+    {
+        Recovery::Copy copy(dir.path(), QStringLiteral("Lecture"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithStrokes(1), infoFor(QStringLiteral("Lecture"))));
+    }
+    const std::vector<Recovery::Leftover> found = Recovery::leftovers(dir.path());
+    QCOMPARE(found.size(), size_t(1));
+    std::shared_ptr<QLockFile> claim = Recovery::claimLeftover(found.front());
+    QVERIFY(claim);
+    QVERIFY(Recovery::leftovers(dir.path()).empty());
+    QVERIFY(!Recovery::claimLeftover(found.front()));
+    claim.reset();
+    QCOMPARE(Recovery::leftovers(dir.path()).size(), size_t(1));
+    // Restored and removed by another QInk since it was listed.
+    Recovery::removeLeftover(found.front());
+    QVERIFY(!Recovery::claimLeftover(found.front()));
+    QVERIFY(QDir(dir.path()).isEmpty()); // no lock left either
+}
+
+void TestRecovery::longNamesAreCut_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("cut");
+    const QString family = QStringLiteral("\U0001F468\u200D\U0001F469\u200D\U0001F467"); // one character of 18 bytes
+    QTest::newRow("short") << QStringLiteral("Lecture") << QStringLiteral("Lecture");
+    QTest::newRow("as long as may be") << QString(150, u'a') << QString(150, u'a');
+    QTest::newRow("latin") << QString(240, u'a') << QString(150, u'a');
+    QTest::newRow("three bytes each") << QString(75, QChar(0x6570)) << QString(50, QChar(0x6570));
+    QTest::newRow("characters of several") << family.repeated(12) << family.repeated(8);
+}
+
+// A name a document can be saved under is one its copies can be written under.
+void TestRecovery::longNamesAreCut()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, cut);
+    QTemporaryDir dir;
+    Recovery::Copy copy(dir.path(), name, QDateTime::currentDateTime());
+    QVERIFY(copy.write(documentWithPdf(), infoFor(name)));
+    QCOMPARE(QFileInfo(copy.path()).completeBaseName().section(u' ', 1, -2), cut);
+    copy.discard();
+    QCOMPARE(QDir(dir.path() + QStringLiteral("/discarded")).entryList({QStringLiteral("*.qink")}, QDir::Files).size(), 1);
+}
+
+void TestRecovery::isInFolderFindsCopies()
+{
+    QTemporaryDir dir;
+    const QDir top(dir.path());
+    QVERIFY(top.mkpath(QStringLiteral("recovery/discarded")) && top.mkpath(QStringLiteral("recovery2")));
+    for (const char *name : {"recovery/a", "recovery/discarded/b", "recovery2/c", "d"}) {
+        QFile file(top.filePath(QString::fromLatin1(name)));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+    }
+    const QString folder = top.filePath(QStringLiteral("recovery"));
+    QVERIFY(Recovery::isInFolder(folder, top.filePath(QStringLiteral("recovery/a"))));
+    QVERIFY(Recovery::isInFolder(folder, top.filePath(QStringLiteral("recovery/discarded/b"))));
+    QVERIFY(Recovery::isInFolder(folder, top.filePath(QStringLiteral("recovery2/../recovery/a"))));
+    QVERIFY(!Recovery::isInFolder(folder, top.filePath(QStringLiteral("recovery2/c"))));
+    QVERIFY(!Recovery::isInFolder(folder, top.filePath(QStringLiteral("d"))));
+    QVERIFY(!Recovery::isInFolder(top.filePath(QStringLiteral("none")), top.filePath(QStringLiteral("d"))));
+#ifdef Q_OS_UNIX
+    // Through a link, as a synced or moved data folder is.
+    QVERIFY(QFile::link(folder, top.filePath(QStringLiteral("link"))));
+    QVERIFY(Recovery::isInFolder(folder, top.filePath(QStringLiteral("link/discarded/b"))));
+    QVERIFY(Recovery::isInFolder(top.filePath(QStringLiteral("link")), top.filePath(QStringLiteral("recovery/a"))));
+#endif
 }
 
 void TestRecovery::writerWritesOnItsThread()

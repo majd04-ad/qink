@@ -251,7 +251,10 @@ private:
 
     // The copy of unsaved work.
     Autosave *m_autosave = nullptr;
-    bool m_copyFailureShown = false; // a failed copy was told, and none written since
+    bool m_copiesFail = false; // the last copy failed: the status bar says so while work is unsaved
+    bool m_copyFailureShown = false; // told in a message box, once a window
+    QString m_copyWarning; // to be told once the pen is up and nothing else is asked
+    QLabel m_copyStatus;
     bool m_discardAsked = false; // Discard was chosen for the document about to go
     std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
     quint64 m_restoredStamp = 0; // the copy holding it
@@ -290,6 +293,7 @@ private:
     void forgetRestored();
     void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state);
     void showSaveWarnings();
+    void showCopyWarning();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPressure(bool enabled);

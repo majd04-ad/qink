@@ -315,10 +315,12 @@ void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving
             if (hasUnsavedChanges()) {
                 // Undone back to the file as it was, the copy was removed: what is on the canvas
                 // is now in no file. Kept again at once.
-                changed();
-                writeNow();
+                keepAgain();
             }
         }
+    }
+    if (!ok && shown && !isSaving() && !isProtected() && hasUnsavedChanges()) {
+        keepAgain(); // the save let go of the copy that was waiting, for the file was to have it all
     }
     emit saveFinished(fileName, ok, shown, cancelled, state);
 }
@@ -355,6 +357,13 @@ void Autosave::changed()
     } else {
         m_idle.start();
     }
+}
+
+void Autosave::keepAgain()
+{
+    // The document did not change: a save already waiting still has all of it.
+    m_asked = m_protected = m_changes - 1;
+    writeNow();
 }
 
 void Autosave::modifiedChanged()

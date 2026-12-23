@@ -15,6 +15,7 @@
 #include <QLockFile>
 #include <QRandomGenerator>
 #include <QStandardPaths>
+#include <QTextBoundaryFinder>
 
 #include <algorithm>
 
@@ -30,6 +31,9 @@ const QString LockSuffix = QStringLiteral(".lock");
 const QString PdfsSuffix = QStringLiteral(".pdfs"); // the folder of a copy's PDFs (Document::pdfFolderOf)
 const QString Discarded = QStringLiteral("discarded");
 constexpr int InfoVersion = 1;
+// How many bytes of a document's name go into its copy's: with the time, the random part, the
+// suffix and what QSaveFile adds, the name stays below 255 bytes. The description has it whole.
+constexpr qsizetype MaxNameBytes = 150;
 
 // A lock no age makes stale: a window keeps its copy as long as it lives. One whose process is
 // gone is stale.
@@ -105,6 +109,21 @@ bool lockFree(const QString &base)
     }
     lock->unlock();
     return true;
+}
+
+// name, cut to MaxNameBytes of UTF-8 between two characters as the user sees them.
+QString shortened(const QString &name)
+{
+    if (name.toUtf8().size() <= MaxNameBytes) {
+        return name;
+    }
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, name);
+    qsizetype end = 0;
+    for (qsizetype next = finder.toNextBoundary(); next != -1 && QStringView(name).first(next).toUtf8().size() <= MaxNameBytes;
+         next = finder.toNextBoundary()) {
+        end = next;
+    }
+    return name.first(end);
 }
 
 QString &folderSet()
@@ -234,6 +253,33 @@ std::optional<Leftover> leftoverFor(const QString &folder, const QString &origin
     return std::nullopt;
 }
 
+std::shared_ptr<QLockFile> claimLeftover(const Leftover &leftover)
+{
+    std::shared_ptr<QLockFile> lock = lockFor(leftover.copyPath.chopped(CopySuffix.size()));
+    // Looked for once held: another QInk may have restored it, and removed it, since it was listed.
+    if (!lock->tryLock(0) || !QFile::exists(leftover.copyPath)) {
+        return nullptr;
+    }
+    return lock;
+}
+
+bool isInFolder(const QString &folder, const QString &path)
+{
+    const QString inside = QFileInfo(folder).canonicalFilePath();
+    QString above = QFileInfo(path).canonicalFilePath();
+    while (!inside.isEmpty() && !above.isEmpty()) {
+        const QString parent = QFileInfo(above).path();
+        if (parent == above) {
+            return false;
+        }
+        if (sameFile(parent, inside)) {
+            return true;
+        }
+        above = parent;
+    }
+    return false;
+}
+
 void discardLeftover(const QString &folder, const Leftover &leftover)
 {
     moveToDiscarded(folder, leftover.copyPath.chopped(CopySuffix.size()));
@@ -292,7 +338,7 @@ void prune(const QString &folder, const QDateTime &now, int days)
 Copy::Copy(QString folder, const QString &docName, const QDateTime &sessionStart)
     : m_folder(std::move(folder))
 {
-    const QString name = docName.isEmpty() ? QStringLiteral("Untitled") : docName;
+    const QString name = docName.isEmpty() ? QStringLiteral("Untitled") : shortened(docName);
     const QString random = QStringLiteral("%1").arg(QRandomGenerator::system()->generate(), 8, 16, QLatin1Char('0'));
     m_base = m_folder + QLatin1Char('/') + sessionStart.toString(QStringLiteral("yyyy-MM-ddTHH-mm-ss")) + QLatin1Char(' ') + name + QLatin1Char(' ') + random;
 }

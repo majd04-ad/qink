@@ -27,12 +27,15 @@ folder's `recovery/` (`~/.local/share/QInk/recovery` on Linux).
 **Names, descriptions, locks** (`core/formats/recovery`). A copy is named
 `<session start> <document name or Untitled> <8 random hex>.qink`: a
 random part, not a process ID, which Flatpak sets to 2 for every
-process. Beside it a `.json` description (version 1) names the file the
+process. Of a long document name only the first 150 bytes are used, as
+file systems take 255 bytes a name. Beside it a `.json` description (version 1) names the file the
 document was opened from or saved as, that file's size, modification time
 and SHA-256 at the time, and when the copy was written; a description
 from a newer QInk is not read. A `QLockFile` (`.lock`, never stale by
 age) is held while a window keeps the copy: a copy whose lock is free is
-a leftover.
+a leftover. A QInk that offers a leftover, or shows one it restored, holds
+its lock too, so that a second QInk started after a crash does not offer
+the same work.
 
 **When.** 3 seconds after the last change (a stroke, an edit, every key
 typed into a text), and when changes have gone on for 45 seconds without
@@ -54,8 +57,14 @@ the number of changes it holds, so a late write never counts newer work
 as kept.
 
 **Its life.** Save removes the copy, as does undoing back to what was
-saved. Discard moves it, brought up to date, to `recovery/discarded/`,
-once the document goes (not if opening another file is then cancelled);
+saved; a save that fails asks for the copy again. Discard moves it, as it
+is, to `recovery/discarded/`, once the document goes (not if opening
+another file is then cancelled). It is not brought up to date, and a copy
+being written is stopped, so that the window closes at once: the
+discarded copy may lack the last strokes, or not exist if none was
+written yet. A restored leftover no copy of the window's own has replaced
+is moved there instead. A copy opened from `recovery/` or below opens
+untitled and unsaved, as QInk empties that folder: Save asks where.
 discarded copies are deleted a week later, with what a crash left half
 written. A closing window waits for its writes, then its thread ends.
 
@@ -69,6 +78,11 @@ overwrites a newer file; otherwise Save asks where. The leftover is
 removed once the window's own copy holds it, or it is saved or discarded,
 and is not offered again meanwhile. A copy that cannot be read is said so
 and kept.
+
+**When copies fail** (a full disk, a folder that cannot be written), a
+message box says so the first time in a window, never while the pen is
+down, and **No recovery copy** stands in the status bar for as long as
+copies fail and work is unsaved.
 
 Set aside:
 
@@ -91,7 +105,6 @@ Set aside:
   last 45 seconds of continuous writing.
 - QInk writes its data folder every few seconds while you work: a full
   copy each time, about 2 MB for a large document.
-- Closing with Discard waits for one write, about a second for 30 pages.
 - Known limit: `QLockFile` judges a dead owner by process ID and host. A
   Flatpak QInk, where every process ID is 2, would see a crashed run's
   lock as its own process's and not offer the copy until it is restarted

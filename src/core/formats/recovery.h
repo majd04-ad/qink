@@ -67,13 +67,20 @@ struct Info {
 struct Leftover {
     QString copyPath; // the .qink
     Info info;
+    std::shared_ptr<QLockFile> claim = nullptr; // held by this QInk (claimLeftover), or not
 };
 
 // The leftovers in folder, the most recently written first. Copies without a readable
-// description are skipped.
+// description are skipped, and those a QInk holds: one a window writes, or one claimed.
 std::vector<Leftover> leftovers(const QString &folder);
 // The leftover of a file, if there is one.
 std::optional<Leftover> leftoverFor(const QString &folder, const QString &original);
+// Holds a leftover while the user is asked about it and while a window shows it, so that no other
+// QInk offers it too. nullptr if it is held already, or gone. Let go of when destroyed.
+std::shared_ptr<QLockFile> claimLeftover(const Leftover &leftover);
+// Whether path is in folder or below: a copy's own file, kept or discarded. Such a file is QInk's
+// to delete, so no document is saved there.
+bool isInFolder(const QString &folder, const QString &path);
 // Moves a leftover to discarded/.
 void discardLeftover(const QString &folder, const Leftover &leftover);
 // Deletes a leftover.
@@ -87,7 +94,8 @@ void prune(const QString &folder, const QDateTime &now, int days = 7);
 class Copy
 {
 public:
-    // Names it: <session start> <docName or Untitled> <8 random hex digits>.qink, in folder.
+    // Names it: <session start> <docName or Untitled> <8 random hex digits>.qink, in folder. A
+    // long docName is cut: file systems take 255 bytes a name.
     // Nothing is written until write().
     Copy(QString folder, const QString &docName, const QDateTime &sessionStart);
     // Lets go of the lock and leaves the files: a copy not removed or discarded is a leftover.

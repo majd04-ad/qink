@@ -658,17 +658,22 @@ lost power, QInk lists the documents at its next start:
 such a copy offers the copy first. A restored document keeps its file if
 the file is as it was; if the file changed since, Save asks where to
 save, so that the newer file is not overwritten. Saving removes the
-copy.</p>
+copy. If QInk cannot write copies, because the disk is full for example,
+it tells you, and the status bar says <b>No recovery copy</b> for as
+long as that lasts: save often until it is gone.</p>
 <p>The copies are in QInk's data folder, in <code>recovery</code>:
 <code>~/.local/share/QInk/recovery</code> on Linux,
 <code>~/Library/Application Support/QInk/recovery</code> on macOS,
 <code>%APPDATA%\QInk\recovery</code> on Windows. When you close a
 document with <strong>Discard</strong>, or discard a copy QInk offers,
 the copy moves to <code>recovery/discarded</code> and is deleted a week
-later: if you discarded something by mistake, open it from there. A copy
-of a document that shows PDFs keeps them in a folder beside it, named as
-the copy with <code>.pdfs</code> at the end, each PDF written once
-rather than with every copy; the folder goes wherever its copy goes.</p>
+later: if you discarded something by mistake, open it from there. It
+opens as a document not saved yet, and Save asks where to keep it.
+Discard closes the window at once, so the copy may lack what you wrote
+in the last seconds before it. A copy of a document that shows PDFs
+keeps them in a folder beside it, named as the copy with
+<code>.pdfs</code> at the end, each PDF written once rather than with
+every copy; the folder goes wherever its copy goes.</p>
 <p><strong>Very large documents</strong></p>
 <p>A document that unpacks to more than 1 GB asks before it opens: it
 may need several GB of memory. <strong>Yes</strong> opens it,

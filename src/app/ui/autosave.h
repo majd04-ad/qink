@@ -45,7 +45,8 @@ public:
     // if any; otherwise the one Save would write.
     void documentShown(const QString &file = QString());
     // The document is let go of without saving: its copy goes to discarded/ as it is, a copy being
-    // written stopped. Not brought up to date: a copy of a large document takes long.
+    // written stopped. Not brought up to date, so that a window closes at once: a copy of a large
+    // document takes long.
     void discard();
     // Writes a copy now if changes are not in one, unless a stroke or drag is under way (then
     // when it ends).
@@ -100,6 +101,8 @@ private:
     };
 
     void changed();
+    // What is on the canvas is in no file and maybe in no copy: asks for one at once.
+    void keepAgain();
     void modifiedChanged();
     // Writes if a copy is due, needed, and no gesture is under way.
     void writeIfDue();

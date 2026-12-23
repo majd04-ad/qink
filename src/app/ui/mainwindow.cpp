@@ -21,7 +21,6 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
-#include <QSet>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
@@ -148,13 +147,6 @@ void checkCurrent(const std::vector<std::pair<T, QAction *>> &choices, const T &
 namespace
 {
 
-// The copies restored by this QInk and not yet removed: never offered again meanwhile.
-QSet<QString> &restoredCopies()
-{
-    static QSet<QString> copies;
-    return copies;
-}
-
 }
 
 MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
@@ -253,6 +245,10 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     statusBar()->addPermanentWidget(gap());
     statusBar()->addPermanentWidget(&m_pageStatus);
     statusBar()->addPermanentWidget(gap());
+    m_copyStatus.setObjectName(QStringLiteral("copyStatus"));
+    m_copyStatus.setText(tr("No recovery copy"));
+    m_copyStatus.hide();
+    statusBar()->addPermanentWidget(&m_copyStatus);
     statusBar()->addPermanentWidget(&m_savedStatus);
     connect(m_mainWidget, &Widget::zoomChanged, this, &MainWindow::updatePageStatus);
     connect(m_mainWidget, &Widget::unsavedTextChanged, this, &MainWindow::updateSavedStatus);
@@ -263,15 +259,21 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     loadMyState(); // where the user left the toolbars
 
     m_autosave = new Autosave(*m_mainWidget, QInkDoc::Recovery::defaultFolder(), this);
-    // A failed copy is told once, until a copy is written again.
+    // A failed copy is told in a message box the first time, and by a sign in the status bar for as
+    // long as copies fail.
     connect(m_autosave, &Autosave::failed, this, [this](const QString &message) {
+        m_copiesFail = true;
+        m_copyStatus.setToolTip(message);
+        updateSavedStatus();
         if (!m_copyFailureShown) {
-            m_copyFailureShown = true;
-            statusBar()->showMessage(message);
+            m_copyWarning = message;
+            showCopyWarning();
         }
     });
     connect(m_autosave, &Autosave::written, this, [this](quint64 stamp) {
-        m_copyFailureShown = false;
+        m_copiesFail = false;
+        m_copyWarning.clear();
+        updateSavedStatus();
         // The window's own copy holds the restored leftover now.
         if (m_restored && stamp >= m_restoredStamp) {
             forgetRestored();
@@ -293,6 +295,8 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     });
     connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showSaveWarnings);
     connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::showSaveWarnings);
+    connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showCopyWarning);
+    connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::showCopyWarning);
     m_autosave->documentShown();
 
     updateGUI();
@@ -1190,6 +1194,26 @@ void MainWindow::showSaveWarnings()
     auto box = new QMessageBox(QMessageBox::Warning, tr("Save"), m_saveWarnings.join(QLatin1Char('\n')), QMessageBox::Ok, this);
     box->setAttribute(Qt::WA_DeleteOnClose);
     m_saveWarnings.clear();
+    box->open();
+}
+
+void MainWindow::showCopyWarning()
+{
+    // Not while the pen is down, and not over a question being answered: at the next chance then.
+    if (m_copyWarning.isEmpty() || m_mainWidget->gestureUnderWay() || QApplication::activeModalWidget()) {
+        return;
+    }
+    m_copyFailureShown = true;
+    auto box = new QMessageBox(QMessageBox::Warning,
+                               tr("Unsaved Work"),
+                               tr("%1.\n\nIf QInk closes unexpectedly, changes you have not saved are lost. Save often until the status bar "
+                                  "no longer says \"No recovery copy\".")
+                                   .arg(m_copyWarning),
+                               QMessageBox::Ok,
+                               this);
+    box->setObjectName(QStringLiteral("noRecoveryCopy"));
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    m_copyWarning.clear();
     box->open();
 }
 
@@ -2107,6 +2131,10 @@ void MainWindow::discardIfAsked()
     if (m_discardAsked) {
         m_discardAsked = false;
         m_autosave->discard();
+        // No copy of the window's own holds it yet: kept as any discarded copy is.
+        if (m_restored) {
+            QInkDoc::Recovery::discardLeftover(QInkDoc::Recovery::defaultFolder(), *m_restored);
+        }
         forgetRestored();
     }
 }
@@ -2115,7 +2143,6 @@ void MainWindow::forgetRestored()
 {
     if (m_restored) {
         QInkDoc::Recovery::removeLeftover(*m_restored);
-        restoredCopies().remove(m_restored->copyPath);
         m_restored.reset();
     }
 }
@@ -2181,6 +2208,7 @@ void MainWindow::updateToolStatus()
 
 void MainWindow::updateSavedStatus()
 {
+    m_copyStatus.setVisible(m_copiesFail && (m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText()));
     // Saved where it has a file; an untitled document with nothing to keep is new.
     if (m_autosave && m_autosave->isSaving()) {
         m_savedStatus.setText(tr("Saving…"));
@@ -2255,8 +2283,11 @@ bool MainWindow::loadFile(const QString &fileName)
 {
     m_cancelled = false;
     const QString folder = QInkDoc::Recovery::defaultFolder();
-    const std::optional<QInkDoc::Recovery::Leftover> leftover = QInkDoc::Recovery::leftoverFor(folder, fileName);
-    if (leftover && !restoredCopies().contains(leftover->copyPath)) {
+    std::optional<QInkDoc::Recovery::Leftover> leftover = QInkDoc::Recovery::leftoverFor(folder, fileName);
+    if (leftover && !(leftover->claim = QInkDoc::Recovery::claimLeftover(*leftover))) {
+        leftover.reset(); // taken by another QInk just now
+    }
+    if (leftover) {
         const QString when = QLocale().toString(leftover->info.written.toLocalTime(), QLocale::ShortFormat);
         QMessageBox box(QMessageBox::Question,
                         tr("Unsaved Changes"),
@@ -2278,6 +2309,7 @@ bool MainWindow::loadFile(const QString &fileName)
         } else if (answer == QMessageBox::No) {
             QInkDoc::Recovery::discardLeftover(folder, *leftover);
         }
+        leftover.reset(); // let go of: kept for later, or gone
     }
     // Read into a document of its own, so that a file that cannot be read changes nothing.
     QInkDoc::Document document;
@@ -2316,6 +2348,14 @@ bool MainWindow::loadFile(const QString &fileName)
         showDocument(std::move(document), losses);
         return true;
     }
+    if (QInkDoc::Recovery::isInFolder(folder, fileName)) {
+        // A copy of unsaved work, kept or discarded: QInk deletes those, so it is no place to save
+        // to. As a copy restored whose file is gone: Save asks where.
+        document.setFileName(QString());
+        document.setDocumentChanged(true);
+        showDocument(std::move(document), losses);
+        return true;
+    }
     showDocument(std::move(document), losses, fileName, state);
     return true;
 }
@@ -2336,10 +2376,13 @@ bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
     const bool itsOwnFile = fileAsItWas && (isQInkFile(original) || isMrWriterFile(original));
     document.setFileName(itsOwnFile ? original : QString());
     document.setDocumentChanged(true);
-    // Removed once the window's own copy holds it, or it is saved or discarded; meanwhile not
-    // offered again.
-    restoredCopies().insert(leftover.copyPath);
+    discardIfAsked(); // the document before, and the copy it was restored from
+    // Removed once the window's own copy holds it, or it is saved or discarded; meanwhile claimed,
+    // so that no QInk offers it again.
     m_restored = leftover;
+    if (!m_restored->claim) {
+        m_restored->claim = QInkDoc::Recovery::claimLeftover(leftover);
+    }
     showDocument(std::move(document), {}, fileAsItWas ? original : QString(), itsOwnFile ? std::optional(now->state()) : std::nullopt);
     m_restoredStamp = m_autosave->askedStamp();
     return true;
@@ -2350,8 +2393,10 @@ void MainWindow::offerRecovery(MainWindow *first)
     const QString folder = QInkDoc::Recovery::defaultFolder();
     QInkDoc::Recovery::prune(folder, QDateTime::currentDateTimeUtc());
     std::vector<QInkDoc::Recovery::Leftover> leftovers = QInkDoc::Recovery::leftovers(folder);
-    std::erase_if(leftovers, [](const QInkDoc::Recovery::Leftover &leftover) {
-        return restoredCopies().contains(leftover.copyPath);
+    // Claimed until answered: a QInk started meanwhile does not offer them too.
+    std::erase_if(leftovers, [](QInkDoc::Recovery::Leftover &leftover) {
+        leftover.claim = QInkDoc::Recovery::claimLeftover(leftover);
+        return leftover.claim == nullptr;
     });
     if (leftovers.empty()) {
         return;
@@ -2364,6 +2409,9 @@ void MainWindow::offerRecovery(MainWindow *first)
     bool firstFree = editor.document().docName().isEmpty() && !editor.isModified() && !first->m_mainWidget->hasUnsavedText();
     QStringList unreadable;
     for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
+        if (!QFile::exists(leftover.copyPath)) {
+            continue; // an older QInk, which claims nothing, restored it meanwhile
+        }
         if (firstFree) {
             first->m_cancelled = false;
             if (first->restore(leftover)) {
