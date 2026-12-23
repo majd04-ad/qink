@@ -230,7 +230,7 @@ void HighlighterTool::commitStroke()
     m_stroke.finalize(dotSize(m_host.zoom())); // as the pen's: too short to see, it is a dot
     m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
     // On the page at once, as the overlay is cleared: its region is drawn again on a worker thread.
-    m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
+    m_host.renderer().paintStroke(m_pageNum, m_stroke);
 }
 
 void HighlighterTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const

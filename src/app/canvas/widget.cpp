@@ -130,7 +130,7 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_editor, &QInkDoc::Editor::pageInserted, this, [this](size_t pageNum) {
         rulerPageInserted(pageNum);
         m_renderer.insertPage(pageNum);
-        resize(getWidgetGeometry().size()); // the scroll area places it
+        fitCanvas();
         // Drawn only if in view, as every page: a PDF of many pages inserted is not drawn whole.
         updateAllPageBuffers();
         update();
@@ -139,20 +139,20 @@ Widget::Widget(QScrollArea *scrollArea)
         rulerPageRemoved(pageNum);
         m_renderer.removePage(pageNum);
         updateAllPageBuffers(); // the next page moves into view, and may have no buffer yet
-        resize(getWidgetGeometry().size());
+        fitCanvas();
         update();
     });
     connect(&m_editor, &QInkDoc::Editor::pageMoved, this, [this](size_t from, size_t to) {
         rulerPageMoved(from, to);
         m_renderer.movePage(from, to);
         updateAllPageBuffers(); // pages of other sizes may now be in view
-        resize(getWidgetGeometry().size());
+        fitCanvas();
         update();
     });
     connect(&m_editor, &QInkDoc::Editor::pageChanged, this, [this](size_t pageNum) {
         // Its picture is shown, stretched if its size changed, until the page is drawn again.
         m_renderer.pageChangedWhole(pageNum);
-        resize(getWidgetGeometry().size());
+        fitCanvas();
         updateAllPageBuffers();
         update();
     });
@@ -1083,8 +1083,7 @@ void Widget::handlePointer(const PointerEvent &event)
     if (event.fromTablet) {
         pressure = m_pressureEnabled ? m_minWidthMultiplier + pressure * (m_maxWidthMultiplier - m_minWidthMultiplier) : 1.0;
     }
-    // Under Linux the keyboard modifiers are not reported to tablet events; this works everywhere.
-    const ToolEvent rawEvent{event.pos, pressure, qApp->queryKeyboardModifiers()};
+    const ToolEvent rawEvent{event.pos, pressure, modifiersNow(event.phase != Phase::Move)};
 
     // A gesture goes to the tool that got its press, until the button that started it is released.
     // Other buttons pressed and released meanwhile change nothing. The button that started it
@@ -1113,6 +1112,21 @@ void Widget::handlePointer(const PointerEvent &event)
     if (event.phase == Phase::Press) {
         handlePress(event, toolEvent);
     }
+}
+
+Qt::KeyboardModifiers Widget::modifiersNow(bool ask)
+{
+    // Tablet events do not tell them everywhere, and Qt knows only of the keys pressed in its own
+    // windows, so the system is asked. On X11 that waits for the X server's answer: not at every
+    // move of a pen, only now and then, or when a key was pressed that Qt knows of.
+    constexpr qint64 AskAgainMs = 50;
+    const Qt::KeyboardModifiers known = QGuiApplication::keyboardModifiers();
+    if (ask || known != m_knownModifiers || !m_modifiersAsked.isValid() || m_modifiersAsked.elapsed() >= AskAgainMs) {
+        m_modifiers = QGuiApplication::queryKeyboardModifiers();
+        m_knownModifiers = known;
+        m_modifiersAsked.start();
+    }
+    return m_modifiers;
 }
 
 void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
@@ -1846,6 +1860,15 @@ void Widget::newFile()
     update();
 }
 
+void Widget::fitCanvas()
+{
+    // Pages were added or grew: a canvas taller than a widget can be would hide the last ones.
+    if (pageLayout().largestZoom(QWIDGETSIZE_MAX) < m_zoom && m_zoom > MIN_ZOOM) {
+        zoomTo(m_zoom); // as large as there is room for
+    }
+    resize(getWidgetGeometry().size()); // the scroll area places it
+}
+
 void Widget::zoomIn()
 {
     setZoom(m_zoom * ZOOM_STEP, middleOfView(), true);
@@ -1869,7 +1892,13 @@ QPointF Widget::middleOfView() const
 void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 {
     stopGlide();
-    newZoom = std::clamp(newZoom, MIN_ZOOM, m_maxZoom);
+    const qreal largest = std::max(MIN_ZOOM, pageLayout().largestZoom(QWIDGETSIZE_MAX));
+    const bool tooLong = newZoom > largest && m_zoom > 0 && largest < m_maxZoom;
+    newZoom = std::clamp(newZoom, MIN_ZOOM, std::min(m_maxZoom, largest));
+    if (tooLong != m_zoomBounded) {
+        m_zoomBounded = tooLong;
+        setStatusText(tooLong ? tr("The document is too long to zoom in further") : QString());
+    }
     if (newZoom == m_zoom) {
         if (!preview && m_zoomSettleTimer.isActive()) {
             settleZoom();

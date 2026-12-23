@@ -49,10 +49,8 @@ Text::Text()
 {
 }
 
-void Text::paint(QPainter &painter, qreal zoom, bool last) const
+void Text::paint(QPainter &painter, qreal zoom) const
 {
-    (void)last;
-
     painter.setPen(m_color);
 
     QTransform oldTransform = painter.transform();

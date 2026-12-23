@@ -106,6 +106,12 @@ edits:
 | Pages drawn on the GUI thread | all | 0 | — | 0 | yes |
 | One pen event | 0.009–0.022 ms | 0.009–0.022 ms | — | unchanged | yes |
 
+Added 2026-12-24, one slow core: a pen move with the repaint under it, in
+a document of 5,421 pages, took 63 ms, as every page was looked at for
+each repaint; it takes 0.8 ms, the pages out of view being passed over
+first. The newest segment of a stroke costs the same however long the
+stroke has become.
+
 Strokes, one slow core (Part 1): a 50-point pressure stroke 195 → 43 µs
 (4.5×); a highlighter stroke 4.9 → 1.1 ms; a typical page at 1080p fit
 width 108 → 26.5 ms (4.1×), a dense one 483 → 110 ms. Goal: at least

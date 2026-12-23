@@ -153,6 +153,9 @@ private Q_SLOTS:
     void strokeTransformScalesPenWidth();
     void strokeFinalizeCollapsesTinyStrokes();
     void dotLiesInItsBox();
+    void newestSegmentsMakeTheStroke_data();
+    void newestSegmentsMakeTheStroke();
+    void newestSegmentCostsTheSameInALongStroke();
     void seeThroughStrokeIsEvenlySeeThrough();
     void seeThroughPressureStrokeIsEven();
     void filledStrokePaintsInside();
@@ -546,6 +549,77 @@ void TestModel::dotLiesInItsBox()
             }
         }
     }
+}
+
+void TestModel::newestSegmentsMakeTheStroke_data()
+{
+    QTest::addColumn<QVector<qreal>>("pattern");
+    QTest::newRow("dashed") << QInkDoc::dashLinePattern;
+    QTest::newRow("dash dot") << QInkDoc::dashDotLinePattern;
+    QTest::newRow("dotted") << QInkDoc::dotLinePattern;
+}
+
+void TestModel::newestSegmentsMakeTheStroke()
+{
+    // Drawn segment by segment as the pen moves, a line pattern runs on as in the finished stroke.
+    QFETCH(QVector<qreal>, pattern);
+    Stroke stroke;
+    stroke.pattern = pattern;
+    stroke.penWidth = 3.0;
+    QImage grown(400, 200, QImage::Format_ARGB32_Premultiplied);
+    grown.fill(Qt::white);
+    QImage whole = grown;
+    QPainter painter(&grown);
+    painter.setRenderHint(QPainter::Antialiasing);
+    qreal dashes = 0.0;
+    for (int i = 0; i < 60; ++i) {
+        stroke.points.append(QPointF(10 + 3 * i, 50 + 25 * std::sin(i * 0.2)));
+        stroke.pressures.append(i % 20 == 5 ? 0.0 : 0.5 + 0.5 * std::sin(i * 0.3) * std::sin(i * 0.3));
+        stroke.paintNewestSegment(painter, 2.0, dashes);
+        dashes += stroke.newestDashes();
+    }
+    painter.end();
+    painter.begin(&whole);
+    painter.setRenderHint(QPainter::Antialiasing);
+    stroke.paint(painter, 2.0);
+    painter.end();
+    int apart = 0;
+    for (int y = 0; y < whole.height(); ++y) {
+        for (int x = 0; x < whole.width(); ++x) {
+            apart += std::abs(qGray(whole.pixel(x, y)) - qGray(grown.pixel(x, y))) > 8 ? 1 : 0;
+        }
+    }
+    QCOMPARE(apart, 0);
+}
+
+void TestModel::newestSegmentCostsTheSameInALongStroke()
+{
+    // Painted at every move of the pen: a stroke of 20,000 points cost hundreds of times what a
+    // short one does.
+    const auto cost = [](int points) {
+        Stroke stroke;
+        stroke.penWidth = 1.0;
+        for (int i = 0; i < points; ++i) {
+            stroke.points.append(QPointF(50 + 40 * std::sin(i * 0.1), 50 + 40 * std::cos(i * 0.13)));
+            stroke.pressures.append(0.5);
+        }
+        QImage image(100, 100, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        qint64 best = std::numeric_limits<qint64>::max();
+        for (int round = 0; round < 10; ++round) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 20; ++i) {
+                stroke.paintNewestSegment(painter, 1.0, 0.0);
+            }
+            best = std::min(best, timer.nsecsElapsed());
+        }
+        return best;
+    };
+    const qint64 brief = cost(2);
+    const qint64 lengthy = cost(20000);
+    QVERIFY2(lengthy < 10 * brief, qPrintable(QStringLiteral("%1 ns, and %2 ns in a long stroke").arg(brief).arg(lengthy)));
 }
 
 void TestModel::strokeFinalizeCollapsesTinyStrokes()

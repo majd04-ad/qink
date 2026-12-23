@@ -173,7 +173,7 @@ void ShapeTool::endPolygon(bool closed)
         }
         stroke.pressures = QVector<qreal>(stroke.points.size(), 1.0);
         m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, stroke.clone()));
-        m_host.renderer().paintStroke(m_pageNum, stroke, false);
+        m_host.renderer().paintStroke(m_pageNum, stroke);
     }
     m_corners.clear();
     showPolygon();
@@ -361,7 +361,7 @@ void ShapeTool::release(const ToolEvent &event)
     if (!isTap(event.pos)) {
         m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
         // Shown at once; its region is drawn again on a worker thread, as for every edit.
-        m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
+        m_host.renderer().paintStroke(m_pageNum, m_stroke);
     }
 
     m_host.overlay().clearDrawn();

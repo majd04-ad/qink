@@ -85,13 +85,18 @@ void PenTool::startStrokePart(QPointF pagePos, qreal pressure)
     m_stroke.pressures.append(pressure);
     m_stroke.penWidth = style.width;
     m_stroke.color = style.color;
+    m_dashOffset = 0.0;
     m_penOnPage = true;
 }
 
 void PenTool::finishStrokePart()
 {
     m_stroke.finalize(dotSize(m_host.zoom()));
-    m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
+    // Its segments are on the page already: painted once more over them, their smooth edges would be
+    // darker until the page is drawn again. A tap has none, and may have become a dot.
+    if (m_stroke.points.size() == 1) {
+        m_host.renderer().paintStroke(m_pageNum, m_stroke);
+    }
     m_finishedStrokes.push_back(m_stroke);
     m_penOnPage = false;
 }
@@ -140,7 +145,8 @@ void PenTool::move(const ToolEvent &event)
         }
         m_stroke.points.append(pointAt(t1));
         m_stroke.pressures.append(pressureAt(t1));
-        m_host.renderer().paintStroke(m_pageNum, m_stroke, true);
+        m_host.renderer().paintNewestSegment(m_pageNum, m_stroke, m_dashOffset);
+        m_dashOffset += m_stroke.newestDashes();
 
         const QPointF drawnFrom = m_previousMousePos + t0 * (mousePos - m_previousMousePos);
         const QPointF drawnTo = m_previousMousePos + t1 * (mousePos - m_previousMousePos);
@@ -149,10 +155,9 @@ void PenTool::move(const ToolEvent &event)
 
         if (t1 < 1.0) {
             finishStrokePart(); // the pen left the page
-            // Painted again whole, in its final look.
-            const QRectF part = m_finishedStrokes.back().points.boundingRect();
-            repaint(QRectF(layout.toCanvas(part.topLeft(), m_pageNum), layout.toCanvas(part.bottomRight(), m_pageNum)),
-                    *std::max_element(m_stroke.pressures.cbegin(), m_stroke.pressures.cend()));
+            // A short part is a dot now, wider than its segments.
+            const QPointF dot = layout.toCanvas(m_finishedStrokes.back().points.first(), m_pageNum);
+            repaint(QRectF(dot, dot), 1.0);
         }
     }
 

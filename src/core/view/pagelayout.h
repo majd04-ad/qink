@@ -39,6 +39,8 @@ public:
     // The canvas that holds every page: as wide as the widest, as high as all of them and the gaps
     // between them.
     QSize canvasSize() const;
+    // The largest zoom at which that canvas is no higher than height.
+    qreal largestZoom(int height) const;
 
 private:
     // The width of the widest page on the canvas.

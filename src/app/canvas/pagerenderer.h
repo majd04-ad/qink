@@ -141,7 +141,9 @@ public:
 
     // Paints a stroke being drawn straight onto a page's buffer, at the buffer's zoom. Results
     // asked for before are not laid over it.
-    void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, bool last);
+    void paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke);
+    // Its newest segment alone, at each pen move, as Stroke::paintNewestSegment().
+    void paintNewestSegment(size_t pageNum, const QInkDoc::Stroke &stroke, qreal dashOffset);
     // Paints the elements appended to a page since a revision of it straight onto its buffer, as
     // paintStroke(): what a selection let go adds, shown before its region is drawn again.
     void paintAppended(size_t pageNum, quint64 sinceRevision);
@@ -183,6 +185,9 @@ private:
     void noteLaid(size_t pageNum, QRectF area, quint64 sequence);
     // Painted straight onto a page's buffer: newer than every result asked for so far.
     void noteDrawn(size_t pageNum, QRectF area);
+    // Paints on a page's buffer, if it has one, what is within bounds of the page and a pen's width.
+    template<typename Paint>
+    void paintOnBuffer(size_t pageNum, const QRectF &bounds, qreal penWidth, const Paint &paint);
     // Paints elements of a page from first on, meeting the area of its buffer (all if empty).
     QRectF paintElements(size_t pageNum, size_t first, qreal zoom, QRectF area);
     void forgetPage(size_t pageNum); // its regions, results held and laid

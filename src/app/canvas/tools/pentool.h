@@ -50,6 +50,7 @@ private:
     QPointF m_previousMousePos;
     qreal m_previousPressure = 0.0;
     QInkDoc::Stroke m_stroke;
+    qreal m_dashOffset = 0.0; // where its line pattern is at its end
     std::vector<QInkDoc::Stroke> m_finishedStrokes;
     // After a zoom, the pen's next position starts a new stroke.
     bool m_startAtNextMove = false;

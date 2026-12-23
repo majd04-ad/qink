@@ -340,6 +340,11 @@ private:
     void handlePointer(const PointerEvent &event);
     // A press with no gesture going on: does what its button is mapped to, or starts a gesture.
     void handlePress(const PointerEvent &event, const ToolEvent &toolEvent);
+    // The modifier keys held, asked of the system if ask, else at most as often as it takes to
+    // follow them during a gesture.
+    Qt::KeyboardModifiers modifiersNow(bool ask);
+    // The canvas as large as its pages now are, at a smaller zoom if that is too large for a widget.
+    void fitCanvas();
     // Starts a gesture with the tool lent, or else the current tool, and presses it.
     void startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent);
     // Ends the gesture under way, if any, where the pen was last seen.
@@ -505,6 +510,7 @@ private:
 
     qreal m_zoom;
     qreal m_maxZoom = MAX_ZOOM;
+    bool m_zoomBounded = false; // the last zoom asked for was larger than a document this long can have
 
     QString m_statusText;
 
@@ -547,6 +553,9 @@ private:
     Glide m_glide;
     class FrameClock *m_frameClock;
     QElapsedTimer m_elapsed;
+    Qt::KeyboardModifiers m_modifiers;
+    Qt::KeyboardModifiers m_knownModifiers; // what Qt knew of them when the system was asked
+    QElapsedTimer m_modifiersAsked;
     std::function<qint64()> m_clock;
     QPoint m_glideApplied; // how far the glide has moved the view so far, in whole pixels
     bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing

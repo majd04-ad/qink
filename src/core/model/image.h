@@ -17,7 +17,7 @@ class Image : public Element
 public:
     explicit Image(QPointF position);
 
-    void paint(QPainter &painter, qreal zoom, bool last = false) const override;
+    void paint(QPainter &painter, qreal zoom) const override;
     void toXml(QXmlStreamWriter &writer) const override;
     bool fromXml(QXmlStreamReader &reader) override;
     std::unique_ptr<Element> clone() const override;

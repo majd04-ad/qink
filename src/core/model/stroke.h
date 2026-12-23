@@ -23,7 +23,13 @@ namespace QInkDoc
 struct Stroke : public Element {
 public:
     Stroke();
-    void paint(QPainter &painter, qreal zoom, bool last = false) const override;
+    void paint(QPainter &painter, qreal zoom) const override;
+    // The newest segment alone, for a stroke being drawn: at the same cost however long the stroke
+    // is. dashOffset: where the line pattern is at the segment's start, the sum of newestDashes()
+    // over the segments before it.
+    void paintNewestSegment(QPainter &painter, qreal zoom, qreal dashOffset) const;
+    // How far the newest segment takes the line pattern: its length in widths of itself.
+    qreal newestDashes() const;
     void toXml(QXmlStreamWriter &writer) const override;
     bool fromXml(QXmlStreamReader &reader) override;
     std::unique_ptr<Element> clone() const override;

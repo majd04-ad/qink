@@ -29,6 +29,7 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 
 using QInkDoc::Stroke;
@@ -574,6 +575,8 @@ private slots:
     void manyStrokesWrittenMeanwhileAreDrawnNotPainted();
     void bufferOfAnotherPageSizeIsNotPaintedOn();
     void inkStaysPutWhileDrawing_data();
+    void dashedPenLooksAsItWillWhileItDraws();
+    void penIsNotSlowerInALongDocument();
     void inkStaysPutWhileDrawing();
     void inkStaysPutAsTheViewScrolls();
     void penRepaintsAllItPaints_data();
@@ -1616,7 +1619,7 @@ void TestDrawing::olderResultNeverCoversInkPaintedOnThePage()
     regions.page().removeElementAt(regions.page().elements().size() - 2); // erased: appends not known
     regions.renderer.renderDirty(regions.settings);
     auto red = lineOf({200, 280}, {200, 320}, Qt::red);
-    regions.renderer.paintStroke(0, *red, false); // as the pen paints it
+    regions.renderer.paintStroke(0, *red); // as the pen paints it
     regions.page().appendElement(std::move(red));
     regions.renderer.renderDirty(regions.settings);
     regions.renderer.take(older);
@@ -1801,6 +1804,61 @@ int screenApart(const QImage &a, const QImage &b, int limit, const QImage &c = {
     return count;
 }
 
+}
+
+void TestDrawing::penIsNotSlowerInALongDocument()
+{
+    // A pen move and the repaint under it: the pages out of view cost next to nothing. With 3,000
+    // pages it took 20 ms, longer than the screen shows a frame.
+    QInkDoc::Document document;
+    document.pages.clear();
+    for (int i = 0; i < 3000; ++i) {
+        document.pages.push_back(QInkDoc::Page());
+    }
+    Canvas canvas(std::move(document));
+    canvas.widget->zoomTo(1.0);
+    canvas.scrollTo(1500);
+    QTRY_VERIFY(canvas.visibleSharp());
+    QCoreApplication::processEvents();
+    const QPointF from = canvas.middleOfView();
+    canvas.mouse(QEvent::MouseButtonPress, from);
+    qint64 best = std::numeric_limits<qint64>::max();
+    for (int i = 1; i <= 30; ++i) {
+        QElapsedTimer timer;
+        timer.start();
+        const QPointF pos = from + QPointF(5 * i, 2 * i);
+        canvas.mouse(QEvent::MouseMove, pos);
+        canvas.widget->repaint(QRect(pos.toPoint() - QPoint(20, 20), QSize(41, 41)));
+        best = std::min(best, timer.nsecsElapsed());
+    }
+    canvas.mouse(QEvent::MouseButtonRelease, from + QPointF(150, 60));
+    QVERIFY2(best < 5000000, qPrintable(QStringLiteral("%1 ms").arg(best / 1e6)));
+}
+
+void TestDrawing::dashedPenLooksAsItWillWhileItDraws()
+{
+    // The dashes run on from one move of the pen to the next, as they do in the finished stroke,
+    // and start afresh with the next stroke. Nor does lifting the pen show them otherwise for a
+    // moment, darker at their edges, until the page is drawn again.
+    Canvas canvas((QInkDoc::Document()));
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setPenPattern(QInkDoc::dashLinePattern);
+    canvas.widget->setPenWidth(3.0);
+    QTRY_VERIFY(canvas.visibleSharp());
+    for (const int y : {100, 200}) {
+        canvas.mouse(QEvent::MouseButtonPress, QPointF(100, y));
+        for (int i = 1; i <= 40; ++i) {
+            canvas.mouse(QEvent::MouseMove, QPointF(100 + 7 * i, y));
+        }
+        const QImage during = onScreen(canvas);
+        const quint64 sequence = canvas.widget->drawQueue().nextSequence();
+        canvas.mouse(QEvent::MouseButtonRelease, QPointF(380, y));
+        QCOMPARE(screenApart(during, onScreen(canvas), 48), 0);
+        // The same once the page is drawn again, with the whole stroke.
+        QTRY_VERIFY(canvas.widget->drawQueue().nextSequence() > sequence);
+        QTRY_COMPARE(canvas.widget->drawQueue().unfinished(), 0);
+        QCOMPARE(screenApart(during, onScreen(canvas), 48), 0);
+    }
 }
 
 void TestDrawing::inkStaysPutWhileDrawing_data()

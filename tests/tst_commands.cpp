@@ -500,6 +500,9 @@ private Q_SLOTS:
     void pageChangedOutOfViewIsDrawnWhenItComesIntoView();
     void eraserThatErasesNothingIsNoUndoStep();
     void eraserReachesAsFarAsItsCursor_data();
+    void longDocumentZoomsNoFurtherThanItsLastPageShows();
+    void pagesAddedAtTheLargestZoomCanBeReached();
+    void shiftPressedDuringADragIsSeen();
     void eraserReachesAsFarAsItsCursor();
     void eraserCutsAGapAsWideAsItsCursor_data();
     void eraserCutsAGapAsWideAsItsCursor();
@@ -1284,6 +1287,112 @@ void TestCommands::eraserThatErasesNothingIsNoUndoStep()
     }
     canvas.stack().redo();
     QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+}
+
+namespace
+{
+
+QInkDoc::Document tallPages(int count)
+{
+    QInkDoc::Document document;
+    document.pages.clear();
+    for (int i = 0; i < count; ++i) {
+        QInkDoc::Page page;
+        page.setWidth(100);
+        page.setHeight(QInkDoc::Page::MaxSide);
+        document.pages.push_back(page);
+    }
+    return document;
+}
+
+}
+
+void TestCommands::longDocumentZoomsNoFurtherThanItsLastPageShows()
+{
+    // A canvas can be 16,777,215 pixels high: taller, its last pages could not be seen. The zoom
+    // stops before, and says so.
+    Canvas canvas{QString()};
+    canvas.widget->setDocument(tallPages(200)); // 2,880,000 points
+    canvas.widget->zoomTo(5.0);
+    QCOMPARE(canvas.widget->zoom(), 5.0);
+    QCOMPARE(canvas.widget->statusText(), QString());
+    canvas.widget->zoomTo(8.0);
+    QVERIFY(canvas.widget->zoom() > 5.7);
+    QCOMPARE(canvas.widget->height(), canvas.widget->pageLayout().canvasSize().height()); // not cut
+    QVERIFY(canvas.widget->statusText().contains(QStringLiteral("too long")));
+    canvas.widget->pageLast();
+    QCOMPARE(canvas.widget->currentPage(), size_t(199));
+    const qreal largest = canvas.widget->zoom();
+    canvas.widget->zoomIn();
+    QCOMPARE(canvas.widget->zoom(), largest);
+    QVERIFY(!canvas.widget->statusText().isEmpty());
+    canvas.widget->zoomOut();
+    QVERIFY(canvas.widget->zoom() < largest);
+    QCOMPARE(canvas.widget->statusText(), QString());
+    // A short document zooms as far as ever.
+    canvas.widget->setDocument(QInkDoc::Document());
+    canvas.widget->zoomTo(20.0);
+    QCOMPARE(canvas.widget->zoom(), MAX_ZOOM);
+    QCOMPARE(canvas.widget->statusText(), QString());
+}
+
+void TestCommands::pagesAddedAtTheLargestZoomCanBeReached()
+{
+    Canvas canvas{QString()};
+    canvas.widget->setDocument(tallPages(120));
+    canvas.widget->zoomTo(10.0);
+    const qreal before = canvas.widget->zoom();
+    canvas.widget->pageLast();
+    for (int i = 0; i < 5; ++i) {
+        canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), canvas.document().pages.size()));
+        const size_t added = canvas.document().pages.size() - 1;
+        canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(),
+                                                          static_cast<int>(added),
+                                                          QSizeF(100, QInkDoc::Page::MaxSide),
+                                                          Qt::white,
+                                                          QInkDoc::PageBackground()));
+    }
+    QVERIFY(canvas.widget->zoom() < before);
+    QCOMPARE(canvas.widget->height(), canvas.widget->pageLayout().canvasSize().height());
+    canvas.widget->pageLast();
+    QCOMPARE(canvas.widget->currentPage(), size_t(124));
+}
+
+void TestCommands::shiftPressedDuringADragIsSeen()
+{
+    // And let go again: the shape follows at the next move.
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(Widget::Tool::RECT);
+    const auto drag = [&](bool shiftAtTheEnd) {
+        canvas.pen(QEvent::MouseButtonPress, {100, 100});
+        canvas.pen(QEvent::MouseMove, {150, 200});
+        QTest::keyPress(canvas.widget, Qt::Key_Shift, Qt::ShiftModifier);
+        canvas.pen(QEvent::MouseMove, {160, 220});
+        if (!shiftAtTheEnd) {
+            QTest::keyRelease(canvas.widget, Qt::Key_Shift);
+        }
+        canvas.pen(QEvent::MouseMove, {170, 230});
+        canvas.pen(QEvent::MouseButtonRelease, {170, 230});
+        if (shiftAtTheEnd) {
+            QTest::keyRelease(canvas.widget, Qt::Key_Shift);
+        }
+        return canvas.stroke(0, canvas.page().elements().size() - 1)->points.boundingRect().size();
+    };
+    QCOMPARE(drag(true), QSizeF(130, 130));
+    QCOMPARE(drag(false), QSizeF(70, 130));
+
+    // At once, not only as the pen lifts: the eraser takes the next stroke whole.
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.draw({{300, 300}, {400, 300}});
+    const size_t count = canvas.page().elements().size();
+    canvas.widget->setCurrentTool(Widget::Tool::ERASER);
+    canvas.pen(QEvent::MouseButtonPress, {350, 250});
+    QTest::keyPress(canvas.widget, Qt::Key_Shift, Qt::ShiftModifier);
+    canvas.pen(QEvent::MouseMove, {350, 300});
+    QTest::keyRelease(canvas.widget, Qt::Key_Shift);
+    canvas.pen(QEvent::MouseButtonRelease, {350, 300});
+    QCOMPARE(canvas.page().elements().size(), count - 1);
 }
 
 void TestCommands::eraserReachesAsFarAsItsCursor_data()

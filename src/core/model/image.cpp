@@ -93,10 +93,8 @@ Image::Image(QPointF position)
     m_transform = transform;
 }
 
-void Image::paint(QPainter &painter, qreal zoom, bool last) const
+void Image::paint(QPainter &painter, qreal zoom) const
 {
-    (void)last;
-
     QTransform oldTransform = painter.transform();
     QTransform newTransform = QInk::reallyScaleTransform(m_transform, zoom);
     painter.setTransform(newTransform, true);

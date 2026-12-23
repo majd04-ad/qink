@@ -23,7 +23,7 @@ public:
     {
     }
 
-    virtual void paint(QPainter &painter, qreal zoom, bool last = false) const = 0;
+    virtual void paint(QPainter &painter, qreal zoom) const = 0;
     virtual void toXml(QXmlStreamWriter &writer) const = 0;
     // Reads the element the reader is at, up to its end. False if something in it could not be used
     // and was put right or left out.

@@ -4,6 +4,7 @@
 #include "core/view/pagelayout.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace QInkDoc
 {
@@ -64,6 +65,17 @@ QPointF PageLayout::toPage(QPointF canvasPos, size_t pageNum) const
 QPointF PageLayout::toCanvas(QPointF pagePos, size_t pageNum) const
 {
     return QPointF(pagePos.x() * m_zoom + pageLeft(pageNum), pagePos.y() * m_zoom + pageTop(pageNum));
+}
+
+qreal PageLayout::largestZoom(int height) const
+{
+    qreal points = 0.0;
+    qreal fixed = 0.0; // whatever the zoom: the gaps, and what rounding each page up may add
+    for (const Page &page : m_document.pages) {
+        points += page.height();
+        fixed += PageGap + 1.0;
+    }
+    return points > 0.0 ? std::max(0.0, (height - fixed) / points) : std::numeric_limits<qreal>::max();
 }
 
 QSize PageLayout::canvasSize() const

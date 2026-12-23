@@ -23,7 +23,32 @@ Stroke::Stroke()
 {
 }
 
-void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
+void Stroke::paintNewestSegment(QPainter &painter, qreal zoom, qreal dashOffset) const
+{
+    const qsizetype last = points.size() - 1;
+    if (last < 1) {
+        return;
+    }
+    QPen pen;
+    pen.setColor(color);
+    if (pattern != solidLinePattern) {
+        pen.setDashPattern(pattern);
+        pen.setDashOffset(dashOffset);
+    }
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setWidthF(zoom * penWidth * (pressures.at(last - 1) + pressures.at(last)) / 2.0);
+    painter.setPen(pen);
+    painter.drawLine(zoom * points.at(last - 1), zoom * points.at(last));
+}
+
+qreal Stroke::newestDashes() const
+{
+    const qsizetype last = points.size() - 1;
+    const qreal width = last < 1 ? 0.0 : penWidth * (pressures.at(last - 1) + pressures.at(last)) / 2.0;
+    return width > 0.0 ? QLineF(points.at(last - 1), points.at(last)).length() / width : 0.0;
+}
+
+void Stroke::paint(QPainter &painter, qreal zoom) const
 {
     if (points.length() == 1) {
         QRectF pointRect(zoom * points[0], QSizeF(0, 0));
@@ -41,20 +66,19 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
         // A see-through stroke of one width, such as a highlighter stroke, is drawn as one line:
         // drawn segment by segment, it would be darker where the segments overlap. So is a stroke
         // of one width with flat or square ends, which only its two ends have.
-        const bool asOneLine = !last && (color.alpha() < 255 || capStyle != Qt::RoundCap) && std::all_of(pressures.cbegin(), pressures.cend(), [this](qreal p) {
-            return p == pressures.first();
-        });
-        const bool filled = fill >= 0 && !last;
+        const bool asOneLine = (color.alpha() < 255 || capStyle != Qt::RoundCap) && std::all_of(pressures.cbegin(), pressures.cend(), [this](qreal p) {
+                                   return p == pressures.first();
+                               });
+        const bool filled = fill >= 0;
         if (filled && color.alpha() < 255) {
             paintSeeThroughFilled(painter, zoom);
             return;
         }
         // A solid stroke with round ends is filled as its outline: quicker than a line per segment
-        // by far, and one shape where it is see-through. The pen's newest segment
-        // (last) is drawn alone, as before. In a PDF the segments stay lines: a viewer draws
+        // by far, and one shape where it is see-through. In a PDF the segments stay lines: a viewer draws
         // their round ends truly round at any zoom, and the file stays small.
         const bool toPdf = painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Pdf;
-        if (!last && !toPdf && pattern == solidLinePattern && capStyle == Qt::RoundCap) {
+        if (!toPdf && pattern == solidLinePattern && capStyle == Qt::RoundCap) {
             QPolygonF zoomed;
             QVector<qreal> widths;
             zoomed.reserve(points.size());
@@ -110,7 +134,7 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
         if (filled) {
             paintFill(painter, zoomed);
         }
-        if (!last && !asOneLine && capStyle != Qt::RoundCap) {
+        if (!asOneLine && capStyle != Qt::RoundCap) {
             paintSegmentsWithEnds(painter, pen, zoom);
             return;
         }
@@ -131,11 +155,7 @@ void Stroke::paint(QPainter &painter, qreal zoom, bool last) const
             }
             pen.setWidthF(tmpPenWidth);
             painter.setPen(pen);
-            if (last == false) {
-                painter.drawLine(zoom * points.at(j - 1), zoom * points.at(j));
-            } else if (last == true && j == points.length() - 1) {
-                painter.drawLine(zoom * points.at(j - 1), zoom * points.at(j));
-            }
+            painter.drawLine(zoom * points.at(j - 1), zoom * points.at(j));
 
             if (tmpPenWidth != 0)
                 dashOffset += 1.0 / tmpPenWidth * (QLineF(zoom * points.at(j - 1), zoom * points.at(j))).length();

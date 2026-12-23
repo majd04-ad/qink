@@ -741,22 +741,38 @@ void PageRenderer::renderDirty(const Settings &settings)
     }
 }
 
-void PageRenderer::paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke, bool last)
+template<typename Paint>
+void PageRenderer::paintOnBuffer(size_t pageNum, const QRectF &bounds, qreal penWidth, const Paint &paint)
 {
     const qreal zoom = bufferZoom(pageNum);
     if (zoom <= 0.0) {
         return; // out of view: rendered whole, with the stroke, when it comes into view
     }
-    QPainter painter;
-    painter.begin(&m_buffers[pageNum]);
+    QPainter painter(&m_buffers[pageNum]);
     painter.setRenderHints(RenderHints);
-    stroke.paint(painter, zoom, last);
+    paint(painter, zoom);
     painter.end();
-    // Its last segment alone at each pen move: not the whole stroke, which grows as it is written.
-    const qsizetype count = stroke.points.size();
-    const QRectF bounds = last && count >= 2 ? QRectF(stroke.points[count - 2], stroke.points[count - 1]).normalized() : stroke.boundingRect();
-    const qreal pad = stroke.penWidth * zoom + 2.0;
+    const qreal pad = penWidth * zoom + 2.0;
     noteDrawn(pageNum, QRectF(bounds.topLeft() * zoom, bounds.bottomRight() * zoom).adjusted(-pad, -pad, pad, pad));
+}
+
+void PageRenderer::paintStroke(size_t pageNum, const QInkDoc::Stroke &stroke)
+{
+    paintOnBuffer(pageNum, stroke.boundingRect(), stroke.penWidth, [&stroke](QPainter &painter, qreal zoom) {
+        stroke.paint(painter, zoom);
+    });
+}
+
+void PageRenderer::paintNewestSegment(size_t pageNum, const QInkDoc::Stroke &stroke, qreal dashOffset)
+{
+    const qsizetype count = stroke.points.size();
+    if (count < 2) {
+        return;
+    }
+    const QRectF bounds = QRectF(stroke.points.at(count - 2), stroke.points.at(count - 1)).normalized();
+    paintOnBuffer(pageNum, bounds, stroke.penWidth, [&stroke, dashOffset](QPainter &painter, qreal zoom) {
+        stroke.paintNewestSegment(painter, zoom, dashOffset);
+    });
 }
 
 void PageRenderer::paintAppended(size_t pageNum, quint64 sinceRevision)
