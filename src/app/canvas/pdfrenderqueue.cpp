@@ -3,7 +3,6 @@
 
 #include "app/canvas/pdfrenderqueue.h"
 
-#include <QCoreApplication>
 #include <QThread>
 
 #include <algorithm>
@@ -228,7 +227,7 @@ void PdfRenderQueue::run()
             image = reader->render(request.pageIndex, request.size, &m_abort);
         }
         ++m_rendered;
-        if (QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread()) {
+        if (QThread::currentThread() == thread()) {
             ++m_renderedOnMainThread;
         }
 

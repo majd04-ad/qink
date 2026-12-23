@@ -3,7 +3,6 @@
 
 #include "app/canvas/pagedrawqueue.h"
 
-#include <QCoreApplication>
 #include <QThread>
 
 #include <algorithm>
@@ -136,7 +135,7 @@ void PageDrawQueue::work()
             job->started = true;
             ++m_running;
         }
-        if (QThread::currentThread() == QCoreApplication::instance()->thread()) {
+        if (QThread::currentThread() == thread()) {
             ++m_drawnOnMainThread;
         }
         QImage image;

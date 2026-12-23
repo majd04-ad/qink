@@ -6,9 +6,22 @@ set(QINK_TEST_LOGS "${CMAKE_BINARY_DIR}/test-logs")
 file(MAKE_DIRECTORY "${QINK_TEST_LOGS}")
 # A program that hangs (a dialog nobody answers) fails by itself. Sanitizer builds need longer.
 set(QINK_TEST_TIMEOUT 300 CACHE STRING "Seconds a test program may take")
-# Runs a test program on the offscreen platform, so that no display is needed. Where it can, each run
-# has a home of its own, where Qt's test mode keeps the settings: runs side by side do not see each
-# other's.
+# Gives a test its environment and time limit. Where it can, each run has a home of its own, where
+# Qt's test mode keeps the settings: runs side by side do not see each other's.
+function(qink_test_environment name executable environment)
+  if(WIN32 OR APPLE)
+    # There the settings are in the user's folder whatever HOME says: never two runs at once. On macOS
+    # test mode finds its folder by HOME: with another, it would use the user's own settings.
+    set_tests_properties(${name} PROPERTIES RESOURCE_LOCK ${executable}_settings)
+  else()
+    set(home "${CMAKE_BINARY_DIR}/test-homes/${name}")
+    file(MAKE_DIRECTORY "${home}")
+    list(APPEND environment "HOME=${home}")
+  endif()
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${environment}" TIMEOUT ${QINK_TEST_TIMEOUT})
+endfunction()
+
+# Runs a test program on the offscreen platform, so that no display is needed.
 # scale: of the display. Scaled runs get a screen large enough for the tests' windows: Qt delivers
 # no touch outside the screen, and the usual one is 800 x 800 pixels whatever the scale.
 function(qink_test_run name executable scale)
@@ -21,16 +34,7 @@ function(qink_test_run name executable scale)
     # By its name in the working directory: a Windows path has a colon, which ends the option.
     set(environment "QT_QPA_PLATFORM=offscreen:configfile=largescreen.json;QT_SCALE_FACTOR=${scale}")
   endif()
-  if(WIN32 OR APPLE)
-    # There the settings are in the user's folder whatever HOME says: never two runs at once. On macOS
-    # test mode finds its folder by HOME: with another, it would use the user's own settings.
-    set_tests_properties(${name} PROPERTIES RESOURCE_LOCK ${executable}_settings)
-  else()
-    set(home "${CMAKE_BINARY_DIR}/test-homes/${name}")
-    file(MAKE_DIRECTORY "${home}")
-    list(APPEND environment "HOME=${home}")
-  endif()
-  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${environment}" TIMEOUT ${QINK_TEST_TIMEOUT})
+  qink_test_environment(${name} ${executable} "${environment}")
 endfunction()
 
 # Adds a Qt Test executable tests/<name>.cpp linked against the given libraries,
@@ -75,3 +79,13 @@ foreach(percent 125 150 175 200)
 endforeach()
 qink_test_run(tst_drawing_scaled125 tst_drawing 1.25)
 qink_test_run(tst_drawing_scaled150 tst_drawing 1.5)
+
+# QInk from start to end, run as a program: a crash as it ends shows in its exit status only.
+add_executable(tst_quit tst_quit.cpp)
+target_link_libraries(tst_quit PRIVATE QInkApp)
+target_sources(tst_quit PRIVATE cursors.qrc)
+qink_target_defaults(tst_quit)
+foreach(mode drawing windows)
+  add_test(NAME tst_quit_${mode} COMMAND tst_quit ${mode})
+  qink_test_environment(tst_quit_${mode} tst_quit "QT_QPA_PLATFORM=offscreen")
+endforeach()

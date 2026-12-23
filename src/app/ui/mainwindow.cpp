@@ -1468,9 +1468,9 @@ void MainWindow::openFromSystem(const QString &fileName)
     if (window->loadFile(fileName)) {
         window->updateGUI();
         if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
-            app->mainWindows.append(window.get());
+            app->addWindow(window.get());
         }
-        window.release(); // closing it ends it
+        window.release(); // deleted once closed
     } else if (!window->wasCancelled()) {
         QMessageBox::warning(nullptr, tr("Open File"), tr("Couldn't open file"));
     }
@@ -2093,10 +2093,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         // QInk's TabletApplication keeps a list of its windows (other applications, such as
         // the tests', don't).
         if (auto myApp = dynamic_cast<TabletApplication *>(qApp)) {
-            myApp->mainWindows.removeOne(this);
-            if (myApp->mainWindows.isEmpty()) {
-                QGuiApplication::exit(0); // fix for calling closeEvent twice, see https://bugreports.qt.io/browse/QTBUG-43344
-            }
+            myApp->windowClosed(this);
         }
     } else {
         event->ignore();
@@ -2117,8 +2114,8 @@ bool MainWindow::maybeSave()
                                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
         if (ret == QMessageBox::Save) {
             return saveFile(SaveWait::Yes);
-        } else if (ret == QMessageBox::Cancel) {
-            return false;
+        } else if (ret != QMessageBox::Discard) {
+            return false; // cancelled, or closed without an answer as the system ends QInk
         }
         // Done once the document goes: until then it may stay, as when opening is cancelled.
         m_discardAsked = true;
@@ -2247,7 +2244,7 @@ void MainWindow::newWindow()
 {
     MainWindow *window = new MainWindow();
     if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
-        app->mainWindows.append(window);
+        app->addWindow(window);
     }
     window->show();
 }
@@ -2270,7 +2267,7 @@ void MainWindow::cloneWindow()
     window->m_autosave->documentShown();
 
     if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
-        app->mainWindows.append(window);
+        app->addWindow(window);
     }
 }
 
@@ -2433,9 +2430,9 @@ void MainWindow::offerRecovery(MainWindow *first)
         }
         window->updateGUI();
         if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
-            app->mainWindows.append(window.get());
+            app->addWindow(window.get());
         }
-        window.release(); // closing it ends it
+        window.release(); // deleted once closed
     }
     if (!unreadable.isEmpty()) {
         QMessageBox::warning(

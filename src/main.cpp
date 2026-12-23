@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/input/tabletapplication.h"
-#include "app/ui/mainwindow.h"
 #include <QCommandLineParser>
-#include <QMessageBox>
+#include <QIcon>
 
 int main(int argc, char *argv[])
 {
@@ -20,22 +19,5 @@ int main(int argc, char *argv[])
 
     parser.process(a);
 
-    const QStringList args = parser.positionalArguments();
-
-    MainWindow *w = new MainWindow();
-    a.mainWindows.append(w);
-
-    // Shown first, so that what opening the file asks has a window to belong to.
-    w->show();
-    if (args.size() == 1) {
-        if (!w->loadFile(args.at(0)) && !w->wasCancelled()) {
-            QMessageBox errMsgBox;
-            errMsgBox.setText("Couldn't open file");
-            errMsgBox.exec();
-        }
-    }
-    w->updateGUI();
-    MainWindow::offerRecovery(w);
-
-    return a.exec();
+    return a.run(parser.positionalArguments());
 }
