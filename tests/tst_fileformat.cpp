@@ -23,6 +23,7 @@
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "failedwrites.h"
 #include "pagesummary.h"
 #include "pdffixtures.h"
 #include "version.h"
@@ -1025,18 +1026,39 @@ void TestFileFormat::picturesKeepTheirFileData()
     QCOMPARE(savedEntries(fileName)[name], jpeg);
 }
 
-// A save that cannot be written says so, and leaves the file as it was.
+// A save whose write stops part way, as on a full disk, says so, and leaves the file as it was.
 void TestFileFormat::failedSaveKeepsTheFile()
 {
-    if (!QFileInfo::exists(QStringLiteral("/dev/full"))) {
-        QSKIP("needs /dev/full, a device that is always full");
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    const QByteArray before = "what was there";
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(before), before.size());
     }
     Document doc;
     QVERIFY(doc.loadQInk(dataFile(QStringLiteral("MrWriter.moj"))));
     doc.setDocumentChanged(true);
-    QVERIFY(!doc.saveQInk(QStringLiteral("/dev/full")));
+    bool saved = true;
+    {
+        const FileSizeLimit limit(100);
+        QVERIFY(limit.isSet());
+        saved = doc.saveQInk(fileName);
+    }
+    QVERIFY(!saved);
     QVERIFY(doc.documentChanged());
     QCOMPARE(doc.docName(), QStringLiteral("MrWriter"));
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), before);
+    // Nor is the file it was written to first left behind.
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList(QStringLiteral("notes.qink")));
+#endif
 }
 
 void TestFileFormat::copyKeepsDocumentState()
@@ -3097,6 +3119,9 @@ void TestFileFormat::pdfExportFailureLeavesNoFile()
     auto unlock = qScopeGuard([&locked] {
         QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     });
+    if (canWriteInto(locked)) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
     const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({pdfPage(QSizeF(200, 300))}));
     Document doc;
     doc.pages.edit(0) = pageOn(opened, 0);

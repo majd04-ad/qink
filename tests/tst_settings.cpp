@@ -12,6 +12,7 @@
 #include "core/formats/recovery.h"
 #include "core/model/document.h"
 #include "core/model/stroke.h"
+#include "failedwrites.h"
 
 #include <QDir>
 #include <QFile>
@@ -400,6 +401,9 @@ void TestSettings::unwritableFolderAddFails()
     auto unlock = qScopeGuard([&locked] {
         QFile::setPermissions(locked, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     });
+    if (canWriteInto(locked)) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
     SnippetStore store(locked + QStringLiteral("/snippets"));
     QVERIFY(!store.add(strokeSelection(100, 100)));
     QVERIFY(store.snippets().isEmpty());
