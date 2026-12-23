@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/pdfexport.h"
-#include "core/formats/gzip.h"
 #include "core/formats/loadprogress.h"
 #include "core/formats/pdfexport_p.h"
 #include "core/formats/readthreads.h"
+#include "core/formats/safewrite.h"
 #include "core/logging.h"
 #include "core/model/document.h"
 
@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QPdfWriter>
 #include <QSaveFile>
+#include <QTemporaryFile>
 
 #include <qpdf/Buffer.hh>
 #include <qpdf/Pipeline.hh>
@@ -110,7 +111,7 @@ private:
 class FilePipeline : public Pipeline
 {
 public:
-    explicit FilePipeline(QSaveFile &file)
+    explicit FilePipeline(QIODevice &file)
         : Pipeline("QInk export", nullptr)
         , m_file(file)
     {
@@ -126,7 +127,7 @@ public:
     }
 
 private:
-    QSaveFile &m_file;
+    QIODevice &m_file;
 };
 
 // The notes of pages first to last (not included); std::nullopt if they cannot be drawn or stop
@@ -356,10 +357,13 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
 
     // Written as qpdf makes it, to a file beside fileName that takes its place once complete; on
     // a failure or cancel it is removed. Where no file can be made beside it, as in a folder
-    // that is read-only for all but this file, the file is written in place: opened only once
-    // qpdf writes, so that until then the file there is as it was.
+    // that is read-only for all but this file, it is written to a temporary file, and from there
+    // into the file in place.
     QSaveFile file(fileName);
-    file.setDirectWriteFallback(true);
+    QTemporaryFile elsewhere;
+    const auto notWritten = [&fail, &fileName](const QString &why) {
+        return fail(tr("%1 could not be written: %2").arg(QDir::toNativeSeparators(fileName), why));
+    };
     try {
         std::vector<std::unique_ptr<QPDF>> notesPdfs;
         std::vector<QPDFPageObjectHelper> notesPages;
@@ -416,10 +420,15 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
         }
 
         if (!file.open(QIODevice::WriteOnly)) {
-            return fail(tr("%1 could not be written: %2").arg(QDir::toNativeSeparators(fileName), file.errorString()));
+            if (!canReplaceInPlace(fileName)) {
+                return notWritten(file.errorString());
+            }
+            if (!elsewhere.open()) {
+                return notWritten(elsewhere.errorString());
+            }
         }
         QPDFWriter writer(out);
-        FilePipeline pipeline(file);
+        FilePipeline pipeline(elsewhere.isOpen() ? static_cast<QIODevice &>(elsewhere) : file);
         writer.setOutputPipeline(&pipeline);
         for (const std::unique_ptr<QPDF> &notesPdf : notesPdfs) {
             writer.setMinimumPDFVersion(notesPdf->getPDFVersion(), notesPdf->getExtensionLevel());
@@ -444,9 +453,16 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
     if (progress && progress->cancelled()) {
         return cancelled();
     }
-    // Flushed here: on a file written in place, commit() of Qt 6.8 and older ignores a failed flush.
-    if (!file.flush() || !file.commit()) {
-        return fail(tr("%1 could not be written: %2").arg(QDir::toNativeSeparators(fileName), file.errorString()));
+    if (elsewhere.isOpen()) {
+        QString why;
+        if (!elsewhere.flush()) {
+            return notWritten(elsewhere.errorString());
+        }
+        if (!replaceInPlace(fileName, elsewhere, &why)) {
+            return notWritten(why);
+        }
+    } else if (!file.commit()) {
+        return notWritten(file.errorString());
     }
     if (progress) {
         progress->setPart(0.97, 1.0);

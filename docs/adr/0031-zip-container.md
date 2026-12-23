@@ -7,6 +7,8 @@
 - Changed since: how large a file may be ([ADR 0036](0036-very-large-documents.md));
   at most 100,000 entries, also when writing, stored or deflated only, and
   entries outside `images/` and `pdfs/` are left alone ([ADR 0045](0045-document-version-8.md)).
+  Where no file can be made beside it, a file is written in place as
+  [ADR 0049](0049-writing-in-place.md) says.
   The format as it is now: [file-format.md](../file-format.md).
 
 ## Context

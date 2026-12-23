@@ -104,6 +104,9 @@ private:
     // save, remove, discard or begin is not written after it.
     void newGeneration();
     void writeWaiting(quint64 generation);
+    bool writeCopy(const Document &snapshot, LoadProgress *progress);
+    // The copy, before the file is written in place; false, logged, if it could not be written.
+    bool keepBeforeInPlace(const Document &snapshot);
     void takeFingerprint(const QString &original);
 
     QString m_folder;

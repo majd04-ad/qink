@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/recoverywriter.h"
-#include "core/formats/gzip.h"
+#include "core/formats/safewrite.h"
 #include "core/logging.h"
 
 #include <QDir>
@@ -115,11 +115,7 @@ void Writer::writeWaiting(quint64 generation)
         waiting.swap(m_waiting);
         m_copyUnderWay = &progress; // under the same lock: a newer generation stops it
     }
-    if (!m_copy) {
-        m_copy = std::make_unique<Copy>(m_folder, m_docName, QDateTime::currentDateTime());
-    }
-    const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc(), waiting->snapshot.wouldLoseBySaving()};
-    const bool done = m_copy->write(waiting->snapshot, info, &progress);
+    const bool done = writeCopy(waiting->snapshot, &progress);
     {
         const std::lock_guard lock(m_mutex);
         m_copyUnderWay = nullptr;
@@ -139,6 +135,24 @@ void Writer::writeWaiting(quint64 generation)
         qCWarning(lcDocument) << "Could not write the recovery copy" << m_copy->path();
         emit failed(tr("Could not keep a copy of unsaved changes in %1").arg(QDir::toNativeSeparators(m_folder)));
     }
+}
+
+bool Writer::writeCopy(const Document &snapshot, LoadProgress *progress)
+{
+    if (!m_copy) {
+        m_copy = std::make_unique<Copy>(m_folder, m_docName, QDateTime::currentDateTime());
+    }
+    const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc(), snapshot.wouldLoseBySaving()};
+    return m_copy->write(snapshot, info, progress);
+}
+
+bool Writer::keepBeforeInPlace(const Document &snapshot)
+{
+    const bool kept = writeCopy(snapshot, nullptr);
+    if (!kept) {
+        qCWarning(lcDocument) << "Could not write the recovery copy" << m_copy->path() << "before saving in place";
+    }
+    return kept;
 }
 
 void Writer::remove()
@@ -180,7 +194,20 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool s
             emit saveProgress(id, percent);
         };
         const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
-        const bool ok = data && writeFileSafely(fileName, *data);
+        // Written in place, the file is neither old nor new for a moment: a crash then finds this
+        // copy. It goes once the file has it all, or has what it had and no copy was here before.
+        const bool hadCopy = m_copy && m_copy->exists();
+        bool kept = false;
+        bool undone = false;
+        const bool ok = data && writeFileSafely(fileName, *data, [&](InPlace what) {
+                            if (what == InPlace::Begins) {
+                                kept = keepBeforeInPlace(*held);
+                            }
+                            undone = what == InPlace::Undone;
+                        });
+        if (kept && (ok || (undone && !hadCopy))) {
+            m_copy->remove();
+        }
         const std::optional<FileState> state = ok ? fileState(fileName) : std::nullopt;
         if (!ok && !progress.stoppedForSize) {
             qCWarning(lcDocument) << "Could not save" << fileName;

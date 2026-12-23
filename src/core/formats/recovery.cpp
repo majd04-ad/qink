@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/recovery.h"
-#include "core/formats/gzip.h"
+#include "core/formats/safewrite.h"
 #include "core/logging.h"
 #include "core/model/document.h"
 

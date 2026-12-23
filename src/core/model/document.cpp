@@ -12,6 +12,7 @@
 #include "core/formats/gzip.h"
 #include "core/formats/numbertext.h"
 #include "core/formats/readthreads.h"
+#include "core/formats/safewrite.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/strokepoints.h"
 #include "core/formats/xmlbounds.h"

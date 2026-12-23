@@ -4,8 +4,11 @@
 #ifndef FAILEDWRITES_H
 #define FAILEDWRITES_H
 
+#include <QByteArray>
+#include <QDir>
 #include <QFile>
 #include <QString>
+#include <QTemporaryDir>
 
 #ifndef Q_OS_WIN
 #include <csignal>
@@ -58,6 +61,47 @@ private:
     void (*m_handler)(int);
     rlimit m_before{};
     bool m_set = false;
+};
+
+// A folder in which no file can be made, holding one that can be written.
+class LockedFolder
+{
+public:
+    explicit LockedFolder(const QByteArray &content)
+        : m_path(m_dir.filePath(QStringLiteral("locked")))
+    {
+        m_ready = QDir().mkpath(m_path) && write(content) && QFile::setPermissions(m_path, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    }
+    ~LockedFolder()
+    {
+        QFile::setPermissions(m_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+    LockedFolder(const LockedFolder &) = delete;
+    LockedFolder &operator=(const LockedFolder &) = delete;
+
+    bool isReady() const
+    {
+        return m_ready;
+    }
+    QString path() const
+    {
+        return m_path;
+    }
+    QString file() const
+    {
+        return m_path + QStringLiteral("/notes.qink");
+    }
+
+private:
+    bool write(const QByteArray &content) const
+    {
+        QFile made(file());
+        return made.open(QIODevice::WriteOnly) && made.write(content) == content.size();
+    }
+
+    QTemporaryDir m_dir;
+    QString m_path;
+    bool m_ready = false;
 };
 #endif
 

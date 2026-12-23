@@ -1,6 +1,7 @@
 # 41. Exports on a thread, faster
 
-- Status: Accepted
+- Status: Accepted; how a file is written in place changed with
+  [ADR 0049](0049-writing-in-place.md)
 - Date: 2026-12-16
 
 ## Context

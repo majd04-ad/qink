@@ -4,7 +4,7 @@
 #include "app/ui/autosave.h"
 #include "app/canvas/widget.h"
 #include "app/ui/plaintext.h"
-#include "core/formats/gzip.h"
+#include "core/formats/safewrite.h"
 
 #include <QEventLoop>
 #include <QFileInfo>

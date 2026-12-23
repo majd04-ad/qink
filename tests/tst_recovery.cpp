@@ -186,6 +186,8 @@ private slots:
     void discardedCopyIsKeptAWeekFromItsDiscard_data();
     void discardedCopyIsKeptAWeekFromItsDiscard();
     void failedWriteKeepsTheCopyBefore();
+    void savingInPlaceKeepsACopyMeanwhile();
+    void failedSaveInPlaceLeavesNoCopyButTheOneBefore();
     void leftoverForFindsByOriginal();
     void claimedLeftoverIsNotOffered();
     void longNamesAreCut_data();
@@ -447,6 +449,85 @@ void TestRecovery::failedWriteKeepsTheCopyBefore()
     Document read;
     QVERIFY(read.loadQInk(copy.path()));
     QCOMPARE(read.pages[0].elements().size(), size_t(1));
+#endif
+}
+
+// A save that writes its file in place has a copy of it all beside it until the file is whole: the
+// folder for copies was made for one, and none is left.
+void TestRecovery::savingInPlaceKeepsACopyMeanwhile()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    const LockedFolder locked("what was there");
+    QVERIFY(locked.isReady());
+    if (canWriteInto(locked.path())) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
+    QTemporaryDir dir;
+    const QString copies = dir.filePath(QStringLiteral("recovery"));
+    Recovery::Writer writer(copies);
+    writer.begin(QStringLiteral("notes"), locked.file());
+    // Beside a file that can be replaced, none is needed.
+    writer.save(documentWithStrokes(3), dir.filePath(QStringLiteral("elsewhere.qink")), 1);
+    writer.finish();
+    QVERIFY(!QFile::exists(copies));
+    writer.save(documentWithStrokes(3), locked.file(), 2);
+    writer.finish();
+    writer.takeSaveResult();
+    const std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
+    QVERIFY(result);
+    QVERIFY(result->ok);
+    Document read;
+    QVERIFY(read.loadQInk(locked.file()));
+    QCOMPARE(read.pages[0].elements().size(), size_t(3));
+    QVERIFY(QFile::exists(copies));
+    QCOMPARE(QDir(copies).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList());
+#endif
+}
+
+// A save in place that fails puts the file back; the copy made for it goes too, unless there was
+// one before: that one now has what the file was to have.
+void TestRecovery::failedSaveInPlaceLeavesNoCopyButTheOneBefore()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    const LockedFolder locked("what was there");
+    QVERIFY(locked.isReady());
+    if (canWriteInto(locked.path())) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
+    QTemporaryDir dir;
+    // The copy keeps the PDF in a file of its own, so that each of its files is smaller than the
+    // one saved, and has room where that has none.
+    Document doc = documentWithPdf();
+    const QString whole = dir.filePath(QStringLiteral("whole.qink"));
+    QVERIFY(doc.saveQInk(whole));
+    const QString copies = dir.filePath(QStringLiteral("recovery"));
+    Recovery::Writer writer(copies);
+    writer.begin(QStringLiteral("notes"), locked.file());
+    const auto saveWithoutRoom = [&] {
+        const FileSizeLimit limit(static_cast<rlim_t>(QFileInfo(whole).size() - 1));
+        writer.save(doc, locked.file(), 1);
+        writer.finish();
+        const std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
+        return limit.isSet() && result && !result->ok;
+    };
+    const auto copiesThere = [&copies] {
+        return QDir(copies).entryList({QStringLiteral("*.qink")}, QDir::Files).size();
+    };
+    QVERIFY(saveWithoutRoom());
+    QFile file(locked.file());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("what was there"));
+    QVERIFY(QFile::exists(copies));
+    QCOMPARE(copiesThere(), 0);
+    writer.write(doc, 1);
+    writer.finish();
+    QCOMPARE(copiesThere(), 1);
+    QVERIFY(saveWithoutRoom());
+    QCOMPARE(copiesThere(), 1);
 #endif
 }
 

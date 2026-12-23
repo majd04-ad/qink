@@ -15,6 +15,7 @@
 #include "core/formats/pdfexport_p.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/readthreads.h"
+#include "core/formats/safewrite.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/xmlpieces.h"
 #include "core/formats/xopp.h"
@@ -260,6 +261,12 @@ private Q_SLOTS:
     void picturesStayAsTheyWere();
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
+    void saveInPlace_data();
+    void saveInPlace();
+    void failedSaveInPlaceKeepsTheFile_data();
+    void failedSaveInPlaceKeepsTheFile();
+    void nothingIsWrittenInPlaceOverWhatIsNoFile();
+    void failedExportInPlaceKeepsTheFile();
     void saveReplacesTheFileInOneStep();
     void exportPdfWritesEveryPage();
     void pdfStrokesKeepTheirSegments();
@@ -1155,6 +1162,123 @@ void TestFileFormat::failedSaveKeepsTheFile()
     // Nor is the file it was written to first left behind.
     QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList(QStringLiteral("notes.qink")));
 #endif
+}
+
+namespace
+{
+
+QByteArray contentOf(const QString &fileName)
+{
+    QFile file(fileName);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("not readable");
+}
+
+}
+
+void TestFileFormat::saveInPlace_data()
+{
+    QTest::addColumn<qsizetype>("before");
+    QTest::addColumn<qsizetype>("after");
+    QTest::newRow("longer") << qsizetype(1000) << qsizetype(200'000);
+    QTest::newRow("shorter") << qsizetype(200'000) << qsizetype(1000);
+    QTest::newRow("as long") << qsizetype(200'000) << qsizetype(200'000);
+    QTest::newRow("over an empty file") << qsizetype(0) << qsizetype(1000);
+    QTest::newRow("to an empty file") << qsizetype(1000) << qsizetype(0);
+}
+
+// Where no file can be made beside it, a file is written in place, and has all of the new content
+// and nothing of the old.
+void TestFileFormat::saveInPlace()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    QFETCH(qsizetype, before);
+    QFETCH(qsizetype, after);
+    const LockedFolder locked(QByteArray(before, 'a'));
+    QVERIFY(locked.isReady());
+    if (canWriteInto(locked.path())) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
+    QByteArray data(after, 'b');
+    for (qsizetype i = 0; i < after; i += 100) {
+        data[i] = char('0' + i / 100 % 10); // each part is where it belongs
+    }
+    QList<QInkDoc::InPlace> told;
+    QByteArray atBegin;
+    QVERIFY(QInkDoc::writeFileSafely(locked.file(), data, [&](QInkDoc::InPlace what) {
+        told.append(what);
+        atBegin = contentOf(locked.file());
+    }));
+    QCOMPARE(told, QList<QInkDoc::InPlace>{QInkDoc::InPlace::Begins});
+    QCOMPARE(atBegin, QByteArray(before, 'a'));
+    QVERIFY(contentOf(locked.file()) == data);
+#endif
+}
+
+void TestFileFormat::failedSaveInPlaceKeepsTheFile_data()
+{
+    QTest::addColumn<qsizetype>("before");
+    QTest::addColumn<qsizetype>("after");
+    QTest::addColumn<qsizetype>("room");
+    // The disk is full once the file grows.
+    QTest::newRow("longer") << qsizetype(1000) << qsizetype(200'000) << qsizetype(150'000);
+    // Writing over what is there fails part way.
+    QTest::newRow("as long") << qsizetype(200'000) << qsizetype(200'000) << qsizetype(150'000);
+    QTest::newRow("shorter") << qsizetype(200'000) << qsizetype(180'000) << qsizetype(150'000);
+}
+
+// A save in place that fails part way says so, and the file has what it had.
+void TestFileFormat::failedSaveInPlaceKeepsTheFile()
+{
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QFETCH(qsizetype, before);
+    QFETCH(qsizetype, after);
+    QFETCH(qsizetype, room);
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QByteArray old(before, 'a');
+    old.back() = 'z';
+    QVERIFY(PdfFixtures::write(fileName, old));
+    QByteArray data(after, 'b');
+    QBuffer content(&data);
+    QVERIFY(content.open(QIODevice::ReadOnly));
+    QList<QInkDoc::InPlace> told;
+    QString error;
+    bool written = true;
+    {
+        const FileSizeLimit limit(static_cast<rlim_t>(room));
+        QVERIFY(limit.isSet());
+        written = QInkDoc::replaceInPlace(fileName, content, &error, [&told](QInkDoc::InPlace what) {
+            told.append(what);
+        });
+    }
+    QVERIFY(!written);
+    QVERIFY(!error.isEmpty());
+    QVERIFY(contentOf(fileName) == old);
+    // Put back past the limit, the old end of the file cannot be: nothing says it was.
+    const bool pastTheLimit = before > room;
+    QCOMPARE(told.contains(QInkDoc::InPlace::Undone), !pastTheLimit);
+#endif
+}
+
+// A folder, a file not there and one that may not be written are not written in place.
+void TestFileFormat::nothingIsWrittenInPlaceOverWhatIsNoFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(!QInkDoc::canReplaceInPlace(dir.path()));
+    QVERIFY(!QInkDoc::writeFileSafely(dir.path(), "data"));
+    const QString missing = dir.filePath(QStringLiteral("missing/notes.qink"));
+    QVERIFY(!QInkDoc::canReplaceInPlace(missing));
+    QVERIFY(!QInkDoc::writeFileSafely(missing, "data"));
+    QBuffer content;
+    content.setData("data");
+    QVERIFY(content.open(QIODevice::ReadOnly));
+    const QString absent = dir.filePath(QStringLiteral("absent.qink"));
+    QVERIFY(!QInkDoc::replaceInPlace(absent, content));
+    QVERIFY(!QFile::exists(absent));
 }
 
 // Saving over a file writes a new one and gives it the name: at no moment does the name show half
@@ -3336,6 +3460,37 @@ void TestFileFormat::exportWhoseLastWriteFailsSaysSo()
     QVERIFY(!written);
     QVERIFY(!error.isEmpty());
     QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
+#endif
+}
+
+// An export in place that cannot be written whole leaves the PDF that was there.
+void TestFileFormat::failedExportInPlaceKeepsTheFile()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    const LockedFolder locked("the PDF exported before");
+    QVERIFY(locked.isReady());
+    if (canWriteInto(locked.path())) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
+    Document doc;
+    doc.pages.edit(0).appendElement(blackLine());
+    QString error;
+    {
+        // The warning logged meanwhile would go to the test's log, a file as well.
+        const QtMessageHandler handler = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &) { });
+        const auto logAgain = qScopeGuard([handler] {
+            qInstallMessageHandler(handler);
+        });
+        const FileSizeLimit limit(64);
+        QVERIFY(!QInkDoc::PdfExport::write(doc, locked.file(), &error));
+    }
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(contentOf(locked.file()), QByteArray("the PDF exported before"));
+    // With room it is written, whole.
+    QVERIFY2(QInkDoc::PdfExport::write(doc, locked.file(), &error), qPrintable(error));
+    QVERIFY(isBlack(exportedPage(locked.file(), 0).pixel(70, 60)));
 #endif
 }
 

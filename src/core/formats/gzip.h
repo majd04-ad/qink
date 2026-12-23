@@ -45,13 +45,7 @@ std::optional<QByteArray> readXmlCounted(const QByteArray &content, SizeLimit::G
 // std::nullopt if it cannot be read or the gate stops it.
 std::optional<QByteArray> readFileCounted(const QString &fileName, SizeLimit::Gate &gate);
 
-// Writes data to a file. The file is replaced only once all of it is written, so that a save that
-// fails, as on a full disk, leaves the file as it was; where no file can be made beside it, it is
-// written in place. False if it could not be written.
-bool writeFileSafely(const QString &fileName, const QByteArray &data);
-
-// Writes data, gzipped, to a file. The file is replaced only once all of it is written, so that a
-// save that fails, as on a full disk, leaves the file as it was. False if it could not be written.
+// Writes data, gzipped, to a file, as writeFileSafely does. False if it could not be written.
 bool writeGzipFile(const QString &fileName, const QByteArray &data);
 
 }
