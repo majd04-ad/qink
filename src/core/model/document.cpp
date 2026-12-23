@@ -791,29 +791,31 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadP
     return uncompressedData;
 }
 
-bool Document::setDocName(QString docName)
-{
-    // check for special characters not to be used in filenames ... (probably
-    // not)
-    m_docName = docName;
-    return true;
-}
-
 QString Document::docName() const
 {
-    return m_docName;
+    return QFileInfo(m_file).completeBaseName();
+}
+
+QString Document::fileName() const
+{
+    return m_file.isEmpty() ? QString() : QDir(m_path).filePath(m_file);
 }
 
 void Document::setFileName(const QString &fileName)
 {
     if (fileName.isEmpty()) {
         m_path.clear();
-        m_docName.clear();
+        m_file.clear();
         return;
     }
     const QFileInfo fileInfo(fileName);
     m_path = fileInfo.absolutePath();
-    m_docName = fileInfo.completeBaseName();
+    m_file = fileInfo.fileName();
+}
+
+void Document::forgetFileName()
+{
+    m_file.clear();
 }
 
 QString Document::path() const

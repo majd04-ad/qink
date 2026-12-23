@@ -59,6 +59,9 @@ public:
     // selection open. Once written, the document is saved unless it changed since; a document
     // put on the canvas since is left as it is.
     void save(const QString &fileName);
+    // Whether the document's file holds what it did in state, although its time may have changed
+    // since. Reads the file.
+    bool fileHoldsWhatItDid(const QInkDoc::Recovery::FileState &state) const;
     // Whether a save of the document shown has not finished.
     bool isSaving() const;
     // Asked, on the main thread, before a document this machine would not open (SizeLimit) is
@@ -86,7 +89,8 @@ signals:
     void failed(const QString &message);
     // A save asked for is finished: written, or not (ok false). shown: the document saved is still
     // the one on the canvas. cancelled: not written, as the user chose when asked.
-    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled);
+    // state: the file as it was left, if ok.
+    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state);
 
 private:
     struct Saving {
@@ -101,14 +105,17 @@ private:
     void writeIfDue();
     void write();
     void saveDone();
-    void finishSave(const QString &fileName, bool ok, const Saving &saving, bool cancelled = false);
+    void finishSave(const QString &fileName,
+                    bool ok,
+                    const Saving &saving,
+                    bool cancelled = false,
+                    const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt);
     // A save stopped as too large to open here: asked about, then saved again or not.
     void tooLarge(const QString &fileName, const Saving &saving, const QInkDoc::SizeLimit::Size &size);
     // Asks about the save held while a gesture was under way, if any.
     void askHeldTooLarge();
     void saveAgainConfirmed(const QString &fileName);
     bool hasUnsavedChanges() const;
-    QString originalFile() const;
 
     Widget &m_canvas;
     std::unique_ptr<QInkDoc::Recovery::Writer> m_writer;

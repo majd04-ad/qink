@@ -57,17 +57,29 @@ void Writer::begin(const QString &docName, const QString &original)
     post([this, docName, original]() {
         m_copy = std::make_unique<Copy>(m_folder, docName, QDateTime::currentDateTime());
         m_docName = docName;
-        m_original = original;
-        m_fingerprint = fingerprint(original);
+        takeFingerprint(original);
     });
+}
+
+void Writer::takeFingerprint(const QString &original)
+{
+    m_original = original;
+    std::optional<Fingerprint> taken = fingerprint(original); // reads the file: not under the lock
+    const std::lock_guard lock(m_mutex);
+    m_fingerprint = std::move(taken);
+}
+
+std::optional<Fingerprint> Writer::originalFingerprint() const
+{
+    const std::lock_guard lock(m_mutex);
+    return m_fingerprint;
 }
 
 void Writer::setOriginal(const QString &original)
 {
     post([this, original]() {
         m_docName = QFileInfo(original).completeBaseName();
-        m_original = original;
-        m_fingerprint = fingerprint(original);
+        takeFingerprint(original);
     });
 }
 
@@ -169,6 +181,7 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool s
         };
         const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
         const bool ok = data && writeFileSafely(fileName, *data);
+        const std::optional<FileState> state = ok ? fileState(fileName) : std::nullopt;
         if (!ok && !progress.stoppedForSize) {
             qCWarning(lcDocument) << "Could not save" << fileName;
         }
@@ -181,7 +194,7 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool s
             Qt::QueuedConnection);
         {
             const std::lock_guard lock(m_mutex);
-            m_saveResults.push_back(SaveResult{fileName, id, ok, progress.stoppedForSize, progress.measured});
+            m_saveResults.push_back(SaveResult{fileName, id, ok, progress.stoppedForSize, progress.measured, state});
         }
         emit saveDone();
     });

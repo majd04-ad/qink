@@ -65,6 +65,20 @@
 namespace
 {
 
+const QString QInkSuffix = QStringLiteral(".qink");
+
+// The only file Save writes.
+bool isQInkFile(const QString &fileName)
+{
+    return fileName.endsWith(QInkSuffix, Qt::CaseInsensitive);
+}
+
+// A document from before the rename: opened, never written.
+bool isMrWriterFile(const QString &fileName)
+{
+    return fileName.endsWith(QStringLiteral(".moj"), Qt::CaseInsensitive);
+}
+
 // The shapes of the Shapes button and the Tools › Shapes menu, in their order.
 constexpr std::array ShapeTools{Widget::Tool::LINE,
                                 Widget::Tool::ARROW,
@@ -369,7 +383,9 @@ void MainWindow::createActions()
     m_saveFileAsAct = new QAction(tr("&Save file as"), this);
     m_saveFileAsAct->setShortcuts(QKeySequence::SaveAs);
     m_saveFileAsAct->setStatusTip(tr("Save File as"));
-    connect(m_saveFileAsAct, &QAction::triggered, this, &MainWindow::saveFileAs);
+    connect(m_saveFileAsAct, &QAction::triggered, this, [this]() {
+        saveFileAs();
+    });
     this->addAction(m_saveFileAsAct);
 
     m_exportPDFAct = new QAction(Icons::themed("document-export"), tr("Export PDF"), this);
@@ -1039,6 +1055,7 @@ void MainWindow::newFile()
     if (maybeSave()) {
         discardIfAsked();
         m_mainWidget->newFile();
+        m_fileState.reset();
         m_autosave->documentShown();
         updateGUI();
     } else {
@@ -1072,6 +1089,11 @@ void MainWindow::openFile()
         return;
     }
 
+    if (MainWindow *other = windowShowing(fileName); other && other != this) {
+        other->bringToFront();
+        return;
+    }
+
     if (!loadFile(fileName) && !wasCancelled()) {
         QMessageBox errMsgBox;
         errMsgBox.setText("Couldn't open file");
@@ -1081,16 +1103,38 @@ void MainWindow::openFile()
 
 QString MainWindow::askForFileName()
 {
-    QDateTime dateTime = QDateTime::currentDateTime();
-    QString dir = QDir::homePath();
-    dir.append("/");
-    dir.append(dateTime.toString("yyyy-MM-dd"));
-    dir.append("-Note-");
-    dir.append(dateTime.toString("HH-mm"));
-    dir.append(".qink");
-    QString fileName = QFileDialog::getSaveFileName(this, tr("Save"), dir, tr("QInk Files (*.qink)"));
-
-    return fileName;
+    const QInkDoc::Document &document = m_mainWidget->editor().document();
+    QFileInfo proposed(document.fileName().isEmpty()
+                           ? QDir::home().filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd'-Note-'HH-mm")) + QInkSuffix)
+                           : QDir(document.path()).filePath(document.docName() + QInkSuffix));
+    while (true) {
+        QFileDialog dialog(this, tr("Save"), proposed.absolutePath(), tr("QInk Files (*.qink)"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setFileMode(QFileDialog::AnyFile);
+        dialog.setDefaultSuffix(QStringLiteral("qink"));
+        dialog.selectFile(proposed.fileName());
+        if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) {
+            return {};
+        }
+        const QString chosen = dialog.selectedFiles().constFirst();
+        if (isQInkFile(chosen)) {
+            return chosen;
+        }
+        // Not every dialog adds the suffix, and none to a name that has a dot, as "Math 1.1". The
+        // dialog asked about the name without it, if about any.
+        proposed.setFile(chosen + QInkSuffix);
+        if (!proposed.exists()) {
+            return proposed.filePath();
+        }
+        const auto answer = QMessageBox::warning(this,
+                                                 tr("Save"),
+                                                 tr("%1 already exists.\nDo you want to replace it?").arg(proposed.fileName()),
+                                                 QMessageBox::Yes | QMessageBox::No,
+                                                 QMessageBox::No);
+        if (answer == QMessageBox::Yes) {
+            return proposed.filePath();
+        }
+    }
 }
 
 bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
@@ -1098,7 +1142,7 @@ bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
     m_mainWidget->finishEditing(); // the text being written and the selection go into the file
     QInkDoc::Document &document = m_mainWidget->editor().document();
     if (!m_autosave->isSaving()) {
-        m_goodFile = document.docName().isEmpty() ? QString() : QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink"));
+        m_goodFile = document.fileName();
     }
     // Named after the file at once, as Save will write there again; given back if it fails.
     document.setFileName(fileName);
@@ -1116,11 +1160,12 @@ void MainWindow::waitForSaves()
     m_autosave->finishSaves();
 }
 
-void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled)
+void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state)
 {
     m_lastSaveOk = ok;
     if (shown && ok) {
         m_goodFile = fileName;
+        m_fileState = state;
         forgetRestored();
     } else if (shown && !m_autosave->isSaving()) {
         // A later save that worked named it; the last one failed or was cancelled: the name before
@@ -1148,36 +1193,57 @@ void MainWindow::showSaveWarnings()
     box->open();
 }
 
-bool MainWindow::saveFileAs()
+bool MainWindow::saveFileAs(SaveWait wait)
 {
-    QString fileName = askForFileName();
-
-    if (fileName.isNull()) {
-        return false;
-    }
-
-    return saveAs(fileName);
+    const QString fileName = askForFileName();
+    return !fileName.isEmpty() && saveAs(fileName, wait);
 }
 
 bool MainWindow::saveFile(SaveWait wait)
 {
-    QString dir;
-    QString fileName;
-    if (m_mainWidget->editor().document().docName().isEmpty()) {
-        fileName = askForFileName();
-    } else {
-        dir = m_mainWidget->editor().document().path();
-        dir.append('/');
-        dir.append(m_mainWidget->editor().document().docName());
-        dir.append(".qink");
-        fileName = dir;
+    const QString fileName = m_mainWidget->editor().document().fileName();
+    // A .moj file is only read: Save asks for a .qink, as there may be another of its name.
+    if (!isQInkFile(fileName)) {
+        return saveFileAs(wait);
     }
+    if (fileChangedOnDisk()) {
+        QMessageBox box(QMessageBox::Warning,
+                        tr("File Changed"),
+                        tr("%1 has changed since it was opened or saved in this window: another window, program or computer saved it.\n"
+                           "Overwriting it loses those changes.")
+                            .arg(QDir::toNativeSeparators(fileName)),
+                        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                        this);
+        box.button(QMessageBox::Yes)->setText(tr("Overwrite"));
+        box.button(QMessageBox::No)->setText(tr("Save As…"));
+        box.setDefaultButton(QMessageBox::No);
+        box.setEscapeButton(QMessageBox::Cancel);
+        const int answer = box.exec();
+        if (answer == QMessageBox::No) {
+            return saveFileAs(wait);
+        }
+        if (answer != QMessageBox::Yes) {
+            return false;
+        }
+    }
+    return saveAs(fileName, wait);
+}
 
-    if (fileName.isNull()) {
+bool MainWindow::fileChangedOnDisk()
+{
+    // A save under way checked before it started, and its file is new.
+    if (m_autosave->isSaving()) {
         return false;
     }
-
-    return saveAs(fileName, wait);
+    const std::optional<QInkDoc::Recovery::FileState> now = QInkDoc::Recovery::fileState(m_mainWidget->editor().document().fileName());
+    if (!now || now == m_fileState) {
+        return false; // gone, there is nothing to lose
+    }
+    // Only its time is new, as after a sync tool or a copy put it back: what it holds decides.
+    if (m_fileState && now->size == m_fileState->size && m_autosave->fileHoldsWhatItDid(*m_fileState)) {
+        return false;
+    }
+    return true;
 }
 
 void MainWindow::exportPDF()
@@ -1337,12 +1403,39 @@ bool MainWindow::insertPdf(const QString &fileName)
     return true;
 }
 
+MainWindow *MainWindow::windowShowing(const QString &fileName)
+{
+    const QFileInfo file(fileName);
+    for (QWidget *widget : QApplication::topLevelWidgets()) {
+        auto *window = qobject_cast<MainWindow *>(widget);
+        if (!window || !window->isVisible()) {
+            continue;
+        }
+        const QString shown = window->m_mainWidget->editor().document().fileName();
+        if (!shown.isEmpty() && QFileInfo(shown) == file) { // the same file, also through a link
+            return window;
+        }
+    }
+    return nullptr;
+}
+
+void MainWindow::bringToFront()
+{
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+    raise();
+    activateWindow();
+}
+
 void MainWindow::openFromSystem(const QString &fileName)
 {
     if (reading()) {
         QTimer::singleShot(100, qApp, [fileName] {
             openFromSystem(fileName);
         });
+        return;
+    }
+    if (MainWindow *shown = windowShowing(fileName)) {
+        shown->bringToFront();
         return;
     }
     auto window = std::make_unique<MainWindow>();
@@ -2188,12 +2281,14 @@ bool MainWindow::loadFile(const QString &fileName)
     }
     // Read into a document of its own, so that a file that cannot be read changes nothing.
     QInkDoc::Document document;
+    // Before it is read: a change made meanwhile is noticed when saving.
+    const std::optional<QInkDoc::Recovery::FileState> state = QInkDoc::Recovery::fileState(fileName);
     QInkDoc::XoppLosses losses;
     const QString suffix = QFileInfo(fileName).suffix();
     const bool pdf = suffix.compare(u"pdf", Qt::CaseInsensitive) == 0;
     QInkDoc::Pdf::OpenedFile opened;
     const bool loaded = readInBackground(QFileInfo(fileName).fileName(), [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
-        if (suffix.compare(u"qink", Qt::CaseInsensitive) == 0 || suffix.compare(u"moj", Qt::CaseInsensitive) == 0) {
+        if (isQInkFile(fileName) || isMrWriterFile(fileName)) {
             return document.loadQInk(fileName, prompt, &progress);
         }
         if (suffix.compare(u"xoj", Qt::CaseInsensitive) == 0) {
@@ -2221,7 +2316,7 @@ bool MainWindow::loadFile(const QString &fileName)
         showDocument(std::move(document), losses);
         return true;
     }
-    showDocument(std::move(document), losses, fileName);
+    showDocument(std::move(document), losses, fileName, state);
     return true;
 }
 
@@ -2235,14 +2330,17 @@ bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
         return false;
     }
     const QString &original = leftover.info.original;
-    const bool fileAsItWas = !original.isEmpty() && QInkDoc::Recovery::fingerprint(original) == leftover.info.fingerprint;
-    document.setFileName(fileAsItWas ? original : QString());
+    const std::optional<QInkDoc::Recovery::Fingerprint> now = QInkDoc::Recovery::fingerprint(original);
+    const bool fileAsItWas = now && now == leftover.info.fingerprint;
+    // Imported from a Xournal file, it had no name of its own, and has none now.
+    const bool itsOwnFile = fileAsItWas && (isQInkFile(original) || isMrWriterFile(original));
+    document.setFileName(itsOwnFile ? original : QString());
     document.setDocumentChanged(true);
     // Removed once the window's own copy holds it, or it is saved or discarded; meanwhile not
     // offered again.
     restoredCopies().insert(leftover.copyPath);
     m_restored = leftover;
-    showDocument(std::move(document), {}, fileAsItWas ? original : QString());
+    showDocument(std::move(document), {}, fileAsItWas ? original : QString(), itsOwnFile ? std::optional(now->state()) : std::nullopt);
     m_restoredStamp = m_autosave->askedStamp();
     return true;
 }
@@ -2299,11 +2397,15 @@ void MainWindow::offerRecovery(MainWindow *first)
     }
 }
 
-void MainWindow::showDocument(QInkDoc::Document document, const QInkDoc::XoppLosses &losses, const QString &file)
+void MainWindow::showDocument(QInkDoc::Document document,
+                              const QInkDoc::XoppLosses &losses,
+                              const QString &file,
+                              const std::optional<QInkDoc::Recovery::FileState> &state)
 {
     discardIfAsked();
     const bool fromNewerVersion = document.isFromNewerVersion();
     m_mainWidget->setDocument(std::move(document));
+    m_fileState = state;
     m_autosave->documentShown(file);
     setTitle();
     modified();

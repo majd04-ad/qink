@@ -244,7 +244,7 @@ QScrollArea *Widget::scrollArea() const
 void Widget::cloneFrom(const Widget &other)
 {
     m_editor.document() = other.m_editor.document();
-    m_editor.document().setDocName("");
+    m_editor.document().forgetFileName();
     // An untitled copy is saved nowhere: anything on its pages is a change to keep or not.
     const auto &pages = m_editor.document().pages;
     if (std::any_of(pages.cbegin(), pages.cend(), [](const QInkDoc::Page &page) {

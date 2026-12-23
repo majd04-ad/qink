@@ -64,6 +64,9 @@ public:
     // Opens a file the system asks QInk to open (macOS), in a window of its own, and says so if it
     // cannot; while a window reads a file, it waits for that to end.
     static void openFromSystem(const QString &fileName);
+    // The window showing the document of this file, if one of this QInk's does.
+    static MainWindow *windowShowing(const QString &fileName);
+    void bringToFront();
     // Inserts every page of a PDF after the current page, in one undo step, and shows the first.
     // False if it could not be read, or its password was not given.
     bool insertPdf(const QString &fileName);
@@ -134,11 +137,12 @@ public slots:
     void snapToGrid();
     void showRuler();
 
-    // Saves the document as <its name>.qink in its folder (an opened .moj or .xoj file is left as
-    // it is), or asks for a file name if it has none yet. False: not saved (with SaveWait::No,
-    // not started).
+    // Saves the document in the file it was opened from or saved as; asks first if that changed
+    // since. Asks for a file name if it has none yet, or none ending in .qink: an opened .moj is
+    // left as it is. False: not saved (with SaveWait::No, not started).
     bool saveFile(SaveWait wait = SaveWait::No);
-    bool saveFileAs();
+    // Asks for a file name, and saves the document as it.
+    bool saveFileAs(SaveWait wait = SaveWait::No);
     // Saves the document as fileName, which it is named after from then on (given back if the
     // save fails).
     bool saveAs(const QString &fileName, SaveWait wait = SaveWait::No);
@@ -254,6 +258,9 @@ private:
     // The file the document was last opened from or saved as: given back when the saves since
     // all fail. Taken when a save starts with none under way.
     QString m_goodFile;
+    // The document's file as it was when last read or written here; a save finding it otherwise
+    // asks first.
+    std::optional<QInkDoc::Recovery::FileState> m_fileState;
     bool m_lastSaveOk = false;
     QStringList m_saveWarnings; // shown once the pen is up
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt = askPdfPassword(this);
@@ -272,13 +279,16 @@ private:
 
     // Shows a document just opened or imported in place of the window's own, and tells what of the
     // file it does not show.
-    // file: the file it was read from, if any.
-    void showDocument(QInkDoc::Document document, const QInkDoc::XoppLosses &losses, const QString &file = QString());
+    // file: the file it was read from, if any; state: what that was before it was read.
+    void showDocument(QInkDoc::Document document,
+                      const QInkDoc::XoppLosses &losses,
+                      const QString &file = QString(),
+                      const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt);
     // Moves the copy to discarded/ if the user chose Discard for the document going now.
     void discardIfAsked();
     // Removes the leftover this window restored, once it holds nothing the window lacks.
     void forgetRestored();
-    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled);
+    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state);
     void showSaveWarnings();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
@@ -291,7 +301,12 @@ private:
     void createToolBars();
     void createMenus();
 
+    // Asks where to save, proposing the document's own name if it has one. What is given always
+    // ends in .qink: Save writes no other file.
     QString askForFileName();
+    // Whether the document's file is no longer as this window read or wrote it: another window,
+    // program or computer changed it.
+    bool fileChangedOnDisk();
     void warnAboutNewerVersion();
 
     // The status bar, left to right: the canvas's hint; the tool, its colour and what changes how

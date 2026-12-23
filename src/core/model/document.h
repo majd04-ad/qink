@@ -86,13 +86,17 @@ public:
                      const PdfLookup &known = {},
                      LoadProgress *progress = nullptr);
 
-    bool setDocName(QString docName);
+    // The document's name, as shown: its file's name without the last suffix; empty for a document
+    // never saved.
     QString docName() const;
 
     // The folder of its file; empty for a document never saved.
     QString path() const;
-    // Its path and name from the file it is kept in; an empty fileName clears both.
+    // The file it was opened from or saved as, whole; empty for a document never saved.
+    QString fileName() const;
     void setFileName(const QString &fileName);
+    // Makes it a document never saved, whose folder is still where file dialogs start.
+    void forgetFileName();
 
     // Changed outside of its undo history: imported, or read from a file QInk saves differently,
     // and not saved since. Edits are tracked by the undo stack (Editor::isModified()).
@@ -105,8 +109,8 @@ private:
     bool m_documentChanged = false;
     bool m_fromNewerVersion = false;
 
-    QString m_docName;
     QString m_path;
+    QString m_file; // its name in that folder
 };
 }
 

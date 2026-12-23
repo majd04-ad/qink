@@ -130,7 +130,9 @@ The status bar at the bottom shows, from left to right: a hint while you select 
 
 **Files**
 
-QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture and each PDF is a file of its own beside them, kept exactly as it came in and stored once, however often you paste it or however many pages show it. QInk opens `.qink` files saved by older versions, and MrWriter's `.moj` files, and saves them in the new form. QInk 0.3 and older cannot open files saved by this version.
+QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture and each PDF is a file of its own beside them, kept exactly as it came in and stored once, however often you paste it or however many pages show it. QInk opens `.qink` files saved by older versions, and saves them in the new form. It opens MrWriter's `.moj` files too, but never writes them: the first Save asks for a name for the `.qink` file.
+
+<b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front. QInk 0.3 and older cannot open files saved by this version.
 
 Saving never holds you up: you can keep writing while QInk writes the file, and the status bar says <b>Saving…</b> until it is written. What you write meanwhile is not in it, so the document stays unsaved. If the file cannot be written, QInk says so and the document keeps its changes, and its copy (below). Closing a window, or opening or starting another document, waits for a save under way first.
 

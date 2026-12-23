@@ -38,6 +38,7 @@
 #include "version.h"
 
 #include <QAbstractButton>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -346,6 +347,38 @@ struct Blocker {
     }
 };
 
+size_t elementsInFile(const QString &fileName)
+{
+    QInkDoc::Document saved;
+    return saved.loadQInk(fileName) ? saved.pages.at(0).elements().size() : 0;
+}
+
+QByteArray bytesOf(const QString &fileName)
+{
+    QFile file(fileName);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Gives the Save dialog a name and accepts it.
+std::function<void(QWidget *)> typeFileName(const QString &path)
+{
+    return [path](QWidget *modal) {
+        auto *edit = modal->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+        QVERIFY2(edit, modal->metaObject()->className());
+        QCOMPARE(edit->selectedText(), edit->text()); // the first key replaces all of the name proposed, suffix too
+        // Not key by key: Qt selects the folders on the way in its list as they are typed and loaded,
+        // and would take those for the answer, or complete the name by a file that is there.
+        for (auto *view : modal->findChildren<QAbstractItemView *>()) {
+            if (view->selectionModel()) {
+                view->selectionModel()->clear();
+            }
+        }
+        const QSignalBlocker noCompletion(edit);
+        edit->setText(path);
+        static_cast<QDialog *>(qobject_cast<QFileDialog *>(modal))->accept();
+    };
+}
+
 QString textInCopy(const QString &folder)
 {
     const QStringList copies = recoveryCopies(folder);
@@ -596,7 +629,17 @@ private Q_SLOTS:
     void windowOpensFilesByExtension();
     void windowShowsTheFileItOpened();
     void windowKeepsItsDocumentWhenOpeningFails();
-    void savingAMojFileWritesQInk();
+    void savingAMojFileAsksForAQInkName();
+    void saveWritesTheFileThatWasNamed_data();
+    void saveWritesTheFileThatWasNamed();
+    void addingTheSuffixAsksBeforeReplacing();
+    void anUpperCaseSuffixIsKept();
+    void saveAsksWhenTheFileChanged_data();
+    void saveAsksWhenTheFileChanged();
+    void saveDoesNotAskWithoutAReason();
+    void theOtherWindowsSaveIsNotReplacedSilently();
+    void anOpenFileRaisesItsWindow();
+    void aRestoredImportHasNoFile();
     void xoppLossMessageListsEveryLoss();
     void toolbarsKeepTheirPlace();
     void pagePositionsWithMixedPageSizes();
@@ -3240,7 +3283,7 @@ void TestCommands::clipboardIsSharedBetweenWindows()
 void TestCommands::cloneShowsTheSameDocument()
 {
     Canvas first;
-    first.document().setDocName(QStringLiteral("notes"));
+    first.document().setFileName(QStringLiteral("notes.qink"));
     first.widget->zoomTo(1.5);
     first.select(QRectF(0, 0, 600, 800));
     QVERIFY(first.widget->editor().isSelectionShown());
@@ -3511,27 +3554,49 @@ void TestCommands::windowKeepsItsDocumentWhenOpeningFails()
     QCOMPARE(window.findChild<Widget *>()->editor().document().pages.size(), size_t(1));
 }
 
-// A file opened as .moj is not overwritten: saving it writes a .qink file next to it.
-void TestCommands::savingAMojFileWritesQInk()
+// A file opened as .moj is not overwritten, nor is a .qink file beside it: the first save asks for
+// a name, proposing the document's own.
+void TestCommands::savingAMojFileAsksForAQInkName()
 {
     QTemporaryDir dir;
-    QVERIFY(dir.isValid());
     const QString moj = dir.filePath(QStringLiteral("note.moj"));
+    const QString qink = dir.filePath(QStringLiteral("note.qink"));
     QVERIFY(QFile::copy(dataFile(QStringLiteral("MrWriter.moj")), moj));
-    const QByteArray original = [&] {
-        QFile file(moj);
-        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-    }();
+    QVERIFY(documentWith(5).saveQInk(qink));
+    const QByteArray original = bytesOf(moj);
+    const QByteArray other = bytesOf(qink);
 
-    MainWindow window;
-    QVERIFY(window.loadFile(moj));
-    QVERIFY(window.saveFile());
-    window.waitForSaves();
+    Window w;
+    QVERIFY(w.window.loadFile(moj));
+    w.draw(100);
+    QString proposed;
+    {
+        const auto cancelling = answerModals({[&proposed](QWidget *modal) {
+            auto *dialog = qobject_cast<QFileDialog *>(modal);
+            QVERIFY(dialog);
+            proposed = dialog->selectedFiles().value(0);
+            dialog->reject();
+        }});
+        QVERIFY(!w.window.saveFile());
+    }
+    QCOMPARE(QFileInfo(proposed), QFileInfo(qink));
+    QCOMPARE(bytesOf(qink), other);
+    QVERIFY(w.window.isWindowModified());
 
-    QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("note.qink"))));
-    QFile file(moj);
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), original);
+    const QString named = dir.filePath(QStringLiteral("note 2.qink"));
+    {
+        const auto typing = answerModals({typeFileName(named)});
+        QVERIFY(w.window.saveFile());
+    }
+    w.window.waitForSaves();
+    QVERIFY(!w.window.isWindowModified());
+    // From then on it is the file named, and nothing is asked.
+    w.draw(200);
+    const auto nothingAsked = answerModals({});
+    QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    QCOMPARE(elementsInFile(named), w.widget->editor().document().pages.at(0).elements().size());
+    QCOMPARE(bytesOf(moj), original);
+    QCOMPARE(bytesOf(qink), other);
 }
 
 // What a Xournal++ import or export could not keep is told in one message, a line for each kind.
@@ -5035,6 +5100,255 @@ void TestCommands::closingTheOfferKeepsTheCopy()
     QCOMPARE(QInkDoc::Recovery::leftovers(folder).size(), size_t(1));
 }
 
+void TestCommands::saveWritesTheFileThatWasNamed_data()
+{
+    QTest::addColumn<QString>("typed");
+    QTest::addColumn<QString>("file");
+    QTest::newRow("plain") << QStringLiteral("Math") << QStringLiteral("Math.qink");
+    QTest::newRow("with the suffix") << QStringLiteral("Math.qink") << QStringLiteral("Math.qink");
+    QTest::newRow("a dot") << QStringLiteral("Math 1.1") << QStringLiteral("Math 1.1.qink");
+    QTest::newRow("a dot and the suffix") << QStringLiteral("Math 1.1.qink") << QStringLiteral("Math 1.1.qink");
+    QTest::newRow("another suffix") << QStringLiteral("notes.txt") << QStringLiteral("notes.txt.qink");
+}
+
+// Every save writes the one file the name typed stands for, and no other: "Math 1.1" and
+// "Math 1.2" are two files, neither of them "Math 1.qink".
+void TestCommands::saveWritesTheFileThatWasNamed()
+{
+    QFETCH(QString, typed);
+    QFETCH(QString, file);
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString other = dir.filePath(QStringLiteral("Math 1.qink"));
+    QVERIFY(documentWith(7).saveQInk(other));
+    const QByteArray before = bytesOf(other);
+    Window w;
+    w.draw(100);
+    {
+        const auto typing = answerModals({typeFileName(dir.filePath(typed))});
+        QVERIFY(w.window.saveFile());
+    }
+    w.window.waitForSaves();
+    w.draw(200);
+    const auto nothingAsked = answerModals({});
+    QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    QStringList expected{QStringLiteral("Math 1.qink"), file};
+    expected.sort();
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files, QDir::Name), expected);
+    QCOMPARE(elementsInFile(dir.filePath(file)), size_t(2));
+    QCOMPARE(bytesOf(other), before);
+    QVERIFY(w.window.windowTitle().contains(file.chopped(5)));
+}
+
+// The suffix QInk adds can make it the name of another document: that is not replaced unasked.
+void TestCommands::addingTheSuffixAsksBeforeReplacing()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString other = dir.filePath(QStringLiteral("Math 1.1.qink"));
+    QVERIFY(documentWith(7).saveQInk(other));
+    const QByteArray before = bytesOf(other);
+    Window w;
+    w.draw(100);
+    {
+        const auto answers = answerModals(
+            {typeFileName(dir.filePath(QStringLiteral("Math 1.1"))), clickButton(QMessageBox::No), typeFileName(dir.filePath(QStringLiteral("Math 1.2")))});
+        QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    }
+    QCOMPARE(bytesOf(other), before);
+    QCOMPARE(elementsInFile(dir.filePath(QStringLiteral("Math 1.2.qink"))), size_t(1));
+    {
+        const auto answers = answerModals({typeFileName(dir.filePath(QStringLiteral("Math 1.1"))), clickButton(QMessageBox::Yes)});
+        QVERIFY(w.window.saveFileAs(MainWindow::SaveWait::Yes));
+    }
+    QCOMPARE(elementsInFile(other), size_t(1));
+}
+
+void TestCommands::anUpperCaseSuffixIsKept()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("NOTES.QINK"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    Window w;
+    QVERIFY(w.window.loadFile(fileName));
+    w.draw(100);
+    const auto nothingAsked = answerModals({});
+    QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files), QStringList{QStringLiteral("NOTES.QINK")});
+    QCOMPARE(elementsInFile(fileName), size_t(2));
+}
+
+void TestCommands::saveAsksWhenTheFileChanged_data()
+{
+    QTest::addColumn<QMessageBox::StandardButton>("answer");
+    QTest::newRow("overwrite") << QMessageBox::Yes;
+    QTest::newRow("save as") << QMessageBox::No;
+    QTest::newRow("cancel") << QMessageBox::Cancel;
+}
+
+// Another program, or another computer through a synced folder, changed the file since it was
+// opened: saving over it is the user's choice.
+void TestCommands::saveAsksWhenTheFileChanged()
+{
+    QFETCH(QMessageBox::StandardButton, answer);
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("shared.qink"));
+    const QString elsewhere = dir.filePath(QStringLiteral("mine.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    Window w;
+    QVERIFY(w.window.loadFile(fileName));
+    w.draw(100);
+    QVERIFY(documentWith(4).saveQInk(fileName)); // by someone else
+    QString told;
+    QList<std::function<void(QWidget *)>> answers{[&told, answer](QWidget *modal) {
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            told = box->text();
+        }
+        clickButton(answer)(modal);
+    }};
+    if (answer == QMessageBox::No) {
+        answers.append(typeFileName(elsewhere));
+    }
+    {
+        const auto answering = answerModals(answers);
+        QCOMPARE(w.window.saveFile(MainWindow::SaveWait::Yes), answer != QMessageBox::Cancel);
+    }
+    QVERIFY(told.contains(QStringLiteral("shared.qink")));
+    QCOMPARE(elementsInFile(fileName), answer == QMessageBox::Yes ? size_t(2) : size_t(4));
+    QCOMPARE(QFile::exists(elsewhere), answer == QMessageBox::No);
+    QCOMPARE(w.window.isWindowModified(), answer == QMessageBox::Cancel);
+    if (answer != QMessageBox::Cancel) {
+        // The file is this window's again.
+        w.draw(200);
+        const auto nothingAsked = answerModals({});
+        QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+        QCOMPARE(elementsInFile(answer == QMessageBox::Yes ? fileName : elsewhere), size_t(3));
+    }
+}
+
+// Nothing is asked for the window's own saves, however quickly they follow one another, for a file
+// put back as it was with a new time, nor for one that is gone.
+void TestCommands::saveDoesNotAskWithoutAReason()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("mine.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    const auto nothingAsked = answerModals({});
+    Window w;
+    QVERIFY(w.window.loadFile(fileName));
+    for (int i = 0; i < 5; ++i) {
+        w.draw(60 + 30 * i);
+        QVERIFY(w.window.saveFile());
+    }
+    w.window.waitForSaves();
+    QCOMPARE(elementsInFile(fileName), size_t(6));
+
+    w.window.autosave().finish(); // its fingerprint is taken
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::ReadWrite));
+        QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(-3600), QFileDevice::FileModificationTime));
+    }
+    w.draw(240);
+    QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    QCOMPARE(elementsInFile(fileName), size_t(7));
+
+    QVERIFY(QFile::remove(fileName));
+    w.draw(270);
+    QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    QCOMPARE(elementsInFile(fileName), size_t(8));
+}
+
+// One file in two windows, as when each belongs to a QInk of its own: the later save asks before it
+// throws away what the other saved.
+void TestCommands::theOtherWindowsSaveIsNotReplacedSilently()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("shared.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    Window a;
+    Window b;
+    QVERIFY(a.window.loadFile(fileName));
+    QVERIFY(b.window.loadFile(fileName));
+    a.draw(100);
+    a.draw(150);
+    QVERIFY(a.window.saveFile(MainWindow::SaveWait::Yes));
+    b.draw(200);
+    const auto answering = answerModals({clickButton(QMessageBox::Cancel)});
+    QVERIFY(!b.window.saveFile(MainWindow::SaveWait::Yes));
+    QCOMPARE(elementsInFile(fileName), size_t(3));
+    QVERIFY(b.window.isWindowModified());
+}
+
+// A file a window shows already is not opened a second time: its window comes to the front.
+void TestCommands::anOpenFileRaisesItsWindow()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("open.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    Window a;
+    QVERIFY(a.window.loadFile(fileName));
+    Window b;
+    QCOMPARE(MainWindow::windowShowing(fileName), &a.window);
+    QCOMPARE(MainWindow::windowShowing(dir.filePath(QStringLiteral("./open.qink"))), &a.window);
+    QVERIFY(!MainWindow::windowShowing(dir.filePath(QStringLiteral("other.qink"))));
+
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    a.window.showMinimized();
+    MainWindow::openFromSystem(fileName);
+    QVERIFY(!a.window.isMinimized());
+    QTRY_VERIFY(a.window.isActiveWindow());
+    QVERIFY(otherWindows(before).isEmpty());
+
+    // From another window's File > Open: that window keeps what it shows.
+    b.window.activateWindow();
+    QTRY_VERIFY(b.window.isActiveWindow());
+    {
+        const auto choosing = answerModals({[&fileName](QWidget *modal) {
+            auto *edit = modal->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+            QVERIFY(edit);
+            edit->setText(fileName);
+            static_cast<QDialog *>(qobject_cast<QFileDialog *>(modal))->accept();
+        }});
+        for (QAction *action : b.window.actions()) {
+            if (action->text() == QStringLiteral("&Open file")) {
+                action->trigger();
+            }
+        }
+    }
+    QTRY_VERIFY(a.window.isActiveWindow());
+    QVERIFY(b.widget->editor().document().docName().isEmpty());
+
+    a.window.close();
+    QVERIFY(!MainWindow::windowShowing(fileName));
+}
+
+// An imported document has no file of its own, nor has the copy of it a crash left: Save asks for a
+// name, and never writes the .qink file named as the one imported.
+void TestCommands::aRestoredImportHasNoFile()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString xopp = dir.filePath(QStringLiteral("maths.xopp"));
+    QInkDoc::Document exported = documentWith(2);
+    QInkDoc::XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(exported, xopp, losses));
+    const QInkDoc::Recovery::Leftover left = leftover(folder, QString(), xopp, 3);
+    Window w;
+    QVERIFY(w.window.restore(left));
+    QVERIFY(w.widget->editor().document().fileName().isEmpty());
+    const auto cancelling = answerModals({[](QWidget *modal) {
+        QVERIFY(qobject_cast<QFileDialog *>(modal));
+        static_cast<QDialog *>(static_cast<QFileDialog *>(modal))->reject();
+    }});
+    QVERIFY(!w.window.saveFile());
+}
+
 // A copy names the file that was opened, so that opening it again finds the copy.
 void TestCommands::mojFileIsOfferedItsCopy()
 {
@@ -5105,11 +5419,6 @@ void TestCommands::saveAsNamesTheNewFile()
 
 namespace
 {
-size_t elementsInFile(const QString &fileName)
-{
-    QInkDoc::Document saved;
-    return saved.loadQInk(fileName) ? saved.pages.at(0).elements().size() : 0;
-}
 }
 
 // Save is written on the writer's thread: until the file is written the document is unsaved, its

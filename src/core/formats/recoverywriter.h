@@ -45,6 +45,8 @@ public:
     // The document was saved as original: its new name, file and fingerprint for the next
     // descriptions. The copy keeps its name.
     void setOriginal(const QString &original);
+    // The fingerprint of the document's file taken last, on any thread; std::nullopt until it is.
+    std::optional<Fingerprint> originalFingerprint() const;
     // Writes the snapshot, unless a newer one is asked for before this one starts.
     void write(Document snapshot, quint64 stamp);
     // Deletes the copy.
@@ -62,6 +64,8 @@ public:
         bool tooLarge = false;
         // The document's size, once its file was made.
         std::optional<SizeLimit::Size> measured;
+        // The file as it was left, if ok.
+        std::optional<FileState> state;
     };
     // Writes the snapshot as the file fileName, as Document::saveQInk does. Copies' remove,
     // discard and begin do not drop it. id comes back with its result, and with saveProgress.
@@ -100,6 +104,7 @@ private:
     // save, remove, discard or begin is not written after it.
     void newGeneration();
     void writeWaiting(quint64 generation);
+    void takeFingerprint(const QString &original);
 
     QString m_folder;
     QThread m_thread;
@@ -112,11 +117,13 @@ private:
     std::deque<SaveResult> m_saveResults;
     LoadProgress *m_copyUnderWay = nullptr; // while a copy is written
 
+    // Set on the thread, under the lock; read there without it.
+    std::optional<Fingerprint> m_fingerprint;
+
     // Used on the thread only.
     std::unique_ptr<Copy> m_copy;
     QString m_docName;
     QString m_original;
-    std::optional<Fingerprint> m_fingerprint;
 };
 
 }

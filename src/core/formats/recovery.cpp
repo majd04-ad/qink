@@ -128,6 +128,20 @@ void setDefaultFolder(const QString &folder)
     folderSet() = folder;
 }
 
+std::optional<FileState> fileState(const QString &path)
+{
+    const QFileInfo info(path);
+    if (path.isEmpty() || !info.isFile()) {
+        return std::nullopt;
+    }
+    return FileState{info.size(), info.lastModified(QTimeZone::UTC)};
+}
+
+FileState Fingerprint::state() const
+{
+    return {size, modified};
+}
+
 std::optional<Fingerprint> fingerprint(const QString &path)
 {
     QFile file(path);

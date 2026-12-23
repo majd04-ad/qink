@@ -33,11 +33,21 @@ QString defaultFolder();
 // folder's again.
 void setDefaultFolder(const QString &folder);
 
+// A file's size and time, by which a change to it is noticed without reading it.
+struct FileState {
+    qint64 size = -1;
+    QDateTime modified; // UTC
+    bool operator==(const FileState &) const = default;
+};
+// std::nullopt when there is no such file.
+std::optional<FileState> fileState(const QString &path);
+
 // What a file was when a copy was made of it: a copy is never restored over a file that changed.
 struct Fingerprint {
     qint64 size = -1;
     QDateTime modified; // UTC
     QByteArray sha256;
+    FileState state() const;
     bool operator==(const Fingerprint &) const = default;
 };
 // The file's fingerprint; std::nullopt when it is missing or cannot be read.

@@ -5,7 +5,6 @@
 #include "app/canvas/widget.h"
 #include "core/formats/gzip.h"
 
-#include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QProgressDialog>
@@ -68,7 +67,7 @@ void Autosave::documentShown(const QString &file)
     }
     ++m_document;
     const QInkDoc::Document &document = m_canvas.editor().document();
-    m_writer->begin(document.docName(), file.isEmpty() ? originalFile() : QFileInfo(file).absoluteFilePath());
+    m_writer->begin(document.docName(), file.isEmpty() ? document.fileName() : QFileInfo(file).absoluteFilePath());
     m_idle.stop();
     m_unprotectedSince.invalidate();
     m_due = false;
@@ -133,7 +132,8 @@ void Autosave::save(const QString &fileName)
             m_tooLargeConfirmed = m_document;
             data = snapshot.qinkFileData();
         }
-        finishSave(fileName, data && QInkDoc::writeFileSafely(fileName, *data), saving);
+        const bool ok = data && QInkDoc::writeFileSafely(fileName, *data);
+        finishSave(fileName, ok, saving, false, ok ? QInkDoc::Recovery::fileState(fileName) : std::nullopt);
         return;
     }
     const quint64 id = ++m_lastSaveId;
@@ -201,6 +201,17 @@ void Autosave::saveAgainConfirmed(const QString &fileName)
 {
     // What is on the canvas now: it has all the held one had, and maybe more.
     save(fileName);
+}
+
+bool Autosave::fileHoldsWhatItDid(const QInkDoc::Recovery::FileState &state) const
+{
+    // The fingerprint the recovery copy's description has, if it is of the file in that state.
+    const std::optional<QInkDoc::Recovery::Fingerprint> then = m_writer ? m_writer->originalFingerprint() : std::nullopt;
+    if (!then || then->state() != state) {
+        return false;
+    }
+    const std::optional<QInkDoc::Recovery::Fingerprint> now = QInkDoc::Recovery::fingerprint(m_canvas.editor().document().fileName());
+    return now && now->sha256 == then->sha256;
 }
 
 bool Autosave::isSaving() const
@@ -284,11 +295,11 @@ void Autosave::saveDone()
             tooLarge(result->fileName, saving, *result->measured);
             continue;
         }
-        finishSave(result->fileName, result->ok, saving);
+        finishSave(result->fileName, result->ok, saving, false, result->state);
     }
 }
 
-void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving, bool cancelled)
+void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state)
 {
     const bool shown = saving.document == m_document;
     if (ok && shown) {
@@ -309,7 +320,7 @@ void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving
             }
         }
     }
-    emit saveFinished(fileName, ok, shown, cancelled);
+    emit saveFinished(fileName, ok, shown, cancelled, state);
 }
 
 bool Autosave::isProtected() const
@@ -384,13 +395,4 @@ void Autosave::write()
 bool Autosave::hasUnsavedChanges() const
 {
     return m_canvas.editor().isModified() || m_canvas.hasUnsavedText();
-}
-
-QString Autosave::originalFile() const
-{
-    const QInkDoc::Document &document = m_canvas.editor().document();
-    if (document.docName().isEmpty()) {
-        return {};
-    }
-    return QDir(document.path()).filePath(document.docName() + QStringLiteral(".qink"));
 }
