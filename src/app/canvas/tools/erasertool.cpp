@@ -98,6 +98,11 @@ void EraserTool::release(const ToolEvent &event)
     m_host.gestureEnded();
 }
 
+bool EraserTool::hasActed() const
+{
+    return m_groupOpen;
+}
+
 bool EraserTool::isErasing() const
 {
     return m_erasing;

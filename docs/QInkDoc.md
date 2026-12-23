@@ -58,7 +58,7 @@ Out of the box, the pen's buttons work like this:
 - Turn the pen around to erase with its eraser end.
 - Press the first side button to open the quick menu where the pen is.
 - Hold the second side button and drag with the tip to move the document around as with the Hand.
-- Hold the pen tip still on the page for a moment, without drawing, to open the quick menu there. The little the pen drew while you held it disappears.
+- Hold the pen tip still on the page for a moment, without drawing, to open the quick menu there. The little the pen drew while you held it disappears. With the Pen and the Highlighter it opens while you hold; with every other tool, where a pause may come before you drag, it opens when you lift the pen without having moved it.
 
 A side button that lends a tool picks it while you hold the button. The toolbar and the cursor show the tool, and the tip draws with it: touch the page and draw, and lift the tip to finish, for example to make a selection. Nothing happens while the pen is in the air. When you let go of the button, or move the pen away from the screen, the tool you had chosen comes back. The eraser end lends its tool while it touches the page. Hold a side button, and the end that touches the page draws with the tool the button lends, whichever end it is.
 

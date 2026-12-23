@@ -110,6 +110,15 @@ void SelectTool::release(const ToolEvent &event)
     m_host.setStatusText(QString());
 }
 
+void SelectTool::cancel(const ToolEvent &event)
+{
+    Q_UNUSED(event)
+    m_selecting = false;
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.updateCanvas();
+    m_host.setStatusText(QString());
+}
+
 SelectionTransformTool::SelectionTransformTool(ToolHost &host)
     : m_host(host)
 {
@@ -238,7 +247,16 @@ void SelectionTransformTool::cancel(const ToolEvent &event)
         m_host.setCurrentState(CanvasState::SELECTED);
         return;
     }
-    release(event);
+    if (m_transform == Transform::None) {
+        return;
+    }
+    // As it was: a pen held still moves a little all the same.
+    putBack();
+    m_transform = Transform::None;
+    m_before = QInkDoc::Selection();
+    m_host.setCurrentState(CanvasState::SELECTED);
+    m_host.updateCanvas();
+    m_host.setStatusText(QString());
 }
 
 void SelectionTransformTool::putBack()

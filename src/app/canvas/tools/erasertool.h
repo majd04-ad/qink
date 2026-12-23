@@ -27,6 +27,7 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    bool hasActed() const override;
     void aboutToZoom() override;
 
     // Whether the eraser is down.

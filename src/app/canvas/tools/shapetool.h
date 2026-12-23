@@ -26,6 +26,8 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    void cancel(const ToolEvent &event) override;
+    bool hasActed() const override;
     void paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const override;
     bool usesOverlay() const override;
     void leave() override;
@@ -70,6 +72,8 @@ private:
     // A polygon's corners on its page, kept between gestures, and where on the canvas it shows.
     QPolygonF m_corners;
     QRect m_polygonShown;
+    bool m_cornerAdded = false; // by the gesture going on
+    bool m_polygonClosed = false; // likewise
 };
 
 #endif // SHAPETOOL_H

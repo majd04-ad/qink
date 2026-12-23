@@ -131,6 +131,8 @@ void ShapeTool::pressCorner(const ToolEvent &event)
 {
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     const size_t pageNum = layout.pageAt(event.pos.y());
+    m_cornerAdded = false;
+    m_polygonClosed = false;
     if (!m_corners.isEmpty() && pageNum != m_pageNum) {
         endPolygon(false); // a polygon stays on its page
     }
@@ -148,6 +150,7 @@ void ShapeTool::pressCorner(const ToolEvent &event)
         // over the same line.
         if (m_corners.size() >= 3) {
             endPolygon(true);
+            m_polygonClosed = true;
         }
         return;
     }
@@ -156,6 +159,7 @@ void ShapeTool::pressCorner(const ToolEvent &event)
         return; // the last corner tapped twice
     }
     m_corners.append(corner);
+    m_cornerAdded = true;
     m_drawing = true;
     m_host.setCurrentState(CanvasState::SHAPING);
     showPolygon();
@@ -367,6 +371,30 @@ void ShapeTool::release(const ToolEvent &event)
     m_host.overlay().clearDrawn();
     m_host.setCurrentState(CanvasState::IDLE);
     m_host.updateCanvas();
+}
+
+void ShapeTool::cancel(const ToolEvent &event)
+{
+    Q_UNUSED(event)
+    if (!m_drawing) {
+        return;
+    }
+    m_drawing = false;
+    if (m_shape == Shape::Polygon) {
+        if (m_cornerAdded) {
+            m_corners.removeLast();
+            showPolygon();
+        }
+    } else {
+        m_host.overlay().clearDrawn();
+    }
+    m_host.setCurrentState(CanvasState::IDLE);
+    m_host.updateCanvas();
+}
+
+bool ShapeTool::hasActed() const
+{
+    return m_shape == Shape::Polygon && m_polygonClosed;
 }
 
 void ShapeTool::paintOverPage(QPainter &painter, size_t pageNum, const QRectF &target, const QRectF &source) const

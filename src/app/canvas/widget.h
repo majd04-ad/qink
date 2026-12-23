@@ -350,7 +350,11 @@ private:
     // Ends the gesture under way, if any, where the pen was last seen.
     void endGesture();
     // The pen tip was held still: the gesture is dropped, and Press and Hold's action done.
+    // The pen tip was held still for as long as a hold takes.
+    void holdTimePassed();
     void pressAndHold();
+    bool isWriting() const; // the gesture going on is the pen's or the highlighter's
+    void noHold(); // the gesture going on is none, or none any more
     // The pen left the screen: a gesture of its still under way ends where it was last seen, as
     // the release of a button held while it left never comes.
     void penLeft();
@@ -521,6 +525,7 @@ private:
     qint64 m_zoomStepAt = 0; // when the last zoom step came, by now()
     // Press and hold: started when the pen tip lands, stopped when it moves away or lifts.
     QTimer m_holdTimer;
+    bool m_heldStill = false; // long enough, and not moved since: lifting it is what Press and Hold does
     QPointF m_holdPos; // where the pen tip landed
 
     bool m_inputEnabled = true;

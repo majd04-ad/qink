@@ -54,10 +54,15 @@ other tools on the buttons, such as the lasso.
 
 - Holding the pen tip still for 600 ms, within 4 logical pixels of where it landed, does what Press
   and Hold is mapped to.
-- It applies only to the pen tip, not the mouse or the eraser end, and only to the writing tools:
-  the pen and the highlighter.
-- With them, a still pen would only leave a dot. With the other tools, a pause to aim before
-  dragging (a selection, a ruler line, a lasso, the Hand) is part of the gesture.
+- It applies only to the pen tip, not the mouse or the eraser end.
+- With the writing tools, the pen and the highlighter, it happens as soon as the time is over: a still
+  pen would only leave a dot.
+- With the other tools, a pause to aim before dragging (a selection, a line, a lasso, the Hand) is part
+  of the gesture. There it happens when the pen lifts, if it has not moved away since it landed
+  (added on 2026-12-24; until then these tools had no press and hold, and a pen without buttons had to
+  go to the toolbar to leave them). Only the quick menu and Undo can happen so: a tool lent as the pen
+  lifts would have nothing to draw. An eraser that erased something where it landed was meant to, as was
+  a tap that closes a polygon: no hold then.
 - The gesture is cancelled (`CanvasTool::cancel`). The pen draws the region its stroke painted
   again from the document, and the highlighter clears its overlay. So no dot is left, on the page
   or on the screen.
@@ -77,9 +82,9 @@ selection shown; a pinch step takes about 2.3 ms.
 
 Set aside:
 
-- **Press and hold for every tool:** it threw away a pause before a drag.
-- **Firing on lift instead of after the time:** it is universal, but you learn only on lifting,
-  and holding and then dragging with a lent tool is lost.
+- **Press and hold after the time for every tool:** it threw away a pause before a drag.
+- **Firing on lift instead of after the time, with every tool:** you learn only on lifting, and holding
+  and then dragging with a lent tool is lost. So the writing tools do not.
 - **Lent tools working in the air from the button press,** as the Hand did: a lasso was drawn in the
   air, and the tip's touch was ignored.
 - **A dialog for the mapping:** a submenu is enough.
@@ -95,8 +100,8 @@ Set aside:
 - `tst_input` checks:
   - each choice on each button, and the mouse following the side buttons;
   - the lent tool on the toolbar and the cursor;
-  - press and hold with the pen and the highlighter, and no hold with the other tools or the mouse,
-    or when it is set to Nothing;
+  - press and hold with the pen and the highlighter, on lifting with every other tool, and no hold
+    with the mouse, or when it is set to Nothing;
   - holding and then dragging a selection;
   - a zoom during a hold;
   - side buttons in the air, letting go of one while drawing, and the pen leaving;

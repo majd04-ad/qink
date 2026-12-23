@@ -197,7 +197,7 @@ Widget::Widget(QScrollArea *scrollArea)
     });
     m_holdTimer.setSingleShot(true);
     m_holdTimer.setInterval(600);
-    connect(&m_holdTimer, &QTimer::timeout, this, &Widget::pressAndHold);
+    connect(&m_holdTimer, &QTimer::timeout, this, &Widget::holdTimePassed);
     connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
     // Any other input stops a glide: the pen coming near, about to write, and the scroll bars taken.
     m_frameClock = new FrameClock(this);
@@ -1099,12 +1099,16 @@ void Widget::handlePointer(const PointerEvent &event)
     if (m_gestureTool) {
         if (event.phase == Phase::Move) {
             // A pen tip that moves more than a hand's tremor is writing, not being held.
-            if (m_holdTimer.isActive() && QLineF(event.pos, m_holdPos).length() > TapDistance) {
-                m_holdTimer.stop();
+            if ((m_holdTimer.isActive() || m_heldStill) && QLineF(event.pos, m_holdPos).length() > TapDistance) {
+                noHold();
             }
             m_gestureTool->move(toolEvent);
         } else if (event.phase == Phase::Release && (event.button == m_gestureButton || event.buttons == Qt::NoButton)) {
-            endGesture();
+            if (m_heldStill && !m_gestureTool->hasActed()) {
+                pressAndHold();
+            } else {
+                endGesture();
+            }
         }
         return;
     }
@@ -1185,15 +1189,22 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
     m_gestureButton = event.button;
     m_gestureFromTablet = event.fromTablet;
     startGesture(toolEvent, lent);
-    // Press and hold is the pen tip's (not the eraser end's, the side buttons' or the mouse's), and
-    // the writing tools': there a still pen would only leave a dot, while with the other tools,
-    // such as a selection being moved or a shape, a pause to aim is part of the gesture.
-    const bool writing = m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool;
-    if (writing && event.fromTablet && !button && event.button == Qt::LeftButton
-        && buttonAction(PenButtons::Button::PressAndHold).kind != PenButtons::Action::Kind::Nothing) {
+    // Press and hold is the pen tip's: not the eraser end's, the side buttons' or the mouse's. Lending
+    // a tool goes on with the gesture, so only from the writing tools; with the others the hold is
+    // over once the pen lifts, and a tool a side button lends is the button's.
+    noHold();
+    const PenButtons::Action::Kind onHold = buttonAction(PenButtons::Button::PressAndHold).kind;
+    const bool holds = isWriting() ? onHold != PenButtons::Action::Kind::Nothing
+                                   : !lent && (onHold == PenButtons::Action::Kind::QuickMenu || onHold == PenButtons::Action::Kind::Undo);
+    if (holds && event.fromTablet && !button && event.button == Qt::LeftButton) {
         m_holdPos = event.pos;
         m_holdTimer.start();
     }
+}
+
+bool Widget::isWriting() const
+{
+    return m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool;
 }
 
 void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
@@ -1226,7 +1237,7 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
     // The pen and the highlighter put down near an edge of the ruler draw along it; nothing else
     // does, and nothing that starts further from it.
     m_rulerEdge.reset();
-    if (m_rulerPlace && (m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool)) {
+    if (m_rulerPlace && isWriting()) {
         if (const std::optional<QLineF> edge = ruler().edgeNear(toolEvent.pos, RulerSnapDistance)) {
             const QInkDoc::PageLayout layout = pageLayout();
             const size_t pageNum = m_rulerPlace->pageNum;
@@ -1250,7 +1261,7 @@ ToolEvent Widget::onRulerEdge(const ToolEvent &event) const
 
 void Widget::endGesture()
 {
-    m_holdTimer.stop();
+    noHold();
     m_rulerEdge.reset();
     if (m_gestureTool) {
         std::exchange(m_gestureTool, nullptr)->release(m_lastToolEvent);
@@ -1271,8 +1282,27 @@ void Widget::penLeft()
     }
 }
 
+void Widget::noHold()
+{
+    m_holdTimer.stop();
+    m_heldStill = false;
+}
+
+void Widget::holdTimePassed()
+{
+    // With the writing tools a pen held still would only leave a dot: the hold is known. With the
+    // others, such as a selection being moved or a shape, a pause to aim is part of the gesture: it
+    // is a hold if the pen lifts where it is.
+    if (isWriting()) {
+        pressAndHold();
+    } else {
+        m_heldStill = true;
+    }
+}
+
 void Widget::pressAndHold()
 {
+    noHold();
     if (!m_gestureTool) {
         return;
     }
@@ -1909,7 +1939,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     if (m_gestureTool) {
         m_gestureTool->aboutToZoom();
         preview = false;
-        m_holdTimer.stop(); // what the pen drew is in the document now: a hold would leave it
+        noHold(); // what the pen drew is in the document now: a hold would leave it
     }
 
     // The page position under the anchor, to put back under it. A new document has no zoom yet,

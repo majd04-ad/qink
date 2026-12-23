@@ -28,6 +28,7 @@ public:
     void press(const ToolEvent &event) override;
     void move(const ToolEvent &event) override;
     void release(const ToolEvent &event) override;
+    void cancel(const ToolEvent &event) override;
 
     // Ends editing: the text goes on the page, unless it is empty or only white space, which no one
     // could see there.

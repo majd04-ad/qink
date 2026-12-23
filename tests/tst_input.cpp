@@ -574,6 +574,13 @@ private slots:
     void holdingStillBeforeDraggingKeepsTheGesture_data();
     void holdingStillBeforeDraggingKeepsTheGesture();
     void holdOnASelectionThenDragMovesIt();
+    void holdAndLiftOpensTheQuickMenu_data();
+    void holdAndLiftOpensTheQuickMenu();
+    void holdAndLiftOnASelectionLeavesItAsItWas();
+    void holdAndLiftTakesBackThePolygonsCorner();
+    void holdAndLiftErasesWhatIsThere();
+    void holdAndLiftIsNoHold_data();
+    void holdAndLiftIsNoHold();
     void penButtonsMenuShowsTheMapping();
     void penButtonsMenuSetsAndKeepsTheMapping();
     void penButtonsCannotLendThePolygon();
@@ -2272,8 +2279,8 @@ void TestInput::holdingStillBeforeDraggingKeepsTheGesture_data()
 
 void TestInput::holdingStillBeforeDraggingKeepsTheGesture()
 {
-    // Press and hold is the writing tools': with the others, pausing to aim before dragging is part
-    // of the gesture, which goes on.
+    // With other tools than the writing ones, pausing to aim before dragging is part of the gesture,
+    // which goes on.
     QFETCH(Tool, tool);
     QFETCH(size_t, elements);
     Window w;
@@ -2287,6 +2294,155 @@ void TestInput::holdingStillBeforeDraggingKeepsTheGesture()
 
     QCOMPARE(quickMenu.size(), 0);
     QCOMPARE(w.elements().size(), elements);
+}
+
+void TestInput::holdAndLiftOpensTheQuickMenu_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::newRow("line") << Tool::LINE;
+    QTest::newRow("circle") << Tool::CIRCLE;
+    QTest::newRow("polygon") << Tool::POLYGON;
+    QTest::newRow("select") << Tool::SELECT;
+    QTest::newRow("rectangular select") << Tool::RECT_SELECT;
+    QTest::newRow("hand") << Tool::HAND;
+    QTest::newRow("eraser") << Tool::ERASER;
+    QTest::newRow("stroke eraser") << Tool::STROKE_ERASER;
+    QTest::newRow("text") << Tool::TEXT;
+}
+
+void TestInput::holdAndLiftOpensTheQuickMenu()
+{
+    // Held still and lifted, the pen does nothing of the tool's: the quick menu opens where it was.
+    QFETCH(Tool, tool);
+    Window w;
+    w.tabletStroke({{305, 200}, {305, 292}}, {1.0, 1.0}); // a tap would select it
+    w.canvas->setCurrentTool(tool);
+    const int steps = w.canvas->editor().undoStack().count();
+    const QRect around(260, 295, 80, 80);
+    const QImage before = part(w.canvas, around);
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+    w.tablet(QEvent::TabletMove, {302, 303}, 1.0);
+    QVERIFY(holdTimeOver(w.canvas));
+    QCOMPARE(quickMenu.size(), 0); // it may still go on
+    w.tablet(QEvent::TabletMove, {303, 302}, 1.0);
+    w.tablet(QEvent::TabletRelease, {303, 302}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 1);
+    QCOMPARE(quickMenu.at(0).at(0).toPointF(), QPointF(300, 300));
+    QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
+    QCOMPARE(w.canvas->editor().undoStack().count(), steps);
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(part(w.canvas, around), before);
+    QCOMPARE(w.canvas->currentTool(), tool);
+    auto menu = w.window.findChild<QuickMenu *>();
+    QVERIFY(menu);
+    menu->close();
+    QVERIFY(w.canvas->inputEnabled());
+    // The next tap is only that.
+    w.tablet(QEvent::TabletPress, {500, 300}, 1.0);
+    w.tablet(QEvent::TabletRelease, {500, 300}, 0.0);
+    QCOMPARE(quickMenu.size(), 1);
+}
+
+void TestInput::holdAndLiftOnASelectionLeavesItAsItWas()
+{
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->selectAll();
+    const int steps = w.canvas->editor().undoStack().count();
+    const QRectF box = w.canvas->editor().selection().boundingRect();
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.tablet(QEvent::TabletPress, {150, 200}, 1.0);
+    QVERIFY(holdTimeOver(w.canvas));
+    w.tablet(QEvent::TabletMove, {152, 203}, 1.0);
+    w.tablet(QEvent::TabletRelease, {152, 203}, 0.0);
+
+    QCOMPARE(quickMenu.size(), 1); // to copy it, for one
+    QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
+    QCOMPARE(w.canvas->editor().selection().boundingRect(), box);
+    QVERIFY(w.canvas->editor().selection().pendingTransform().isIdentity());
+    QCOMPARE(w.canvas->editor().undoStack().count(), steps);
+    auto menu = w.window.findChild<QuickMenu *>();
+    QVERIFY(menu);
+    menu->close();
+}
+
+void TestInput::holdAndLiftTakesBackThePolygonsCorner()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::POLYGON);
+    const auto tap = [&w](QPointF pos, bool held) {
+        w.tablet(QEvent::TabletPress, pos, 1.0);
+        QVERIFY(!held || holdTimeOver(w.canvas));
+        w.tablet(QEvent::TabletRelease, pos, 0.0);
+    };
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    tap({100, 100}, false);
+    tap({200, 100}, false);
+    tap({300, 300}, true);
+    QCOMPARE(quickMenu.size(), 1);
+    w.window.findChild<QuickMenu *>()->close();
+    tap({200, 200}, false);
+    // Held on its first corner, it closes: that was meant.
+    tap({100, 100}, true);
+    QCOMPARE(quickMenu.size(), 1);
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100), QPointF(200, 200), QPointF(100, 100)}));
+}
+
+void TestInput::holdAndLiftErasesWhatIsThere()
+{
+    Window w;
+    w.tabletStroke({{100, 300}, {500, 300}}, {1.0, 1.0});
+    w.canvas->setCurrentTool(Tool::STROKE_ERASER);
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+    QVERIFY(holdTimeOver(w.canvas));
+    w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
+    QCOMPARE(quickMenu.size(), 0);
+    QVERIFY(w.elements().empty());
+}
+
+void TestInput::holdAndLiftIsNoHold_data()
+{
+    QTest::addColumn<QString>("how");
+    for (const char *how : {"moved away and back", "a mouse", "zoomed", "the pen left", "lends a tool", "nothing"}) {
+        QTest::newRow(how) << QString::fromLatin1(how);
+    }
+}
+
+void TestInput::holdAndLiftIsNoHold()
+{
+    QFETCH(QString, how);
+    Window w;
+    w.canvas->setCurrentTool(Tool::LINE);
+    if (how == u"lends a tool") {
+        w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::LendTool, Tool::HAND});
+    } else if (how == u"nothing") {
+        w.canvas->setButtonAction(PenButtons::Button::PressAndHold, {PenButtons::Action::Kind::Nothing});
+    }
+    QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
+    if (how == u"a mouse") {
+        w.mouse(QEvent::MouseButtonPress, {300, 300});
+        QVERIFY(holdTimeOver(w.canvas));
+        w.mouse(QEvent::MouseButtonRelease, {300, 300});
+    } else {
+        w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
+        QVERIFY(holdTimeOver(w.canvas));
+        if (how == u"moved away and back") {
+            w.tablet(QEvent::TabletMove, {340, 300}, 1.0);
+            w.tablet(QEvent::TabletMove, {300, 300}, 1.0);
+        } else if (how == u"zoomed") {
+            w.canvas->zoomTo(2.0);
+        } else if (how == u"the pen left") {
+            w.canvas->penLeft();
+        }
+        w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
+    }
+    QCOMPARE(quickMenu.size(), 0);
+    QCOMPARE(w.canvas->currentTool(), Tool::LINE);
+    QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
 }
 
 void TestInput::holdOnASelectionThenDragMovesIt()

@@ -157,11 +157,17 @@ public:
     virtual void press(const ToolEvent &event) = 0;
     virtual void move(const ToolEvent &event) = 0;
     virtual void release(const ToolEvent &event) = 0;
-    // The gesture ends without leaving anything the tool drew; tools that leave nothing anyway just
-    // end it.
+    // The gesture ends without leaving anything the tool drew, and without doing what a tap does;
+    // tools that do nothing by then just end it.
     virtual void cancel(const ToolEvent &event)
     {
         release(event);
+    }
+    // The gesture changed the document already, as an eraser does where it goes down: a pen held
+    // still was meant for that.
+    virtual bool hasActed() const
+    {
+        return false;
     }
 
     // The tool stops being the canvas's chosen tool, or the canvas finishes editing: work it keeps
