@@ -6,27 +6,31 @@ set(QINK_TEST_LOGS "${CMAKE_BINARY_DIR}/test-logs")
 file(MAKE_DIRECTORY "${QINK_TEST_LOGS}")
 # A program that hangs (a dialog nobody answers) fails by itself. Sanitizer builds need longer.
 set(QINK_TEST_TIMEOUT 300 CACHE STRING "Seconds a test program may take")
-# Runs a test program on the offscreen platform, so that no display is needed. Each run has a home of
-# its own, where Qt's test mode keeps the settings: runs side by side do not see each other's.
+# Runs a test program on the offscreen platform, so that no display is needed. Where it can, each run
+# has a home of its own, where Qt's test mode keeps the settings: runs side by side do not see each
+# other's.
 # scale: of the display. Scaled runs get a screen large enough for the tests' windows: Qt delivers
 # no touch outside the screen, and the usual one is 800 x 800 pixels whatever the scale.
 function(qink_test_run name executable scale)
   add_test(NAME ${name}
     COMMAND ${executable} -o "${QINK_TEST_LOGS}/${name}.txt,txt" -o "-,txt"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data")
-  set(home "${CMAKE_BINARY_DIR}/test-homes/${name}")
-  file(MAKE_DIRECTORY "${home}")
   if(scale EQUAL 1)
     set(environment "QT_QPA_PLATFORM=offscreen")
   else()
     # By its name in the working directory: a Windows path has a colon, which ends the option.
     set(environment "QT_QPA_PLATFORM=offscreen:configfile=largescreen.json;QT_SCALE_FACTOR=${scale}")
   endif()
-  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${environment};HOME=${home}" TIMEOUT ${QINK_TEST_TIMEOUT})
-  if(WIN32)
-    # There the settings are in the user's folder whatever HOME says: never two runs at once.
+  if(WIN32 OR APPLE)
+    # There the settings are in the user's folder whatever HOME says: never two runs at once. On macOS
+    # test mode finds its folder by HOME: with another, it would use the user's own settings.
     set_tests_properties(${name} PROPERTIES RESOURCE_LOCK ${executable}_settings)
+  else()
+    set(home "${CMAKE_BINARY_DIR}/test-homes/${name}")
+    file(MAKE_DIRECTORY "${home}")
+    list(APPEND environment "HOME=${home}")
   endif()
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${environment}" TIMEOUT ${QINK_TEST_TIMEOUT})
 endfunction()
 
 # Adds a Qt Test executable tests/<name>.cpp linked against the given libraries,

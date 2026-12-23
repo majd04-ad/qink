@@ -5851,17 +5851,24 @@ void TestCommands::closeDoesNotWaitForACopy()
     Window w(60000, 60000);
     w.draw(100);
     Blocker blocker;
-    blocker.block(w.window.autosave().writer());
+    QInkDoc::Recovery::Writer &writer = w.window.autosave().writer();
+    blocker.block(writer);
     w.window.autosave().writeNow();
     std::optional<bool> heldWhenAsked;
     std::atomic_bool released = false;
+    std::atomic_int jobs = 0;
     QSemaphore asked;
     std::thread releaser([&]() {
         released = !asked.tryAcquire(1, 10000); // let go of all the same if nothing is asked
+        // Only once the window let go of the copy: until then the writer would still finish it.
+        for (int waited = 0; !released && writer.postedJobs() <= jobs && waited < 10000; ++waited) {
+            QThread::msleep(1);
+        }
         blocker.release.release();
     });
     const auto answering = answerModals({[&](QWidget *modal) {
         heldWhenAsked = !released;
+        jobs = writer.postedJobs();
         asked.release();
         clickButton(QMessageBox::Discard)(modal);
     }});
