@@ -21,6 +21,7 @@
 #include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 
 #include <cstdio>
@@ -168,6 +169,13 @@ int main(int argc, char *argv[])
                         // Drawn already between two looks, on a fast machine: drawn once more.
                         if (canvas()->drawQueue().unfinished() == 0) {
                             canvas()->updateAllPageBuffers(true);
+                        }
+                        // Looked at without a pause: a page drawn in less time than there is between
+                        // two looks would never be seen being drawn.
+                        QElapsedTimer looking;
+                        looking.start();
+                        while (canvas()->drawQueue().running() == 0 && looking.elapsed() < 50) {
+                            QThread::yieldCurrentThread();
                         }
                         return canvas()->drawQueue().running() > 0;
                     },
