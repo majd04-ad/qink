@@ -42,7 +42,8 @@ QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password, Enc
     QPDF pdf;
     pdf.emptyPDF();
     QPDFPageDocumentHelper document(pdf);
-    QPDFObjectHandle font = pdf.makeIndirectObject(QPDFObjectHandle::parse("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"));
+    QPDFObjectHandle font =
+        pdf.makeIndirectObject(QPDFObjectHandle::parse("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"));
 
     for (const Spec &spec : specs) {
         std::string content;
@@ -52,6 +53,8 @@ QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password, Enc
         if (!spec.text.isEmpty()) {
             content += "0 0 0 rg BT /F1 12 Tf 20 20 Td (" + spec.text.toStdString() + ") Tj ET\n";
         }
+
+        content += spec.lastOfContent.toStdString();
 
         QPDFObjectHandle fonts = QPDFObjectHandle::newDictionary();
         fonts.replaceKey("/F1", font);

@@ -22,6 +22,7 @@
 #include <QTest>
 #include <QThread>
 
+#include "failedwrites.h"
 #include "pdffixtures.h"
 
 #include <filesystem>
@@ -182,6 +183,9 @@ private slots:
     void removeLeavesNothing();
     void discardMovesToDiscarded();
     void pruneRemovesOnlyOldDiscarded();
+    void discardedCopyIsKeptAWeekFromItsDiscard_data();
+    void discardedCopyIsKeptAWeekFromItsDiscard();
+    void failedWriteKeepsTheCopyBefore();
     void leftoverForFindsByOriginal();
     void writerWritesOnItsThread();
     void newestWriteWins();
@@ -292,14 +296,19 @@ void TestRecovery::fingerprintChangesWithContent()
     QCOMPARE(before->size, 4);
     QCOMPARE(before->sha256.size(), 32);
     QCOMPARE(Recovery::fingerprint(fileName), before);
-    // Same size and, set back, the same time: only the hash tells.
+    QCOMPARE(before->sha256.toHex(), QByteArray("88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589")); // of "abcd"
+    // Same size and, set back once the bytes are in the file, the same time: only the hash tells.
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write("abce");
+    file.close();
+    QVERIFY(file.open(QIODevice::ReadWrite));
     QVERIFY(file.setFileTime(before->modified, QFileDevice::FileModificationTime));
     file.close();
     const std::optional<Recovery::Fingerprint> after = Recovery::fingerprint(fileName);
     QVERIFY(after);
     QCOMPARE(after->size, before->size);
+    QCOMPARE(after->modified, before->modified);
+    QVERIFY(after->sha256 != before->sha256);
     QVERIFY(after != before);
 }
 
@@ -369,6 +378,66 @@ void TestRecovery::discardMovesToDiscarded()
     Recovery::discardLeftover(dir.path(), leftovers[0]);
     QVERIFY(Recovery::leftovers(dir.path()).empty());
     QVERIFY(QFile::exists(dir.path() + QStringLiteral("/discarded/") + QFileInfo(leftovers[0].copyPath).fileName()));
+}
+
+void TestRecovery::discardedCopyIsKeptAWeekFromItsDiscard_data()
+{
+    QTest::addColumn<bool>("asLeftover");
+    QTest::newRow("a window's copy") << false;
+    QTest::newRow("a leftover") << true;
+}
+
+// The week a discarded copy is kept starts when it is discarded, however old its work is.
+void TestRecovery::discardedCopyIsKeptAWeekFromItsDiscard()
+{
+    QFETCH(bool, asLeftover);
+    QTemporaryDir dir;
+    QString name;
+    {
+        Recovery::Copy copy(dir.path(), QStringLiteral("old"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(documentWithStrokes(1), infoFor(QStringLiteral("old"))));
+        name = QFileInfo(copy.path()).fileName();
+        QVERIFY(setAge(copy.path(), 30));
+        if (!asLeftover) {
+            copy.discard();
+        }
+    }
+    if (asLeftover) {
+        const auto leftovers = Recovery::leftovers(dir.path());
+        QCOMPARE(leftovers.size(), size_t(1));
+        Recovery::discardLeftover(dir.path(), leftovers[0]);
+    }
+    const QString discarded = dir.path() + QStringLiteral("/discarded/") + name;
+    QVERIFY(QFile::exists(discarded));
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    Recovery::prune(dir.path(), now);
+    QVERIFY(QFile::exists(discarded));
+    Recovery::prune(dir.path(), now.addDays(6));
+    QVERIFY(QFile::exists(discarded));
+    Recovery::prune(dir.path(), now.addDays(8));
+    QVERIFY(!QFile::exists(discarded));
+}
+
+// A copy that cannot be written whole, as on a full disk, leaves the one before it.
+void TestRecovery::failedWriteKeepsTheCopyBefore()
+{
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QTemporaryDir dir;
+    Recovery::Copy copy(dir.path(), QStringLiteral("notes"), QDateTime::currentDateTime());
+    QVERIFY(copy.write(documentWithStrokes(1), infoFor(QStringLiteral("notes"))));
+    bool written = true;
+    {
+        const FileSizeLimit limit(100);
+        QVERIFY(limit.isSet());
+        written = copy.write(documentWithStrokes(2), infoFor(QStringLiteral("notes")));
+    }
+    QVERIFY(!written);
+    Document read;
+    QVERIFY(read.loadQInk(copy.path()));
+    QCOMPARE(read.pages[0].elements().size(), size_t(1));
+#endif
 }
 
 void TestRecovery::pruneRemovesOnlyOldDiscarded()

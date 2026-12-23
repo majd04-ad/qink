@@ -25,12 +25,16 @@ struct Spec {
     QRectF redSquare; // filled red; none when empty
     QString text; // at (20, 20), 12 points; none when empty
     QRectF annotation; // a square annotation filled green by its appearance; none when empty
+    QByteArray lastOfContent; // PDF operators the page's drawing ends with, such as a matrix never undone
     qsizetype padding = 0; // bytes of a stream the page names but never shows, which do not compress
 };
 
 // How a PDF given a password is encrypted: AES-256 (PDF 2.0, passwords in UTF-8), or AES-128 (PDF
 // 1.6, passwords in Latin-1).
-enum class Encryption { Aes256, Aes128 };
+enum class Encryption {
+    Aes256,
+    Aes128
+};
 
 // A PDF of these pages; encrypted (user and owner password the same) when a password is given.
 QByteArray pages(const std::vector<Spec> &specs, const QByteArray &password = {}, Encryption encryption = Encryption::Aes256);

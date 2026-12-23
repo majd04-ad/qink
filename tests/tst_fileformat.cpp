@@ -30,6 +30,7 @@
 
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -57,6 +58,10 @@
 #include <optional>
 #include <random>
 #include <vector>
+
+#ifndef Q_OS_WIN
+#include <sys/stat.h>
+#endif
 
 using QInkDoc::Document;
 using QInkDoc::Stroke;
@@ -218,6 +223,10 @@ private Q_SLOTS:
     void qinkSaveIsStable();
     void qinkDocumentVersion_data();
     void qinkDocumentVersion();
+    void newerVersionIsSeenHoweverItIsRead_data();
+    void newerVersionIsSeenHoweverItIsRead();
+    void styleIsReadAsItsPattern_data();
+    void styleIsReadAsItsPattern();
     void qinkSaveWritesDocumentVersion();
     void qinkLoadScalesTextOfOlderVersions_data();
     void qinkLoadScalesTextOfOlderVersions();
@@ -246,6 +255,7 @@ private Q_SLOTS:
     void picturesStayAsTheyWere();
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
+    void saveReplacesTheFileInOneStep();
     void exportPdfWritesEveryPage();
     void pdfStrokesKeepTheirSegments();
     void exportedNotesAreCompressedOnce();
@@ -254,6 +264,7 @@ private Q_SLOTS:
     void pdfExportCancelsWithoutAFile();
     void pdfExportReportsProgress();
     void pdfExportFailureLeavesNoFile();
+    void exportWhoseLastWriteFailsSaysSo();
     void exportedPicturesAreStoredOnce();
     void pdfExportWithoutThreadsIsOnePiece();
     void pdfExportIsCompleteAtItsEnd();
@@ -282,6 +293,7 @@ private Q_SLOTS:
     void numberTextIsQtsText();
     void strokeXmlIsWrittenAsBefore();
     void numberTextIgnoresTheSystemLanguage();
+    void numberTextIgnoresTheCLibrarysLanguage();
     void containerIsZip();
     void readerRefusesNonZip_data();
     void readerRefusesNonZip();
@@ -320,6 +332,7 @@ private Q_SLOTS:
     void pasteReusesAnOpenPdfWithoutReadingIt();
     void unusedPdfIsNotSaved();
     void copiedPagePictureShowsThePdf();
+    void copiedPagePictureShowsTheNotes();
 
     // Very large documents (SizeLimit).
     void cleanup();
@@ -492,6 +505,65 @@ void TestFileFormat::qinkDocumentVersion()
     QCOMPARE(doc.pages.size(), size_t(1)); // a newer file still loads what this version knows
     QVERIFY(doc.loadQInk(dataFile(QStringLiteral("MrWriter.moj"))));
     QVERIFY(!doc.isFromNewerVersion());
+}
+
+void TestFileFormat::newerVersionIsSeenHoweverItIsRead_data()
+{
+    QTest::addColumn<int>("docVersion");
+    QTest::addColumn<bool>("threads");
+    QTest::addColumn<bool>("newer");
+    QTest::newRow("this version, one thread") << DOC_VERSION << false << false;
+    QTest::newRow("this version, threads") << DOC_VERSION << true << false;
+    QTest::newRow("a newer version, one thread") << DOC_VERSION + 1 << false << true;
+    QTest::newRow("a newer version, threads") << DOC_VERSION + 1 << true << true;
+}
+
+// A document of a newer version is known as one whichever way its pages are read.
+void TestFileFormat::newerVersionIsSeenHoweverItIsRead()
+{
+    QFETCH(int, docVersion);
+    QFETCH(bool, threads);
+    QFETCH(bool, newer);
+    QByteArray xml = "<QInk docversion=\"" + QByteArray::number(docVersion) + "\">\n";
+    for (int i = 0; i < 40; ++i) {
+        xml +=
+            "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/><layer>"
+            "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"1\" pressures=\"1 1\">0 0 10 10</stroke></layer></page>\n";
+    }
+    xml += "</QInk>\n";
+    QInkDoc::ReadThreads::setEnabled(threads);
+    QInkDoc::ReadThreads::setPieceBytes(1); // a piece a page
+    Document doc;
+    QVERIFY(doc.fromQInkXml(xml));
+    QCOMPARE(doc.pages.size(), size_t(40));
+    QCOMPARE(doc.isFromNewerVersion(), newer);
+}
+
+void TestFileFormat::styleIsReadAsItsPattern_data()
+{
+    QTest::addColumn<QByteArray>("style");
+    QTest::addColumn<QVector<qreal>>("pattern");
+    QTest::newRow("solid") << QByteArray("solid") << QInkDoc::solidLinePattern;
+    QTest::newRow("dash") << QByteArray("dash") << QInkDoc::dashLinePattern;
+    QTest::newRow("dashdot") << QByteArray("dashdot") << QInkDoc::dashDotLinePattern;
+    QTest::newRow("dot") << QByteArray("dot") << QInkDoc::dotLinePattern;
+}
+
+// The line pattern a file names is the one its stroke gets. The XML is written out here: read back
+// from QInk's own writer, a mistake made in both would not show.
+void TestFileFormat::styleIsReadAsItsPattern()
+{
+    QFETCH(QByteArray, style);
+    QFETCH(QVector<qreal>, pattern);
+    const QByteArray xml = "<QInk docversion=\"7\"><page width=\"200\" height=\"300\"><layer><stroke tool=\"pen\" color=\"#000000ff\" style=\"" + style
+        + "\" width=\"1\" pressures=\"1 1\">0 0 10 10</stroke></layer></page></QInk>";
+    Document doc;
+    QVERIFY(doc.fromQInkXml(xml));
+    QCOMPARE(doc.pages.size(), size_t(1));
+    QCOMPARE(doc.pages[0].elements().size(), size_t(1));
+    const auto *stroke = dynamic_cast<const Stroke *>(doc.pages[0].elements()[0].get());
+    QVERIFY(stroke);
+    QCOMPARE(stroke->pattern, pattern);
 }
 
 void TestFileFormat::qinkSaveWritesDocumentVersion()
@@ -804,7 +876,18 @@ void TestFileFormat::qinkWriteReportsProgress()
         QVERIFY(percents.at(i) > percents.at(i - 1));
     }
     QCOMPARE(percents.last(), 100);
-    QCOMPARE(*data, *doc.qinkFileData()); // the same file as without progress
+    // The same file as without progress, but for the time each entry carries, in steps of 2 s.
+    const std::optional<QByteArray> plain = doc.qinkFileData();
+    QVERIFY(plain);
+    const auto reported = QInkDoc::Container::Reader::open(*data);
+    const auto unreported = QInkDoc::Container::Reader::open(*plain);
+    QVERIFY(reported && unreported);
+    QCOMPARE(reported->names(), unreported->names());
+    for (const QString &name : reported->names()) {
+        const std::optional<QByteArray> entry = reported->read(name);
+        QVERIFY(entry);
+        QCOMPARE(entry, unreported->read(name));
+    }
 }
 
 // Stopped while it is turned into a file, a document gives none.
@@ -1057,6 +1140,28 @@ void TestFileFormat::failedSaveKeepsTheFile()
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), before);
     // Nor is the file it was written to first left behind.
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList(QStringLiteral("notes.qink")));
+#endif
+}
+
+// Saving over a file writes a new one and gives it the name: at no moment does the name show half
+// a document. Seen by the file's serial number.
+void TestFileFormat::saveReplacesTheFileInOneStep()
+{
+#ifdef Q_OS_WIN
+    QSKIP("a file's serial number is read with stat()");
+#else
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    Document doc;
+    QVERIFY(doc.saveQInk(fileName));
+    struct stat before{};
+    QCOMPARE(::stat(QFile::encodeName(fileName).constData(), &before), 0);
+    QVERIFY(doc.loadQInk(dataFile(QStringLiteral("MrWriter.moj"))));
+    QVERIFY(doc.saveQInk(fileName));
+    struct stat after{};
+    QCOMPARE(::stat(QFile::encodeName(fileName).constData(), &after), 0);
+    QVERIFY2(before.st_ino != after.st_ino, "the file was written in place");
     QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList(QStringLiteral("notes.qink")));
 #endif
 }
@@ -1687,13 +1792,28 @@ void TestFileFormat::numberTextIgnoresTheSystemLanguage()
     const QByteArray german = QInkDoc::NumberText::of(1.5, 6);
     QLocale::setDefault(before);
     QCOMPARE(german, QByteArray("1.5"));
+}
 
+// Nor of the C library's, where a German system writes 1,5.
+void TestFileFormat::numberTextIgnoresTheCLibrarysLanguage()
+{
     const std::string numeric = std::setlocale(LC_NUMERIC, nullptr);
-    if (!std::setlocale(LC_NUMERIC, "de_DE.UTF-8")) {
-        QSKIP("No German locale on this system");
+    bool set = false;
+    for (const char *name : {"de_DE.UTF-8", "de_DE.utf8", "de-DE", "fr_FR.UTF-8", "es_ES.UTF-8"}) {
+        if (std::setlocale(LC_NUMERIC, name)) {
+            set = true;
+            break;
+        }
     }
+    if (!set) {
+        // CI has one, so that this is tested somewhere on every push.
+        QVERIFY2(!qEnvironmentVariableIsSet("QINK_REQUIRE_COMMA_LOCALE"), "no locale with a decimal comma");
+        QSKIP("no locale with a decimal comma on this system");
+    }
+    const bool comma = QByteArray(std::localeconv()->decimal_point) == ",";
     const QByteArray written = QInkDoc::NumberText::of(1.5, 6);
     std::setlocale(LC_NUMERIC, numeric.c_str());
+    QVERIFY(comma);
     QCOMPARE(written, QByteArray("1.5"));
 }
 
@@ -2808,6 +2928,20 @@ void TestFileFormat::copiedPagePictureShowsThePdf()
     QVERIFY(qRed(paper) > 240 && qGreen(paper) > 240 && qBlue(paper) > 240);
 }
 
+// Other programs paste the picture: what was written on the page is in it.
+void TestFileFormat::copiedPagePictureShowsTheNotes()
+{
+    QInkDoc::Page page;
+    page.setWidth(200);
+    page.setHeight(300);
+    page.appendElement(blackLine());
+    const std::unique_ptr<QMimeData> data(QInkDoc::Clipboard::pageData(page));
+    const QImage picture = qvariant_cast<QImage>(data->imageData());
+    QCOMPARE(picture.size(), QSize(200, 300));
+    QVERIFY(isBlack(picture.pixel(70, 60)));
+    QVERIFY(isWhite(picture.pixel(70, 80)));
+}
+
 // The notes are laid over a PDF page as Qt compressed them: the same bytes, compressed once.
 void TestFileFormat::exportedNotesAreCompressedOnce()
 {
@@ -2983,10 +3117,15 @@ void TestFileFormat::exportPutsNotesWhereWritten()
     both.rotate = 270;
     PdfFixtures::Spec oversized = pdfPage(QSizeF(200, 300));
     oversized.cropBox = QRectF(-20, -20, 240, 360);
-    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({upright, turned, cropped, both, oversized}));
+    // Pages whose own drawing ends with a matrix, or a clip and a colour, still set.
+    PdfFixtures::Spec leavesMatrix = pdfPage(QSizeF(200, 300));
+    leavesMatrix.lastOfContent = "1.5 0 0 1.5 30 40 cm\n";
+    PdfFixtures::Spec leavesClip = pdfPage(QSizeF(200, 300));
+    leavesClip.lastOfContent = "0 0 20 20 re W n 1 0 0 rg 1 0 0 RG\n";
+    const QInkDoc::Pdf::OpenedFile opened = openedPdf(PdfFixtures::pages({upright, turned, cropped, both, oversized, leavesMatrix, leavesClip}));
     Document doc;
     doc.pages.clear();
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 7; ++i) {
         doc.pages.push_back(pageOn(opened, i));
         doc.pages.editBack().appendElement(blackLine());
     }
@@ -2994,7 +3133,7 @@ void TestFileFormat::exportPutsNotesWhereWritten()
     QString error;
     QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
     QCOMPARE(doc.pages[4].width(), 200.0);
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const QImage page = exportedPage(out, i);
         QVERIFY(!page.isNull());
         QCOMPARE(page.size(), QSizeF(doc.pages[size_t(i)].width(), doc.pages[size_t(i)].height()).toSize());
@@ -3132,6 +3271,39 @@ void TestFileFormat::pdfExportFailureLeavesNoFile()
     QVERIFY(!QInkDoc::PdfExport::write(doc, locked + QStringLiteral("/out.pdf"), &error));
     QVERIFY(!error.isEmpty());
     QCOMPARE(QDir(locked).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
+#endif
+}
+
+// An export whose last bytes cannot be written, as on a full disk, says so and leaves nothing: one
+// this small stays in the file's buffer until then.
+void TestFileFormat::exportWhoseLastWriteFailsSaysSo()
+{
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QTemporaryDir dir;
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    Document doc;
+    doc.pages.edit(0).appendElement(blackLine());
+    QString error;
+    QVERIFY2(QInkDoc::PdfExport::write(doc, out, &error), qPrintable(error));
+    const qint64 size = QFileInfo(out).size();
+    QVERIFY2(size > 64 && size < 16384, qPrintable(QString::number(size)));
+    QVERIFY(QFile::remove(out));
+
+    bool written = true;
+    {
+        // The warning logged meanwhile would go to the test's log, a file as well.
+        const QtMessageHandler handler = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &) { });
+        const auto logAgain = qScopeGuard([handler] {
+            qInstallMessageHandler(handler);
+        });
+        const FileSizeLimit limit(64);
+        written = QInkDoc::PdfExport::write(doc, out, &error);
+    }
+    QVERIFY(!written);
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
 #endif
 }
 

@@ -22,7 +22,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build libgl-dev zlib1g-dev pkg-config \
-            libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev
+            libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev locales
+          # A language that writes 1,5: tst_fileformat checks that files say 1.5 all the same.
+          sudo locale-gen de_DE.UTF-8
+          echo "QINK_REQUIRE_COMMA_LOCALE=1" >> "$GITHUB_ENV"
 
       # Ubuntu 24.04's own Qt (6.4) is older than QInk needs.
       - name: Install Qt

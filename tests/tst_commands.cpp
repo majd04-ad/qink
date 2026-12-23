@@ -34,6 +34,7 @@
 #include "pagesummary.h"
 #include "pdffixtures.h"
 #include "photofixture.h"
+#include "version.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -586,6 +587,8 @@ private Q_SLOTS:
     void failedBackgroundSaveStaysUnsaved();
     void saveOfADocumentGoneTouchesNothing();
     void saveShowsSavingUntilWritten();
+    void newerFileOpensWithTheWarning_data();
+    void newerFileOpensWithTheWarning();
     void failedSaveWarnsAndKeepsTheOldName();
     void closeWaitsForTheSaveUnderWay();
     void saveInTheCloseQuestionWaits();
@@ -5139,6 +5142,48 @@ void TestCommands::saveShowsSavingUntilWritten()
     QTRY_COMPARE(saved(), QStringLiteral("Saved"));
     QVERIFY(!w.window.isWindowModified());
     QCOMPARE(elementsInFile(fileName), size_t(1));
+}
+
+void TestCommands::newerFileOpensWithTheWarning_data()
+{
+    QTest::addColumn<int>("docVersion");
+    QTest::addColumn<int>("pages");
+    QTest::addColumn<bool>("warned");
+    QTest::newRow("this version") << DOC_VERSION << 1 << false;
+    QTest::newRow("a newer version") << DOC_VERSION + 1 << 1 << true;
+    QTest::newRow("a newer version, many pages") << DOC_VERSION + 1 << 40 << true;
+}
+
+// A file of a newer QInk opens with a warning, once: this version may not show all of it.
+void TestCommands::newerFileOpensWithTheWarning()
+{
+    QFETCH(int, docVersion);
+    QFETCH(int, pages);
+    QFETCH(bool, warned);
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("later.qink"));
+    QByteArray xml = "<QInk docversion=\"" + QByteArray::number(docVersion) + "\">";
+    for (int i = 0; i < pages; ++i) {
+        xml += "<page width=\"200\" height=\"300\"><layer/></page>";
+    }
+    xml += "</QInk>";
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(xml), xml.size());
+    file.close();
+
+    Window w;
+    QStringList titles;
+    const std::function<void(QWidget *)> note = [&titles](QWidget *modal) {
+        if (auto box = qobject_cast<QMessageBox *>(modal)) {
+            titles.append(box->windowTitle());
+            box->button(QMessageBox::Ok)->click();
+        }
+    };
+    const auto answering = answerModals({note, note});
+    QVERIFY(w.window.loadFile(fileName));
+    QCOMPARE(titles, warned ? QStringList(QStringLiteral("Newer document version")) : QStringList());
 }
 
 // A save that fails is said so, naming the file; the document keeps the name it had, unsaved.
