@@ -59,6 +59,9 @@ struct Info {
     QString original; // the absolute path of the document's file; empty if never saved
     std::optional<Fingerprint> fingerprint; // of original, when it was opened or last saved
     QDateTime written; // UTC
+    // The document came from a newer QInk's file, which must not be saved over
+    // (Document::isFromNewerVersion()): the copy, in this version's format, cannot say so.
+    bool fromNewerVersion = false;
     QByteArray toJson() const;
     static std::optional<Info> fromJson(const QByteArray &json);
 };

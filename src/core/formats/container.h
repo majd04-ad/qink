@@ -27,8 +27,13 @@ namespace QInkDoc::Container
 
 // The content of a .qink file's first entry, "mimetype".
 inline constexpr char MimeType[] = "application/x-qink";
-// The most entries an archive may have to be read.
-inline constexpr qsizetype MaxEntries = 10000;
+// The most entries an archive may have to be read, and so to be written: more than a document can
+// come to have, a picture at a time.
+inline constexpr qsizetype MaxEntries = 100000;
+
+// Whether an entry is one a .qink file has: mimetype, document.xml, or in images/ or pdfs/. A later
+// version's others are neither unpacked nor counted.
+bool isKnown(QStringView name);
 
 struct Entry {
     QString name;
@@ -37,10 +42,10 @@ struct Entry {
     bool compressed = false;
 };
 
-// A ZIP archive of the entries, in their order; std::nullopt if libzip fails. An entry stored
-// without compression has no extra field, so that the first entry's name and content sit at fixed
-// offsets (30 and 30 + its name's length). Compressing is reported through progress, if given, and
-// stops (std::nullopt) once it is cancelled.
+// A ZIP archive of the entries, in their order; std::nullopt if libzip fails or they are more than
+// MaxEntries. An entry stored without compression has no extra field, so that the first entry's name
+// and content sit at fixed offsets (30 and 30 + its name's length). Compressing is reported through
+// progress, if given, and stops (std::nullopt) once it is cancelled.
 std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress *progress = nullptr);
 
 // True if data starts with a ZIP local file header, "PK\x03\x04".
@@ -62,11 +67,12 @@ public:
     bool contains(const QString &name) const;
     // The names of the entries, in the archive's order.
     QStringList names() const;
-    // What the entries unpack to, as the archive lists it: document.xml as the page XML, the
+    // What the known entries unpack to, as the archive lists it: document.xml as the page XML, the
     // others as the rest.
     SizeLimit::Size listedSize() const;
-    // The entry unpacked; std::nullopt if it is missing, damaged, or unpacks past its listed size.
-    // An entry read before is returned again without being unpacked again.
+    // The entry unpacked; std::nullopt if it is missing, damaged, packed in another way than stored or
+    // deflated, or unpacks past its listed size. An entry read before is returned again without being
+    // unpacked again.
     std::optional<QByteArray> read(const QString &name);
 
 private:

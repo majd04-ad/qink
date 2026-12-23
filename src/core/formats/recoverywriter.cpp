@@ -118,7 +118,7 @@ void Writer::writeWaiting(quint64 generation)
     if (!m_copy) {
         m_copy = std::make_unique<Copy>(m_folder, m_docName, QDateTime::currentDateTime());
     }
-    const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc()};
+    const Info info{m_docName, m_original, m_fingerprint, QDateTime::currentDateTimeUtc(), waiting->snapshot.isFromNewerVersion()};
     const bool done = m_copy->write(waiting->snapshot, info, &progress);
     {
         const std::lock_guard lock(m_mutex);

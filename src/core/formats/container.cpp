@@ -44,8 +44,17 @@ std::optional<QByteArray> sourceBytes(zip_source_t *source)
 
 }
 
+bool isKnown(QStringView name)
+{
+    return name == u"mimetype" || name == u"document.xml" || name.startsWith(u"images/") || name.startsWith(u"pdfs/");
+}
+
 std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress *progress)
 {
+    if (qsizetype(entries.size()) > MaxEntries) {
+        qCWarning(lcDocument) << "A ZIP archive of more than" << MaxEntries << "entries is not written: it could not be read";
+        return std::nullopt;
+    }
     zip_error_t error;
     zip_error_init(&error);
     zip_source_t *archive = zip_source_buffer_create(nullptr, 0, 0, &error);
@@ -161,6 +170,9 @@ std::unique_ptr<Reader> Reader::open(QByteArray data)
             qCWarning(lcDocument) << "A ZIP archive listing an entry of" << stat.size << "bytes is not read";
             return nullptr;
         }
+        if (!isKnown(QString::fromUtf8(stat.name))) {
+            continue;
+        }
         const qint64 size = qint64(stat.size);
         if (qstrcmp(stat.name, "document.xml") == 0) {
             reader->m_listed.xml += size;
@@ -205,6 +217,11 @@ std::optional<QByteArray> Reader::read(const QString &name)
     const QByteArray utf8 = name.toUtf8();
     zip_stat_t stat;
     if (zip_stat(m_zip, utf8.constData(), 0, &stat) < 0 || !(stat.valid & ZIP_STAT_SIZE)) {
+        return std::nullopt;
+    }
+    // What else libzip can unpack differs from one build of it to another.
+    if (!(stat.valid & ZIP_STAT_COMP_METHOD) || (stat.comp_method != ZIP_CM_STORE && stat.comp_method != ZIP_CM_DEFLATE)) {
+        qCWarning(lcDocument) << "The entry" << name << "is neither stored nor deflated and is not read";
         return std::nullopt;
     }
     zip_file_t *file = zip_fopen(m_zip, utf8.constData(), 0);

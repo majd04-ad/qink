@@ -313,9 +313,16 @@ void Stroke::toXml(QXmlStreamWriter &writer) const
     } else if (this->pattern == QInkDoc::dotLinePattern) {
         patternString = "dot";
     } else {
-        patternString = "solid";
+        patternString = "custom";
     }
     writer.writeAttribute(QXmlStreamAttribute("style", patternString));
+    if (patternString == u"custom") {
+        QStringList dashes;
+        for (const qreal length : pattern) {
+            dashes.append(QString::number(length, 'g', 9));
+        }
+        writer.writeAttribute(QStringLiteral("dashes"), dashes.join(u' '));
+    }
     qreal width = this->penWidth;
     writer.writeAttribute(QXmlStreamAttribute("width", QString::number(width)));
     // The numbers as QString::number writes them, without a QString each: a document has millions.
@@ -355,13 +362,23 @@ void Stroke::toXml(QXmlStreamWriter &writer) const
 
 namespace
 {
-// Numbers told apart by spaces, read where they stand: no string is made for each, which made
+// Numbers told apart by white space, read where they stand: no string is made for each, which made
 // opening a large document mostly making and freeing strings.
 template<typename Out>
 void readNumbers(QStringView text, Out &&out)
 {
-    for (const QStringView token : text.tokenize(u' ', Qt::SkipEmptyParts)) {
-        out(token.toDouble());
+    const auto isSpace = [](QChar c) {
+        return c == u' ' || c == u'\n' || c == u'\t' || c == u'\r';
+    };
+    qsizetype start = -1; // of the number at hand
+    for (qsizetype at = 0; at <= text.size(); ++at) {
+        const bool between = at == text.size() || isSpace(text[at]);
+        if (!between && start < 0) {
+            start = at;
+        } else if (between && start >= 0) {
+            out(text.sliced(start, at - start).toDouble());
+            start = -1;
+        }
     }
 }
 }
@@ -376,6 +393,13 @@ void Stroke::fromXml(QXmlStreamReader &reader)
         : style == u"dashdot"        ? QInkDoc::dashDotLinePattern
         : style == u"dot"            ? QInkDoc::dotLinePattern
                                      : QInkDoc::solidLinePattern;
+    if (style == u"custom") {
+        QVector<qreal> lengths;
+        readNumbers(attributes.value(QLatin1String("dashes")), [&lengths](double length) {
+            lengths.append(length);
+        });
+        this->pattern = linePatternOf(lengths);
+    }
     const QStringView cap = attributes.value(QLatin1String("capStyle"));
     capStyle = cap == u"butt" ? Qt::FlatCap : cap == u"square" ? Qt::SquareCap : Qt::RoundCap;
     bool fillRead = false;
@@ -394,7 +418,7 @@ void Stroke::fromXml(QXmlStreamReader &reader)
     }
 
     // A pressure that does not match a point makes the loader refuse the file.
-    const QString text = reader.readElementText();
+    const QString text = reader.readElementText(QXmlStreamReader::SkipChildElements);
     this->points.clear();
     this->points.reserve(this->pressures.size());
     bool haveX = false;

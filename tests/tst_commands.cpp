@@ -610,6 +610,9 @@ private Q_SLOTS:
     void saveShowsSavingUntilWritten();
     void newerFileOpensWithTheWarning_data();
     void newerFileOpensWithTheWarning();
+    void newerFileIsNotSavedOver();
+    void restoredCopyOfANewerFileIsNotSavedOver();
+    void fileForANewerVersionSaysSo();
     void failedSaveWarnsAndKeepsTheOldName();
     void closeWaitsForTheSaveUnderWay();
     void saveInTheCloseQuestionWaits();
@@ -5778,6 +5781,106 @@ void TestCommands::newerFileOpensWithTheWarning()
     if (warned) {
         QVERIFY2(texts.first().contains(QStringLiteral("newer version of QInk")), qPrintable(texts.first()));
     }
+}
+
+// Save would leave out of the file what this version passed over: it asks for another name, and
+// Cancel leaves everything as it is. Once saved, the file is this version's own.
+void TestCommands::newerFileIsNotSavedOver()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("later.qink"));
+    const QByteArray original =
+        "<QInk docversion=\"" + QByteArray::number(DOC_VERSION) + "\"><page width=\"200\" height=\"300\"><layer/><recording>abc</recording></page></QInk>";
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(original), original.size());
+    }
+    Window w;
+    {
+        const auto told = answerModals({clickButton(QMessageBox::Ok)});
+        QVERIFY(w.window.loadFile(fileName));
+    }
+    w.draw(100);
+    QString proposed;
+    {
+        const auto cancelling = answerModals({[&proposed](QWidget *modal) {
+            auto *dialog = qobject_cast<QFileDialog *>(modal);
+            QVERIFY2(dialog, modal->metaObject()->className());
+            proposed = dialog->selectedFiles().value(0);
+            dialog->reject();
+        }});
+        QVERIFY(!w.window.saveFile());
+    }
+    QCOMPARE(QFileInfo(proposed), QFileInfo(dir.filePath(QStringLiteral("later copy.qink"))));
+    QCOMPARE(bytesOf(fileName), original);
+    QVERIFY(w.window.isWindowModified());
+
+    const QString named = dir.filePath(QStringLiteral("mine.qink"));
+    {
+        const auto typing = answerModals({chooseFile(named)});
+        QVERIFY(w.window.saveFile());
+        // Again before the first is written: it goes to the same file, and nothing more is asked.
+        w.draw(200);
+        QVERIFY(w.window.saveFile());
+    }
+    w.window.waitForSaves();
+    const auto nothingAsked = answerModals({});
+    w.draw(300);
+    QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+    QCOMPARE(elementsInFile(named), size_t(3));
+    QCOMPARE(bytesOf(fileName), original);
+}
+
+// The copy is in this version's format and does not show that the file is a newer one's; its
+// description does.
+void TestCommands::restoredCopyOfANewerFileIsNotSavedOver()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("later.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    const QByteArray original = bytesOf(fileName);
+    QInkDoc::Recovery::Leftover left = leftover(folder, QStringLiteral("later"), fileName, 2);
+    left.info.fromNewerVersion = true;
+
+    Window w;
+    {
+        const auto told = answerModals({clickButton(QMessageBox::Ok)}); // as when the file was opened
+        QVERIFY(w.window.restore(left));
+    }
+    const auto cancelling = answerModals({[](QWidget *modal) {
+        QVERIFY2(qobject_cast<QFileDialog *>(modal), modal->metaObject()->className());
+        static_cast<QDialog *>(static_cast<QFileDialog *>(modal))->reject();
+    }});
+    QVERIFY(!w.window.saveFile());
+    QCOMPARE(bytesOf(fileName), original);
+}
+
+// A file only a newer version can read says that, not that it is damaged.
+void TestCommands::fileForANewerVersionSaysSo()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("later.qink"));
+    const QByteArray next = QByteArray::number(DOC_VERSION + 1);
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<QInk docversion=\"" + next + "\" readversion=\"" + next + "\"><page width=\"200\" height=\"300\"/></QInk>");
+    }
+    Window w;
+    QString told;
+    const auto answering = answerModals({chooseFile(fileName), [&told](QWidget *modal) {
+                                             auto *box = qobject_cast<QMessageBox *>(modal);
+                                             QVERIFY2(box, modal->metaObject()->className());
+                                             told = box->text();
+                                             box->button(QMessageBox::Ok)->click();
+                                         }});
+    openFile(w.window);
+    QVERIFY2(told.contains(QStringLiteral("only be opened with that version")), qPrintable(told));
+    QVERIFY(w.widget->editor().document().docName().isEmpty());
 }
 
 // A save that fails is said so, naming the file; the document keeps the name it had, unsaved.

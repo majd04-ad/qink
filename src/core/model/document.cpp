@@ -215,6 +215,7 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
 
 bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, LoadProgress *progress)
 {
+    m_needsNewerVersion = false;
     // Parts of the work, for progress: reading the file, unpacking its XML, and reading that.
     if (progress) {
         progress->setPart(0.0, 0.05);
@@ -245,15 +246,21 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
             return false;
         }
         // Not needed, as another tool may leave it out; but if present, it names QInk's documents.
-        if (reader->contains(QStringLiteral("mimetype")) && reader->read(QStringLiteral("mimetype")) != QByteArray(Container::MimeType)) {
+        if (reader->contains(QStringLiteral("mimetype")) && reader->read(QStringLiteral("mimetype")).value_or(QByteArray()).trimmed() != Container::MimeType) {
             qCDebug(lcDocument) << fileName << "is a ZIP archive but not a QInk document";
             return false;
         }
         // The other entries copied out, and the archive's bytes freed before the long reading of
         // the pages: on a large document they are half a gigabyte. One that is damaged is missing.
+        // Those of a later version are left packed: a save drops them, so the document is known as
+        // one that lost something.
         QHash<QString, std::optional<QByteArray>> others;
+        bool unknownEntries = false;
         for (const QString &name : reader->names()) {
-            if (name != u"document.xml" && name != u"mimetype") {
+            if (!Container::isKnown(name)) {
+                qCWarning(lcDocument) << fileName << "has an entry this version does not know:" << name;
+                unknownEntries = true;
+            } else if (name != u"document.xml" && name != u"mimetype") {
                 others.insert(name, reader->read(name));
             }
         }
@@ -277,6 +284,7 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
                 progress)) {
             return false;
         }
+        m_fromNewerVersion |= unknownEntries;
     } else {
         const std::optional<QByteArray> xml = readXmlCounted(content, gate);
         if (reportAndCheck(progress, 1.0)) {
@@ -309,8 +317,15 @@ struct PageReading {
     const EntryLookup &entries;
     const Pdf::PasswordPrompt &prompt;
     const PdfLookup &known;
-    // Files without a docversion are upstream MrWriter's, which wrote 0 or 1.
+    // The root's (readRoot), the same for every thread.
     int docVersion = 0;
+    QString namespaceUri; // its elements', and so those of all that is read
+    bool fromNewerVersion = false;
+    bool needsNewerVersion = false;
+    // An element this version does not know was passed over.
+    std::atomic_bool passedOver = false;
+    // A piece met a PDF written in the XML, which the pages of the others may show.
+    std::atomic_bool needsOneThread = false;
     // The pictures named so far (<image src>), by name.
     QMutex picturesLock;
     QHash<QString, Image> decoded;
@@ -325,126 +340,199 @@ struct PageReading {
     QHash<QString, QByteArray> inlinePdfs;
 };
 
-// Reads the element the reader is at, if it is part of a page, onto the last of loaded, whose
-// first page is the document's page firstPage. False if the document cannot be read.
-bool readPagePart(QXmlStreamReader &reader,
-                  PageReading &reading,
-                  std::vector<Page> &loaded,
-                  qsizetype firstPage,
-                  int &strokeCount,
-                  const std::atomic_bool *stop = nullptr)
+// Whether the reader is at an element of QInk's own of this name: one in the root's namespace.
+bool isOwn(const QXmlStreamReader &reader, const PageReading &reading, QStringView name)
 {
-    const bool background = isStart(reader, u"background");
-    const bool stroke = isStart(reader, u"stroke");
-    const bool image = isStart(reader, u"image");
-    const bool text = isStart(reader, u"text");
-    if ((background || stroke || image || text) && loaded.empty()) {
-        return false; // outside a page: not a QInk document
+    return reader.name() == name && reader.namespaceUri() == reading.namespaceUri;
+}
+
+// Leaves out the element the reader is at, with all it holds: a later version's, or another
+// program's. What it holds is not the document's, however it is named.
+void passOver(QXmlStreamReader &reader, PageReading &reading)
+{
+    if (!reading.passedOver.exchange(true)) {
+        qCWarning(lcDocument) << reading.source << "has an element this version does not know:" << reader.qualifiedName();
     }
+    reader.skipCurrentElement();
+}
+
+// Passes over an element of the root's that is no page.
+void readOther(QXmlStreamReader &reader, PageReading &reading)
+{
+    if (isOwn(reader, reading, u"title")) {
+        reader.skipCurrentElement(); // written before docversion 8, always the same words
+    } else {
+        passOver(reader, reading);
+    }
+}
+
+// Reads the root's start tag, which the reader is at. False if it is no QInk document's, or one
+// that asks for a reader of a higher version.
+bool readRoot(const QXmlStreamReader &reader, PageReading &reading)
+{
+    const bool mrWriter = reader.name() == u"MrWriter"; // before the project was renamed
+    if (!mrWriter && reader.name() != u"QInk") {
+        qCDebug(lcDocument) << "Could not open" << reading.source << "as its root is" << reader.qualifiedName();
+        return false;
+    }
+    reading.namespaceUri = reader.namespaceUri().toString();
+    const QXmlStreamAttributes attributes = reader.attributes();
+    // A version that is no whole number is one this version does not know; only MrWriter's files may
+    // have none, and are its first.
+    const auto version = [&attributes](QLatin1StringView name) -> std::optional<int> {
+        bool ok = false;
+        const int number = attributes.value(name).toInt(&ok);
+        return ok && number >= 0 ? std::optional(number) : std::nullopt;
+    };
+    const std::optional<int> written = version(QLatin1StringView("docversion"));
+    if (written) {
+        reading.docVersion = *written;
+    } else {
+        reading.docVersion = mrWriter && !attributes.hasAttribute(QLatin1StringView("docversion")) ? 0 : DOC_VERSION + 1;
+    }
+    if (reading.docVersion > DOC_VERSION) {
+        reading.fromNewerVersion = true;
+        qCWarning(lcDocument) << reading.source << "has document version" << attributes.value(QLatin1StringView("docversion")) << "but this build knows"
+                              << DOC_VERSION;
+    }
+    if (attributes.hasAttribute(QLatin1StringView("readversion")) && version(QLatin1StringView("readversion")).value_or(DOC_VERSION + 1) > DOC_VERSION) {
+        reading.needsNewerVersion = true;
+        qCWarning(lcDocument) << reading.source << "needs a reader of document version" << attributes.value(QLatin1StringView("readversion"))
+                              << "but this build knows" << DOC_VERSION;
+        return false;
+    }
+    return true;
+}
+
+// Reads the background the reader is at, up to its end, into page, the document's page
+// pageNumber (from 1). False if its PDF cannot be shown.
+bool readBackground(QXmlStreamReader &reader, PageReading &reading, Page &page, qsizetype pageNumber, const std::atomic_bool *stop)
+{
     const QString &source = reading.source;
-    if (background) {
-        const QXmlStreamAttributes attributes = reader.attributes();
-        loaded.back().setBackgroundColor(QInkDoc::stringToColor(attributes.value("", "color").toString()));
-        // Xournal++'s paper, since docversion 5; plain before.
-        loaded.back().setBackground(PageBackground::fromXournal(attributes.value("", "style"), attributes.value("", "config")));
-        // A PDF page under the page, since docversion 7.
-        if (attributes.hasAttribute(QStringLiteral("pdf"))) {
-            const QString name = attributes.value(QStringLiteral("pdf")).toString();
-            const QMutexLocker lock(&reading.pdfsLock);
-            auto it = reading.pdfs.find(name);
-            if (it == reading.pdfs.end()) {
-                // One the reader has open already: neither read again nor asked about.
-                if (const PdfRef open = reading.known ? reading.known(name) : nullptr) {
-                    // Its page count as it was opened with; read again only if not known.
-                    const int pageCount = open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
-                    if (pageCount > 0) {
-                        it = reading.pdfs.insert(name, {open, pageCount});
-                    }
+    const QXmlStreamAttributes attributes = reader.attributes();
+    page.setBackgroundColor(QInkDoc::stringToColor(attributes.value("", "color").toString()));
+    // Xournal++'s paper, since docversion 5; plain before.
+    page.setBackground(PageBackground::fromXournal(attributes.value("", "style"), attributes.value("", "config")));
+    // A PDF page under the page, since docversion 7.
+    if (attributes.hasAttribute(QStringLiteral("pdf"))) {
+        const QString name = attributes.value(QStringLiteral("pdf")).toString();
+        const QMutexLocker lock(&reading.pdfsLock);
+        auto it = reading.pdfs.find(name);
+        if (it == reading.pdfs.end()) {
+            // One the reader has open already: neither read again nor asked about.
+            if (const PdfRef open = reading.known ? reading.known(name) : nullptr) {
+                // Its page count as it was opened with; read again only if not known.
+                const int pageCount = open->pageCount > 0 ? open->pageCount : static_cast<int>(Pdf::inspect(open->data, open->password).pageSizes.size());
+                if (pageCount > 0) {
+                    it = reading.pdfs.insert(name, {open, pageCount});
                 }
             }
-            if (it == reading.pdfs.end() && reading.refused.contains(name)) {
-                return false;
-            }
-            // Reading stopped (another piece failed, or Cancel): no password is asked for nothing.
-            if (it == reading.pdfs.end() && stop && *stop) {
-                return false;
-            }
-            if (it == reading.pdfs.end()) {
-                std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
-                if (!data && reading.inlinePdfs.contains(name)) {
-                    data = reading.inlinePdfs.value(name);
-                }
-                if (!data) {
-                    qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
-                    reading.refused.insert(name);
-                    return false;
-                }
-                // Named by the page it lies under: a document may hold several, and its file
-                // name is the same for all (a recovery copy's own, when restoring).
-                const QString pdfName = QCoreApplication::translate("Document", "the PDF under page %1").arg(firstPage + static_cast<qsizetype>(loaded.size()));
-                const Pdf::OpenedFile opened = Pdf::open(*data, pdfName, reading.prompt);
-                if (!opened.source) {
-                    qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is damaged or locked";
-                    reading.refused.insert(name);
-                    return false;
-                }
-                // Where it came from before is not known.
-                const int pageCount = static_cast<int>(opened.pageSizes.size());
-                it = reading.pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password, pageCount), pageCount});
-            }
-            bool ok = false;
-            const int pageIndex = attributes.value(QStringLiteral("pdfpage")).toInt(&ok);
-            if (!ok || pageIndex < 0 || pageIndex >= it->second) {
-                qCDebug(lcDocument) << "Could not open" << source << "because it names page" << pageIndex << "of" << name;
-                return false;
-            }
-            loaded.back().setPdf(it->first, pageIndex);
         }
+        if (it == reading.pdfs.end() && reading.refused.contains(name)) {
+            return false;
+        }
+        // Reading stopped (another piece failed, or Cancel): no password is asked for nothing.
+        if (it == reading.pdfs.end() && stop && *stop) {
+            return false;
+        }
+        if (it == reading.pdfs.end()) {
+            std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
+            if (!data && reading.inlinePdfs.contains(name)) {
+                data = reading.inlinePdfs.value(name);
+            }
+            if (!data) {
+                qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is missing";
+                reading.refused.insert(name);
+                return false;
+            }
+            // Named by the page it lies under: a document may hold several, and its file
+            // name is the same for all (a recovery copy's own, when restoring).
+            const QString pdfName = QCoreApplication::translate("Document", "the PDF under page %1").arg(pageNumber);
+            const Pdf::OpenedFile opened = Pdf::open(*data, pdfName, reading.prompt);
+            if (!opened.source) {
+                qCDebug(lcDocument) << "Could not open" << source << "because its PDF" << name << "is damaged or locked";
+                reading.refused.insert(name);
+                return false;
+            }
+            // Where it came from before is not known.
+            const int pageCount = static_cast<int>(opened.pageSizes.size());
+            it = reading.pdfs.insert(name, {makePdfSource(opened.source->data, QString(), opened.source->password, pageCount), pageCount});
+        }
+        bool ok = false;
+        const int pageIndex = attributes.value(QStringLiteral("pdfpage")).toInt(&ok);
+        if (!ok || pageIndex < 0 || pageIndex >= it->second) {
+            qCDebug(lcDocument) << "Could not open" << source << "because it names page" << pageIndex << "of" << name;
+            return false;
+        }
+        page.setPdf(it->first, pageIndex);
     }
-    if (stroke && reader.attributes().value("", "tool") == u"pen") {
+    reader.skipCurrentElement();
+    return true;
+}
+
+// Reads the picture the reader is at, up to its end, onto page. False if it cannot be read.
+bool readImage(QXmlStreamReader &reader, PageReading &reading, Page &page)
+{
+    const QString &source = reading.source;
+    Image newImage(QPointF(0, 0));
+    const QXmlStreamAttributes attributes = reader.attributes();
+    if (attributes.hasAttribute(QStringLiteral("src"))) {
+        // In an entry of the container, since docversion 6.
+        // Decoded once however often it is named: the copies share its pixels and data, so
+        // that a small file naming one picture many times cannot fill the memory. Decoded
+        // outside the lock; a thread that decoded it too keeps the first one's.
+        const QString name = attributes.value(QStringLiteral("src")).toString();
+        std::optional<Image> known;
+        {
+            const QMutexLocker lock(&reading.picturesLock);
+            if (const auto it = reading.decoded.constFind(name); it != reading.decoded.constEnd()) {
+                known = *it;
+            }
+        }
+        if (!known) {
+            const std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
+            if (!data || !newImage.loadFromData(*data)) {
+                qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
+                return false;
+            }
+            const QMutexLocker lock(&reading.picturesLock);
+            const auto it = reading.decoded.constFind(name); // decoded by another thread meanwhile
+            known = it != reading.decoded.constEnd() ? *it : *reading.decoded.insert(name, newImage);
+        }
+        newImage.m_image = known->m_image;
+        newImage.m_data = known->m_data;
+        newImage.readPlacement(attributes);
+        reader.skipCurrentElement();
+    } else {
+        newImage.fromXml(reader);
+    }
+    page.appendElement(newImage.clone());
+    return true;
+}
+
+// Reads the element the reader is at, up to its end, onto page. False if the document cannot be
+// read.
+bool readElement(QXmlStreamReader &reader, PageReading &reading, Page &page, int &strokeCount)
+{
+    if (isOwn(reader, reading, u"stroke")) {
+        const QStringView tool = reader.attributes().value(QLatin1String("tool"));
+        if (!tool.isEmpty() && tool != u"pen") {
+            passOver(reader, reading); // a later version's, which may be no line at all
+            return true;
+        }
         Stroke newStroke;
         newStroke.fromXml(reader);
         if (newStroke.pressures.size() != newStroke.points.size()) {
             return false;
         }
-        loaded.back().appendElement(std::make_unique<Stroke>(std::move(newStroke)));
-        strokeCount++;
+        page.appendElement(std::make_unique<Stroke>(std::move(newStroke)));
+        ++strokeCount;
+        return true;
     }
-    if (image) {
-        Image newImage(QPointF(0, 0));
-        const QXmlStreamAttributes attributes = reader.attributes();
-        if (attributes.hasAttribute(QStringLiteral("src"))) {
-            // In an entry of the container, since docversion 6.
-            // Decoded once however often it is named: the copies share its pixels and data, so
-            // that a small file naming one picture many times cannot fill the memory. Decoded
-            // outside the lock; a thread that decoded it too keeps the first one's.
-            const QString name = attributes.value(QStringLiteral("src")).toString();
-            std::optional<Image> known;
-            {
-                const QMutexLocker lock(&reading.picturesLock);
-                if (const auto it = reading.decoded.constFind(name); it != reading.decoded.constEnd()) {
-                    known = *it;
-                }
-            }
-            if (!known) {
-                const std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
-                if (!data || !newImage.loadFromData(*data)) {
-                    qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
-                    return false;
-                }
-                const QMutexLocker lock(&reading.picturesLock);
-                const auto it = reading.decoded.constFind(name); // decoded by another thread meanwhile
-                known = it != reading.decoded.constEnd() ? *it : *reading.decoded.insert(name, newImage);
-            }
-            newImage.m_image = known->m_image;
-            newImage.m_data = known->m_data;
-            newImage.readPlacement(attributes);
-        } else {
-            newImage.fromXml(reader);
-        }
-        loaded.back().appendElement(newImage.clone());
+    if (isOwn(reader, reading, u"image")) {
+        return readImage(reader, reading, page);
     }
-    if (text) {
+    if (isOwn(reader, reading, u"text")) {
         Text newText;
         newText.fromXml(reader);
         // Before docversion 3, text was drawn with the screen's DPI: a font of 12 points was
@@ -452,7 +540,38 @@ bool readPagePart(QXmlStreamReader &reader,
         if (reading.docVersion < 3 && newText.m_font.pointSizeF() > 0) {
             newText.m_font.setPointSizeF(newText.m_font.pointSizeF() * 96.0 / 72.0);
         }
-        loaded.back().appendElement(newText.clone());
+        page.appendElement(newText.clone());
+        return true;
+    }
+    passOver(reader, reading);
+    return true;
+}
+
+// Reads the page the reader is at, up to its end: the document's page pageNumber (from 1). False if
+// the document cannot be read.
+bool readPage(QXmlStreamReader &reader,
+              PageReading &reading,
+              std::vector<Page> &loaded,
+              qsizetype pageNumber,
+              int &strokeCount,
+              const std::atomic_bool *stop = nullptr)
+{
+    Page &page = loaded.emplace_back(pageOf(reader));
+    while (reader.readNextStartElement()) {
+        if (isOwn(reader, reading, u"background")) {
+            if (!readBackground(reader, reading, page, pageNumber, stop)) {
+                return false;
+            }
+        } else if (isOwn(reader, reading, u"layer")) {
+            // One a page is written; the elements of several lie over one another in their order.
+            while (reader.readNextStartElement()) {
+                if (!readElement(reader, reading, page, strokeCount)) {
+                    return false;
+                }
+            }
+        } else if (!readElement(reader, reading, page, strokeCount)) { // or straight in the page
+            return false;
+        }
     }
     return true;
 }
@@ -469,20 +588,23 @@ bool readPiece(const XmlPieces::Piece &piece,
     const QByteArray xml = XmlPieces::document(piece, namespaces);
     QXmlStreamReader reader(xml);
     qint64 counted = 0;
-    while (!reader.atEnd()) {
-        reader.readNext();
-        if (isStart(reader, u"page")) {
+    reader.readNextStartElement(); // the piece's own root
+    while (reader.readNextStartElement()) {
+        if (isOwn(reader, reading, u"page")) {
             if (stop) {
                 return false;
             }
             const qint64 offset = std::min<qint64>(reader.characterOffset(), piece.bytes.size());
             done += offset - counted;
             counted = offset;
-            loaded.push_back(pageOf(reader));
-            continue;
-        }
-        if (isStart(reader, u"pdf") || !readPagePart(reader, reading, loaded, piece.firstPage, strokeCount, &stop)) {
+            if (!readPage(reader, reading, loaded, piece.firstPage + static_cast<qsizetype>(loaded.size()) + 1, strokeCount, &stop)) {
+                return false;
+            }
+        } else if (isOwn(reader, reading, u"pdf")) {
+            reading.needsOneThread = true;
             return false;
+        } else {
+            readOther(reader, reading);
         }
     }
     done += piece.bytes.size() - counted;
@@ -495,8 +617,7 @@ bool readPiece(const XmlPieces::Piece &piece,
 
 // The pages of xml read on threads, a piece of pages each: true or false as read, std::nullopt
 // where the XML is to be read on one thread (small, or anything a piece cannot be read without).
-std::optional<bool>
-readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &loaded, int &strokeCount, bool &fromNewerVersion, LoadProgress *progress)
+std::optional<bool> readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &loaded, int &strokeCount, LoadProgress *progress)
 {
     // PDFs written in the XML (the clipboard's) and PDFs a window has open are for one thread.
     if (!ReadThreads::enabled() || reading.known || xml.contains("<pdf")) {
@@ -506,36 +627,26 @@ readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &lo
     if (cut.pieces.size() < 2) {
         return std::nullopt;
     }
-    // Before the pages the XML declaration, in UTF-8, the root's start tag and elements the reader
-    // passes over (its title); after them only the root's end tag. Anything else is left to the
-    // reader on one thread.
+    // Before the pages the XML declaration, in UTF-8, the root's start tag and elements read as on one
+    // thread, but no PDF; after them only the root's end tag. Anything else is left to the reader on
+    // one thread.
     QXmlStreamReader head(cut.head.toByteArray());
-    QString root;
-    QXmlStreamNamespaceDeclarations namespaces;
-    while (!head.atEnd()) {
-        head.readNext();
-        if (head.isStartDocument() && !head.documentEncoding().isEmpty() && head.documentEncoding().compare(u"UTF-8", Qt::CaseInsensitive) != 0) {
-            return std::nullopt;
-        }
-        if (head.isStartElement()) {
-            if (root.isEmpty()) {
-                if (head.name() != u"QInk" && head.name() != u"MrWriter") {
-                    return std::nullopt;
-                }
-                root = head.name().toString();
-                namespaces = head.namespaceDeclarations();
-                reading.docVersion = head.attributes().value("docversion").toInt();
-            } else if (head.name() == u"background" || head.name() == u"stroke" || head.name() == u"image" || head.name() == u"text") {
-                return std::nullopt;
-            }
-        }
-    }
-    if (root.isEmpty() || head.error() != QXmlStreamReader::PrematureEndOfDocumentError || cut.tail.trimmed() != QByteArray("</" + root.toLatin1() + '>')) {
+    if (!head.readNextStartElement() || (!head.documentEncoding().isEmpty() && head.documentEncoding().compare(u"UTF-8", Qt::CaseInsensitive) != 0)) {
         return std::nullopt;
     }
-    if (reading.docVersion > DOC_VERSION) {
-        fromNewerVersion = true;
-        qCWarning(lcDocument) << reading.source << "has document version" << reading.docVersion << "but this build knows" << DOC_VERSION;
+    if (!readRoot(head, reading)) {
+        return false;
+    }
+    const QByteArray root = head.qualifiedName().toUtf8();
+    const QXmlStreamNamespaceDeclarations namespaces = head.namespaceDeclarations();
+    while (head.readNextStartElement()) {
+        if (isOwn(head, reading, u"pdf")) {
+            return std::nullopt;
+        }
+        readOther(head, reading);
+    }
+    if (head.error() != QXmlStreamReader::PrematureEndOfDocumentError || cut.tail.trimmed() != QByteArray("</" + root + '>')) {
+        return std::nullopt;
     }
 
     const size_t count = cut.pieces.size();
@@ -552,6 +663,10 @@ readOnThreads(const QByteArray &xml, PageReading &reading, std::vector<Page> &lo
             return static_cast<qreal>(done.load()) / total;
         },
         progress);
+    if (reading.needsOneThread) {
+        reading.refused.clear(); // perhaps for want of the PDF in the XML
+        return std::nullopt;
+    }
     if (!read) {
         return false;
     }
@@ -574,11 +689,12 @@ bool Document::fromQInkXml(const QByteArray &xml,
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
     int strokeCount = 0;
-    bool fromNewerVersion = false;
+    m_needsNewerVersion = false;
     PageReading reading(source, entries, prompt, known);
 
-    if (const std::optional<bool> threaded = readOnThreads(xml, reading, loaded, strokeCount, fromNewerVersion, progress)) {
+    if (const std::optional<bool> threaded = readOnThreads(xml, reading, loaded, strokeCount, progress)) {
         if (!*threaded) {
+            m_needsNewerVersion = reading.needsNewerVersion;
             return false;
         }
     } else {
@@ -588,38 +704,30 @@ bool Document::fromQInkXml(const QByteArray &xml,
         device.setData(xml);
         device.open(QIODevice::ReadOnly);
         QXmlStreamReader reader(&device);
-        while (!reader.atEnd()) {
-            reader.readNext();
-            // The root element: QInk, or MrWriter in files saved before the rename.
-            if (isStart(reader, u"QInk") || isStart(reader, u"MrWriter")) {
-                QXmlStreamAttributes attributes = reader.attributes();
-                reading.docVersion = attributes.value("docversion").toInt();
-                if (reading.docVersion > DOC_VERSION) {
-                    fromNewerVersion = true;
-                    qCWarning(lcDocument) << source << "has document version" << reading.docVersion << "but this build knows" << DOC_VERSION;
-                }
-                continue;
-            }
-            if (isStart(reader, u"page")) {
-                if (reportAndCheck(progress, readThrough(reader, xml))) {
+        if (reader.readNextStartElement() && !readRoot(reader, reading)) {
+            m_needsNewerVersion = reading.needsNewerVersion;
+            return false;
+        }
+        while (reader.readNextStartElement()) {
+            if (isOwn(reader, reading, u"page")) {
+                if (reportAndCheck(progress, readThrough(reader, xml))
+                    || !readPage(reader, reading, loaded, static_cast<qsizetype>(loaded.size()) + 1, strokeCount)) {
                     return false;
                 }
-                loaded.push_back(pageOf(reader));
-                continue;
-            }
-            if (isStart(reader, u"pdf")) {
+            } else if (isOwn(reader, reading, u"pdf")) {
                 const QString name = reader.attributes().value(QStringLiteral("name")).toString();
                 const PdfRef open = known ? known(name) : nullptr;
                 if (open && open->pageCount > 0) {
                     reader.skipCurrentElement(); // open already, and counted: its bytes are not needed
                 } else {
-                    reading.inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText().toLatin1()));
+                    reading.inlinePdfs.insert(name, QByteArray::fromBase64(reader.readElementText(QXmlStreamReader::SkipChildElements).toLatin1()));
                 }
-                continue;
+            } else {
+                readOther(reader, reading);
             }
-            if (!readPagePart(reader, reading, loaded, 0, strokeCount)) {
-                return false;
-            }
+        }
+        while (!reader.atEnd()) {
+            reader.readNext(); // nothing else may follow the root
         }
         if (reader.hasError()) {
             qCDebug(lcDocument) << "Could not open" << source << reader.errorString();
@@ -640,7 +748,7 @@ bool Document::fromQInkXml(const QByteArray &xml,
         page.clearDirtyRect();
     }
     pages = PageList(std::move(loaded));
-    m_fromNewerVersion = fromNewerVersion;
+    m_fromNewerVersion = reading.fromNewerVersion || reading.passedOver;
     return true;
 }
 
@@ -720,10 +828,7 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadP
     writer.writeAttribute(QXmlStreamAttribute("version", version));
     QString docVersion = QString::number(DOC_VERSION);
     writer.writeAttribute(QXmlStreamAttribute("docversion", docVersion));
-
-    writer.writeStartElement("title");
-    writer.writeCharacters(QStringLiteral(PRODUCT_NAME " document - see " PRODUCT_URL));
-    writer.writeEndElement();
+    writer.writeAttribute(QStringLiteral("readversion"), QString::number(DOC_READ_VERSION));
 
     // Without entries to name, each PDF is written here once, before the pages naming it.
     if (!pdfs) {
@@ -746,7 +851,6 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadP
         writer.writeAttribute(QXmlStreamAttribute("width", QString::number(pages[i].width())));
         writer.writeAttribute(QXmlStreamAttribute("height", QString::number(pages[i].height())));
         writer.writeEmptyElement("background");
-        writer.writeAttribute(QXmlStreamAttribute("type", "solid"));
         writer.writeAttribute(QXmlStreamAttribute("color", QInkDoc::toRGBA(pages[i].backgroundColor().name(QColor::HexArgb))));
         // The paper, with Xournal++'s attributes.
         const PageBackground &paper = pages[i].background();
@@ -826,6 +930,16 @@ QString Document::path() const
 bool Document::isFromNewerVersion() const
 {
     return m_fromNewerVersion;
+}
+
+void Document::setFromNewerVersion(bool fromNewer)
+{
+    m_fromNewerVersion = fromNewer;
+}
+
+bool Document::needsNewerVersion() const
+{
+    return m_needsNewerVersion;
 }
 
 bool Document::documentChanged() const

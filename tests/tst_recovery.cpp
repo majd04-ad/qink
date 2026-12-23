@@ -282,6 +282,12 @@ void TestRecovery::infoRoundTrips()
     QVERIFY(read->fingerprint);
     QCOMPARE(*read->fingerprint, *info.fingerprint);
 
+    QVERIFY(!read->fromNewerVersion);
+    info.fromNewerVersion = true;
+    read = Recovery::Info::fromJson(info.toJson());
+    QVERIFY(read);
+    QVERIFY(read->fromNewerVersion);
+
     QVERIFY(!Recovery::Info::fromJson("not json"));
     QVERIFY(!Recovery::Info::fromJson("[1, 2]"));
 }
@@ -691,13 +697,16 @@ void TestRecovery::beginStartsANewCopy()
     writer.finish();
     QCOMPARE(copiesIn(dir.path() + QStringLiteral("/recovery")).size(), 1);
     // The description of the second had the file's fingerprint.
-    writer.write(documentWithStrokes(3), 3);
+    Document newer = documentWithStrokes(3);
+    newer.setFromNewerVersion(true);
+    writer.write(newer, 3);
     writer.finish();
     QFile json(dir.path() + QStringLiteral("/recovery/")
                + copiesIn(dir.path() + QStringLiteral("/recovery")).filter(QStringLiteral(" talk ")).value(0).chopped(5) + QStringLiteral(".json"));
     QVERIFY(json.open(QIODevice::ReadOnly));
     const std::optional<Recovery::Info> info = Recovery::Info::fromJson(json.readAll());
     QVERIFY(info);
+    QVERIFY(info->fromNewerVersion);
     QCOMPARE(info->original, original);
     QCOMPARE(info->fingerprint, Recovery::fingerprint(original));
 }

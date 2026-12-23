@@ -39,6 +39,14 @@
 // 7: a page may show a PDF page under its elements: its <background> has pdf (the PDF's entry in
 //    pdfs/, named by its SHA-256, as it came) and pdfpage (counted from 0). Older builds ignore both
 //    and show the paper.
-#define DOC_VERSION 7
+// 8: a text's font is in attributes of its own (family, size, weight, slant, stretch, underline,
+//    strikeout, face) in place of font, Qt's own string; a stroke's style may be custom, its lengths
+//    in dashes; the root has readversion, the lowest version a reader must know to open the file;
+//    title and the background's type, which meant nothing, are gone. Read as a tree: what a reader
+//    does not know is passed over with all it holds. docs/file-format.md describes it whole.
+#define DOC_VERSION 8
+// Written as readversion: the lowest DOC_VERSION that reads what this version writes without losing
+// what matters. Raise it only for content an older QInk must not open without; it says so then.
+#define DOC_READ_VERSION 8
 
 #endif // VERSION_H

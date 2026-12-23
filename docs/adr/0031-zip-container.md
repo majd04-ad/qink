@@ -2,6 +2,10 @@
 
 - Status: Accepted
 - Date: 2026-12-08
+- Changed since: how large a file may be ([ADR 0036](0036-very-large-documents.md));
+  at most 100,000 entries, also when writing, stored or deflated only, and
+  entries outside `images/` and `pdfs/` are left alone ([ADR 0045](0045-document-version-8.md)).
+  The format as it is now: [file-format.md](../file-format.md).
 
 ## Context
 

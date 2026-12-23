@@ -183,6 +183,9 @@ QByteArray Info::toJson() const
         {QStringLiteral("original"), original},
         {QStringLiteral("written"), written.toUTC().toString(Qt::ISODateWithMs)},
     };
+    if (fromNewerVersion) {
+        object.insert(QStringLiteral("fromNewerVersion"), true);
+    }
     if (fingerprint) {
         object.insert(QStringLiteral("size"), fingerprint->size);
         object.insert(QStringLiteral("modified"), fingerprint->modified.toUTC().toString(Qt::ISODateWithMs));
@@ -205,6 +208,7 @@ std::optional<Info> Info::fromJson(const QByteArray &json)
     Info info;
     info.docName = object.value(QStringLiteral("docName")).toString();
     info.original = object.value(QStringLiteral("original")).toString();
+    info.fromNewerVersion = object.value(QStringLiteral("fromNewerVersion")).toBool();
     info.written = QDateTime::fromString(object.value(QStringLiteral("written")).toString(), Qt::ISODateWithMs);
     if (object.contains(QStringLiteral("sha256"))) {
         info.fingerprint = Fingerprint{object.value(QStringLiteral("size")).toInteger(-1),

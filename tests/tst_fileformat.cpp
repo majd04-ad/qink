@@ -466,7 +466,7 @@ void TestFileFormat::qinkDocumentVersion_data()
     // Upstream MrWriter wrote docversion 1 in 2015 and 0 from 2016 on, for the same format. QInk
     // wrote 2, with the root element named QInk instead of MrWriter, then 3, with text sizes in
     // page points, then 4, with fills and line ends, 5, with Xournal++'s papers, 6, a ZIP container,
-    // and writes 7, with PDF pages; it reads them all.
+    // 7, with PDF pages, and writes 8, with fonts in attributes; it reads them all.
     const QString mrWriter = QStringLiteral("MrWriter");
     const QString qink = QStringLiteral("QInk");
     QTest::newRow("MrWriter, no docversion") << mrWriter << QString() << false;
@@ -477,9 +477,10 @@ void TestFileFormat::qinkDocumentVersion_data()
     QTest::newRow("QInk, docversion 4, fills") << qink << QStringLiteral(" docversion=\"4\"") << false;
     QTest::newRow("QInk, docversion 5, papers") << qink << QStringLiteral(" docversion=\"5\"") << false;
     QTest::newRow("QInk, docversion 6, container") << qink << QStringLiteral(" docversion=\"6\"") << false;
-    QTest::newRow("QInk, docversion 7, now") << qink << QStringLiteral(" docversion=\"7\"") << false;
-    QTest::newRow("QInk, docversion 8, newer") << qink << QStringLiteral(" docversion=\"8\"") << true;
-    QTest::newRow("MrWriter, docversion 8, newer") << mrWriter << QStringLiteral(" docversion=\"8\"") << true;
+    QTest::newRow("QInk, docversion 7, PDF pages") << qink << QStringLiteral(" docversion=\"7\"") << false;
+    QTest::newRow("QInk, docversion 8, now") << qink << QStringLiteral(" docversion=\"8\"") << false;
+    QTest::newRow("QInk, docversion 9, newer") << qink << QStringLiteral(" docversion=\"9\"") << true;
+    QTest::newRow("MrWriter, docversion 9, newer") << mrWriter << QStringLiteral(" docversion=\"9\"") << true;
 }
 
 void TestFileFormat::qinkDocumentVersion()
@@ -583,7 +584,7 @@ void TestFileFormat::qinkSaveWritesDocumentVersion()
 
     const QByteArray xml = savedXml(saved);
     QVERIFY(xml.contains("<QInk version="));
-    QVERIFY(xml.contains("docversion=\"7\""));
+    QVERIFY(xml.contains("docversion=\"8\" readversion=\"8\""));
     QVERIFY(xml.contains("</QInk>"));
     QVERIFY(!xml.contains("MrWriter"));
     Document reloaded;
@@ -998,7 +999,7 @@ void TestFileFormat::loadFailsForMissingFile()
 }
 
 // A file QInk could not have written is refused, and the document is left as it was: a file without
-// pages, with elements outside a page, or with a stroke whose pressures do not match its points.
+// pages or with a stroke whose pressures do not match its points.
 void TestFileFormat::malformedFilesAreRefused_data()
 {
     QTest::addColumn<bool>("xoj");
@@ -1008,10 +1009,7 @@ void TestFileFormat::malformedFilesAreRefused_data()
     const QByteArray page = "<page width=\"595\" height=\"842\"><layer>" + stroke + "</layer></page>";
     QTest::newRow("not XML") << false << QByteArray("this is not a QInk document");
     QTest::newRow("no pages") << false << QByteArray("<QInk docversion=\"3\"></QInk>");
-    QTest::newRow("stroke before a page") << false << QByteArray("<QInk docversion=\"3\">" + stroke + page + "</QInk>");
-    QTest::newRow("text before a page") << false << QByteArray("<QInk docversion=\"3\"><text font=\"Sans,12\">Hi</text>" + page + "</QInk>");
-    QTest::newRow("image before a page") << false << QByteArray("<QInk docversion=\"3\"><image></image>" + page + "</QInk>");
-    QTest::newRow("background before a page") << false << QByteArray("<QInk docversion=\"3\"><background color=\"#ffffffff\"/>" + page + "</QInk>");
+    QTest::newRow("strokes, but no page") << false << QByteArray("<QInk docversion=\"3\">" + stroke + "</QInk>");
     QTest::newRow("cut off") << false << QByteArray("<QInk docversion=\"3\">" + page + "<page width=\"595\"");
     // Every point of a stroke has its pressure.
     QTest::newRow("stroke without pressures")
@@ -1440,8 +1438,8 @@ void TestFileFormat::qinkWritesBackgroundsAsXournal()
     const QString saved = dir.filePath(QStringLiteral("saved.qink"));
     QVERIFY(doc.saveQInk(saved));
     const QByteArray xml = savedXml(saved);
-    QVERIFY(xml.contains("<background type=\"solid\" color=\"#ffffffff\" style=\"graph\" config=\"m1=40,rm=1\"/>"));
-    QVERIFY(xml.contains("<background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/>"));
+    QVERIFY(xml.contains("<background color=\"#ffffffff\" style=\"graph\" config=\"m1=40,rm=1\"/>"));
+    QVERIFY(xml.contains("<background color=\"#ffffffff\" style=\"plain\"/>"));
 }
 
 void TestFileFormat::qinkOlderFilesArePlain_data()
@@ -2161,11 +2159,23 @@ void TestFileFormat::readerRefusesTooManyEntries()
     for (qsizetype i = 0; i <= QInkDoc::Container::MaxEntries; ++i) {
         entries.push_back({QString::number(i), QByteArray(), false});
     }
-    const std::optional<QByteArray> archive = QInkDoc::Container::build(entries);
-    QVERIFY(archive);
-    QVERIFY(!QInkDoc::Container::Reader::open(*archive));
+    // Nor are they written: a file saved is one that opens.
+    QVERIFY(!QInkDoc::Container::build(entries));
     entries.pop_back();
-    QVERIFY(QInkDoc::Container::Reader::open(*QInkDoc::Container::build(entries)));
+    const std::optional<QByteArray> most = QInkDoc::Container::build(entries);
+    QVERIFY(most);
+    QVERIFY(QInkDoc::Container::Reader::open(*most));
+    // One entry more, added by another program.
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("more.zip"));
+    QVERIFY(writeFile(fileName, *most));
+    zip_t *zip = zip_open(QFile::encodeName(fileName).constData(), 0, nullptr);
+    QVERIFY(zip);
+    QVERIFY(zip_file_add(zip, "more", zip_source_buffer(zip, "", 0, 0), 0) >= 0);
+    QCOMPARE(zip_close(zip), 0);
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(!QInkDoc::Container::Reader::open(file.readAll()));
 }
 
 // What an archive lists, before anything is unpacked: the page XML apart from the rest.
@@ -2198,7 +2208,7 @@ void putLittleEndian32(QByteArray &data, qsizetype at, quint32 value)
 void TestFileFormat::entryPastItsListedSizeIsRefused()
 {
     const qsizetype size = 1024 * 1024;
-    std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("big"), QByteArray(size, '\0'), true}});
+    std::optional<QByteArray> archive = QInkDoc::Container::build({{QStringLiteral("images/big"), QByteArray(size, '\0'), true}});
     QVERIFY(archive);
     // The local header is first (uncompressed size at 22), the central directory's record after
     // the data (at 24).
@@ -2210,7 +2220,7 @@ void TestFileFormat::entryPastItsListedSizeIsRefused()
     const std::unique_ptr<QInkDoc::Container::Reader> reader = QInkDoc::Container::Reader::open(*archive);
     QVERIFY(reader);
     QCOMPARE(reader->listedSize().other, qint64(size / 2));
-    QCOMPARE(reader->read(QStringLiteral("big")), std::nullopt);
+    QCOMPARE(reader->read(QStringLiteral("images/big")), std::nullopt);
 }
 
 namespace
@@ -2298,7 +2308,7 @@ void TestFileFormat::qinkSavesAContainer()
     QVERIFY(QInkDoc::Container::isZip(file.readAll()));
     std::map<QString, QByteArray> entries = savedEntries(saved);
     QCOMPARE(entries[QStringLiteral("mimetype")], QByteArray("application/x-qink"));
-    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"7\""));
+    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"8\""));
     QCOMPARE(entries.size(), size_t(2));
 }
 
@@ -2761,7 +2771,7 @@ void TestFileFormat::pdfPagesRoundTrip()
     QCOMPARE(QSizeF(reloaded.pages[1].width(), reloaded.pages[1].height()), QSizeF(400, 100));
     QCOMPARE(reloaded.pages[0].pdf()->data, data);
     QCOMPARE(reloaded.pages[0].pdf().get(), reloaded.pages[2].pdf().get()); // read once, shared
-    QVERIFY(savedXml(fileName).contains("docversion=\"7\""));
+    QVERIFY(savedXml(fileName).contains("docversion=\"8\""));
 }
 
 void TestFileFormat::severalPdfsRoundTrip()

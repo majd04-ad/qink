@@ -1,4 +1,7 @@
-# Line based file format
+# Line based file format (never built)
+
+**This is not the format of `.qink` files, which is described in [file-format.md](file-format.md).**
+It is an idea from the time of MrWriter for another format, kept as it was; nothing reads or writes it.
 
 This is a draft of the new line based text file format. It should be line based, to allow git to be used.
 

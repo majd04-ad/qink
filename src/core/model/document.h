@@ -47,16 +47,20 @@ public:
     // Opens a QInk document (.qink, or .moj from MrWriter): a ZIP container since docversion 6,
     // gzipped or plain XML before.
     // Both loaders return false, leaving the document as it was, for a file that cannot be read or
-    // that they could not have written: one without pages, or with elements outside a page. A PDF
+    // that they could not have written: one without pages, or of another root element. A PDF
     // that needs a password asks prompt for it, once however many pages show it; without a
     // prompt, or cancelled, the file is not opened. A PDF not inside the file is looked for beside
     // it (pdfFolderOf(fileName)), and taken only if it is the very one named (its SHA-256).
     bool loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt = {}, LoadProgress *progress = nullptr);
     // The folder beside a .qink file where it keeps its PDFs when not inside: <name>.pdfs/.
     static QString pdfFolderOf(const QString &fileName);
-    // True after loadQInk read a file whose docversion is higher than DOC_VERSION: it may hold
-    // content that this version does not show and would drop when saving.
+    // True after loadQInk read a file that holds, or may hold, what this version does not know,
+    // does not show and would drop when saving: its docversion is higher than DOC_VERSION or no
+    // number, or an element or entry was passed over. Until it is saved as a file of this version.
     bool isFromNewerVersion() const;
+    void setFromNewerVersion(bool fromNewer);
+    // True after loadQInk refused a file that asks for a reader of a higher version (readversion).
+    bool needsNewerVersion() const;
     // Saves it as a ZIP container: mimetype, document.xml, each picture once in images/ and each
     // PDF a page shows once in pdfs/, as it came.
     bool saveQInk(QString fileName);
@@ -108,6 +112,7 @@ public:
 private:
     bool m_documentChanged = false;
     bool m_fromNewerVersion = false;
+    bool m_needsNewerVersion = false;
 
     QString m_path;
     QString m_file; // its name in that folder

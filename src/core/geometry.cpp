@@ -132,7 +132,7 @@ QString QInk::transformToString(const QTransform &transform)
 QTransform QInk::stringToTransform(const QString &string)
 {
     QTransform transform;
-    QStringList list = string.split(" ", Qt::SkipEmptyParts);
+    QStringList list = string.simplified().split(u' ', Qt::SkipEmptyParts);
     if (list.size() < 9) {
         return transform;
     }

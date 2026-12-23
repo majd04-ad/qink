@@ -1108,9 +1108,10 @@ void MainWindow::openFile()
 QString MainWindow::askForFileName()
 {
     const QInkDoc::Document &document = m_mainWidget->editor().document();
-    QFileInfo proposed(document.fileName().isEmpty()
-                           ? QDir::home().filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd'-Note-'HH-mm")) + QInkSuffix)
-                           : QDir(document.path()).filePath(document.docName() + QInkSuffix));
+    QFileInfo proposed(
+        document.fileName().isEmpty()
+            ? QDir::home().filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd'-Note-'HH-mm")) + QInkSuffix)
+            : QDir(document.path()).filePath((document.isFromNewerVersion() ? tr("%1 copy").arg(document.docName()) : document.docName()) + QInkSuffix));
     while (true) {
         QFileDialog dialog(this, tr("Save"), proposed.absolutePath(), tr("QInk Files (*.qink)"));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
@@ -1170,6 +1171,7 @@ void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool
     if (shown && ok) {
         m_goodFile = fileName;
         m_fileState = state;
+        m_mainWidget->editor().document().setFromNewerVersion(false); // the file is this version's
         forgetRestored();
     } else if (shown && !m_autosave->isSaving()) {
         // A later save that worked named it; the last one failed or was cancelled: the name before
@@ -1228,6 +1230,11 @@ bool MainWindow::saveFile(SaveWait wait)
     const QString fileName = m_mainWidget->editor().document().fileName();
     // A .moj file is only read: Save asks for a .qink, as there may be another of its name.
     if (!isQInkFile(fileName)) {
+        return saveFileAs(wait);
+    }
+    // Nor is a newer QInk's file saved over: what this version does not know would be gone from it.
+    // Once a save of this version's own is under way, Save goes there.
+    if (m_mainWidget->editor().document().isFromNewerVersion() && !m_autosave->isSaving()) {
         return saveFileAs(wait);
     }
     if (fileChangedOnDisk()) {
@@ -2336,6 +2343,14 @@ bool MainWindow::loadFile(const QString &fileName)
         return false;
     });
     if (!loaded) {
+        if (document.needsNewerVersion()) {
+            QMessageBox::warning(this,
+                                 tr("Newer Document Version"),
+                                 tr("%1 was saved by a newer version of QInk and can only be opened with that version or a later one. "
+                                    "The file is unchanged.")
+                                     .arg(QFileInfo(fileName).fileName()));
+            m_cancelled = true; // said why here: no other message follows
+        }
         return false;
     }
     if (pdf) {
@@ -2373,6 +2388,7 @@ bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
     const bool itsOwnFile = fileAsItWas && (isQInkFile(original) || isMrWriterFile(original));
     document.setFileName(itsOwnFile ? original : QString());
     document.setDocumentChanged(true);
+    document.setFromNewerVersion(document.isFromNewerVersion() || leftover.info.fromNewerVersion);
     discardIfAsked(); // the document before, and the copy it was restored from
     // Removed once the window's own copy holds it, or it is saved or discarded; meanwhile claimed,
     // so that no QInk offers it again.
@@ -2463,9 +2479,10 @@ void MainWindow::showDocument(QInkDoc::Document document,
 void MainWindow::warnAboutNewerVersion()
 {
     QMessageBox::warning(this,
-                         tr("Newer document version"),
-                         tr("This file was saved by a newer version of QInk. Parts of it may not be shown, "
-                            "and saving it with this version may remove them."));
+                         tr("Newer Document Version"),
+                         tr("This file was saved by a newer version of QInk, or holds something this version does not know. "
+                            "Parts of it may not be shown, and a file saved by this version will not have them. "
+                            "So that the file keeps them, Save asks for another name."));
 }
 
 Widget::Tool MainWindow::currentTool()

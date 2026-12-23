@@ -595,7 +595,12 @@ computer saved it, QInk asks first: <b>Overwrite</b> replaces it with
 your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves
 everything as it is. Opening a file that is already open in a QInk
 window brings that window to the front. QInk 0.3 and older cannot open
-files saved by this version.</p>
+files saved by this version; QInk 0.4 opens them with a warning and
+shows their text in its default font.</p>
+<p>A file saved by a newer version of QInk opens if this version can
+show it, and QInk tells you that parts of it may be missing. Such a file
+is not saved over, as the parts this version does not know would be
+lost: <b>Save</b> asks for another name.</p>
 <p>Saving never holds you up: you can keep writing while QInk writes the
 file, and the status bar says <b>Saving…</b> until it is written. What
 you write meanwhile is not in it, so the document stays unsaved. If the

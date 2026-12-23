@@ -111,6 +111,8 @@ add_library(QInkCore STATIC
     src/core/formats/gzip.h
     src/core/formats/loadprogress.cpp
     src/core/formats/loadprogress.h
+    src/core/formats/fontattributes.cpp
+    src/core/formats/fontattributes.h
     src/core/formats/numbertext.cpp
     src/core/formats/numbertext.h
     src/core/formats/sizelimit.cpp

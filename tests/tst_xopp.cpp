@@ -880,7 +880,14 @@ void TestXopp::exportRoundTripKeepsStrokes()
 
     XoppLosses exportLosses;
     XoppLosses importLosses;
-    Document reloaded = roundTrip(doc, exportLosses, importLosses);
+    Document imported = roundTrip(doc, exportLosses, importLosses);
+    // Also saved in between: the .qink file keeps all of it.
+    QTemporaryDir dir;
+    const QString between = dir.filePath(QStringLiteral("between.qink"));
+    QVERIFY(imported.saveQInk(between));
+    Document saved;
+    QVERIFY(saved.loadQInk(between));
+    Document reloaded = roundTrip(saved, exportLosses, importLosses);
     QCOMPARE(reloaded.pages.size(), size_t(1));
     QCOMPARE(reloaded.pages.at(0).width(), 400.0);
     QCOMPARE(reloaded.pages.at(0).height(), 300.0);

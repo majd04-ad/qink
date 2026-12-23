@@ -53,6 +53,7 @@ target_link_libraries(qink_pdffixtures PUBLIC Qt6::Core Qt6::Gui PRIVATE qpdf::l
 qink_target_defaults(qink_pdffixtures)
 
 qink_add_test(tst_fileformat QInkCore libzip::zip qink_pdffixtures PkgConfig::POPPLER_QT6 qpdf::libqpdf) # libzip to look into the archives it writes, poppler and qpdf into the PDFs
+qink_add_test(tst_qinkformat QInkCore libzip::zip)
 qink_add_test(tst_model QInkCore)
 qink_add_test(tst_xopp QInkCore qink_pdffixtures)
 qink_add_test(tst_editor QInkCore)

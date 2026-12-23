@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/model/text.h"
+#include "core/formats/fontattributes.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/xmltext.h"
 #include "core/geometry.h"
@@ -66,7 +67,7 @@ void Text::toXml(QXmlStreamWriter &writer) const
     writer.writeStartElement("text");
     writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
     writer.writeAttribute(QXmlStreamAttribute("color", QInkDoc::toRGBA(m_color.name(QColor::HexArgb))));
-    writer.writeAttribute(QXmlStreamAttribute("font", m_font.toString()));
+    FontAttributes::write(writer, m_font);
     // Cleaned: one character XML cannot hold would fail the whole document.
     writer.writeCharacters(XmlText::cleaned(m_text));
     writer.writeEndElement();
@@ -75,7 +76,8 @@ void Text::toXml(QXmlStreamWriter &writer) const
 void Text::fromXml(QXmlStreamReader &reader)
 {
     QXmlStreamAttributes attributes = reader.attributes();
-    m_text = reader.readElementText();
+    // With the words of elements inside it, as a later version may mark parts of a text.
+    m_text = reader.readElementText(QXmlStreamReader::IncludeChildElements);
 
     QString matrixString = attributes.value("", "matrix").toString();
     m_transform = QInk::stringToTransform(matrixString);
@@ -83,8 +85,7 @@ void Text::fromXml(QXmlStreamReader &reader)
     QStringView color = attributes.value("", "color");
     m_color = stringToColor(color.toString());
 
-    QStringView font = attributes.value("", "font");
-    m_font.fromString(font.toString());
+    m_font = FontAttributes::read(attributes);
 }
 
 std::unique_ptr<Element> Text::clone() const

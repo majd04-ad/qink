@@ -50,7 +50,7 @@ void Image::toXml(QXmlStreamWriter &writer, const QString &entryName) const
 void Image::fromXml(QXmlStreamReader &reader)
 {
     QXmlStreamAttributes attributes = reader.attributes();
-    QString elementText = reader.readElementText();
+    QString elementText = reader.readElementText(QXmlStreamReader::SkipChildElements);
     loadFromData(QByteArray::fromBase64(elementText.toUtf8()));
     readPlacement(attributes);
 }

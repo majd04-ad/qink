@@ -22,7 +22,6 @@ const QColor orange = QColor(255, 128, 0);
 const QColor yellow = QColor(255, 255, 0);
 const QColor white = QColor(255, 255, 255);
 
-
 const QVector<QString> standardColorNames = QVector<QString>() << "black"
                                                                << "blue"
                                                                << "red"
@@ -44,8 +43,14 @@ const QVector<qreal> dashLinePattern = {6, 3};
 const QVector<qreal> dashDotLinePattern = {6, 3, 0.5, 3};
 const QVector<qreal> dotLinePattern = {0.5, 3};
 
+// The pattern of these lengths, dash and gap by turns in pen widths: an odd number of them goes
+// round twice, as in Xournal++ and SVG. Solid for lengths that make no pattern: none, one that is
+// negative or no number, too many, or all together too short to be seen.
+QVector<qreal> linePatternOf(QVector<qreal> lengths);
+
 QString toARGB(QString rgba);
 QString toRGBA(QString argb);
+// The colour written #RRGGBBAA, #RRGGBB (opaque) or as one of the names above.
 QColor stringToColor(QString colorString);
 
 }

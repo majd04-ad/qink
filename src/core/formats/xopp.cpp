@@ -129,9 +129,7 @@ QVector<qreal> linePattern(QStringView style, qreal penWidth)
         for (const qreal length : numbers(style.mid(5))) {
             pattern.append(std::round(length / penWidth * 1e6) / 1e6);
         }
-        if (!pattern.isEmpty()) {
-            return pattern;
-        }
+        return linePatternOf(pattern);
     }
     return solidLinePattern;
 }
