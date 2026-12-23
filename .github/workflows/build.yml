@@ -22,7 +22,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build libgl-dev zlib1g-dev pkg-config \
-            libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev locales
+            libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libopenjp2-7-dev liblcms2-dev libboost-dev locales \
+            desktop-file-utils appstream shared-mime-info libglib2.0-bin
           # A language that writes 1,5: tst_fileformat checks that files say 1.5 all the same.
           sudo locale-gen de_DE.UTF-8
           echo "QINK_REQUIRE_COMMA_LOCALE=1" >> "$GITHUB_ENV"
@@ -90,6 +91,10 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 3
+
+      # The desktop entry, metainfo, file types and licences.
+      - name: Check what is installed
+        run: .github/scripts/check-install.sh build
 
       - name: Show the output of failed tests
         if: failure()

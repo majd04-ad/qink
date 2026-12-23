@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- QInk for software centres (AppStream). Each release is added here, with the version of
+     src/version.h; a pre-release's label follows a tilde, so that it sorts before the release. -->
+<component type="desktop-application">
+  <id>io.github.majd04_ad.QInk</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>QInk</name>
+  <summary>Write and draw by hand, on paper and on PDFs</summary>
+  <developer id="io.github.majd04_ad">
+    <name>Majd Abu Diab</name>
+  </developer>
+  <description>
+    <p>QInk is a notebook and blackboard for a pen: a drawing tablet, a tablet computer or an
+      interactive screen. It works with a mouse and with fingers too.</p>
+    <ul>
+      <li>Pens with pressure, highlighter, erasers, shapes, text and pictures</li>
+      <li>Paper with lines, squares, dots or staves, in any size</li>
+      <li>Write on PDFs, and export notes as PDFs</li>
+      <li>Select, move, turn and resize what is drawn, and keep drawings to use again</li>
+      <li>Opens and writes Xournal++ files</li>
+      <li>Keeps copies of unsaved work, and offers them after a crash</li>
+    </ul>
+    <p>QInk is based on MrWriter by Thomas Leitz.</p>
+  </description>
+  <launchable type="desktop-id">io.github.majd04_ad.QInk.desktop</launchable>
+  <url type="homepage">https://github.com/majd04-ad/qink</url>
+  <url type="bugtracker">https://github.com/majd04-ad/qink/issues</url>
+  <url type="vcs-browser">https://github.com/majd04-ad/qink</url>
+  <categories>
+    <category>Office</category>
+  </categories>
+  <provides>
+    <binary>qink</binary>
+    <mediatype>application/x-qink</mediatype>
+  </provides>
+  <supports>
+    <control>tablet</control>
+    <control>pointing</control>
+    <control>touch</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.4.0~beta.1" type="development" date="2026-12-12">
+      <url>https://github.com/majd04-ad/qink/releases/tag/v0.4.0-beta.1</url>
+    </release>
+    <release version="0.3.0~beta.1" type="development" date="2026-12-05">
+      <url>https://github.com/majd04-ad/qink/releases/tag/v0.3.0-beta.1</url>
+    </release>
+    <release version="0.2.0~beta.1" type="development" date="2026-12-05">
+      <url>https://github.com/majd04-ad/qink/releases/tag/v0.2.0-beta.1</url>
+    </release>
+    <release version="0.1.0~beta.1" type="development" date="2026-12-05">
+      <url>https://github.com/majd04-ad/qink/releases/tag/v0.1.0-beta.1</url>
+    </release>
+  </releases>
+</component>

@@ -151,8 +151,8 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 3
 
-      # The licences of libzip and qpdf, linked into QInk, and of poppler, bundled, which ask for
-      # their notices to go with them.
+      # QInk's own licences, with those of Qt and the icons, are installed with it. Those of libzip and
+      # qpdf, linked into QInk, and of poppler, bundled, ask for their notices to go with them too.
       - name: Install into the AppDir
         run: |
           DESTDIR=AppDir cmake --install build
@@ -176,6 +176,10 @@ jobs:
           export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/poppler/lib:$RUNNER_TEMP/poppler/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt
+          test -f AppDir/usr/plugins/platformthemes/libqxdgdesktopportal.so
+          # In place of the hook the plugin wrote, whose name is where AppRun looks for it.
+          test -f AppDir/apprun-hooks/linuxdeploy-plugin-qt-hook.sh
+          install -m644 .github/scripts/apprun-hook.sh AppDir/apprun-hooks/linuxdeploy-plugin-qt-hook.sh
 
           for file in AppDir/usr/lib/*.so*; do
             [ -L "$file" ] && continue
@@ -187,20 +191,26 @@ jobs:
 
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --output appimage
           find AppDir/usr/lib AppDir/usr/plugins AppDir/usr/share/licenses | sort
+          for licence in qink/LICENSE qink/LICENSE.LGPL-3.0 qink/NOTICE.txt libzip/LICENSE qpdf/LICENSE.txt poppler/COPYING; do
+            test -s "AppDir/usr/share/licenses/$licence" || { echo "::error::no $licence in the AppImage"; exit 1; }
+          done
           test -f "QInk-$VERSION-x86_64.AppImage" # named by linuxdeploy after the desktop entry
 
       # Starts the AppImage with each platform plugin it bundles; --version creates the
       # application, so a missing plugin or library fails here. The Qt installed above is hidden
-      # from it, and Qt's plugin log must show the platform plugin loaded from the AppImage.
+      # from it, and Qt's plugin log must show the platform plugin loaded from the AppImage, and the
+      # theme that shows the desktop's file dialogs (.github/scripts/apprun-hook.sh), also on GNOME.
       - name: Start on Wayland and X11
         run: |
           set -o pipefail
           app="./QInk-$VERSION-x86_64.AppImage"
-          bundled=(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QT_ROOT_DIR QT_DEBUG_PLUGINS=1)
+          bundled=(env -u LD_LIBRARY_PATH -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QT_ROOT_DIR QT_DEBUG_PLUGINS=1 XDG_CURRENT_DESKTOP=GNOME)
           check() {
             grep -E '^QInk |platforms/libq' "$1.log" || true
             grep -q '^QInk ' "$1.log"
             grep -qE "\.mount_[^/]*/usr/(bin/\.\./)?plugins/platforms/libq$1" "$1.log"
+            grep -qE "\.mount_[^/]*/usr/(bin/\.\./)?plugins/platformthemes/libqxdgdesktopportal\.so\" loaded library" "$1.log" \
+              || { cat "$1.log"; echo "::error::the portal theme was not loaded on $1"; exit 1; }
             if grep -qF "$QT_ROOT_DIR" "$1.log"; then echo "::error::$1 used Qt outside the AppImage"; exit 1; fi
           }
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg" && mkdir -m 700 -p "$XDG_RUNTIME_DIR"
@@ -350,6 +360,13 @@ jobs:
             $port = $list.Name.Split('_')[0]
             Copy-Item "$vcpkg/share/$port/copyright" "dist/QInk/licenses/$port.txt"
           }
+          foreach ($licence in @("qink/LICENSE", "qink/LICENSE.LGPL-3.0", "qink/NOTICE.txt", "libzip.txt", "qpdf/LICENSE.txt", "poppler/COPYING")) {
+            if (-not (Test-Path "dist/QInk/licenses/$licence")) { throw "no $licence in the package" }
+          }
+          $number = $env:VERSION -replace '-.*$', ''
+          $shown = (Get-Item dist/QInk/QInk.exe).VersionInfo.ProductVersion
+          "QInk.exe's version: $shown"
+          if (-not "$shown".StartsWith($number)) { throw "QInk.exe says it is version '$shown', not $number" }
           Get-ChildItem -Recurse dist/QInk | Select-Object -ExpandProperty FullName
 
       # --version creates the application, so a missing library or plugin fails here.
@@ -507,6 +524,15 @@ jobs:
             if [ -z "$(ls "$licenses/$formula")" ]; then echo "::error::no licence for $name ($formula)"; exit 1; fi
           done
           find "$licenses" -type f | sort
+          for licence in qink/LICENSE qink/LICENSE.LGPL-3.0 qink/NOTICE.txt libzip.txt qpdf/LICENSE.txt poppler/COPYING; do
+            test -s "$licenses/$licence" || { echo "::error::no $licence in the bundle"; exit 1; }
+          done
+          plutil -lint "$app/Contents/Info.plist"
+          shown=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+          oldest=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+          echo "QInk.app's version: $shown, for macOS $oldest"
+          if [ "$shown" != "${VERSION%%-*}" ]; then echo "::error::QInk.app says it is version $shown"; exit 1; fi
+          if [ "$oldest" != 15.0 ]; then echo "::error::QInk.app says it runs on macOS $oldest"; exit 1; fi
           codesign --force --deep --sign - "$app"
 
       # --version creates the application, so a missing library or plugin fails here.

@@ -2,15 +2,26 @@
 <!-- QInk's own documents, for shared-mime-info: .qink, and .moj from before QInk was renamed from MrWriter.
      A .qink is also known by its content: a ZIP archive whose first entry, "mimetype", holds
      application/x-qink, at a fixed offset as in ODF documents, and so a kind of ZIP file, as ODF
-     documents are (older .qink and .moj files are gzipped XML, but are read by QInk alone). -->
+     documents are (older .qink and .moj files are gzipped XML, but are read by QInk alone).
+     Xournal++'s files, which QInk opens, have the types Xournal++ gives them, so that they are known
+     where it is not installed; where it is, the two say the same. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-qink">
     <comment>QInk document</comment>
+    <icon name="io.github.majd04_ad.QInk"/>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.qink"/>
     <glob pattern="*.moj"/>
     <magic priority="60">
       <match type="string" offset="30" value="mimetypeapplication/x-qink"/>
     </magic>
+  </mime-type>
+  <mime-type type="application/x-xojpp">
+    <comment>Xournal note file</comment>
+    <glob pattern="*.xoj"/>
+  </mime-type>
+  <mime-type type="application/x-xopp">
+    <comment>Xournal++ note file</comment>
+    <glob pattern="*.xopp"/>
   </mime-type>
 </mime-info>

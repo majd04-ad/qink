@@ -107,8 +107,8 @@ Actions, and for a version tag puts them into a draft release.
 
 To package QInk for a distribution, build the source tarball as above and install it with
 `cmake --install build` (`DESTDIR` and `CMAKE_INSTALL_PREFIX` are honored). It installs the
-`qink` binary, a desktop entry, the `application/x-qink` file type and icons, all named after the
-app ID `io.github.majd04_ad.QInk`. At run time QInk needs Qt Base 6.8 or newer, Qt SVG, zlib, libzip, poppler-qt6 and qpdf.
+`qink` binary, a desktop entry, AppStream metainfo, the file types and icons, all named after the
+app ID `io.github.majd04_ad.QInk`, and the licences, in `share/licenses/qink`. At run time QInk needs Qt Base 6.8 or newer, Qt SVG, zlib, libzip, poppler-qt6 and qpdf.
 `-DBUILD_TESTING=OFF` skips the tests, which otherwise need Qt Test.
 
 ### Tests
@@ -131,6 +131,11 @@ QT_LOGGING_RULES="qink.*.debug=true" ./build/bin/qink
 Messages go to the terminal only when QInk runs in one. Started another way, for example from
 the application menu, it logs to the systemd journal on Linux (`journalctl --user -t qink`);
 `QT_FORCE_STDERR_LOGGING=1` sends them to standard error instead.
+
+## License
+
+QInk is free software under the GNU General Public License, version 3 or later ([LICENSE](LICENSE)).
+[NOTICE.txt](NOTICE.txt) names what QInk and its packages contain of others, and under which licences.
 
 ## Continuous integration
 

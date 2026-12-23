@@ -1,0 +1,34 @@
+// QInk.exe's icon, shown by Explorer and the taskbar, and its version, shown by Explorer in Properties,
+// Details. CMake fills in the names between @ signs (CMakeLists.txt).
+#include <winver.h>
+
+IDI_ICON1 ICON "@CMAKE_SOURCE_DIR@/artwork/windows/QInk.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @ver_major@,@ver_minor@,@ver_patch@,0
+PRODUCTVERSION @ver_major@,@ver_minor@,@ver_patch@,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS @qink_file_flags@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0" // US English, Unicode
+        BEGIN
+            VALUE "CompanyName", "QInk"
+            VALUE "FileDescription", "QInk"
+            VALUE "FileVersion", "@QINK_VERSION@@ver_suffix@"
+            VALUE "InternalName", "QInk"
+            VALUE "LegalCopyright", "@QINK_COPYRIGHT@"
+            VALUE "OriginalFilename", "QInk.exe"
+            VALUE "ProductName", "QInk"
+            VALUE "ProductVersion", "@QINK_VERSION@@ver_suffix@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

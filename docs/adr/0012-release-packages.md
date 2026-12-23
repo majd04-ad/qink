@@ -35,6 +35,12 @@ of other distributions need one download that runs on most of them.
 Each package is started once with `--version`, which creates the
 application: the AppImage under a headless Wayland compositor and under X11.
 
+Each package holds, in its folder of licences, those of QInk, of Qt and of the
+icons compiled in, with `NOTICE.txt`, which names whose work is in it and where
+the sources are, and those of the libraries bundled; the workflow fails without
+them. The AppImage sets Qt's portal theme, unless the user chose one, so that
+file dialogs are the desktop's own: the desktop's Qt theme is not in it.
+
 A version tag (`v0.1.0`, `v0.1.0-beta.1`) must match `src/version.h`, and puts
 the packages with `SHA256SUMS` in a draft GitHub release whose notes are the
 tag's message. A version with a label is marked as a pre-release.

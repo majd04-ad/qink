@@ -1,0 +1,46 @@
+QInk
+Copyright 2026 Majd Abu Diab
+Copyright 2015-2021 Thomas Leitz and MrWriter contributors
+
+QInk is free software under the GNU General Public License, version 3 or later: see the file
+LICENSE. Its source code is at https://github.com/majd04-ad/qink, and beside the packages of each
+release as qink-<version>.tar.gz.
+
+QInk uses the works of others below. The packages of QInk's releases (the Linux AppImage, the
+Windows zip and the macOS app) carry copies of them; elsewhere QInk uses the copies your system
+has, except for the icons, which are always part of QInk.
+
+Qt 6.8
+    Copyright The Qt Company Ltd. and other contributors.
+    Used under the GNU Lesser General Public License, version 3: see LICENSE.LGPL-3.0, and LICENSE
+    for the GNU General Public License it adds to. The packages carry Qt unchanged, as shared
+    libraries, which may be replaced by other builds of Qt 6.8 or newer.
+    Source code: https://download.qt.io/official_releases/qt/6.8/
+    The works of others in Qt, and their licences: https://doc.qt.io/qt-6.8/licenses-used-in-qt.html
+
+Breeze icons
+    Copyright KDE Visual Design Group.
+    Used under the GNU Lesser General Public License, version 3 or later: see LICENSE.LGPL-3.0. Some
+    are changed; artwork/toolbar/README.md in QInk's source code says which.
+    Source code: https://invent.kde.org/frameworks/breeze-icons
+
+poppler 26.11.0
+    Used under the GNU General Public License, version 2 or 3.
+    Source code: https://poppler.freedesktop.org/poppler-26.11.0.tar.xz
+
+qpdf 12.4.3
+    Used under the Apache License, version 2.0.
+    Source code: https://github.com/qpdf/qpdf/releases/tag/v12.4.3
+
+libzip 1.11.4
+    Used under the 3-clause BSD licence.
+    Source code: https://github.com/nih-at/libzip/releases/tag/v1.11.4
+
+Smaller libraries that these need, such as zlib, FreeType, libpng, libjpeg-turbo, OpenJPEG and
+Little CMS, are in the packages as Ubuntu 24.04 (AppImage), vcpkg (Windows) and Homebrew (macOS)
+provide them, where their source code is found too.
+
+In the packages, the licences of all of these are in the folder "licenses": usr/share/licenses in
+the AppImage (shown by running it with --appimage-extract), licenses in the Windows folder, and
+QInk.app/Contents/Resources/licenses on macOS. Those of QInk, Qt and the icons are in its folder
+"qink".

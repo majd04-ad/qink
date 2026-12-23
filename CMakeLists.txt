@@ -17,6 +17,8 @@ set(ver_patch ${CMAKE_MATCH_1})
 string(REGEX MATCH "VERSION_SUFFIX \"([^\"]*)\"" _ ${ver})
 set(ver_suffix ${CMAKE_MATCH_1})
 set(QINK_VERSION "${ver_major}.${ver_minor}.${ver_patch}")
+# Shown by Windows and macOS for the program, plain ASCII for Windows's resource compiler.
+set(QINK_COPYRIGHT "Copyright 2015-2021 Thomas Leitz and MrWriter contributors, 2026 Majd Abu Diab. GPL-3.0-or-later.")
 
 project(QInk VERSION ${QINK_VERSION})
 
@@ -288,17 +290,28 @@ set(SOURCES
     src/main.cpp
     )
 if (WIN32)
-  list(APPEND SOURCES artwork/windows/QInk.rc)
+  set(qink_file_flags 0x0L)
+  if (ver_suffix)
+    set(qink_file_flags VS_FF_PRERELEASE)
+  endif()
+  configure_file(artwork/windows/QInk.rc.in QInk.rc @ONLY)
+  list(APPEND SOURCES ${CMAKE_CURRENT_BINARY_DIR}/QInk.rc)
 endif()
+
+# QInk's licence, that of Qt and of the Breeze icons compiled in, and who made what: they go with every
+# copy of the program, in a folder of licences that the packages put those of the libraries in too.
+set(qink_licenses LICENSE NOTICE.txt artwork/toolbar/LICENSE.LGPL-3.0)
 
 # The application: qink on Linux, as commands are named there; QInk.app and QInk.exe elsewhere.
 if (APPLE)
   set(osx_icon "${CMAKE_SOURCE_DIR}/artwork/macos/QInk.icns")
   set_source_files_properties(${osx_icon} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
-  add_executable(qink MACOSX_BUNDLE ${osx_icon} ${SOURCES})
+  set_source_files_properties(${qink_licenses} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/licenses/qink")
+  configure_file(artwork/macos/Info.plist.in Info.plist @ONLY)
+  add_executable(qink MACOSX_BUNDLE ${osx_icon} ${qink_licenses} ${SOURCES})
   set_target_properties(qink PROPERTIES
       BUNDLE True
-      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/artwork/macos/Info.plist
+      MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist
   )
 else()
   add_executable(qink ${SOURCES})
@@ -314,8 +327,8 @@ endif()
 target_link_libraries(qink PRIVATE QInkApp)
 qink_target_defaults(qink)
 
-# Installation: the application, and on Linux its desktop entry, icon and file type, all named by
-# its app ID. On Windows QInk.exe goes into the top of the installation folder, as Windows
+# Installation: the application with its licences, and on Linux its desktop entry, its description for
+# software centres, its icon and file types, all named by its app ID. On Windows QInk.exe goes into the top of the installation folder, as Windows
 # applications are laid out, with the compiler's runtime libraries next to it.
 include(GNUInstallDirs)
 if (WIN32)
@@ -328,9 +341,15 @@ endif()
 install(TARGETS qink
     BUNDLE DESTINATION .
     RUNTIME DESTINATION ${qink_bindir})
+if (WIN32)
+  install(FILES ${qink_licenses} DESTINATION licenses/qink)
+elseif (NOT APPLE) # there they are in the bundle
+  install(FILES ${qink_licenses} DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/qink)
+endif()
 if (UNIX AND NOT APPLE)
   set(app_id io.github.majd04_ad.QInk)
   install(FILES artwork/${app_id}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(FILES artwork/${app_id}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
   install(FILES artwork/${app_id}.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages)
   install(FILES artwork/sources/qink.svg
       DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
