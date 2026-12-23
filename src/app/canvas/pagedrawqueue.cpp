@@ -11,6 +11,7 @@
 namespace
 {
 std::atomic_bool threadedDrawing = true;
+std::atomic<int> wholeDrawings = 0; // see drawnToTheEnd()
 }
 
 PageDrawQueue::PageDrawQueue(QObject *parent)
@@ -143,6 +144,9 @@ void PageDrawQueue::work()
             image = PageRenderer::draw(*job->page, job->request.settings, job->request.region, job->request.pdf, &job->stop, job->over);
         }
         const bool stopped = job->stop;
+        if (!stopped && !image.isNull()) {
+            ++wholeDrawings;
+        }
         const quint64 sequence = job->request.sequence;
         job.reset();
         {
@@ -214,6 +218,16 @@ int PageDrawQueue::running() const
 quint64 PageDrawQueue::nextSequence() const
 {
     return m_sequence + 1;
+}
+
+int PageDrawQueue::unfinished() const
+{
+    return static_cast<int>(m_jobs.size());
+}
+
+int PageDrawQueue::drawnToTheEnd()
+{
+    return wholeDrawings;
 }
 
 int PageDrawQueue::drawnOnMainThread() const

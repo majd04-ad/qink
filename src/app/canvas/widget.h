@@ -160,7 +160,8 @@ public:
 
     void setDocument(QInkDoc::Document newDocument);
 
-    // The clock the view's glides keep to, in milliseconds: a monotonic one, or the tests' own.
+    // The clock the view's glides, the end of a zoom and a finger's tap keep to, in milliseconds: a
+    // monotonic one, or the tests' own.
     void setClockForTests(std::function<qint64()> clock);
     // Whether the view glides on after a flick.
     bool isGliding() const;
@@ -433,7 +434,7 @@ private slots:
     | PRIVATE MEMBERS
     ------------------------------------------------------------------------------*/
 private:
-    friend class TestInput; // which checks that the overlay is ready, and quick to make
+    friend class TestInput; // which checks that the overlay is ready, and what memory it takes
 
     QInkDoc::Editor m_editor;
     PageRenderer m_renderer; // renders m_editor's document: declared after it
@@ -505,6 +506,8 @@ private:
     QTimer *m_updateDirtyTimer;
     // Running while zoom steps show stretched pages: when it fires, they are drawn sharp.
     QTimer m_zoomSettleTimer;
+    static constexpr int ZoomSettleMilliseconds = 150;
+    qint64 m_zoomStepAt = 0; // when the last zoom step came, by now()
     // Press and hold: started when the pen tip lands, stopped when it moves away or lifts.
     QTimer m_holdTimer;
     QPointF m_holdPos; // where the pen tip landed

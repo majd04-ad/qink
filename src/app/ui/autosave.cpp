@@ -21,7 +21,7 @@ Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
     , m_writer(std::make_unique<QInkDoc::Recovery::Writer>(folder))
 {
     m_idle.setSingleShot(true);
-    m_idle.setInterval(3000);
+    m_idle.setInterval(IdleMilliseconds);
     connect(&m_idle, &QTimer::timeout, this, [this]() {
         m_due = true;
         writeIfDue();
@@ -49,6 +49,16 @@ void Autosave::setDelays(int idleMs, int ceilingMs)
 {
     m_idle.setInterval(idleMs);
     m_ceilingMs = ceilingMs;
+}
+
+int Autosave::idleDelay() const
+{
+    return m_idle.interval();
+}
+
+int Autosave::ceilingDelay() const
+{
+    return m_ceilingMs;
 }
 
 void Autosave::documentShown(const QString &file)

@@ -35,10 +35,12 @@ and Windows.
 **1. A stroke is one filled outline.** A solid round-ended stroke (pen
 with or without pressure, highlighter, see-through, filled) is drawn as
 the outline of its segments, joints and ends, filled once
-(`strokeoutline`). Strokes look as before within a set tolerance (mean
-difference at most 1/255 a channel, at most 0.1 % of pixels more than
-48/255 apart), checked against pictures of the old drawing
-(`tst_drawing`). In a PDF, strokes keep their segments: as outlines,
+(`strokeoutline`). Strokes look as before within a set tolerance
+(averaged over any block of 2 points a side, a channel at most 12/255
+apart; at one pixel a point, over 4 pixels, 19/255 for thin handwriting
+and 8/255 for the rest), checked against pictures of the old drawing
+(`tst_drawing`), which also checks that strokes drawn wrong fall
+outside it. In a PDF, strokes keep their segments: as outlines,
 Export PDF was 51 % slower and 58 % larger, and round ends flattened to
 the PDF painter's tolerance looked faceted when zoomed in a viewer.
 

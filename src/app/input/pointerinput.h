@@ -69,8 +69,9 @@ public:
     bool touching() const;
     // Follows a one-finger touch; at its end, where it was a tap (on the screen): down and up within
     // TapMilliseconds, moving less than TapDistance logical pixels. Nothing for any other touch, or
-    // one with more fingers at any time. Called before touchSeen() with each touch event.
-    std::optional<QPointF> touchTap(const QTouchEvent &event);
+    // one with more fingers at any time. Called before touchSeen() with each touch event. now: the
+    // time it came, in milliseconds, where that is not the event's own (the tests' clock).
+    std::optional<QPointF> touchTap(const QTouchEvent &event, std::optional<quint64> now = std::nullopt);
     static constexpr int TapMilliseconds = 500;
     static constexpr qreal TapDistance = 8.0;
 

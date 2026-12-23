@@ -6,6 +6,7 @@
 // canvas shows (its state, page buffers and size) is checked too. tst_editor checks the commands
 // on an editor alone.
 
+#include "answermodals.h"
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
@@ -279,45 +280,6 @@ struct Window {
     }
 };
 
-// Answers the modal dialogs that show next, one function each, in order, for as long as what it
-// returns is kept: answers not given by then are dropped, never left to another test.
-[[nodiscard]] std::unique_ptr<QTimer> answerModals(QList<std::function<void(QWidget *)>> answers)
-{
-    auto timer = std::make_unique<QTimer>();
-    auto queue = std::make_shared<QList<std::function<void(QWidget *)>>>(std::move(answers));
-    auto answered = std::make_shared<QPointer<QWidget>>();
-    QTimer *ticks = timer.get();
-    QObject::connect(ticks, &QTimer::timeout, [ticks, queue, answered]() {
-        if (queue->isEmpty()) {
-            ticks->stop();
-            return;
-        }
-        QWidget *modal = QApplication::activeModalWidget();
-        if (!modal || modal == *answered) {
-            return; // none yet, or the last one answered is still closing
-        }
-        *answered = modal;
-        queue->takeFirst()(modal);
-    });
-    timer->start(10);
-    return timer;
-}
-
-std::function<void(QWidget *)> clickButton(QMessageBox::StandardButton button)
-{
-    return [button](QWidget *modal) {
-        if (auto box = qobject_cast<QMessageBox *>(modal)) {
-            box->button(button)->click();
-        }
-    };
-}
-
-// Answers the next message box with button.
-[[nodiscard]] std::unique_ptr<QTimer> answerNextMessageBox(QMessageBox::StandardButton button)
-{
-    return answerModals({clickButton(button)});
-}
-
 QInkDoc::Document documentWith(int strokes)
 {
     QInkDoc::Document document;
@@ -348,15 +310,6 @@ leftover(const QString &folder, const QString &docName, const QString &original,
         qFatal("no leftover");
     }
     return *found;
-}
-
-std::function<void(QWidget *)> clickNamed(const QString &buttonName)
-{
-    return [buttonName](QWidget *modal) {
-        if (auto button = modal->findChild<QPushButton *>(buttonName)) {
-            button->click();
-        }
-    };
 }
 
 // Answers the recovery dialog when it shows, with the button named.
@@ -447,6 +400,7 @@ private Q_SLOTS:
     void changeWhileBusyStartsNoTimer();
     void shownSelectionStaysInItsThumbnail();
     void thumbnailsFarOutOfSightAreDropped();
+    void thumbnailsWaitForAStrokeBegunBeforeTheyWereDue();
     void otherPixelRatioDrawsThumbnailsAgain();
     void tappingAThumbnailJumps();
     void copiedPagePastesWhole();
@@ -558,6 +512,10 @@ private Q_SLOTS:
     void typingIsProtected();
     void saveRemovesTheCopy();
     void undoToSavedRemovesTheCopy();
+    void cancelInTheSaveQuestionKeepsEverything_data();
+    void cancelInTheSaveQuestionKeepsEverything();
+    void copiesAreWrittenSecondsAfterAChange();
+    void dialogItsAnswerLeavesOpenIsClosed();
     void discardKeepsTheCopyInDiscarded();
     void newDocumentIsProtected();
     void failedWriteShowsOnce();
@@ -1263,15 +1221,15 @@ void TestCommands::pageSettingsApplyToAllPages()
     document.pages.edit(1).setBackground(graph);
     const int steps = widget->editor().undoStack().count();
 
-    QTimer::singleShot(0, &window, [&] {
-        auto dialog = window.findChild<PageSettingsDialog *>();
+    const auto answering = answerModals({[](QWidget *modal) {
+        auto dialog = qobject_cast<PageSettingsDialog *>(modal);
         QVERIFY(dialog);
         dialog->findChild<QLineEdit *>(QStringLiteral("width"))->setText(QStringLiteral("400"));
         dialog->findChild<QLineEdit *>(QStringLiteral("height"))->setText(QStringLiteral("300"));
         dialog->findChild<QComboBox *>(QStringLiteral("paper"))->setCurrentIndex(6); // Dotted
         dialog->findChild<QCheckBox *>(QStringLiteral("applyToAll"))->setChecked(true);
         static_cast<QDialog *>(dialog)->accept();
-    });
+    }});
     QAction *pageSettings = nullptr;
     for (QAction *action : window.findChildren<QAction *>()) {
         if (action->text() == u"Page Settings") {
@@ -3110,7 +3068,9 @@ void TestCommands::drawingIsSmoothWhileItIsDrawn_data()
     QTest::addColumn<Widget::Tool>("tool");
     QTest::newRow("pen") << Widget::Tool::PEN;
     QTest::newRow("line") << Widget::Tool::LINE;
-    QTest::newRow("rectangle") << Widget::Tool::RECT;
+    // Not the rectangle: its edges run along the pixels, and at some display scales end between
+    // two of them, with nothing to smooth.
+    QTest::newRow("circle") << Widget::Tool::CIRCLE;
 }
 
 // A stroke or shape is drawn smooth while the pen is still down, as it is once it is lifted: its
@@ -3987,6 +3947,32 @@ void TestCommands::thumbnailsFarOutOfSightAreDropped()
     QVERIFY(!w.list->hasThumbnail(0));
 }
 
+// A stroke begun before the thumbnails were due, as the next letter is: they wait for it too.
+void TestCommands::thumbnailsWaitForAStrokeBegunBeforeTheyWereDue()
+{
+    PanelWindow w(a4Pages(3));
+    w.canvas->zoomTo(1.0);
+    w.canvas->scrollDocumentToPageNum(0);
+    w.canvas->setCurrentTool(Widget::Tool::PEN);
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0) && !w.list->refreshScheduled());
+    const auto pen = [&w](QEvent::Type type, QPointF pos) {
+        const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, pos, w.canvas->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(w.canvas, &event);
+    };
+    pen(QEvent::MouseButtonPress, {100, 100});
+    pen(QEvent::MouseMove, {200, 120});
+    pen(QEvent::MouseButtonRelease, {200, 120});
+    QVERIFY(w.list->refreshScheduled());
+    pen(QEvent::MouseButtonPress, {100, 200});
+    QTest::qWait(PageList::RefreshDelay * 2);
+    QVERIFY(!w.list->refreshScheduled()); // it came due
+    QVERIFY(!w.list->isThumbnailCurrent(0));
+    pen(QEvent::MouseButtonRelease, {100, 200});
+    QTRY_VERIFY(w.list->isThumbnailCurrent(0));
+}
+
 void TestCommands::otherPixelRatioDrawsThumbnailsAgain()
 {
     PanelWindow w(a4Pages(3));
@@ -4166,19 +4152,19 @@ void TestCommands::savedItemDeletedAfterAsking()
     w.store.add(savedStroke(Qt::red));
     QTRY_VERIFY(!w.list->itemAt(w.list->itemRect(0).center()).isEmpty());
     const auto answer = [](QMessageBox::StandardButton button) {
-        QTimer::singleShot(0, [button] {
-            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        return answerModals({[button](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
             QVERIFY(box);
             QVERIFY(box->text().contains(QStringLiteral("cannot be undone")));
-            box->button(button)->click();
-        });
+            clickButton(button)(modal);
+        }});
     };
     w.openMenu(0);
-    answer(QMessageBox::No);
+    auto answering = answer(QMessageBox::No);
     w.choose("Delete…");
     QCOMPARE(w.store.snippets().size(), 1);
     w.openMenu(0);
-    answer(QMessageBox::Yes);
+    answering = answer(QMessageBox::Yes);
     w.choose("Delete…");
     QCOMPARE(w.store.snippets().size(), 0);
 }
@@ -4547,6 +4533,58 @@ void TestCommands::undoToSavedRemovesTheCopy()
     QTest::qWait(200);
     w.window.autosave().finish();
     QVERIFY(recoveryCopies(folder).isEmpty());
+}
+
+void TestCommands::cancelInTheSaveQuestionKeepsEverything_data()
+{
+    QTest::addColumn<QByteArray>("action");
+    QTest::newRow("closing") << QByteArray("close");
+    QTest::newRow("new") << QByteArray("newFile");
+    QTest::newRow("open") << QByteArray("openFile");
+}
+
+// Cancel in "Do you want to save your changes?" leaves the window, its document and its copy of the
+// unsaved work as they are.
+void TestCommands::cancelInTheSaveQuestionKeepsEverything()
+{
+    QFETCH(QByteArray, action);
+    const QString folder = emptyRecoveryFolder();
+    Window w(60000, 60000);
+    w.draw(100);
+    bool asked = false;
+    const auto answering = answerModals({[&](QWidget *modal) {
+        asked = true;
+        QTRY_VERIFY(w.window.autosave().isProtected());
+        clickButton(QMessageBox::Cancel)(modal);
+    }});
+    QVERIFY(QMetaObject::invokeMethod(&w.window, action.constData()));
+    QVERIFY(asked);
+    QVERIFY(w.window.isVisible());
+    QVERIFY(w.widget->editor().isModified());
+    QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(1));
+    QCOMPARE(w.elementsInCopy(folder), size_t(1));
+    QVERIFY(QDir(folder + QStringLiteral("/discarded")).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+}
+
+// A window as the user has it writes a copy 3 seconds after a change, and at least every 45: the
+// other tests set shorter delays, and would not see these grow.
+void TestCommands::copiesAreWrittenSecondsAfterAChange()
+{
+    MainWindow window;
+    QCOMPARE(window.autosave().idleDelay(), 3000);
+    QCOMPARE(window.autosave().ceilingDelay(), 45000);
+}
+
+// An answer that returns without closing its dialog, as when a check in it fails, still lets the
+// dialog's exec() return: the test fails, and those after it run.
+void TestCommands::dialogItsAnswerLeavesOpenIsClosed()
+{
+    const auto answering = answerModals({[](QWidget *) {
+        QEXPECT_FAIL("", "said by answerModals", Continue);
+    }});
+    QMessageBox box(QMessageBox::Question, QString(), QStringLiteral("?"), QMessageBox::Yes | QMessageBox::No);
+    box.exec();
+    QVERIFY(!box.isVisible());
 }
 
 void TestCommands::discardKeepsTheCopyInDiscarded()
@@ -4985,13 +5023,18 @@ void TestCommands::saveAsNamesTheNewFile()
     const QString folder = emptyRecoveryFolder();
     QTemporaryDir dir;
     const QString fileName = dir.filePath(QStringLiteral("named.qink"));
-    Window w;
+    Window w(60000, 60000); // copies written when asked for below, whatever the machine's speed
     w.draw(100);
-    QVERIFY(w.window.saveAs(fileName)); // as Save As does with the name asked for
-    QTRY_VERIFY(recoveryCopies(folder).isEmpty());
-    w.draw(200);
-    QTRY_COMPARE(recoveryCopies(folder).size(), 1);
+    w.window.autosave().writeNow();
     w.window.autosave().finish();
+    QVERIFY(w.window.saveAs(fileName)); // as Save As does with the name asked for
+    w.window.waitForSaves();
+    w.window.autosave().finish();
+    QVERIFY(recoveryCopies(folder).isEmpty());
+    w.draw(200);
+    w.window.autosave().writeNow();
+    w.window.autosave().finish();
+    QCOMPARE(recoveryCopies(folder).size(), 1);
     QFile json(QDir(folder).filePath(recoveryCopies(folder).first().chopped(5) + QStringLiteral(".json")));
     QVERIFY(json.open(QIODevice::ReadOnly));
     const std::optional<QInkDoc::Recovery::Info> info = QInkDoc::Recovery::Info::fromJson(json.readAll());
@@ -5444,13 +5487,14 @@ void TestCommands::closeDoesNotWaitForACopy()
     w.window.autosave().writeNow();
     std::optional<bool> heldWhenAsked;
     std::atomic_bool released = false;
-    std::thread releaser([&blocker, &released]() {
-        QThread::msleep(300);
-        released = true;
+    QSemaphore asked;
+    std::thread releaser([&]() {
+        released = !asked.tryAcquire(1, 10000); // let go of all the same if nothing is asked
         blocker.release.release();
     });
     const auto answering = answerModals({[&](QWidget *modal) {
         heldWhenAsked = !released;
+        asked.release();
         clickButton(QMessageBox::Discard)(modal);
     }});
     QVERIFY(w.window.close());
@@ -5709,28 +5753,19 @@ void TestCommands::exitDoesNotWaitForACopy()
     Window w(60000, 60000);
     w.widget->setDocument(longDocument());
     w.draw(100);
-    QElapsedTimer whole;
-    whole.start();
+    const size_t drawnFirst = w.widget->editor().document().pages.at(0).elements().size();
     w.window.autosave().writeNow();
     w.window.autosave().finish();
-    const qint64 wholeMs = whole.elapsed();
     w.draw(200);
     w.window.autosave().writeNow();
     QInkDoc::Recovery::Writer &writer = w.window.autosave().writer();
     while (writer.waitingStamp() != 0 || writer.postedJobs() != 0) {
         QThread::yieldCurrentThread(); // until the copy is being written
     }
-    QElapsedTimer clock;
-    clock.start();
-    std::optional<qint64> askedAt;
-    const auto answering = answerModals({[&](QWidget *modal) {
-        askedAt = clock.elapsed();
-        clickButton(QMessageBox::Discard)(modal);
-    }});
+    const auto answering = answerModals({clickButton(QMessageBox::Discard)});
     QVERIFY(w.window.close());
-    QVERIFY(askedAt);
-    QVERIFY2(*askedAt < wholeMs / 2, qPrintable(QStringLiteral("asked after %1 ms; a copy takes %2 ms").arg(*askedAt).arg(wholeMs)));
-    QVERIFY2(clock.elapsed() < wholeMs / 2, qPrintable(QStringLiteral("closed after %1 ms").arg(clock.elapsed())));
+    // Had the question or the closing waited for the copy, it would hold the second stroke.
+    QCOMPARE(::elementsInCopy(folder + QStringLiteral("/discarded")), drawnFirst);
 }
 
 // While QInk waits for a long save to end (Save on Exit), it says so, rather than seem stuck.
@@ -6233,12 +6268,16 @@ void TestCommands::noPdfPictureWhileThePenIsDown()
     QTemporaryDir dir;
     Window w;
     QVERIFY(w.window.loadFile(redSquarePdf(dir)));
-    // Down before the picture comes back: it waits until the pen is up.
+    // Down before the picture comes back: it waits in its queue until the pen is up. Taken, every
+    // page would be asked for again, though what comes of that waits too.
+    QSignalSpy ready(&w.widget->pdfQueue(), &PdfRenderQueue::ready);
     w.pen(QEvent::MouseButtonPress, w.widget->pageLayout().toCanvas(QPointF(150, 250), 0));
     QTRY_VERIFY(w.widget->pdfQueue().renderedCount() >= 1);
     QTest::qWait(100);
+    QCOMPARE(ready.count(), 0);
     QVERIFY(!isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
     w.pen(QEvent::MouseButtonRelease, w.widget->pageLayout().toCanvas(QPointF(150, 250), 0));
+    QTRY_VERIFY(ready.count() >= 1);
     QTRY_VERIFY(isRedPixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
 }
 
@@ -6425,23 +6464,23 @@ void TestCommands::closingDoesNotWaitForTheDrawing()
     QTemporaryDir dir;
     const QString pdf = redSquarePdf(dir);
     std::atomic<bool> drawing = false;
-    QElapsedTimer closing;
+    std::atomic<bool> stopped = false;
     {
         Window w;
-        w.widget->pdfQueue().setRenderFunction([&drawing](const QInkDoc::PdfRef &, int, QSize, const std::atomic<bool> &abort) {
+        w.widget->pdfQueue().setRenderFunction([&drawing, &stopped](const QInkDoc::PdfRef &, int, QSize, const std::atomic<bool> &abort) {
             drawing = true;
             QElapsedTimer timer; // a page that takes 10 s, unless stopped
             timer.start();
             while (!abort && timer.elapsed() < 10000) {
                 QThread::msleep(5);
             }
+            stopped = abort.load();
             return QImage();
         });
         QVERIFY(w.window.loadFile(pdf));
         QTRY_VERIFY(drawing.load());
-        closing.start();
     }
-    QVERIFY2(closing.elapsed() < 2000, qPrintable(QString::number(closing.elapsed())));
+    QVERIFY(stopped.load());
 }
 
 void TestCommands::pdfThumbnailShowsThePdf()
@@ -6778,28 +6817,33 @@ void TestCommands::backgroundOpenEndsWhenTheAppQuits()
         asked = true;
         return QByteArray("secret");
     };
-    QTimer::singleShot(50, qApp, [] {
+    QSemaphore quit;
+    QTimer::singleShot(50, qApp, [&quit] {
         QCoreApplication::exit(0);
+        quit.release();
     });
-    QElapsedTimer clock;
-    clock.start();
+    std::atomic_bool stopped = false;
     BackgroundOpen opening(&window, QStringLiteral("file.qink"));
-    QVERIFY(!opening.run(prompt, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &ask) {
-        QThread::msleep(150); // after the quit
+    const bool opened = opening.run(prompt, [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &ask) {
+        quit.acquire();
+        QThread::msleep(150); // the main thread leaves its loop
         ask(QStringLiteral("locked.pdf"), false);
-        for (int i = 0; i < 300 && !progress.cancelled(); ++i) {
+        for (int i = 0; i < 1000 && !progress.cancelled(); ++i) {
             QThread::msleep(10);
         }
+        stopped = progress.cancelled();
         return !progress.cancelled();
-    }));
-    QVERIFY(opening.cancelled());
-    QVERIFY(!asked); // the reading was stopped: nothing to ask
-    QVERIFY2(clock.elapsed() < 2000, qPrintable(QString::number(clock.elapsed())));
-    // The quit asked ends once the application's own loop has run: later loops run again.
+    });
+    // The quit asked ends once the application's own loop has run: later loops run again. Before the
+    // checks, so that one that fails does not end the loops of the tests after this one.
     QTimer::singleShot(0, qApp, [] {
         QCoreApplication::exit(0);
     });
     QCoreApplication::exec();
+    QVERIFY(!opened);
+    QVERIFY(opening.cancelled());
+    QVERIFY(stopped.load());
+    QVERIFY(!asked); // the reading was stopped: nothing to ask
 }
 
 namespace SizeLimit = QInkDoc::SizeLimit;

@@ -5,6 +5,7 @@
 // touch, sent to a real main window so that its tools, quick menu and touch handling are wired as
 // in the application.
 
+#include "answermodals.h"
 #include "app/appsettings.h"
 #include "app/canvas/frameclock.h"
 #include "app/canvas/pagedrawqueue.h"
@@ -32,6 +33,7 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "lookcompare.h"
+
 #include <QApplication>
 #include <QClipboard>
 #include <QDialogButtonBox>
@@ -64,6 +66,18 @@
 #include <QWheelEvent>
 
 #include <memory>
+
+#ifdef Q_OS_LINUX
+#include <unistd.h>
+#endif
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define QINK_SANITIZED
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define QINK_SANITIZED
+#endif
+#endif
 
 using QInkDoc::Stroke;
 using Tool = Widget::Tool;
@@ -293,7 +307,8 @@ struct Window {
         QApplication::sendEvent(qApp, &event);
     }
 
-    // The canvas's glides keep to this clock, in milliseconds, which the test moves on.
+    // The canvas's glides, the end of a zoom and taps keep to this clock, in milliseconds, which the
+    // test moves on.
     qint64 now = 0;
     void useTestClock()
     {
@@ -472,6 +487,7 @@ private slots:
     void panelListIgnoresEraserAndFingersNearThePen();
     void initTestCase();
     void init();
+    void strokeEndsWhereThePenLifts();
     void penDrawsWithPressure();
     void penWithoutPressureDrawsAtFullWidth();
     void pressureSwitchedDuringAStrokeChangesTheNextStroke();
@@ -496,7 +512,7 @@ private slots:
     void shapeLeavesNothingWhereItWas_data();
     void shapeLeavesNothingWhereItWas();
     void overlayIsReadyWhileAToolThatUsesItIsChosen();
-    void emptyOverlayIsQuickToMake();
+    void emptyOverlayTakesMemoryOnlyAsItIsDrawnOn();
     void overlayClearsOnlyThePartsDrawnOn();
     void highlighterStartedBetweenPagesDrawsOnThePageItReaches();
     void zoomWhileHighlightingKeepsTheHighlight();
@@ -526,6 +542,8 @@ private slots:
     void sideButtonLetGoWhileDrawingLendsUntilTheTipLifts();
     void penGestureEndsWhenThePenLeaves();
     void sideButtonInTheAirThenLeavingGivesTheToolBack();
+    void sideButtonLetGoOutsideTheWindowGivesTheToolBackAtTheNextPress();
+    void releaseUnderAnotherButtonEndsTheStroke();
     void mouseStrokeOutlivesThePenLeaving();
     void holdingStillBeforeDraggingKeepsTheGesture_data();
     void holdingStillBeforeDraggingKeepsTheGesture();
@@ -780,6 +798,22 @@ void TestInput::init()
     AppSettings().remove(QStringLiteral("realSizeCalibration"));
 }
 
+void TestInput::strokeEndsWhereThePenLifts()
+{
+    // The pen moves on between its last move event and its lift: the stroke goes on to there.
+    Window w;
+    w.canvas->setPenColor(Qt::black);
+    w.canvas->setPenWidth(4.0);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {120, 100});
+    w.tablet(QEvent::TabletMove, {140, 100});
+    w.tablet(QEvent::TabletRelease, {180, 100}, 0.0);
+    QCOMPARE(w.elements().size(), size_t(1));
+    const QPointF end = w.stroke(0)->points.last();
+    QVERIFY2(QLineF(end, QPointF(180, 100)).length() < 0.01, qPrintable(QStringLiteral("ends at %1, %2").arg(end.x()).arg(end.y())));
+    QVERIFY(showsInk(w.canvas, {150, 100}));
+}
+
 void TestInput::penDrawsWithPressure()
 {
     // The pen draws one stroke through the points it touches. Its pressure (0 to 1) makes the line
@@ -969,7 +1003,7 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
     const QRect area = QRectF(at(40, 80), at(260, 220)).toAlignedRect();
     const QImage whileDrawing = w.canvas->grab(area).toImage();
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
-    QCOMPARE(lookDifference(w.canvas->grab(area).toImage(), whileDrawing, 2).overFraction, 0.0);
+    QCOMPARE(pixelsApart(w.canvas->grab(area).toImage(), whileDrawing, 2), qint64(0));
 }
 
 void TestInput::pageRemovedWhileDrawingEndsTheStrokeFirst_data()
@@ -1072,38 +1106,30 @@ void TestInput::toolsWithAnOverlayGoDownWithoutAPause_data()
 void TestInput::toolsWithAnOverlayGoDownWithoutAPause()
 {
     // A tool that shows its gesture on an overlay over the page has it ready before the pen goes
-    // down: making a page-sized one at 400% takes long enough to delay the stroke. The first
-    // pen-down after picking the tool, or after a zoom, is timed against making one; the fastest of
-    // a few tries, so that a busy machine does not fail it. Each try is at its own zoom, so that no
-    // overlay of an earlier one fits.
+    // down: making a page-sized one at 400% takes long enough to delay the stroke. After picking the
+    // tool, or after a zoom, the pen-down draws on the overlay that is there and makes none.
     QFETCH(Tool, tool);
     QFETCH(bool, zoomAfterPicking);
     Window w;
-    const auto &page = w.canvas->editor().document().pages.at(0);
-    qint64 press = std::numeric_limits<qint64>::max();
-    qint64 making = std::numeric_limits<qint64>::max();
-    for (int i = 0; i < 5; ++i) {
-        const qreal zoom = 4.0 + 0.25 * i;
-        w.canvas->setCurrentTool(Tool::PEN);
-        w.canvas->zoomTo(zoomAfterPicking ? 1.0 : zoom);
-        w.canvas->setCurrentTool(tool);
-        if (zoomAfterPicking) {
-            w.canvas->zoomTo(zoom);
-        }
-        const QPointF pos = w.canvas->pageLayout().toCanvas(QPointF(100.0, 100.0 + 20.0 * i), 0);
-        QElapsedTimer timer;
-        timer.start();
-        w.tablet(QEvent::TabletPress, pos);
-        press = std::min(press, timer.nsecsElapsed());
-        w.tablet(QEvent::TabletMove, pos + QPointF(50.0, 10.0));
-        w.tablet(QEvent::TabletRelease, pos + QPointF(50.0, 10.0), 0.0);
-
-        timer.restart();
-        QPixmap overlay((QSizeF(page.width(), page.height()) * zoom * w.canvas->devicePixelRatioF()).toSize());
-        overlay.fill(Qt::transparent);
-        making = std::min(making, timer.nsecsElapsed());
+    w.canvas->zoomTo(zoomAfterPicking ? 1.0 : 4.0);
+    w.canvas->setCurrentTool(tool);
+    if (zoomAfterPicking) {
+        w.canvas->zoomTo(4.0);
     }
-    QVERIFY2(press < making / 4, qPrintable(QString("pen-down %1 us, making an overlay %2 us").arg(press / 1000).arg(making / 1000)));
+    ToolOverlay &overlay = w.canvas->m_overlay;
+    // Its pixels' place in memory: another one's, or a copy's, are elsewhere while these are held.
+    const auto pixels = [&overlay] {
+        return overlay.pixmap().toImage().constBits();
+    };
+    const uchar *ready = pixels();
+    QVERIFY(ready);
+    QCOMPARE(overlay.pixmap().size(), w.canvas->m_renderer.buffers().at(0).size());
+    const QPointF pos = w.canvas->pageLayout().toCanvas(QPointF(100.0, 100.0), 0);
+    w.tablet(QEvent::TabletPress, pos);
+    QCOMPARE(pixels(), ready);
+    w.tablet(QEvent::TabletMove, pos + QPointF(50.0, 10.0));
+    QCOMPARE(pixels(), ready);
+    w.tablet(QEvent::TabletRelease, pos + QPointF(50.0, 10.0), 0.0);
 }
 
 void TestInput::overlayIsReadyWhileAToolThatUsesItIsChosen()
@@ -1169,36 +1195,37 @@ void TestInput::overlayClearsOnlyThePartsDrawnOn()
     QCOMPARE(colorAt({405, 105}), QColor(Qt::red));
 }
 
-void TestInput::emptyOverlayIsQuickToMake()
+void TestInput::emptyOverlayTakesMemoryOnlyAsItIsDrawnOn()
 {
-    // An overlay is made at every zoom while such a tool is chosen: far quicker than a pixmap of
-    // its size made transparent pixel by pixel. The fastest of a few of each, at 400%.
-#ifdef Q_OS_MACOS
-    // There the memory comes cleared at about the cost of a fill (2.8 ms against 3.6 on CI): the
-    // overlay is still made before the pen goes down, at the end of a zoom.
-    QSKIP("macOS clears calloc'd memory about as slowly as a fill");
-#endif
+    // An overlay is made at every zoom while such a tool is chosen: of memory the system gives
+    // zeroed, not made transparent pixel by pixel, which takes 23 ms for a large one. Memory not
+    // written to is not resident yet, on a machine of any speed.
+#if !defined(Q_OS_LINUX) || !defined(__GLIBC__)
+    QSKIP("how much memory is resident is read as Linux tells it");
+#elif defined(QINK_SANITIZED)
+    QSKIP("a sanitizer's calloc writes to what it gives");
+#else
+    const auto resident = []() -> qint64 {
+        QFile statm(QStringLiteral("/proc/self/statm"));
+        if (!statm.open(QIODevice::ReadOnly)) {
+            return -1;
+        }
+        return statm.readAll().split(' ').value(1).toLongLong() * sysconf(_SC_PAGESIZE);
+    };
     Window w;
-    w.canvas->zoomTo(4.0);
-    const PageRenderer &renderer = w.canvas->m_renderer;
-    qint64 overlay = std::numeric_limits<qint64>::max();
-    qint64 filled = std::numeric_limits<qint64>::max();
-    for (int i = 0; i < 5; ++i) {
-        QElapsedTimer timer;
-        timer.start();
-        {
-            const QPixmap made = renderer.emptyOverlay(0);
-            overlay = std::min(overlay, timer.nsecsElapsed());
-        }
-        timer.restart();
-        {
-            QPixmap made(renderer.buffers().at(0).size());
-            made.fill(Qt::transparent);
-            filled = std::min(filled, timer.nsecsElapsed());
-        }
-    }
-    QVERIFY2(overlay < filled / 4, qPrintable(QString("an overlay %1 us, a filled pixmap %2 us").arg(overlay / 1000).arg(filled / 1000)));
+    w.canvas->zoomTo(6.0); // 72 MB: glibc takes blocks of over 32 from the system, always
+    const qint64 before = resident();
+    QVERIFY(before > 0);
+    QPixmap made = w.canvas->m_renderer.emptyOverlay(0);
+    const qint64 bytes = qint64(made.width()) * made.height() * 4;
+    QVERIFY(bytes > 40'000'000);
+    const qint64 taken = resident() - before;
+    QVERIFY2(taken < bytes / 4, qPrintable(QStringLiteral("%1 of %2 bytes").arg(taken).arg(bytes)));
+    made.fill(QColor(0, 0, 0, 1));
+    QVERIFY(resident() - before > bytes / 2); // that is what filling it takes
+#endif
 }
+
 void TestInput::shapeLeavesNothingWhereItWas_data()
 {
     QTest::addColumn<Tool>("tool");
@@ -1797,6 +1824,37 @@ void TestInput::sideButtonInTheAirThenLeavingGivesTheToolBack()
     QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
     Window::proximity(false);
     QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+}
+
+void TestInput::sideButtonLetGoOutsideTheWindowGivesTheToolBackAtTheNextPress()
+{
+    // Let go where the window gets no pen events, a side button never says so: the next press of
+    // the tip alone, without it, tells.
+    Window w;
+    w.canvas->setButtonAction(PenButtons::Button::Second, {PenButtons::Action::Kind::LendTool, Tool::SELECT});
+    w.tablet(QEvent::TabletPress, {300, 300}, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    QCOMPARE(w.canvas->currentTool(), Tool::SELECT);
+    w.tablet(QEvent::TabletPress, {100, 200});
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+    w.tablet(QEvent::TabletMove, {200, 200});
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
+    QCOMPARE(w.elements().size(), size_t(1));
+    QVERIFY(w.stroke(0));
+    QCOMPARE(w.canvas->currentTool(), Tool::PEN);
+    QCOMPARE(w.checkedTool(), QStringLiteral("Pen"));
+}
+
+void TestInput::releaseUnderAnotherButtonEndsTheStroke()
+{
+    // Some drivers report the tip's release under another button: with none left down, the stroke
+    // has ended all the same.
+    Window w;
+    w.tablet(QEvent::TabletPress, {100, 200});
+    w.tablet(QEvent::TabletMove, {200, 200});
+    QVERIFY(w.canvas->gestureUnderway());
+    w.tablet(QEvent::TabletRelease, {200, 200}, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
+    QVERIFY(!w.canvas->gestureUnderway());
+    QCOMPARE(w.elements().size(), size_t(1));
 }
 
 void TestInput::mouseStrokeOutlivesThePenLeaving()
@@ -2505,6 +2563,7 @@ void TestInput::pinchDrawsSharpWhenFingersLift()
 {
     Window w;
     w.showPages(3);
+    w.useTestClock(); // which stands still: only the lift ends the zoom
     QPointingDevice *screen = QTest::createTouchDevice();
     QSignalSpy settled(w.canvas, &Widget::zoomSettled);
     pinch(w, screen, {350, 200}, {450, 200}, {300, 200}, {500, 200});
@@ -2725,6 +2784,7 @@ void TestInput::shownSelectionIsDrawnSharpWhenTheZoomSettles()
     // drawn again at the new zoom.
     Window w;
     w.showPages(3);
+    w.useTestClock(); // which stands still: only the lift ends the zoom
     w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
     w.canvas->selectAll();
     QCOMPARE(w.canvas->currentState(), Widget::State::SELECTED);
@@ -3460,6 +3520,7 @@ namespace
 // A finger tap at a canvas position, sent as the system sends touch: to the viewport.
 void tap(Window &w, QPointingDevice *screen, QPointF canvasPos)
 {
+    w.useTestClock(); // down and up at one time, however slow the machine: a tap
     QWidget *viewport = w.scrollArea()->viewport();
     const QPoint at = w.canvas->mapTo(viewport, canvasPos).toPoint();
     QTest::touchEvent(viewport, screen).press(0, at, viewport);
@@ -3639,6 +3700,7 @@ void TestInput::fingerTapThatScrollsOpensTextWhereItLifts()
     w.showPages(3);
     w.canvas->setCurrentTool(Tool::TEXT);
     w.verticalScrollBar()->setValue(300);
+    w.useTestClock();
     QPointingDevice *screen = QTest::createTouchDevice();
     QWidget *viewport = w.scrollArea()->viewport();
 
@@ -3652,6 +3714,7 @@ void TestInput::fingerTapThatScrollsOpensTextWhereItLifts()
 
     // The same place tapped still, in a view scrolled as far.
     Window still;
+    still.useTestClock();
     still.showPages(3);
     still.canvas->setCurrentTool(Tool::TEXT);
     still.verticalScrollBar()->setValue(305);
@@ -6060,16 +6123,32 @@ void TestInput::selectionDroppedOnTheSavedTabIsKept()
 // Moving on over the tab's name is no rest: it does not switch.
 void TestInput::sweepingOverTheSavedTabDoesNotSwitch()
 {
-    KeepWindow w(0);
-    QTabBar *tabBar = w.panel->tabs()->tabBar();
-    const QRect tab = tabBar->tabRect(1);
-    w.grab();
-    for (int i = 0; i < 7; ++i) {
-        w.tablet(QEvent::TabletMove, w.canvasPos(tabBar, QPointF(tab.left() + 2 + (i % 2) * (tab.width() - 4), tab.center().y())));
-        QTest::qWait(100);
+    // On a slow machine two moves can come as far apart as a rest is long: that was no sweep, and
+    // another is tried.
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        KeepWindow w(0);
+        QTabBar *tabBar = w.panel->tabs()->tabBar();
+        const QRect tab = tabBar->tabRect(1);
+        w.grab();
+        qint64 longestRest = 0;
+        QElapsedTimer sweeping;
+        sweeping.start();
+        QElapsedTimer rest;
+        rest.start();
+        for (int i = 0; sweeping.elapsed() < MainWindow::TabSwitchMilliseconds * 3 / 2; ++i) {
+            w.tablet(QEvent::TabletMove, w.canvasPos(tabBar, QPointF(tab.left() + 2 + (i % 2) * (tab.width() - 4), tab.center().y())));
+            longestRest = std::max(longestRest, rest.restart());
+            QTest::qWait(50);
+        }
+        longestRest = std::max(longestRest, rest.elapsed());
+        const int shown = w.panel->tabs()->currentIndex();
+        w.tablet(QEvent::TabletRelease, w.canvasPos(w.panel, QPointF(w.panel->width() / 2.0, w.panel->height() / 2.0)));
+        if (longestRest < MainWindow::TabSwitchMilliseconds) {
+            QCOMPARE(shown, 0);
+            return;
+        }
     }
-    QCOMPARE(w.panel->tabs()->currentIndex(), 0);
-    w.tablet(QEvent::TabletRelease, w.canvasPos(w.panel, QPointF(w.panel->width() / 2.0, w.panel->height() / 2.0)));
+    QSKIP("this machine is too slow to sweep");
 }
 
 // Moved before, then dragged out: back to the very same points.
@@ -6148,12 +6227,12 @@ void TestInput::pageMenuActsOnThatPage()
     w.canvas->scrollDocumentToPageNum(0);
     openMenu(5); // the only page 104 wide
     QSizeF shownSize;
-    QTimer::singleShot(0, [&shownSize] {
-        auto *dialog = qobject_cast<PageSettingsDialog *>(QApplication::activeModalWidget());
+    const auto answering = answerModals({[&shownSize](QWidget *modal) {
+        auto *dialog = qobject_cast<PageSettingsDialog *>(modal);
         QVERIFY(dialog);
         shownSize = dialog->currentPageSize;
         dialog->reject();
-    });
+    }});
     w.choose("Page Settings…");
     QCOMPARE(shownSize, QSizeF(104, 60));
 }

@@ -9,25 +9,56 @@
 #include <QPaintEngine>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <vector>
 
-// How far two pictures of the same size are apart: the mean difference of all channels (alpha
-// too), in 0..255, and the share of pixels with a channel more than `over` apart. Pictures of
+// How far two pictures of the same size are apart where they are furthest: the mean difference of a
+// colour channel over a block of this many pixels a side, in 0..255. Signed within the block, so
+// that an edge softened differently evens out while ink missing, added or of another colour does
+// not; and of one block, so that the paper around a small stroke does not hide it. Pictures of
 // different sizes are as far apart as can be.
-struct LookDifference {
-    double mean = 255.0;
-    double overFraction = 1.0;
-};
-
-inline LookDifference lookDifference(const QImage &a, const QImage &b, int over = 48)
+inline double largestBlockDifference(const QImage &a, const QImage &b, int block)
 {
     if (a.size() != b.size() || a.isNull()) {
-        return {};
+        return 255.0;
     }
     const QImage x = a.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const QImage y = b.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    double sum = 0.0;
-    qint64 overCount = 0;
+    using Sums = std::array<qint64, 4>;
+    double largest = 0.0;
+    for (int top = 0; top < x.height(); top += block) {
+        std::vector<Sums> sums(static_cast<size_t>((x.width() + block - 1) / block), Sums{});
+        for (int row = top; row < std::min(top + block, x.height()); ++row) {
+            const auto *p = reinterpret_cast<const QRgb *>(x.constScanLine(row));
+            const auto *q = reinterpret_cast<const QRgb *>(y.constScanLine(row));
+            for (int column = 0; column < x.width(); ++column) {
+                Sums &sum = sums[static_cast<size_t>(column / block)];
+                sum[0] += qRed(p[column]) - qRed(q[column]);
+                sum[1] += qGreen(p[column]) - qGreen(q[column]);
+                sum[2] += qBlue(p[column]) - qBlue(q[column]);
+                sum[3] += qAlpha(p[column]) - qAlpha(q[column]);
+            }
+        }
+        for (const Sums &sum : sums) {
+            for (const qint64 channel : sum) {
+                largest = std::max(largest, static_cast<double>(std::abs(channel)) / (block * block));
+            }
+        }
+    }
+    return largest;
+}
+
+// How many pixels of two pictures have a channel (alpha too) more than `over` apart; all of them
+// for pictures of different sizes.
+inline qint64 pixelsApart(const QImage &a, const QImage &b, int over)
+{
+    if (a.size() != b.size() || a.isNull()) {
+        return std::max<qint64>(1, qint64(a.width()) * a.height());
+    }
+    const QImage x = a.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const QImage y = b.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    qint64 count = 0;
     for (int row = 0; row < x.height(); ++row) {
         const auto *p = reinterpret_cast<const QRgb *>(x.constScanLine(row));
         const auto *q = reinterpret_cast<const QRgb *>(y.constScanLine(row));
@@ -36,12 +67,10 @@ inline LookDifference lookDifference(const QImage &a, const QImage &b, int over 
                              std::abs(qGreen(p[column]) - qGreen(q[column])),
                              std::abs(qBlue(p[column]) - qBlue(q[column])),
                              std::abs(qAlpha(p[column]) - qAlpha(q[column]))};
-            sum += d[0] + d[1] + d[2] + d[3];
-            overCount += *std::max_element(std::begin(d), std::end(d)) > over ? 1 : 0;
+            count += *std::max_element(std::begin(d), std::end(d)) > over ? 1 : 0;
         }
     }
-    const double pixels = static_cast<double>(x.width()) * x.height();
-    return {sum / (pixels * 4.0), static_cast<double>(overCount) / pixels};
+    return count;
 }
 
 // A paint device that draws nothing and counts what it is asked to draw, for telling how a shape

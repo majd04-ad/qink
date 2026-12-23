@@ -4,19 +4,39 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
 # Windows the console output never reaches ctest's log, and CI prints the files of failed tests.
 set(QINK_TEST_LOGS "${CMAKE_BINARY_DIR}/test-logs")
 file(MAKE_DIRECTORY "${QINK_TEST_LOGS}")
-function(qink_test_logged name executable)
-  add_test(NAME ${name} COMMAND ${executable} -o "${QINK_TEST_LOGS}/${name}.txt,txt" -o "-,txt")
+# A program that hangs (a dialog nobody answers) fails by itself. Sanitizer builds need longer.
+set(QINK_TEST_TIMEOUT 300 CACHE STRING "Seconds a test program may take")
+# Runs a test program on the offscreen platform, so that no display is needed. Each run has a home of
+# its own, where Qt's test mode keeps the settings: runs side by side do not see each other's.
+# scale: of the display. Scaled runs get a screen large enough for the tests' windows: Qt delivers
+# no touch outside the screen, and the usual one is 800 x 800 pixels whatever the scale.
+function(qink_test_run name executable scale)
+  add_test(NAME ${name}
+    COMMAND ${executable} -o "${QINK_TEST_LOGS}/${name}.txt,txt" -o "-,txt"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data")
+  set(home "${CMAKE_BINARY_DIR}/test-homes/${name}")
+  file(MAKE_DIRECTORY "${home}")
+  if(scale EQUAL 1)
+    set(environment "QT_QPA_PLATFORM=offscreen")
+  else()
+    # By its name in the working directory: a Windows path has a colon, which ends the option.
+    set(environment "QT_QPA_PLATFORM=offscreen:configfile=largescreen.json;QT_SCALE_FACTOR=${scale}")
+  endif()
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT "${environment};HOME=${home}" TIMEOUT ${QINK_TEST_TIMEOUT})
+  if(WIN32)
+    # There the settings are in the user's folder whatever HOME says: never two runs at once.
+    set_tests_properties(${name} PROPERTIES RESOURCE_LOCK ${executable}_settings)
+  endif()
 endfunction()
 
 # Adds a Qt Test executable tests/<name>.cpp linked against the given libraries,
-# run by ctest on the offscreen platform so that no display is needed.
+# run by ctest.
 function(qink_add_test name)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE ${ARGN} Qt6::Test)
   target_compile_definitions(${name} PRIVATE QINK_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
   qink_target_defaults(${name})
-  qink_test_logged(${name} ${name})
-  set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  qink_test_run(${name} ${name} 1)
 endfunction()
 
 # PDFs made with qpdf for the tests that read, draw and export them.
@@ -41,11 +61,13 @@ target_sources(tst_commands PRIVATE cursors.qrc)
 target_sources(tst_input PRIVATE cursors.qrc)
 target_sources(tst_icons PRIVATE cursors.qrc)
 
-# The canvas again at a display scale of 125%, where a pixel is not a whole number of points.
-qink_test_logged(tst_commands_scaled tst_commands)
-set_tests_properties(tst_commands_scaled PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
-# Again at a fractional display scale, where the canvas can start between two pixels.
-qink_test_logged(tst_input_scaled tst_input)
-set_tests_properties(tst_input_scaled PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
-# Both runs keep settings in the same test settings file: never at the same time.
-set_tests_properties(tst_input tst_input_scaled PROPERTIES RESOURCE_LOCK tst_input_settings)
+# The canvas again at the usual display scales. At 125%, 150% and 175% a pixel is not a whole number
+# of points, and the canvas can start between two pixels; at 200% edges fall on whole pixels.
+foreach(percent 125 150 175 200)
+  math(EXPR whole "${percent} / 100")
+  math(EXPR rest "${percent} % 100")
+  qink_test_run(tst_commands_scaled${percent} tst_commands ${whole}.${rest})
+  qink_test_run(tst_input_scaled${percent} tst_input ${whole}.${rest})
+endforeach()
+qink_test_run(tst_drawing_scaled125 tst_drawing 1.25)
+qink_test_run(tst_drawing_scaled150 tst_drawing 1.5)

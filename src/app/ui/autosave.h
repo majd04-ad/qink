@@ -32,8 +32,13 @@ public:
     ~Autosave() override;
 
     // How long after the last change a copy is written, and how long changes may go on without
-    // one: 3 and 45 seconds.
+    // one, as every window has them.
+    static constexpr int IdleMilliseconds = 3000;
+    static constexpr int CeilingMilliseconds = 45000;
+    // Others, for tests.
     void setDelays(int idleMs, int ceilingMs);
+    int idleDelay() const;
+    int ceilingDelay() const;
 
     // A document was put on the canvas (new, opened, imported, restored or cloned): copies of it
     // from now on, written at once if it is unsaved already. file: the file it was opened from,
@@ -109,7 +114,7 @@ private:
     std::unique_ptr<QInkDoc::Recovery::Writer> m_writer;
     QTimer m_idle;
     QElapsedTimer m_unprotectedSince; // valid while changes are in no copy asked for
-    int m_ceilingMs = 45000;
+    int m_ceilingMs = CeilingMilliseconds;
     bool m_due = false;
     quint64 m_changes = 0; // goes up with every change
     quint64 m_asked = 0; // the changes in the last copy asked for

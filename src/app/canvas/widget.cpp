@@ -183,8 +183,14 @@ Widget::Widget(QScrollArea *scrollArea)
 
     // Long enough for the next of a quick run of zoom steps, such as a held Ctrl and +, to come in.
     m_zoomSettleTimer.setSingleShot(true);
-    m_zoomSettleTimer.setInterval(150);
-    connect(&m_zoomSettleTimer, &QTimer::timeout, this, &Widget::settleZoom);
+    m_zoomSettleTimer.setInterval(ZoomSettleMilliseconds);
+    connect(&m_zoomSettleTimer, &QTimer::timeout, this, [this] {
+        if (m_clock && now() - m_zoomStepAt < ZoomSettleMilliseconds) {
+            m_zoomSettleTimer.start(); // not yet by the tests' clock
+            return;
+        }
+        settleZoom();
+    });
     m_holdTimer.setSingleShot(true);
     m_holdTimer.setInterval(600);
     connect(&m_holdTimer, &QTimer::timeout, this, &Widget::pressAndHold);
@@ -1630,7 +1636,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
     // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
     // or going on when the pen comes, does nothing until its fingers lift.
     const bool penBusy = PenProximity::isNear() || m_input.penDown();
-    const std::optional<QPointF> tap = m_input.touchTap(touch);
+    const std::optional<QPointF> tap = m_input.touchTap(touch, m_clock ? std::optional(static_cast<quint64>(now())) : std::nullopt);
     if (touch.type() == QEvent::TouchBegin) {
         // A finger landing beside others, which Qt can send as a begin of its own, joins their touch.
         if (!m_input.touching()) {
@@ -1910,6 +1916,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 
     // Started first, so that scrolling below does not draw the pages at every step.
     if (preview) {
+        m_zoomStepAt = now();
         m_zoomSettleTimer.start();
     } else {
         m_zoomSettleTimer.stop();

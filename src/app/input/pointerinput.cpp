@@ -103,14 +103,15 @@ void PointerInput::touchSeen(const QTouchEvent &event)
     }
 }
 
-std::optional<QPointF> PointerInput::touchTap(const QTouchEvent &event)
+std::optional<QPointF> PointerInput::touchTap(const QTouchEvent &event, std::optional<quint64> now)
 {
+    const quint64 time = now.value_or(event.timestamp());
     const auto &points = event.points();
     if (event.type() == QEvent::TouchBegin && !touching()) {
         m_tapPossible = points.size() == 1;
         if (m_tapPossible) {
             m_tapStart = points.at(0).globalPosition();
-            m_tapTime = event.timestamp();
+            m_tapTime = time;
         }
         return std::nullopt;
     }
@@ -123,7 +124,7 @@ std::optional<QPointF> PointerInput::touchTap(const QTouchEvent &event)
         return std::nullopt;
     }
     m_tapPossible = false;
-    if (event.timestamp() - m_tapTime > TapMilliseconds) {
+    if (time - m_tapTime > TapMilliseconds) {
         return std::nullopt;
     }
     return points.at(0).globalPosition();

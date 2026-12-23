@@ -69,10 +69,15 @@ public:
     // GUI thread. Not threaded, none has.
     bool started(const PageDrawRequest &request) const;
     int running() const; // pages being drawn
+    // Requests whose pages the queue still holds: waiting, being drawn, or drawn or stopped and not
+    // yet handled on the GUI thread. On the GUI thread.
+    int unfinished() const;
     // The whole page being drawn for these, if its drawing has begun, of whatever revision: asked
     // for again as it is, it is let finish. On the GUI thread.
     std::optional<PageDrawRequest> begunWhole(size_t pageNum, quint64 generation, const PageRenderer::Settings &settings, qint64 pdfKey) const;
     int drawnOnMainThread() const; // pages drawn on the GUI thread while threaded: always 0
+    // Pages drawn to the end on worker threads, of all queues, those gone too (tests).
+    static int drawnToTheEnd();
     // The sequence the next request will have: every request asked before has a lower one.
     quint64 nextSequence() const;
 

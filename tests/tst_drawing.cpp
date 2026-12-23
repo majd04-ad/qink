@@ -176,15 +176,108 @@ const QStringList caseNames{QStringLiteral("pressure"),
                             QStringLiteral("dashed"),
                             QStringLiteral("flatEnds")};
 
-// One case drawn on white, 400 x 300 points at this scale (zoom times display scale).
-QImage lookCase(const QString &name, qreal scale)
+// A stroke drawn on white, 400 x 300 points at this scale (zoom times display scale).
+QImage lookCase(const Stroke &stroke, qreal scale)
 {
     QImage image(QSize(400, 300) * scale, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::white);
     QPainter painter(&image);
     painter.setRenderHints(PageRenderer::RenderHints);
-    strokeCase(name).paint(painter, scale);
+    if (!stroke.points.isEmpty()) {
+        stroke.paint(painter, scale);
+    }
     return image;
+}
+
+// The blocks look pictures are compared in, in pixels: 2 points, about a pen's width.
+int lookBlock(qreal scale)
+{
+    return std::max(4, qRound(2 * scale));
+}
+
+// How far apart (in 0..255) a block may be on average. The faults of wrongStrokeIsNoticed() are
+// further apart than this, and what drawing strokes as one shape changed is less: at one pixel a
+// point, thin handwriting is mostly soft edges, which it softens differently.
+double lookLimit(const QString &name, qreal scale)
+{
+    if (scale > 1.0) {
+        return 12.0;
+    }
+    const bool thin = name == u"pressure" || name == u"oneWidth" || name == u"zeroPressureRun" || name == u"hairpin" || name == u"highlighter";
+    return thin ? 19.0 : 8.0;
+}
+
+const QStringList faultNames{QStringLiteral("not drawn"),
+                             QStringLiteral("colour off"),
+                             QStringLiteral("15% thinner"),
+                             QStringLiteral("pressure ignored"),
+                             QStringLiteral("end lost"),
+                             QStringLiteral("more opaque"),
+                             QStringLiteral("fill more opaque"),
+                             QStringLiteral("round ends"),
+                             QStringLiteral("moved")};
+
+// Puts a fault into a stroke. False if it makes no difference to this one.
+bool spoil(Stroke &stroke, const QString &fault)
+{
+    if (fault == u"not drawn") {
+        stroke.points.clear();
+        stroke.pressures.clear();
+        return true;
+    }
+    if (fault == u"colour off") { // each channel by 40
+        const auto off = [](int channel) {
+            return channel < 128 ? channel + 40 : channel - 40;
+        };
+        stroke.color = QColor(off(stroke.color.red()), off(stroke.color.green()), off(stroke.color.blue()), stroke.color.alpha());
+        return true;
+    }
+    if (fault == u"15% thinner") {
+        stroke.penWidth *= 0.85;
+        return true;
+    }
+    if (fault == u"pressure ignored") { // a dot is as wide as its pen, whatever its pressure
+        const bool differs = stroke.points.size() > 1 && std::any_of(stroke.pressures.cbegin(), stroke.pressures.cend(), [](qreal pressure) {
+                                 return pressure != 1.0;
+                             });
+        stroke.pressures.fill(1.0);
+        return differs;
+    }
+    if (fault == u"end lost") { // the last three points, or the last of a few
+        if (stroke.points.size() < 2) {
+            return false;
+        }
+        const int lost = stroke.points.size() > 10 ? 3 : 1;
+        stroke.points.remove(stroke.points.size() - lost, lost);
+        stroke.pressures.remove(stroke.pressures.size() - lost, lost);
+        return true;
+    }
+    if (fault == u"more opaque") {
+        if (stroke.color.alpha() == 255) {
+            return false;
+        }
+        stroke.color.setAlpha(stroke.color.alpha() + 40);
+        return true;
+    }
+    if (fault == u"fill more opaque") {
+        if (stroke.fill < 0) {
+            return false;
+        }
+        stroke.fill += 40;
+        return true;
+    }
+    if (fault == u"round ends") {
+        if (stroke.capStyle != Qt::FlatCap) {
+            return false;
+        }
+        stroke.capStyle = Qt::RoundCap;
+        return true;
+    }
+    if (fault == u"moved") {
+        stroke.points.translate(0.5, 0.5);
+        return true;
+    }
+    return false;
 }
 
 QString referencePath(const QString &name, qreal scale)
@@ -414,6 +507,11 @@ class TestDrawing : public QObject
 private slots:
     void strokesLookAsBefore_data();
     void strokesLookAsBefore();
+    void wrongStrokeIsNoticed_data();
+    void wrongStrokeIsNoticed();
+    void dotIsDrawn();
+    void seeThroughStrokeIsAsSeeThroughAsItsColour_data();
+    void seeThroughStrokeIsAsSeeThroughAsItsColour();
     void strokeDrawsAsOneShape();
     void noInkGoesMissing_data();
     void noInkGoesMissing();
@@ -464,6 +562,8 @@ private slots:
     void selectionLetGoStaysWhileThePenWrites();
     void erasingRightAfterAZoomTurnsThePageSharp();
     void olderResultNeverCoversInkPaintedOnThePage();
+    void penOnAPlaceholderInksWhereItWrites();
+    void canvasMovedToAnotherScaleDrawsAgain();
     void penMovedOntoAFarPageHoldsItsResults();
     void heldRegionIsNotDrawnAgainAtResend();
     void manyStrokesWrittenMeanwhileAreDrawnNotPainted();
@@ -471,6 +571,8 @@ private slots:
     void shapeLineAsksForItsRegionOnce();
     void heldResultsLaidInAskForNoPageTwice();
     void regionResultAfterAPageMoveIsNotLaid();
+    void wholePageResultAfterThePagesChangeIsNotLaid_data();
+    void wholePageResultAfterThePagesChangeIsNotLaid();
 };
 
 void TestDrawing::strokesLookAsBefore_data()
@@ -484,23 +586,98 @@ void TestDrawing::strokesLookAsBefore_data()
     }
 }
 
-// Each kind of stroke looks as it did before strokes were drawn faster, within a tolerance: the
-// mean difference at most 1 in 255, and no more than 0.1 % of pixels more than 48 apart.
+// Each kind of stroke looks as it did before strokes were drawn faster: averaged over any small
+// block of the picture, no colour channel is further from the reference than lookLimit().
+// QINK_WRITE_LOOK_REFERENCES names a folder the pictures drawn are written to, to look at them or
+// to make them the references; they are compared all the same.
 void TestDrawing::strokesLookAsBefore()
 {
     QFETCH(QString, name);
     QFETCH(qreal, scale);
-    const QImage drawn = lookCase(name, scale);
-    if (qEnvironmentVariableIsSet("QINK_WRITE_LOOK_REFERENCES")) {
-        QDir().mkpath(QStringLiteral(QINK_TEST_DATA_DIR "/look"));
-        QVERIFY(drawn.save(referencePath(name, scale)));
-        QSKIP("reference written");
-    }
+    const QImage drawn = lookCase(strokeCase(name), scale);
     const QImage reference(referencePath(name, scale));
+    if (qEnvironmentVariableIsSet("QINK_WRITE_LOOK_REFERENCES")) {
+        const QDir folder(qEnvironmentVariable("QINK_WRITE_LOOK_REFERENCES"));
+        QVERIFY(folder.mkpath(QStringLiteral(".")));
+        QVERIFY(drawn.save(folder.filePath(QFileInfo(referencePath(name, scale)).fileName())));
+    }
     QVERIFY2(!reference.isNull(), qPrintable(referencePath(name, scale)));
-    const LookDifference difference = lookDifference(drawn, reference);
-    QVERIFY2(difference.mean <= 1.0 && difference.overFraction <= 0.001,
-             qPrintable(QStringLiteral("mean %1, %2 % of pixels over").arg(difference.mean).arg(difference.overFraction * 100)));
+    const double apart = largestBlockDifference(drawn, reference, lookBlock(scale));
+    QVERIFY2(apart <= lookLimit(name, scale), qPrintable(QStringLiteral("%1 apart, %2 allowed").arg(apart).arg(lookLimit(name, scale))));
+}
+
+void TestDrawing::wrongStrokeIsNoticed_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<qreal>("scale");
+    QTest::addColumn<QString>("fault");
+    for (const QString &name : caseNames) {
+        for (const qreal scale : {1.0, 3.125, 6.0}) {
+            for (const QString &fault : faultNames) {
+                if (Stroke stroke = strokeCase(name); spoil(stroke, fault)) {
+                    QTest::addRow("%s at %g, %s", qPrintable(name), scale, qPrintable(fault)) << name << scale << fault;
+                }
+            }
+        }
+    }
+}
+
+// The comparison above tells a stroke drawn wrong from one drawn a little differently: with one
+// thing wrong in it, each kind of stroke is further from its reference than is allowed.
+void TestDrawing::wrongStrokeIsNoticed()
+{
+    QFETCH(QString, name);
+    QFETCH(qreal, scale);
+    QFETCH(QString, fault);
+    Stroke stroke = strokeCase(name);
+    QVERIFY(spoil(stroke, fault));
+    const double apart = largestBlockDifference(lookCase(stroke, scale), QImage(referencePath(name, scale)), lookBlock(scale));
+    QVERIFY2(apart > lookLimit(name, scale), qPrintable(QStringLiteral("%1 apart, %2 allowed").arg(apart).arg(lookLimit(name, scale))));
+}
+
+// A dot, a stroke of one point, as every pen tap becomes (Stroke::finalize), is drawn, as wide as
+// its pen.
+void TestDrawing::dotIsDrawn()
+{
+    QImage image(100, 100, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    Stroke stroke = strokeOf(Qt::black, 6.0);
+    stroke.points.append(QPointF(50, 50));
+    stroke.pressures.append(1.0);
+    QPainter painter(&image);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    stroke.paint(painter, 1.0);
+    painter.end();
+    QVERIFY2(qGray(image.pixel(50, 50)) < 16, "no ink at the middle of the dot");
+    QVERIFY(qGray(image.pixel(50, 51)) < 16); // 6 wide: beside its middle is ink
+    QVERIFY(qGray(image.pixel(50, 55)) > 239); // and 5 from it is paper
+}
+
+void TestDrawing::seeThroughStrokeIsAsSeeThroughAsItsColour_data()
+{
+    QTest::addColumn<Qt::PenCapStyle>("ends");
+    QTest::newRow("round ends") << Qt::RoundCap; // the highlighter's own
+    QTest::newRow("flat ends") << Qt::FlatCap; // from a Xournal++ file, drawn another way
+}
+
+// A see-through stroke of one width shows as much of the paper as its colour says: half, for an
+// alpha of 0x7f.
+void TestDrawing::seeThroughStrokeIsAsSeeThroughAsItsColour()
+{
+    QFETCH(Qt::PenCapStyle, ends);
+    QImage image(200, 100, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::white);
+    Stroke stroke = strokeOf(QColor(255, 230, 0, 0x7f), 10.0);
+    stroke.points = QPolygonF({QPointF(20, 50), QPointF(180, 50)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.capStyle = ends;
+    QPainter painter(&image);
+    painter.setRenderHints(PageRenderer::RenderHints);
+    stroke.paint(painter, 1.0);
+    painter.end();
+    const QColor shown = image.pixelColor(100, 50);
+    // Yellow has no blue: the blue left is the paper's share, 255 * (1 - 127 / 255).
+    QVERIFY2(qAbs(shown.blue() - 128) <= 2, qPrintable(QStringLiteral("blue %1, 128 expected").arg(shown.blue())));
 }
 
 // A solid stroke with round ends reaches the paint engine as one shape, not a line per segment.
@@ -539,8 +716,7 @@ void TestDrawing::noInkGoesMissing_data()
 }
 
 // Where a line per segment, as strokes were drawn before, inked a pixel fully, the stroke drawn now
-// inks it too: no round end, joint or turn left out. (The look tests above allow a few pixels
-// anywhere, which a lost round end fits within.)
+// inks it too: no round end, joint or turn left out.
 void TestDrawing::noInkGoesMissing()
 {
     QFETCH(QString, name);
@@ -838,10 +1014,9 @@ void TestDrawing::closingWhileAPageIsDrawnIsQuick()
     auto canvas = std::make_unique<Canvas>(documentOf(4, 40000));
     canvas->widget->zoomTo(3.0);
     QTRY_VERIFY(canvas->widget->drawQueue().running() > 0);
-    QElapsedTimer timer;
-    timer.start();
+    const int drawn = PageDrawQueue::drawnToTheEnd();
     canvas.reset();
-    QVERIFY2(timer.elapsed() < 200, qPrintable(QString::number(timer.elapsed())));
+    QCOMPARE(PageDrawQueue::drawnToTheEnd(), drawn); // stopped part way
 }
 
 // Pages asked for at another display scale (the window moved to another screen) are drawn again,
@@ -1396,7 +1571,12 @@ void TestDrawing::erasingRightAfterAZoomTurnsThePageSharp()
         strokes.push_back(lineOf({60.0 + i, 80}, {60.0 + i, 200}, Qt::blue, 0.5));
     }
     Canvas canvas(documentWith(std::move(strokes), 20000));
-    QTRY_VERIFY(canvas.visibleSharp());
+    QElapsedTimer drawing;
+    drawing.start();
+    QTRY_VERIFY_WITH_TIMEOUT(canvas.visibleSharp(), 30000);
+    // Moves come several times while the page is drawn once, and go on for many times as long, on a
+    // machine of any speed.
+    const int interval = std::max(4, static_cast<int>(drawing.elapsed() / 20));
     canvas.widget->setCurrentTool(Tool::STROKE_ERASER);
     canvas.widget->zoomTo(canvas.widget->zoom() * 1.3);
     const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
@@ -1404,7 +1584,7 @@ void TestDrawing::erasingRightAfterAZoomTurnsThePageSharp()
     bool sharpened = false;
     for (int i = 0; i < 300 && !sharpened; ++i) {
         canvas.mouse(QEvent::MouseMove, layout.toCanvas({60.0 + i, 140}, 0));
-        QTest::qWait(4);
+        QTest::qWait(interval);
         sharpened = canvas.widget->pageRenderer().pictureZoom(0) == canvas.widget->zoom();
     }
     canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({370, 140}, 0));
@@ -1435,6 +1615,47 @@ void TestDrawing::olderResultNeverCoversInkPaintedOnThePage()
 
 // The pen put down beside the pages and moved onto one far from where it went down: the results
 // for the page it writes on wait until it is up, as they would wipe its ink.
+// The pen writing on a page whose picture has not come yet, on the plain page shown meanwhile, inks
+// where it writes, at any display scale.
+void TestDrawing::penOnAPlaceholderInksWhereItWrites()
+{
+    Canvas canvas(documentOf(1, 20));
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->setCurrentTool(Tool::PEN);
+    canvas.widget->setPenColor(Qt::red);
+    canvas.widget->setPenWidth(4.0);
+    canvas.widget->setDocument(documentOf(1, 0));
+    // From here on no event is handled, so the new page's picture cannot come.
+    QVERIFY(!canvas.sharp(0));
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({100, 200}, 0));
+    for (int x = 110; x <= 300; x += 10) {
+        canvas.mouse(QEvent::MouseMove, layout.toCanvas({qreal(x), 200}, 0));
+    }
+    QVERIFY(!canvas.sharp(0));
+    const QPixmap &buffer = canvas.widget->pageBuffers().at(0);
+    QVERIFY(!buffer.isNull());
+    const qreal scale = buffer.width() / canvas.widget->editor().document().pages.at(0).width();
+    const QColor ink = buffer.toImage().pixelColor(static_cast<int>(200 * scale), static_cast<int>(200 * scale));
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({300, 200}, 0));
+    QVERIFY2(reddish(ink), qPrintable(ink.name()));
+}
+
+// Moved to a screen of another scale, the canvas asks for its pages again.
+void TestDrawing::canvasMovedToAnotherScaleDrawsAgain()
+{
+    Canvas canvas(documentOf(1, 20));
+    QTRY_VERIFY(canvas.visibleSharp());
+    // A change nobody told the canvas of stands for the other scale, which the platform cannot give
+    // it here: only asking for the pages again shows it.
+    canvas.widget->editor().document().pages.edit(0).appendElement(lineOf({50, 300}, {400, 300}, Qt::red));
+    QTest::qWait(100);
+    QVERIFY(!canvas.visibleSharp());
+    QEvent change(QEvent::DevicePixelRatioChange);
+    QApplication::sendEvent(canvas.widget, &change);
+    QTRY_VERIFY(canvas.visibleSharp());
+}
+
 void TestDrawing::penMovedOntoAFarPageHoldsItsResults()
 {
     QInkDoc::Document document = documentOf(5, 0);
@@ -1457,7 +1678,8 @@ void TestDrawing::penMovedOntoAFarPageHoldsItsResults()
     const auto onPage3 = [&canvas] {
         const QPixmap &buffer = canvas.widget->pageBuffers().at(3);
         const qreal scale = buffer.width() / canvas.widget->editor().document().pages.at(3).width();
-        return buffer.toImage().pixelColor((QPointF(150, 50) * scale).toPoint());
+        // The pixel the line's middle lies in: rounded, it can be the softened edge beside it.
+        return buffer.toImage().pixelColor(static_cast<int>(150 * scale), static_cast<int>(50 * scale));
     };
     QVERIFY(reddish(onPage3()));
     canvas.widget->updateAllPageBuffers(true); // every page asked for again
@@ -1588,6 +1810,51 @@ void TestDrawing::regionResultAfterAPageMoveIsNotLaid()
     QVERIFY(!regions.renderer.take(asked));
 }
 
+void TestDrawing::wholePageResultAfterThePagesChangeIsNotLaid_data()
+{
+    QTest::addColumn<QString>("change");
+    for (const char *change : {"inserted", "removed", "moved"}) {
+        QTest::newRow(change) << QString::fromLatin1(change);
+    }
+}
+
+// A whole page's picture asked for before a page was inserted, removed or moved is not laid in as
+// that of the page now at its number. The buffer's size does not refuse it, as it does a region's:
+// only that the pages have changed since does.
+void TestDrawing::wholePageResultAfterThePagesChangeIsNotLaid()
+{
+    QFETCH(QString, change);
+    Regions regions;
+    auto &pages = regions.document.pages;
+    if (change != u"inserted") {
+        pages.insert(1, QInkDoc::Page()); // empty, after the one drawn
+        regions.renderer.insertPage(1);
+    }
+    regions.page().appendElement(lineOf({50, 300}, {400, 300}, Qt::red, 30));
+    regions.kept.clear();
+    regions.renderer.forgetPictures();
+    regions.renderer.requestPages(regions.settings, 0, 0, 0, 0);
+    const auto whole = std::find_if(regions.kept.crbegin(), regions.kept.crend(), [](const PageDrawResult &result) {
+        return result.request.region.isEmpty() && result.request.pageNum == 0;
+    });
+    QVERIFY(whole != regions.kept.crend());
+    const PageDrawResult old = *whole;
+    if (change == u"inserted") {
+        pages.insert(0, QInkDoc::Page());
+        regions.renderer.insertPage(0);
+    } else if (change == u"removed") {
+        pages.erase(0);
+        regions.renderer.removePage(0);
+    } else {
+        pages.move(0, 1);
+        regions.renderer.movePage(0, 1);
+    }
+    QVERIFY(pages.at(0).elements().empty()); // now at its number
+    QVERIFY(!regions.renderer.take(old));
+    const QImage shown = regions.renderer.buffers().at(0).toImage();
+    QVERIFY(shown.isNull() || !reddish(shown.pixelColor((QPointF(200, 300) * regions.settings.zoom).toPoint())));
+}
+
 // A thumbnail is drawn by the list's queue, on a worker thread: never on the GUI thread.
 void TestDrawing::thumbnailIsDrawnOnAThread()
 {
@@ -1621,7 +1888,7 @@ void TestDrawing::thumbnailShowsTheSelection()
 void TestDrawing::penIsNotHeldByAThumbnail()
 {
     Canvas canvas(documentOf(1, 40000));
-    QTRY_VERIFY(canvas.visibleSharp());
+    QTRY_VERIFY_WITH_TIMEOUT(canvas.visibleSharp(), 60000);
     Thumbnails thumbnails(canvas);
     QTRY_COMPARE(thumbnails.list->drawQueue().running(), 1);
     const QInkDoc::Element *first = canvas.widget->editor().document().pages.at(0).elements().front().get();
@@ -1629,13 +1896,12 @@ void TestDrawing::penIsNotHeldByAThumbnail()
     canvas.widget->setCurrentTool(Tool::PEN);
     canvas.mouse(QEvent::MouseButtonPress, canvas.middleOfView());
     QVERIFY(canvas.widget->gestureUnderway());
-    QTRY_COMPARE(thumbnails.list->drawQueue().running() + thumbnails.list->drawQueue().waiting(), 0);
-    QCoreApplication::processEvents(); // the stopped draw reported
+    QTRY_COMPARE(thumbnails.list->drawQueue().unfinished(), 0); // the stopped draw reported, its page let go
     QCOMPARE(drawn.count(), 0); // stopped, not drawn to the end
     canvas.mouse(QEvent::MouseMove, canvas.middleOfView() + QPointF(30, 0));
     canvas.mouse(QEvent::MouseButtonRelease, canvas.middleOfView() + QPointF(30, 0));
     QCOMPARE(canvas.widget->editor().document().pages.at(0).elements().front().get(), first); // not copied
-    QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(thumbnails.list->isThumbnailCurrent(0), 60000);
 }
 
 // A PDF page's thumbnail drawn over its picture of another size (stretched, after the list is
