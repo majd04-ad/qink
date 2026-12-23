@@ -314,7 +314,6 @@ protected:
     virtual void mousePressEvent(QMouseEvent *event) override;
     virtual void mouseMoveEvent(QMouseEvent *event) override;
     virtual void mouseReleaseEvent(QMouseEvent *event) override;
-    virtual void mouseDoubleClickEvent(QMouseEvent *event) override;
     // With Ctrl the wheel zooms around the pointer; without, it is left to the scroll area.
     void wheelEvent(QWheelEvent *event) override;
     // The viewport's touch, wheel and touchpad events, from beside the pages too.

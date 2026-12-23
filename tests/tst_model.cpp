@@ -152,6 +152,7 @@ private Q_SLOTS:
     void strokeBoundingRect();
     void strokeTransformScalesPenWidth();
     void strokeFinalizeCollapsesTinyStrokes();
+    void dotLiesInItsBox();
     void seeThroughStrokeIsEvenlySeeThrough();
     void seeThroughPressureStrokeIsEven();
     void filledStrokePaintsInside();
@@ -523,6 +524,28 @@ void TestModel::strokeTransformScalesPenWidth()
 
     stroke.transform(QTransform().rotate(90));
     QCOMPARE(stroke.penWidth, 6.0);
+}
+
+void TestModel::dotLiesInItsBox()
+{
+    // A dot is painted as wide as the pen whatever its pressure: its box holds all of it.
+    for (const qreal pressure : {0.0, 0.1, 0.5, 1.0, 1.25}) {
+        Stroke dot = makeStroke(QPolygonF({QPointF(50, 50)}), 8.0);
+        dot.pressures = {pressure};
+        QImage image(100, 100, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        dot.paint(painter, 1.0);
+        painter.end();
+        const QRectF box = dot.boundingRect();
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (qAlpha(image.pixel(x, y)) > 0) {
+                    QVERIFY2(box.contains(QPointF(x + 0.5, y + 0.5)), qPrintable(QStringLiteral("%1, %2 at pressure %3").arg(x).arg(y).arg(pressure)));
+                }
+            }
+        }
+    }
 }
 
 void TestModel::strokeFinalizeCollapsesTinyStrokes()

@@ -101,7 +101,9 @@ void ShapeTool::press(const ToolEvent &event)
     const QInkDoc::PageLayout layout = m_host.pageLayout();
     m_pageNum = layout.pageAt(event.pos.y());
     m_host.paintingOn(m_pageNum);
-    m_start = limitToPage(snapped(layout.toPage(event.pos, m_pageNum)));
+    m_pressed = layout.toPage(event.pos, m_pageNum);
+    m_start = limitToPage(snapped(m_pressed));
+    m_end = m_start;
 
     const PenStyle style = m_host.penStyle();
     m_stroke = QInkDoc::Stroke();
@@ -149,7 +151,11 @@ void ShapeTool::pressCorner(const ToolEvent &event)
         }
         return;
     }
-    m_corners.append(limitToPage(snapped(layout.toPage(event.pos, m_pageNum))));
+    const QPointF corner = limitToPage(snapped(layout.toPage(event.pos, m_pageNum)));
+    if (!m_corners.isEmpty() && QLineF(m_corners.last(), corner).length() * m_host.zoom() < TapDistance) {
+        return; // the last corner tapped twice
+    }
+    m_corners.append(corner);
     m_drawing = true;
     m_host.setCurrentState(CanvasState::SHAPING);
     showPolygon();
@@ -241,12 +247,19 @@ void ShapeTool::updateStroke(QPointF mousePos, bool keepProportions)
         break;
     }
 
+    m_end = end;
     // The shape stays whole on its page.
     m_stroke.points = shapePoints(m_shape, start, end, m_stroke.penWidth, keepProportions);
     for (QPointF &point : m_stroke.points) {
         point = limitToPage(point);
     }
     m_stroke.pressures = QVector<qreal>(m_stroke.points.size(), 1.0);
+}
+
+bool ShapeTool::isTap(QPointF mousePos) const
+{
+    const qreal moved = QLineF(m_host.pageLayout().toCanvas(m_pressed, m_pageNum), mousePos).length();
+    return std::min(moved, QLineF(m_start, m_end).length() * m_host.zoom()) < TapDistance;
 }
 
 void ShapeTool::paintOverlay()
@@ -345,10 +358,11 @@ void ShapeTool::release(const ToolEvent &event)
     }
     updateStroke(event.pos, event.modifiers.testFlag(Qt::ShiftModifier));
 
-    m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
-
-    // Shown at once; its region is drawn again on a worker thread, as for every edit.
-    m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
+    if (!isTap(event.pos)) {
+        m_host.editor().undoStack().push(new AddElementCommand(&m_host.editor(), m_pageNum, m_stroke.clone()));
+        // Shown at once; its region is drawn again on a worker thread, as for every edit.
+        m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
+    }
 
     m_host.overlay().clearDrawn();
     m_host.setCurrentState(CanvasState::IDLE);

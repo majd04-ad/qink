@@ -34,6 +34,8 @@ private:
     // The stroke of the shape from where the pen went down to this pen position; keepProportions is
     // Shift.
     void updateStroke(QPointF mousePos, bool keepProportions);
+    // Whether the pen was only tapped, or the shape has no size: it would be a speck.
+    bool isTap(QPointF mousePos) const;
     // Shows the shape as it is now in place of the outline it had.
     void paintOverlay();
     // Rectangles that cover the shape's outline, in the overlay's coordinates: thin ones, around
@@ -60,6 +62,8 @@ private:
     bool m_drawing = false;
     size_t m_pageNum = 0;
     QPointF m_start; // where the shape starts, on its page: a zoom meanwhile leaves it there
+    QPointF m_end; // and where it ends, as far as the page lets it
+    QPointF m_pressed; // where the pen went down on the page, not snapped
     QInkDoc::Stroke m_stroke;
     // Where on the canvas the outline shown lies: repainted when it changes.
     QList<QRect> m_shown;

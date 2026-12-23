@@ -65,6 +65,7 @@
 #include <QToolButton>
 #include <QTransform>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <memory>
 
@@ -506,6 +507,19 @@ private slots:
     void highlighterLooksWhileDrawnAsAfterwards();
     void highlighterLeavesNothingOfTheLastHighlight();
     void highlighterTooShortToSeeIsADot();
+    void secondPressOfADoubleClickDraws();
+    void lightDotIsDrawnAndUndoneWhole();
+    void lightDotStaysWholeBesideAnUndoneStroke();
+    void penTapWithTheSelectToolSelects_data();
+    void penTapWithTheSelectToolSelects();
+    void smallDragWithTheSelectToolIsNoTap();
+    void tapWithAShapeToolAddsNothing_data();
+    void tapWithAShapeToolAddsNothing();
+    void shapeOfNoSizeAddsNothing();
+    void smallShapeIsDrawn();
+    void polygonCornerTappedTwiceIsOneCorner();
+    void shortStrokesZoomedInStayStrokes_data();
+    void shortStrokesZoomedInStayStrokes();
     void pageRemovedWhileDrawingEndsTheStrokeFirst_data();
     void pageRemovedWhileDrawingEndsTheStrokeFirst();
     void shapeLetGoOnAPageOutOfViewGoesOntoIt();
@@ -1087,6 +1101,205 @@ void TestInput::highlighterTooShortToSeeIsADot()
     QCOMPARE(w.elements().size(), size_t(1));
     QCOMPARE(w.stroke(0)->points.size(), 1);
     QCOMPARE(w.stroke(0)->pressures.size(), 1);
+}
+
+void TestInput::secondPressOfADoubleClickDraws()
+{
+    // Qt sends the second press of two quick ones as a double click only. Sent to the window, so
+    // that Qt makes it one.
+    Window w;
+    QTest::mouseDClick(w.window.windowHandle(), Qt::LeftButton, Qt::NoModifier, w.canvas->mapTo(&w.window, QPoint(200, 200)));
+    QCOMPARE(w.elements().size(), size_t(2)); // a dot each
+    // What follows the second press is a stroke like any other.
+    w.mouse(QEvent::MouseButtonDblClick, {200, 200});
+    w.mouse(QEvent::MouseMove, {240, 220});
+    w.mouse(QEvent::MouseButtonRelease, {280, 240});
+    QCOMPARE(w.elements().size(), size_t(3));
+    QCOMPARE(w.stroke(2)->points.last(), QPointF(280, 240));
+}
+
+void TestInput::lightDotIsDrawnAndUndoneWhole()
+{
+    // A dot is as wide as the pen, however lightly it was tapped, and undone nothing of it stays.
+    Window w;
+    w.canvas->setPenColor(Qt::black);
+    w.canvas->setPenWidth(16.0);
+    w.tabletStroke({{300, 300}}, {0.1});
+    QCOMPARE(w.elements().size(), size_t(1));
+    QVERIFY(showsInk(w.canvas, {306, 300}));
+    w.canvas->undo();
+    QCOMPARE(w.elements().size(), size_t(0));
+    QVERIFY(!showsInk(w.canvas, {300, 300}));
+    QVERIFY(!showsInk(w.canvas, {306, 300}));
+}
+
+void TestInput::lightDotStaysWholeBesideAnUndoneStroke()
+{
+    // Drawing the region of a stroke beside it again leaves the dot whole.
+    Window w;
+    w.canvas->setPenColor(Qt::black);
+    w.canvas->setPenWidth(16.0);
+    w.tabletStroke({{300, 300}}, {0.1});
+    w.canvas->setPenWidth(1.0);
+    w.tabletStroke({{306, 250}, {306, 300}, {306, 350}}, {1.0, 1.0, 1.0});
+    w.canvas->undo();
+    QCOMPARE(w.elements().size(), size_t(1));
+    QVERIFY(showsInk(w.canvas, {306, 300}));
+}
+
+void TestInput::penTapWithTheSelectToolSelects_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::addColumn<qreal>("zoom");
+    QTest::addColumn<QList<QPointF>>("moves"); // from where the pen went down
+    const QList<std::pair<Tool, const char *>> tools = {{Tool::SELECT, "lasso"}, {Tool::RECT_SELECT, "rectangle"}};
+    for (const auto &[tool, name] : tools) {
+        QTest::addRow("%s, no move", name) << tool << 1.0 << QList<QPointF>{};
+        QTest::addRow("%s, moves at the same place", name) << tool << 1.0 << QList<QPointF>{{0, 0}, {0, 0}, {0, 0}};
+        QTest::addRow("%s, tremor", name) << tool << 1.0 << QList<QPointF>{{0.3, 0.2}, {0.4, -0.2}, {-0.1, -0.1}};
+        QTest::addRow("%s, tremor the other way round", name) << tool << 1.0 << QList<QPointF>{{-0.1, -0.1}, {0.4, -0.2}, {0.3, 0.2}};
+        QTest::addRow("%s, tremor of three pixels", name) << tool << 1.0 << QList<QPointF>{{1, 2}, {3, 2}, {2, 0}};
+        QTest::addRow("%s, tremor zoomed out", name) << tool << 0.5 << QList<QPointF>{{1, 2}, {3, 2}, {2, 0}};
+        QTest::addRow("%s, tremor zoomed in", name) << tool << 3.0 << QList<QPointF>{{1, 2}, {3, 2}, {2, 0}};
+    }
+}
+
+void TestInput::penTapWithTheSelectToolSelects()
+{
+    // A tap on a stroke selects it, though the pen trembles as it is put down.
+    QFETCH(Tool, tool);
+    QFETCH(qreal, zoom);
+    QFETCH(QList<QPointF>, moves);
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    w.canvas->zoomTo(zoom);
+    w.canvas->setCurrentTool(tool);
+    const QPointF pos = w.canvas->pageLayout().toCanvas({150, 200}, 0);
+    QList<QPointF> path = {pos};
+    for (const QPointF &move : std::as_const(moves)) {
+        path.append(pos + move);
+    }
+    w.tabletStroke(path, QList<qreal>(path.size(), 1.0));
+    QCOMPARE(w.canvas->currentState(), CanvasState::SELECTED);
+    QCOMPARE(w.canvas->editor().selection().elements().size(), size_t(1));
+}
+
+void TestInput::smallDragWithTheSelectToolIsNoTap()
+{
+    // A rectangle of a few pixels, beside a stroke that a tap there would select.
+    Window w;
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    for (const Tool tool : {Tool::SELECT, Tool::RECT_SELECT}) {
+        w.canvas->setCurrentTool(tool);
+        w.tabletStroke({{150, 206}, {152, 206}, {155, 208}, {156, 209}}, {1.0, 1.0, 1.0, 1.0});
+        w.tabletStroke({{150, 206}, {150, 210}, {156, 210}}, {1.0, 1.0, 1.0});
+        QCOMPARE(w.canvas->currentState(), CanvasState::IDLE);
+    }
+}
+
+void TestInput::tapWithAShapeToolAddsNothing_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::newRow("line") << Tool::LINE;
+    QTest::newRow("arrow") << Tool::ARROW;
+    QTest::newRow("double arrow") << Tool::DOUBLE_ARROW;
+    QTest::newRow("rectangle") << Tool::RECT;
+    QTest::newRow("square") << Tool::SQUARE;
+    QTest::newRow("ellipse") << Tool::ELLIPSE;
+    QTest::newRow("circle") << Tool::CIRCLE;
+    QTest::newRow("triangle") << Tool::TRIANGLE;
+    QTest::newRow("right triangle") << Tool::RIGHT_TRIANGLE;
+    QTest::newRow("polygon") << Tool::POLYGON;
+    QTest::newRow("axes") << Tool::AXES;
+}
+
+void TestInput::tapWithAShapeToolAddsNothing()
+{
+    // A tap, still or trembling, or a drag back to where it began: no speck, and nothing to undo.
+    QFETCH(Tool, tool);
+    Window w;
+    w.canvas->setPenColor(Qt::black);
+    w.canvas->setCurrentTool(tool);
+    const QRect area(150, 150, 200, 200);
+    const QImage paper = w.canvas->grab(area).toImage();
+    w.tabletStroke({{200, 200}}, {1.0});
+    w.tabletStroke({{200, 200}, {202, 201}, {201, 202}}, {1.0, 1.0, 1.0});
+    w.tabletStroke({{200, 200}, {300, 300}, {201, 201}}, {1.0, 1.0, 1.0});
+    w.canvas->finishEditing(); // a polygon of one corner
+    QCOMPARE(w.elements().size(), size_t(0));
+    QCOMPARE(w.canvas->editor().undoStack().count(), 0);
+    QCOMPARE(w.canvas->currentState(), CanvasState::IDLE);
+    QCOMPARE(w.canvas->grab(area).toImage(), paper);
+}
+
+void TestInput::shapeOfNoSizeAddsNothing()
+{
+    // Off the page from its edge, the page leaves these shapes no room.
+    Window w;
+    for (const Tool tool : {Tool::LINE, Tool::ARROW, Tool::CIRCLE, Tool::SQUARE}) {
+        w.canvas->setCurrentTool(tool);
+        const QPointF edge = w.canvas->pageLayout().toCanvas(QPointF(0.0, 100.0), 0);
+        w.tabletStroke({edge, edge - QPointF(20, 0), edge - QPointF(40, 0)}, {1.0, 1.0, 1.0});
+        QCOMPARE(w.elements().size(), size_t(0));
+    }
+    // Both ends snap to the same point of the grid.
+    w.canvas->toggleSnapToGrid();
+    w.canvas->setCurrentTool(Tool::LINE);
+    const QPointF grid = w.canvas->pageLayout().toCanvas(w.canvas->pagePosToGrid({200, 200}), 0);
+    w.tabletStroke({grid - QPointF(3, 3), grid + QPointF(3, 3)}, {1.0, 1.0});
+    QCOMPARE(w.elements().size(), size_t(0));
+    // A tap between two points of the grid, whose tremor goes from the one to the other.
+    QPointF between = grid;
+    while (w.canvas->pagePosToGrid(w.canvas->pageLayout().toPage(between, 0)) == w.canvas->pagePosToGrid(w.canvas->pageLayout().toPage(grid, 0))) {
+        between += QPointF(1, 0);
+    }
+    w.tabletStroke({between - QPointF(1, 0), between + QPointF(1, 0)}, {1.0, 1.0});
+    QCOMPARE(w.elements().size(), size_t(0));
+}
+
+void TestInput::smallShapeIsDrawn()
+{
+    Window w;
+    w.canvas->setCurrentTool(Tool::RECT);
+    w.tabletStroke({{200, 200}, {205, 200}}, {1.0, 1.0}); // flat, but not a tap
+    w.tabletStroke({{250, 200}, {254, 204}}, {1.0, 1.0});
+    QCOMPARE(w.elements().size(), size_t(2));
+}
+
+void TestInput::polygonCornerTappedTwiceIsOneCorner()
+{
+    // As a double click does.
+    Window w;
+    w.canvas->setCurrentTool(Tool::POLYGON);
+    w.tabletStroke({{100, 100}}, {1.0});
+    w.tabletStroke({{200, 100}}, {1.0});
+    w.tabletStroke({{201, 101}}, {1.0});
+    w.tabletStroke({{200, 200}}, {1.0});
+    w.canvas->finishEditing();
+    QCOMPARE(w.elements().size(), size_t(1));
+    QCOMPARE(w.stroke(0)->points, QPolygonF({QPointF(100, 100), QPointF(200, 100), QPointF(200, 200)}));
+}
+
+void TestInput::shortStrokesZoomedInStayStrokes_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::newRow("pen") << Tool::PEN;
+    QTest::newRow("highlighter") << Tool::HIGHLIGHTER;
+}
+
+void TestInput::shortStrokesZoomedInStayStrokes()
+{
+    // Zoomed in, a stroke of eight pixels is shorter than a point and still a stroke, as it was
+    // drawn; a trembling tap is a dot at any zoom.
+    QFETCH(Tool, tool);
+    Window w;
+    w.canvas->setCurrentTool(tool);
+    w.canvas->zoomTo(10.0);
+    w.tabletStroke({{300, 300}, {304, 300}, {308, 300}}, {1.0, 1.0, 1.0});
+    w.tabletStroke({{400, 300}, {401, 301}, {402, 300}}, {1.0, 1.0, 1.0});
+    QCOMPARE(w.elements().size(), size_t(2));
+    QVERIFY(w.stroke(0)->points.size() > 1);
+    QCOMPARE(w.stroke(1)->points.size(), 1);
 }
 
 void TestInput::highlighterLeavesNothingOfTheLastHighlight()

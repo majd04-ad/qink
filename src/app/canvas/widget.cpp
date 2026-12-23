@@ -1134,7 +1134,7 @@ void Widget::handlePointer(const PointerEvent &event)
     if (m_gestureTool) {
         if (event.phase == Phase::Move) {
             // A pen tip that moves more than a hand's tremor is writing, not being held.
-            if (m_holdTimer.isActive() && QLineF(event.pos, m_holdPos).length() > 4.0) {
+            if (m_holdTimer.isActive() && QLineF(event.pos, m_holdPos).length() > TapDistance) {
                 m_holdTimer.stop();
             }
             m_gestureTool->move(toolEvent);
@@ -1446,11 +1446,6 @@ void Widget::mouseReleaseEvent(QMouseEvent *event)
     if (const auto pointerEvent = m_input.fromMouse(*event)) {
         handlePointer(*pointerEvent);
     }
-}
-
-void Widget::mouseDoubleClickEvent(QMouseEvent *event)
-{
-    (void)event;
 }
 
 void Widget::wheelEvent(QWheelEvent *event)

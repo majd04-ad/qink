@@ -30,7 +30,8 @@ public:
     bool containedInPolygon(const QInk::Lasso &lasso) const override;
     void transform(QTransform _transform) override;
     std::optional<qreal> angle() const override;
-    void finalize();
+    // A stroke that reaches less far than this, in points, becomes a dot: its first point.
+    void finalize(qreal dotSize = 1.0);
 
     QRectF boundingRect() const override;
     QRectF boundingRectSansPenWidth() const;

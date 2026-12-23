@@ -90,7 +90,7 @@ void PenTool::startStrokePart(QPointF pagePos, qreal pressure)
 
 void PenTool::finishStrokePart()
 {
-    m_stroke.finalize();
+    m_stroke.finalize(dotSize(m_host.zoom()));
     m_host.renderer().paintStroke(m_pageNum, m_stroke, false);
     m_finishedStrokes.push_back(m_stroke);
     m_penOnPage = false;

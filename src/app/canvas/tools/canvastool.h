@@ -62,6 +62,16 @@ struct ToolEvent {
     Qt::KeyboardModifiers modifiers;
 };
 
+// How far, in logical pixels, a pen may move on the screen and still tap or hold: a hand's tremor.
+constexpr qreal TapDistance = 4.0;
+
+// What the pen draws becomes a dot if it reaches less far than this, in points: than a point, and
+// zoomed in, than a tap may move, so that writing small there keeps its short strokes.
+constexpr qreal dotSize(qreal zoom)
+{
+    return zoom > TapDistance ? TapDistance / zoom : 1.0;
+}
+
 // How new strokes and text look, as chosen in the main window.
 struct PenStyle {
     QColor color;

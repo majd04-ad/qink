@@ -10,6 +10,7 @@
 #include <QPolygonF>
 #include <QTransform>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 
@@ -84,8 +85,10 @@ void SelectTool::release(const ToolEvent &event)
     QInkDoc::Editor &editor = m_host.editor();
     const QInkDoc::PageLayout layout = m_host.pageLayout();
 
-    // A tap selects what is under a small square around it.
-    if (editor.selection().selectionPolygon().length() < 3) {
+    // A tap selects what is under a small square around it. A pen's tremor adds points to the
+    // polygon: how far it reaches tells a tap, not how many it has.
+    const QRectF reach = editor.selection().selectionPolygon().boundingRect();
+    if (std::max(reach.width(), reach.height()) * m_host.zoom() < TapDistance) {
         const double s = 10.0;
         QPolygonF selectionPolygon;
         selectionPolygon.append(layout.toPage(event.pos + QPointF(-s, -s), m_pageNum));

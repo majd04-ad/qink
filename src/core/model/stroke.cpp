@@ -469,7 +469,8 @@ QRectF Stroke::boundingRect() const
             maxPressure = p;
         }
     }
-    qreal pad = maxPressure * penWidth;
+    // A dot is painted as wide as the pen, however lightly it was tapped.
+    const qreal pad = std::max(maxPressure * penWidth, points.size() == 1 ? penWidth / 2 : 0.0);
     return bRect.adjusted(-pad, -pad, pad, pad);
 }
 
@@ -484,9 +485,10 @@ QRectF Stroke::boundingRectSansPenWidth() const
     return bRect;
 }
 
-void Stroke::finalize()
+void Stroke::finalize(qreal dotSize)
 {
-    if (points.boundingRect().width() * points.boundingRect().width() + points.boundingRect().height() * points.boundingRect().height() < 1.0) {
+    const QRectF box = points.boundingRect();
+    if (box.width() * box.width() + box.height() * box.height() < dotSize * dotSize) {
         QPointF point = points.at(0);
         qreal pressure = pressures.at(0);
         points.clear();

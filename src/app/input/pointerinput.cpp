@@ -37,6 +37,7 @@ std::optional<PointerEvent> PointerInput::fromMouse(const QMouseEvent &event)
     PointerEvent::Phase phase;
     switch (event.type()) {
     case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick: // the second press of two quick ones: Qt sends no other
         phase = PointerEvent::Phase::Press;
         break;
     case QEvent::MouseMove:

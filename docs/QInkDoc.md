@@ -29,7 +29,7 @@ QInk shows your desktop's icons where its icon theme has them, and its own where
 
 **Shapes**
 
-Drag a shape from where you put the pen down to where you lift it; the polygon is tapped corner by corner instead. Each shape is drawn in the pen's color, width and line pattern, and stays whole on the page you start it on. Hold <kbd>Shift</kbd> while dragging to keep proportions: lines and arrows turn in steps of 15°, a rectangle becomes a square and an ellipse a circle. The Line was called the Ruler in earlier versions.
+Drag a shape from where you put the pen down to where you lift it; the polygon is tapped corner by corner instead. Each shape is drawn in the pen's color, width and line pattern, and stays whole on the page you start it on. A tap adds no shape, nor does dragging back to where you started. Hold <kbd>Shift</kbd> while dragging to keep proportions: lines and arrows turn in steps of 15°, a rectangle becomes a square and an ellipse a circle. The Line was called the Ruler in earlier versions.
 
 | Icon | Shape | How it is drawn |
 |:----:|:-----|:---------|
