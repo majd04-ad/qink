@@ -104,7 +104,7 @@ void Ruler::paint(QPainter &painter, const QPalette &palette, const QRectF &regi
     const QRectF body(-length() / 2.0, -width() / 2.0, length(), width());
     // The window colour: the base colour is the paper's white in a light theme.
     QColor surface = palette.color(QPalette::Window);
-    surface.setAlphaF(0.8);
+    surface.setAlphaF(0.8F);
     const QColor ink = palette.color(QPalette::Text);
     QPen pen(ink, 1.0);
     pen.setCosmetic(true); // a pixel wide at any zoom

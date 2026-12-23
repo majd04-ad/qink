@@ -91,7 +91,10 @@ option(QINK_WERROR "Treat compiler warnings as errors" OFF)
 # Compiler settings shared by every QInk target.
 function(qink_target_defaults target)
   if (MSVC)
-    target_compile_options(${target} PRIVATE /W4 /permissive- $<$<BOOL:${QINK_WERROR}>:/WX>)
+    # C4702, unreachable code, comes from Qt's own headers as the optimizer sees them
+    # (qstringalgorithms.h), and cannot be fixed here; it is told where code is generated, not where
+    # it is included, so that marking those headers as the system's does not keep it quiet.
+    target_compile_options(${target} PRIVATE /W4 /permissive- /wd4702 $<$<BOOL:${QINK_WERROR}>:/WX>)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wold-style-cast $<$<BOOL:${QINK_WERROR}>:-Werror>)
   endif()
