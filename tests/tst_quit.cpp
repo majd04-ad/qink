@@ -152,16 +152,29 @@ int main(int argc, char *argv[])
     if (mode == "drawing") {
         files << dir.filePath(QStringLiteral("dense.qink"));
         check(denseDocument().saveQInk(files.first()), "the document can be written");
+        const auto canvas = [&app]() {
+            return app.windows().front()->findChild<Widget *>();
+        };
         when(
-            "pages are drawn on worker threads",
-            [&app]() {
-                auto *canvas = app.windows().front()->findChild<Widget *>();
-                // The document's own pages, not the blank one shown while it is read.
-                return canvas->editor().document().pages.size() == Pages && canvas->drawQueue().running() > 0;
+            "the document opens",
+            [canvas]() {
+                // Its own pages, not the blank one shown while it is read.
+                return canvas()->editor().document().pages.size() == Pages;
             },
-            [&app]() {
-                app.windows().front()->close();
-                check(app.windows().empty(), "the window closes");
+            [&app, canvas]() {
+                when(
+                    "pages are drawn on worker threads",
+                    [canvas]() {
+                        // Drawn already between two looks, on a fast machine: drawn once more.
+                        if (canvas()->drawQueue().unfinished() == 0) {
+                            canvas()->updateAllPageBuffers(true);
+                        }
+                        return canvas()->drawQueue().running() > 0;
+                    },
+                    [&app]() {
+                        app.windows().front()->close();
+                        check(app.windows().empty(), "the window closes");
+                    });
             });
     } else {
         check(mode == "windows", "a mode is given");
