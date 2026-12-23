@@ -115,6 +115,11 @@ public:
 
     bool snappingToGrid();
 
+    // Quitting asks every window whether it may close, as closing it does, before any closes: true if
+    // this one may, and its close() then does not ask again. stayOpen() takes the answer back.
+    bool askToQuit();
+    void stayOpen();
+
 protected:
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
@@ -258,6 +263,7 @@ private:
     bool m_copyFailureShown = false; // told in a message box, once a window
     QString m_copyWarning; // to be told once the pen is up and nothing else is asked
     QLabel m_copyStatus;
+    bool m_askedToQuit = false; // asked already whether it may close, which it may
     bool m_discardAsked = false; // Discard was chosen for the document about to go
     std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
     quint64 m_restoredStamp = 0; // the copy holding it

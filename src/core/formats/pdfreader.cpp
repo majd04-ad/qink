@@ -9,6 +9,7 @@
 #include <QVariant>
 
 #include <poppler-qt6.h>
+#include <poppler-version.h>
 
 namespace QInkDoc::Pdf
 {
@@ -40,6 +41,11 @@ bool aborted(const QVariant &payload)
     return reinterpret_cast<const std::atomic<bool> *>(payload.value<quintptr>())->load();
 }
 
+}
+
+QString libraryVersion()
+{
+    return Poppler::Version::string();
 }
 
 Opened inspect(const QByteArray &data, const QByteArray &password, LoadProgress *progress)

@@ -4792,7 +4792,7 @@ void TestInput::editActionsFollowTheSelection()
     // Cut, Copy, Delete, To the back and Rotate work on the selection, so they are enabled only
     // while there is one; Paste once something was copied.
     Window w;
-    const QStringList selectionTexts = {"Cut", "&Copy", "Delete", "To the back", "Rotate"};
+    const QStringList selectionTexts = {"Cut", "&Copy", "Delete", "To the Back", "Rotate…"};
     const auto enabled = [&w](const QStringList &texts) {
         QStringList enabledTexts;
         for (const QString &text : texts) {
@@ -5119,6 +5119,9 @@ void TestInput::windowHoldsEveryShortcut()
         }
     }
     QCOMPARE(notHeld, QStringList());
+    // Every key the system has for it, as Ctrl+W beside Ctrl+F4 on Windows.
+    QAction *close = w.action(QStringLiteral("Close Window"));
+    QCOMPARE(close->shortcuts(), QKeySequence::keyBindings(QKeySequence::Close));
 }
 
 void TestInput::shapesButtonShowsTheShapeUsedLast()

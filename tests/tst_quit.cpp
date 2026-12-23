@@ -6,6 +6,7 @@
 //   tst_quit drawing    closes the only window while its pages are being drawn
 //   tst_quit windows    closes a second window, also under a dialog of its own, and goes on
 //   tst_quit files      is given several files, one of which there is not
+//   tst_quit asking     quits with changes in two windows: all are asked before any closes
 
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/widget.h"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 
 namespace
 {
@@ -139,6 +141,59 @@ void closeWindows(TabletApplication &app)
         });
 }
 
+// Answers the message boxes that show next, in this order.
+void answer(QList<QMessageBox::StandardButton> buttons)
+{
+    auto *timer = new QTimer(qApp);
+    const QPointer<QWidget> none;
+    auto last = std::make_shared<QPointer<QWidget>>(none);
+    auto left = std::make_shared<QList<QMessageBox::StandardButton>>(std::move(buttons));
+    QObject::connect(timer, &QTimer::timeout, qApp, [timer, last, left]() {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box || box == *last) {
+            return;
+        }
+        *last = box;
+        const QMessageBox::StandardButton button = left->takeFirst();
+        if (left->isEmpty()) {
+            timer->stop();
+            timer->deleteLater();
+        }
+        box->button(button)->click();
+    });
+    timer->start(5);
+}
+
+void quitAsking(TabletApplication &app)
+{
+    secondWindow(app);
+    for (MainWindow *window : app.windows()) {
+        window->findChild<Widget *>()->pageAddEnd();
+    }
+    const auto unchanged = [&app](const char *what) {
+        check(app.windows().size() == 2, what);
+        for (MainWindow *window : app.windows()) {
+            check(window->isVisible() && window->findChild<Widget *>()->editor().isModified(), what);
+        }
+    };
+    answer({QMessageBox::Discard, QMessageBox::Cancel});
+    app.exit();
+    unchanged("with Cancel in the last window asked, every window stays");
+    // The system's own Quit, as macOS sends it.
+    answer({QMessageBox::Discard, QMessageBox::Cancel});
+    QEvent quit(QEvent::Quit);
+    QCoreApplication::sendEvent(&app, &quit);
+    check(!quit.isAccepted(), "the system is told that QInk does not quit");
+    unchanged("so they do when the system asks QInk to quit");
+    // An answer given before is not kept.
+    answer({QMessageBox::Cancel});
+    app.windows().back()->close();
+    unchanged("a window asked before asks again");
+    answer({QMessageBox::Discard, QMessageBox::Discard});
+    app.exit();
+    check(app.windows().empty(), "all close once each may");
+}
+
 }
 
 int main(int argc, char *argv[])
@@ -211,6 +266,10 @@ int main(int argc, char *argv[])
                         check(app.windows().empty(), "the windows close");
                     });
             });
+    } else if (mode == "asking") {
+        QTimer::singleShot(0, &app, [&app]() {
+            quitAsking(app);
+        });
     } else {
         check(mode == "windows", "a mode is given");
         QTimer::singleShot(0, &app, [&app]() {

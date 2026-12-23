@@ -43,6 +43,9 @@ struct Opened {
     std::vector<QSizeF> pageSizes;
 };
 
+// poppler's version, as "24.02.0": the one in use, not the one QInk was built with.
+QString libraryVersion();
+
 // Reads the page count and sizes only; draws nothing. A PDF without pages is damaged.
 Opened inspect(const QByteArray &data, const QByteArray &password = {}, LoadProgress *progress = nullptr);
 

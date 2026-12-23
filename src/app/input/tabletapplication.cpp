@@ -95,6 +95,15 @@ bool TabletApplication::event(QEvent *event)
     if (event->type() == QEvent::FileOpen) {
         MainWindow::openFromSystem(static_cast<QFileOpenEvent *>(event)->file());
     }
+    if (event->type() == QEvent::Quit && !m_windows.empty()) {
+        // The system's own Quit, as in the menu of the Dock: as QInk's, not Qt's, which would close
+        // one window after another as each is asked.
+        exit();
+        if (!m_windows.empty()) {
+            event->ignore();
+            return true;
+        }
+    }
 
     return QApplication::event(event);
 }
@@ -103,9 +112,28 @@ void TabletApplication::exit()
 {
     qCDebug(lcUi) << "Exit requested with" << m_windows.size() << "windows open";
 
-    while (!m_windows.empty()) {
-        if (!m_windows.back()->close()) {
+    // All are asked before any closes: with Cancel in one, every window stays as it was. The newest
+    // first. A window can go while another asks: the system closes them as it likes.
+    std::vector<QPointer<MainWindow>> asked;
+    for (MainWindow *window : m_windows) {
+        asked.emplace(asked.begin(), window);
+    }
+    const auto open = [this](const QPointer<MainWindow> &window) {
+        return window && std::find(m_windows.cbegin(), m_windows.cend(), window) != m_windows.cend();
+    };
+    for (const QPointer<MainWindow> &window : asked) {
+        if (open(window) && !window->askToQuit()) {
+            for (const QPointer<MainWindow> &other : asked) {
+                if (open(other)) {
+                    other->stayOpen();
+                }
+            }
             return;
+        }
+    }
+    for (const QPointer<MainWindow> &window : asked) {
+        if (open(window)) {
+            window->close();
         }
     }
 }

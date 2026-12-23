@@ -80,6 +80,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextDocument>
 #include <QThread>
 #include <QTimer>
 #include <QToolBar>
@@ -381,7 +382,7 @@ std::function<void(QWidget *)> chooseFile(const QString &path)
 void openFile(MainWindow &window)
 {
     for (QAction *action : window.actions()) {
-        if (action->text() == QStringLiteral("&Open file")) {
+        if (action->text() == QStringLiteral("&Open File…")) {
             action->trigger();
             return;
         }
@@ -694,6 +695,7 @@ private Q_SLOTS:
     void quickMenuIsPopupAtPen();
     void quickMenuIsWholeOnTheScreen_data();
     void quickMenuIsWholeOnTheScreen();
+    void aboutNamesWhoseWorkItIs();
     void windowClosesWithQuickMenuOpen();
     void widgetLivesInItsScrollArea();
     void clipboardIsSharedBetweenWindows();
@@ -1709,7 +1711,7 @@ void TestCommands::pageSettingsApplyToAllPages()
     }});
     QAction *pageSettings = nullptr;
     for (QAction *action : window.findChildren<QAction *>()) {
-        if (action->text() == u"Page Settings") {
+        if (action->text() == u"Page Settings…") {
             pageSettings = action;
         }
     }
@@ -2220,7 +2222,7 @@ void TestCommands::newDocumentHidesTheRuler()
     QVERIFY(ruler);
     ruler->trigger();
     QVERIFY(widget->rulerShown());
-    actionNamed(window, u"&New file")->trigger();
+    actionNamed(window, u"&New File")->trigger();
     QVERIFY(!widget->rulerShown());
     QVERIFY(!ruler->isChecked());
 }
@@ -3778,6 +3780,33 @@ void TestCommands::quickMenuIsWholeOnTheScreen()
     QTest::keyClick(menu, Qt::Key_Escape);
 }
 
+void TestCommands::aboutNamesWhoseWorkItIs()
+{
+    Window w;
+    QString text;
+    const auto answers = answerModals({[&text](QWidget *modal) {
+        auto *box = qobject_cast<QMessageBox *>(modal);
+        QVERIFY(box);
+        text = box->text();
+        box->button(QMessageBox::Ok)->click();
+    }});
+    actionNamed(w.window, u"&About")->trigger();
+    QTextDocument shown;
+    shown.setHtml(text);
+    text = shown.toPlainText();
+    for (const QString &part : {QStringLiteral("QInk " DISPLAY_VERSION),
+                                QStringLiteral("Majd Abu Diab"),
+                                QStringLiteral("Thomas Leitz"),
+                                QStringLiteral("GNU General Public License"),
+                                QStringLiteral("Qt ") + QString::fromLatin1(qVersion()) + QStringLiteral(" (LGPL"),
+                                QStringLiteral("qpdf"),
+                                QStringLiteral("libzip"),
+                                QStringLiteral("Breeze")}) {
+        QVERIFY2(text.contains(part), qPrintable(part + QStringLiteral(" in ") + text));
+    }
+    QVERIFY2(text.contains(QRegularExpression(QStringLiteral("poppler \\d+\\.\\d+"))), qPrintable(text));
+}
+
 // A window can go away while its quick menu is open.
 void TestCommands::windowClosesWithQuickMenuOpen()
 {
@@ -3999,7 +4028,7 @@ void TestCommands::toolbarsKeepTheirPlace()
 void TestCommands::toolbarActionFollowsTheToolbars()
 {
     // Hidden with T, they are hidden in the next window too, and one T brings them back.
-    const QString name = QStringLiteral("show Toolbar");
+    const QString name = QStringLiteral("&Toolbar");
     {
         Window w;
         QAction *show = actionNamed(w.window, name);
@@ -4224,7 +4253,7 @@ void TestCommands::fileThatDoesNotOpenIsToldInTheWindow()
             openFile(w.window);
         } else {
             for (QAction *action : w.window.findChildren<QAction *>()) {
-                if (action->text() == QStringLiteral("Import Xournal++ or Xournal File")) {
+                if (action->text() == QStringLiteral("Import Xournal++ or Xournal File…")) {
                     action->trigger();
                 }
             }
@@ -7612,7 +7641,7 @@ void TestCommands::pageSettingsUnchangedAreNoUndoStep()
             qobject_cast<QDialog *>(modal)->accept();
         }});
         for (QAction *action : window.findChildren<QAction *>()) {
-            if (action->text() == u"Page Settings") {
+            if (action->text() == u"Page Settings…") {
                 action->trigger();
                 return;
             }
@@ -8301,7 +8330,7 @@ void TestCommands::pageSettingsForAllSkipPdfPages()
             modal->findChild<QCheckBox *>(QStringLiteral("applyToAll"))->setChecked(true);
             qobject_cast<QDialog *>(modal)->accept();
         }});
-        actionNamed(w.window, u"Page Settings")->trigger();
+        actionNamed(w.window, u"Page Settings…")->trigger();
     };
     apply(QString()); // as the page is
     QCOMPARE(editor.undoStack().count(), steps);

@@ -56,6 +56,7 @@
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
 #include "core/formats/pdfexport.h"
+#include "core/formats/pdfreader.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/recovery.h"
 #include "core/formats/sizelimit.h"
@@ -382,24 +383,24 @@ void MainWindow::createActions()
     this->addAction(m_cloneWindowAct);
 
     m_closeWindowAct = new QAction(tr("Close Window"), this);
-    m_closeWindowAct->setShortcut(QKeySequence(QKeySequence::Close));
+    m_closeWindowAct->setShortcuts(QKeySequence::Close);
     m_closeWindowAct->setStatusTip(tr("Close Window"));
     connect(m_closeWindowAct, &QAction::triggered, this, &MainWindow::close);
     this->addAction(m_closeWindowAct);
 
-    m_newFileAct = new QAction(Icons::themed("document-new"), tr("&New file"), this);
+    m_newFileAct = new QAction(Icons::themed("document-new"), tr("&New File"), this);
     m_newFileAct->setShortcuts(QKeySequence::New);
     m_newFileAct->setStatusTip(tr("New File"));
     connect(m_newFileAct, &QAction::triggered, this, &MainWindow::newFile);
     this->addAction(m_newFileAct); // add to make shortcut work if menubar is hidden
 
-    m_openFileAct = new QAction(Icons::themed("document-open"), tr("&Open file"), this);
+    m_openFileAct = new QAction(Icons::themed("document-open"), tr("&Open File…"), this);
     m_openFileAct->setShortcuts(QKeySequence::Open);
     m_openFileAct->setStatusTip(tr("Open File"));
     connect(m_openFileAct, &QAction::triggered, this, &MainWindow::openFile);
     this->addAction(m_openFileAct);
 
-    m_saveFileAct = new QAction(Icons::themed("document-save"), tr("&Save file"), this);
+    m_saveFileAct = new QAction(Icons::themed("document-save"), tr("&Save File"), this);
     m_saveFileAct->setShortcuts(QKeySequence::Save);
     m_saveFileAct->setStatusTip(tr("Save File"));
     connect(m_saveFileAct, &QAction::triggered, this, [this]() {
@@ -407,7 +408,7 @@ void MainWindow::createActions()
     });
     this->addAction(m_saveFileAct);
 
-    m_saveFileAsAct = new QAction(tr("&Save file as"), this);
+    m_saveFileAsAct = new QAction(tr("Save File &As…"), this);
     m_saveFileAsAct->setShortcuts(QKeySequence::SaveAs);
     m_saveFileAsAct->setStatusTip(tr("Save File as"));
     connect(m_saveFileAsAct, &QAction::triggered, this, [this]() {
@@ -415,13 +416,13 @@ void MainWindow::createActions()
     });
     this->addAction(m_saveFileAsAct);
 
-    m_exportPDFAct = new QAction(Icons::themed("document-export"), tr("Export PDF"), this);
+    m_exportPDFAct = new QAction(Icons::themed("document-export"), tr("Export PDF…"), this);
     m_exportPDFAct->setShortcut(QKeySequence(Qt::Modifier::CTRL | Qt::Key_E));
     m_exportPDFAct->setStatusTip(tr("Export PDF"));
     connect(m_exportPDFAct, &QAction::triggered, this, &MainWindow::exportPDF);
     this->addAction(m_exportPDFAct); // add to make shortcut work if menubar is hidden
 
-    m_importXournalAct = new QAction(tr("Import Xournal++ or Xournal File"), this);
+    m_importXournalAct = new QAction(tr("Import Xournal++ or Xournal File…"), this);
     m_importXournalAct->setStatusTip(tr("Import a Xournal++ (.xopp) or Xournal (.xoj) file"));
     connect(m_importXournalAct, &QAction::triggered, this, &MainWindow::importXournal);
 
@@ -429,7 +430,7 @@ void MainWindow::createActions()
     m_insertPdfAct->setStatusTip(tr("Insert the pages of a PDF after the current page"));
     connect(m_insertPdfAct, &QAction::triggered, this, &MainWindow::insertPdfFile);
 
-    m_exportXournalppAct = new QAction(tr("Export Xournal++ File"), this);
+    m_exportXournalppAct = new QAction(tr("Export Xournal++ File…"), this);
     m_exportXournalppAct->setStatusTip(tr("Export a Xournal++ (.xopp) file"));
     connect(m_exportXournalppAct, &QAction::triggered, this, &MainWindow::exportXournalpp);
 
@@ -498,7 +499,7 @@ void MainWindow::createActions()
     connect(m_deleteAct, &QAction::triggered, m_mainWidget, &Widget::deleteSlot);
     this->addAction(m_deleteAct); // add to make shortcut work if menubar is hidden
 
-    m_toTheBackAct = new QAction(tr("To the back"), this);
+    m_toTheBackAct = new QAction(tr("To the Back"), this);
     m_toTheBackAct->setStatusTip(tr("To the back"));
     connect(m_toTheBackAct, &QAction::triggered, m_mainWidget, &Widget::toTheBack);
 
@@ -514,13 +515,13 @@ void MainWindow::createActions()
     connect(m_zoomOutAct, &QAction::triggered, this, &MainWindow::zoomOut);
     this->addAction(m_zoomOutAct); // add to make shortcut work if menubar is hidden
 
-    m_zoomFitWidthAct = new QAction(Icons::themed("zoom-fit-width"), tr("Zoom to fit width"), this);
+    m_zoomFitWidthAct = new QAction(Icons::themed("zoom-fit-width"), tr("Zoom to Fit Width"), this);
     m_zoomFitWidthAct->setStatusTip(tr("Zoom to fit width"));
     m_zoomFitWidthAct->setShortcut(QKeySequence(Qt::Key_Z));
     connect(m_zoomFitWidthAct, &QAction::triggered, this, &MainWindow::zoomFitWidth);
     this->addAction(m_zoomFitWidthAct); // add to make shortcut work if menubar is hidden
 
-    m_zoomFitHeightAct = new QAction(Icons::themed("zoom-fit-height"), tr("Zoom to fit Height"), this);
+    m_zoomFitHeightAct = new QAction(Icons::themed("zoom-fit-height"), tr("Zoom to Fit Height"), this);
     m_zoomFitHeightAct->setStatusTip(tr("Zoom to fit Height"));
     m_zoomFitHeightAct->setShortcut(QKeySequence(Qt::Key_X));
     connect(m_zoomFitHeightAct, &QAction::triggered, this, &MainWindow::zoomFitHeight);
@@ -581,7 +582,7 @@ void MainWindow::createActions()
     m_pageRemoveAct->setStatusTip(tr("Remove Current Page"));
     connect(m_pageRemoveAct, &QAction::triggered, m_mainWidget, &Widget::pageRemove);
 
-    m_pageSettingsAct = new QAction(tr("Page Settings"), this);
+    m_pageSettingsAct = new QAction(tr("Page Settings…"), this);
     m_pageSettingsAct->setStatusTip(tr("Page Settings"));
     connect(m_pageSettingsAct, &QAction::triggered, this, &MainWindow::pageSettings);
 
@@ -642,7 +643,7 @@ void MainWindow::createActions()
     });
     this->addAction(m_lastShapeAct); // so that its shortcut works while the menu bar and toolbars are hidden
 
-    m_fontAct = new QAction(tr("Select Font"), this);
+    m_fontAct = new QAction(tr("Select Font…"), this);
     m_fontAct->setStatusTip(tr("Select Font"));
     connect(m_fontAct, &QAction::triggered, this, &MainWindow::font);
 
@@ -752,21 +753,21 @@ void MainWindow::createActions()
         m_cursorActions.emplace_back(cursor, action);
     }
 
-    m_toolbarAct = new QAction(tr("show Toolbar"), this);
+    m_toolbarAct = new QAction(tr("&Toolbar"), this);
     m_toolbarAct->setShortcut(QKeySequence(Qt::Key_T));
     m_toolbarAct->setCheckable(true);
     m_toolbarAct->setChecked(true);
     connect(m_toolbarAct, &QAction::triggered, this, &MainWindow::toolbar);
     this->addAction(m_toolbarAct); // add to make shortcut work if menubar is hidden
 
-    m_statusbarAct = new QAction(tr("show Statusbar"), this);
+    m_statusbarAct = new QAction(tr("&Status Bar"), this);
     m_statusbarAct->setShortcut(QKeySequence(Qt::Key_S));
     m_statusbarAct->setCheckable(true);
     m_statusbarAct->setChecked(true);
     connect(m_statusbarAct, &QAction::triggered, this, &MainWindow::statusbar);
     this->addAction(m_statusbarAct); // add to make shortcut work if menubar is hidden
 
-    m_fullscreenAct = new QAction(Icons::themed("view-fullscreen"), tr("show fullscreen"), this);
+    m_fullscreenAct = new QAction(Icons::themed("view-fullscreen"), tr("&Full Screen"), this);
     m_fullscreenAct->setShortcut(QKeySequence(Qt::Key_F));
     m_fullscreenAct->setCheckable(true);
     m_fullscreenAct->setChecked(false);
@@ -794,7 +795,7 @@ void MainWindow::createActions()
     m_sidePanelAct->setShortcut(QKeySequence(Qt::Key_F9));
     this->addAction(m_sidePanelAct);
 
-    m_snapToGridAct = new QAction(Icons::themed("snap-grid-guide-intersections"), tr("snap to grid"), this);
+    m_snapToGridAct = new QAction(Icons::themed("snap-grid-guide-intersections"), tr("Snap to &Grid"), this);
     m_snapToGridAct->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_G));
     m_snapToGridAct->setCheckable(true);
     m_snapToGridAct->setChecked(false);
@@ -814,7 +815,7 @@ void MainWindow::createActions()
         m_colorActions.emplace_back(color, action);
     }
 
-    m_rotateAct = new QAction(tr("Rotate"), this);
+    m_rotateAct = new QAction(tr("Rotate…"), this);
     m_rotateAct->setStatusTip("Rotate Selection");
     m_rotateAct->setShortcut(QKeySequence(Qt::Modifier::CTRL | Qt::Key_R));
     connect(m_rotateAct, &QAction::triggered, this, &MainWindow::rotate);
@@ -1991,7 +1992,7 @@ void MainWindow::help()
     // version and works offline. One window, kept open next to the document while drawing.
     if (!m_helpDialog) {
         m_helpDialog = new QDialog(this);
-        m_helpDialog->setWindowTitle(tr("QInk Help"));
+        m_helpDialog->setWindowTitle(tr("QInk %1 Help").arg(QStringLiteral(DISPLAY_VERSION)));
         m_helpDialog->setAttribute(Qt::WA_DeleteOnClose);
         auto browser = new HelpBrowser(m_helpDialog);
         browser->setOpenExternalLinks(true);
@@ -2010,23 +2011,26 @@ void MainWindow::help()
 
 void MainWindow::about()
 {
-    const QString version = QStringLiteral(DISPLAY_VERSION);
     QMessageBox msgBox(this);
-    msgBox.setWindowTitle("About");
+    msgBox.setWindowTitle(tr("About QInk"));
     msgBox.setTextFormat(Qt::RichText); // this is what makes the links clickable
-    QString aboutText;
-    aboutText.append("<center>");
-    aboutText.append(PRODUCT_NAME);
-    aboutText.append(" ");
-    aboutText.append(version);
-    aboutText.append("<br/><br/>Written by Thomas Leitz<br/><br/><a href='");
-    aboutText.append(PRODUCT_URL);
-    aboutText.append("'>");
-    aboutText.append(PRODUCT_URL);
-    aboutText.append("</a>");
-    aboutText.append(
-        "<br/><br/>Licensed under the GNU GENERAL PUBLIC LICENSE Version 3.0<br/><br/><a "
-        "href='http://www.gnu.org/licenses/'>www.gnu.org/licenses</a></center>");
+    const auto link = [](const QString &url) {
+        return QStringLiteral("<a href='%1'>%1</a>").arg(url);
+    };
+    const auto line = [](const QString &name, const QString &licence) {
+        return QStringLiteral("<br/>%1 (%2)").arg(name, licence);
+    };
+    // Whose work QInk is made of, as their licences ask (NOTICE.txt). poppler and Qt by the version
+    // in use, which is the system's where QInk came from a distribution.
+    const QString aboutText = QStringLiteral("<center><b>QInk %1</b><br/>").arg(QStringLiteral(DISPLAY_VERSION)) + link(QStringLiteral(PRODUCT_URL))
+        + QStringLiteral("<br/><br/>") + tr("Copyright © 2026 Majd Abu Diab") + QStringLiteral("<br/>")
+        + tr("Based on MrWriter, copyright © 2015–2021 Thomas Leitz and contributors") + QStringLiteral("<br/><br/>")
+        + tr("Free software under the GNU General Public License, version 3 or later:") + QStringLiteral("<br/>")
+        + link(QStringLiteral("https://www.gnu.org/licenses/gpl-3.0.html")) + QStringLiteral("<br/><br/>") + tr("Made with:")
+        + line(QStringLiteral("Qt ") + QString::fromLatin1(qVersion()), QStringLiteral("LGPL 3"))
+        + line(QStringLiteral("poppler ") + QInkDoc::Pdf::libraryVersion(), QStringLiteral("GPL 2, GPL 3"))
+        + line(QStringLiteral("qpdf"), QStringLiteral("Apache 2.0")) + line(QStringLiteral("libzip"), QStringLiteral("BSD"))
+        + line(QStringLiteral("zlib"), QStringLiteral("zlib")) + line(tr("Icons of KDE's Breeze"), QStringLiteral("LGPL 3")) + QStringLiteral("</center>");
     msgBox.setText(aboutText);
     msgBox.setStandardButtons(QMessageBox::Ok);
     msgBox.setIconPixmap(QIcon(":/QInk.png").pixmap(QSize(100, 100)));
@@ -2102,7 +2106,7 @@ void MainWindow::updatePageStatus()
 
     if (pageNum == m_mainWidget->editor().document().pages.size() - 1) {
         m_pageDownAct->setIcon(Icons::bundled("go-down-add-page"));
-        m_pageDownAct->setText(tr("Page Down (add Page)"));
+        m_pageDownAct->setText(tr("Page Down (Add Page)"));
         m_pageDownAct->setStatusTip(tr("Page Down (add Page)"));
     } else {
         m_pageDownAct->setIcon(Icons::themed("go-down"));
@@ -2187,7 +2191,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     m_mainWidget->finishEditing();
-    if (maybeSave()) {
+    if (std::exchange(m_askedToQuit, false) || maybeSave()) {
         discardIfAsked();
         m_autosave->stop();
         event->accept();
@@ -2210,10 +2214,11 @@ bool MainWindow::maybeSave()
     waitForSaves();
     if (m_mainWidget->editor().isModified()) {
         QMessageBox::StandardButton ret;
+        const QString name = m_mainWidget->editor().document().docName();
         ret = MessageBox::warning(this,
-                                  tr("Application"),
-                                  tr("The document has been modified.\n"
-                                     "Do you want to save your changes?"),
+                                  tr("Unsaved Changes"),
+                                  (name.isEmpty() ? tr("This document is not saved.") : tr("“%1” has changes that are not saved.").arg(name))
+                                      + QLatin1Char('\n') + tr("Do you want to save it?"),
                                   QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
         if (ret == QMessageBox::Save) {
             return saveFile(SaveWait::Yes);
@@ -2224,6 +2229,26 @@ bool MainWindow::maybeSave()
         m_discardAsked = true;
     }
     return true;
+}
+
+bool MainWindow::askToQuit()
+{
+    m_askedToQuit = false;
+    if (m_opening) {
+        return close(); // which stops the opening, and closes the window once it has
+    }
+    m_mainWidget->finishEditing();
+    if (m_mainWidget->editor().isModified()) {
+        bringToFront(); // it is this one that asks
+    }
+    m_askedToQuit = maybeSave();
+    return m_askedToQuit;
+}
+
+void MainWindow::stayOpen()
+{
+    m_askedToQuit = false;
+    m_discardAsked = false;
 }
 
 void MainWindow::discardIfAsked()
