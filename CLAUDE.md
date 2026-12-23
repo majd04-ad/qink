@@ -54,7 +54,7 @@ clang-format -i $(git ls-files 'src/*.cpp' 'src/*.h' 'tests/*.cpp')
 
 ### Language & Compiler Hygiene
 - Target **C++20** (`CMAKE_CXX_STANDARD 20`, `CMAKE_CXX_STANDARD_REQUIRED ON`).
-- Compile with `-Wall -Wextra -Wpedantic` (and `-Wold-style-cast` / `-Wshadow` on newly written modules).
+- Compile with `-Wall -Wextra -Wpedantic -Wshadow -Wold-style-cast` (`/W4 /permissive-` with MSVC), as `CMakeLists.txt` does. CI builds with `-DQINK_WERROR=ON`: a warning on any system fails it.
 - **Zero Warning Suppression:** Fix all compiler and Qt deprecation warnings at their source; never silence warnings with preprocessor macros or `#pragma` directives.
 
 ### Modern Qt6 Idioms

@@ -81,19 +81,22 @@ find_package(qpdf CONFIG REQUIRED)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-message("build type: ${CMAKE_BUILD_TYPE}")
-if (CMAKE_BUILD_TYPE MATCHES Release)
-  message("Release build")
-endif()
+if (CMAKE_BUILD_TYPE)
+  message("build type: ${CMAKE_BUILD_TYPE}")
+endif() # else chosen as it is built (Visual Studio, Xcode)
+
+# Off, so that a newer compiler's new warnings do not keep anyone from building QInk; CI has it on.
+option(QINK_WERROR "Treat compiler warnings as errors" OFF)
 
 # Compiler settings shared by every QInk target.
 function(qink_target_defaults target)
-  if (NOT MSVC)
-    target_compile_options(${target} PRIVATE -fPIC -Wall -Wextra -Wpedantic)
+  if (MSVC)
+    target_compile_options(${target} PRIVATE /W4 /permissive- $<$<BOOL:${QINK_WERROR}>:/WX>)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wold-style-cast $<$<BOOL:${QINK_WERROR}>:-Werror>)
   endif()
-  if (CMAKE_BUILD_TYPE MATCHES Release)
-    target_compile_definitions(${target} PRIVATE QT_NO_DEBUG_OUTPUT)
-  endif()
+  # What QInk does is printed by debug builds only (README, Debug output), as Qt sets QT_NO_DEBUG.
+  target_compile_definitions(${target} PRIVATE $<$<NOT:$<CONFIG:Debug>>:QT_NO_DEBUG_OUTPUT>)
 endfunction()
 
 # Document model: pages, strokes, text, images, selection, the editing model with its undo commands,

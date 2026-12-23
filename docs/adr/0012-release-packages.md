@@ -34,6 +34,8 @@ of other distributions need one download that runs on most of them.
 
 Each package is started once with `--version`, which creates the
 application: the AppImage under a headless Wayland compositor and under X11.
+Qt loads its other plugins only when it needs them, so the workflow also fails
+if one QInk needs is not in the package.
 
 Each package holds, in its folder of licences, those of QInk, of Qt and of the
 icons compiled in, with `NOTICE.txt`, which names whose work is in it and where
@@ -43,7 +45,8 @@ file dialogs are the desktop's own: the desktop's Qt theme is not in it.
 
 A version tag (`v0.1.0`, `v0.1.0-beta.1`) must match `src/version.h`, and puts
 the packages with `SHA256SUMS` in a draft GitHub release whose notes are the
-tag's message. A version with a label is marked as a pre-release.
+tag's message, which it must have. The release is made only if the tests of that
+commit pass on every system. A version with a label is marked as a pre-release.
 
 ## Consequences
 
@@ -51,8 +54,12 @@ tag's message. A version with a label is marked as a pre-release.
   certificate: Windows SmartScreen warns, and macOS opens QInk only after the
   user allows it in System Settings. The README says how. Signing would need
   paid certificates.
-- linuxdeploy is taken from its continuous builds, which are not pinned to a
-  version.
+- What builds the packages is pinned: GitHub's actions to commits, Qt to 6.8.3,
+  linuxdeploy to releases checked against their SHA-256, as libzip, poppler and
+  qpdf are. (Until 0.4.0-beta.1 linuxdeploy came from its continuous builds.) A
+  newer one is a change to the workflow. The libraries of Ubuntu, vcpkg and
+  Homebrew are those of the day; `licenses/versions.txt` in each package names
+  them.
 - The AppImage and the Windows and macOS packages use Qt 6.8, while CI also
   builds against Qt 6.4 on Linux.
 - Releases are published by hand after checking the draft.

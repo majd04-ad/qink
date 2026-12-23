@@ -4,6 +4,10 @@ name: Release
 # image. A version tag (v0.1.0, v0.1.0-beta.1) also puts them in a draft GitHub release, with
 # SHA256SUMS and the tag's message as notes, to be checked and published by hand. Pushes to
 # packaging/** branches build the packages without a release, to try changes to this workflow.
+#
+# What builds them is pinned: actions to commits, Qt and the libraries to versions, linuxdeploy to a
+# release, checked against its SHA-256. The runner's own packages (Ubuntu's, vcpkg's, Homebrew's) are not;
+# licenses/versions.txt in each package names them.
 
 on:
   push:
@@ -20,14 +24,18 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       # A tag must name the version in src/version.h with its suffix (v0.1.0-beta.1). Other
       # builds are named after the commit (0.1.0-12-g0746e67).
+      # Its message becomes the release's notes, so it must be an annotated tag that has one.
       - name: Version
         id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           major=$(sed -n 's/^#define MAJOR_VERSION \([0-9]*\)$/\1/p' src/version.h)
           minor=$(sed -n 's/^#define MINOR_VERSION \([0-9]*\)$/\1/p' src/version.h)
@@ -39,6 +47,17 @@ jobs:
               echo "::error::Tag $GITHUB_REF_NAME does not match src/version.h ($major.$minor.$patch$suffix)"
               exit 1
             fi
+            # Asked for from GitHub: a checkout may have made the tag anew, without its message.
+            read -r type object < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')
+            if [[ "$type" != tag ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME is not annotated: make it with git tag -a"
+              exit 1
+            fi
+            notes=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq .message | tail -n +3)
+            if [[ -z "${notes//[[:space:]]/}" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME has no notes: after its first line and an empty one, its message is the release's notes"
+              exit 1
+            fi
           else
             version=$(git describe --tags --always)
             version="${version#v}"
@@ -46,20 +65,25 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
 
+  # The tests of the very commit released, on every system: build.yml, which leaves tags to this.
+  tests:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/build.yml
+
   source:
     needs: version
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Made here rather than taken from GitHub's automatic archives, whose checksums GitHub does
       # not promise to keep.
       - name: Source tarball
         run: git archive --format=tar.gz --prefix="qink-$VERSION/" -o "qink-$VERSION.tar.gz" HEAD
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: source
           path: qink-*.tar.gz
@@ -74,7 +98,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Libraries Qt's xcb and Wayland platform plugins load, to be bundled; weston and xvfb to
       # start the AppImage once on each; what poppler is built on.
@@ -89,15 +113,15 @@ jobs:
 
       # Ubuntu 24.04's own Qt (6.4) is older than QInk needs.
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: '6.8.*'
+          version: '6.8.3'
           cache: true
 
       # libzip built the same way on every system, linked into QInk (ADR 0031).
       - name: Cache libzip
         id: libzip
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/libzip
           key: libzip-release-linux-${{ hashFiles('.github/scripts/build-libzip.sh') }}
@@ -110,7 +134,7 @@ jobs:
       # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
       - name: Cache qpdf
         id: qpdf
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/qpdf
           key: qpdf-release-linux-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
@@ -130,7 +154,7 @@ jobs:
 
       - name: Cache poppler
         id: poppler
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/poppler
           key: poppler-release-linux-${{ steps.deps.outputs.hash }}-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
@@ -167,8 +191,12 @@ jobs:
       - name: AppImage
         run: |
           base=https://github.com/linuxdeploy
-          curl -fsSLO "$base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
-          curl -fsSLO "$base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
+          curl -fsSLO "$base/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage"
+          curl -fsSLO "$base/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage"
+          sha256sum --check --strict <<'SUMS'
+          c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage
+          15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724  linuxdeploy-plugin-qt-x86_64.AppImage
+          SUMS
           chmod +x linuxdeploy-*.AppImage
           export QMAKE="$QT_ROOT_DIR/bin/qmake"
           export EXTRA_PLATFORM_PLUGINS="libqwayland-egl.so;libqwayland-generic.so"
@@ -176,7 +204,13 @@ jobs:
           export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/poppler/lib:$RUNNER_TEMP/poppler/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin qt
-          test -f AppDir/usr/plugins/platformthemes/libqxdgdesktopportal.so
+          # Qt loads these when it needs them: without one QInk starts all the same, and shows no picture,
+          # no icon or no window. The Wayland ones make its windows and their frames.
+          for plugin in platforms/libqxcb platforms/libqwayland-generic platforms/libqwayland-egl wayland-shell-integration/libxdg-shell \
+            wayland-decoration-client/ platformthemes/libqxdgdesktopportal imageformats/libqjpeg imageformats/libqgif imageformats/libqsvg \
+            iconengines/libqsvgicon; do
+            ls AppDir/usr/plugins/$plugin* > /dev/null || { echo "::error::no $plugin plugin in the AppImage"; exit 1; }
+          done
           # In place of the hook the plugin wrote, whose name is where AppRun looks for it.
           test -f AppDir/apprun-hooks/linuxdeploy-plugin-qt-hook.sh
           install -m644 .github/scripts/apprun-hook.sh AppDir/apprun-hooks/linuxdeploy-plugin-qt-hook.sh
@@ -189,6 +223,8 @@ jobs:
             fi
           done
 
+          { echo "Qt $(qmake -query QT_VERSION)"; dpkg-query -W $(ls AppDir/usr/share/licenses) 2> /dev/null || true; } \
+            | tee AppDir/usr/share/licenses/versions.txt
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --output appimage
           find AppDir/usr/lib AppDir/usr/plugins AppDir/usr/share/licenses | sort
           for licence in qink/LICENSE qink/LICENSE.LGPL-3.0 qink/NOTICE.txt libzip/LICENSE qpdf/LICENSE.txt poppler/COPYING; do
@@ -197,7 +233,8 @@ jobs:
           test -f "QInk-$VERSION-x86_64.AppImage" # named by linuxdeploy after the desktop entry
 
       # Starts the AppImage with each platform plugin it bundles; --version creates the
-      # application, so a missing plugin or library fails here. The Qt installed above is hidden
+      # application, so a missing library or platform plugin fails here (the other plugins are looked
+      # for above). The Qt installed above is hidden
       # from it, and Qt's plugin log must show the platform plugin loaded from the AppImage, and the
       # theme that shows the desktop's file dialogs (.github/scripts/apprun-hook.sh), also on GNOME.
       - name: Start on Wayland and X11
@@ -224,7 +261,7 @@ jobs:
           check xcb
           kill %1
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: appimage
           path: QInk-*.AppImage
@@ -236,12 +273,12 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: '6.8.*'
+          version: '6.8.3'
           arch: win64_msvc2022_64
           cache: true
 
@@ -253,7 +290,7 @@ jobs:
       # libzip built the same way on every system, linked into QInk (ADR 0031).
       - name: Cache libzip
         id: libzip
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/libzip
           key: libzip-release-windows-dll-${{ hashFiles('.github/scripts/build-libzip.sh') }}
@@ -266,7 +303,7 @@ jobs:
       # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
       - name: Cache qpdf
         id: qpdf
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/qpdf
           key: qpdf-release-windows-nopc-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
@@ -290,7 +327,7 @@ jobs:
 
       - name: Cache poppler
         id: poppler
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/poppler
           key: poppler-release-windows-${{ steps.deps.outputs.hash }}-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
@@ -344,6 +381,11 @@ jobs:
             }
           }
           if (-not ($copied -match '^poppler-qt6')) { throw "poppler-qt6's DLL was not found" }
+          # Qt loads these when it needs them: without one QInk starts all the same, and shows no
+          # picture or no icon, or does not look like Windows.
+          foreach ($plugin in @("platforms/qwindows", "styles/qmodernwindowsstyle", "imageformats/qjpeg", "imageformats/qgif", "imageformats/qsvg", "iconengines/qsvgicon")) {
+            if (-not (Test-Path "dist/QInk/$plugin.dll")) { throw "no $plugin plugin in the package" }
+          }
           "DLLs added: $($copied -join ', ')"
 
           New-Item -ItemType Directory -Force dist/QInk/licenses | Out-Null
@@ -363,13 +405,15 @@ jobs:
           foreach ($licence in @("qink/LICENSE", "qink/LICENSE.LGPL-3.0", "qink/NOTICE.txt", "libzip.txt", "qpdf/LICENSE.txt", "poppler/COPYING")) {
             if (-not (Test-Path "dist/QInk/licenses/$licence")) { throw "no $licence in the package" }
           }
+          @("Qt $(qmake -query QT_VERSION)") + @(vcpkg list) | Tee-Object -FilePath dist/QInk/licenses/versions.txt
           $number = $env:VERSION -replace '-.*$', ''
           $shown = (Get-Item dist/QInk/QInk.exe).VersionInfo.ProductVersion
           "QInk.exe's version: $shown"
           if (-not "$shown".StartsWith($number)) { throw "QInk.exe says it is version '$shown', not $number" }
           Get-ChildItem -Recurse dist/QInk | Select-Object -ExpandProperty FullName
 
-      # --version creates the application, so a missing library or plugin fails here.
+      # --version creates the application, so a missing library or platform plugin fails here (the other
+      # plugins are looked for above).
       # Without a console QInk would show the version in a message box; this prints it instead.
       - name: Start
         run: |
@@ -381,7 +425,7 @@ jobs:
       - name: Zip
         run: Compress-Archive -Path dist/QInk -DestinationPath "QInk-$env:VERSION-windows-x64.zip"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: windows
           path: QInk-*.zip
@@ -393,12 +437,12 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: '6.8.*'
+          version: '6.8.3'
           cache: true
 
       # What poppler and qpdf need, from Homebrew, for Apple silicon and macOS 15 as the runner
@@ -409,7 +453,7 @@ jobs:
       # libzip built the same way on every system, linked into QInk (ADR 0031).
       - name: Cache libzip
         id: libzip
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/libzip
           key: libzip-release-macos-arm64-15-${{ hashFiles('.github/scripts/build-libzip.sh') }}
@@ -422,7 +466,7 @@ jobs:
       # poppler draws PDF pages, qpdf writes PDFs with notes; built the same way on every system.
       - name: Cache qpdf
         id: qpdf
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/qpdf
           key: qpdf-release-macos-15-${{ hashFiles('.github/scripts/build-qpdf.sh') }}
@@ -442,7 +486,7 @@ jobs:
 
       - name: Cache poppler
         id: poppler
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/poppler
           key: poppler-release-macos-15-${{ steps.deps.outputs.hash }}-${{ env.QT_ROOT_DIR }}-${{ hashFiles('.github/scripts/build-poppler.sh') }}
@@ -506,6 +550,12 @@ jobs:
           if [ -n "$outside" ]; then echo "::error::the bundle points outside it:"; echo "$outside"; exit 1; fi
           ls "$app/Contents/Frameworks"
 
+          # Qt loads these when it needs them: without one QInk starts all the same, and shows no
+          # picture or no icon, or does not look like macOS.
+          for plugin in platforms/libqcocoa styles/libqmacstyle imageformats/libqjpeg imageformats/libqgif imageformats/libqsvg iconengines/libqsvgicon; do
+            test -f "$app/Contents/PlugIns/$plugin.dylib" || { echo "::error::no $plugin plugin in the bundle"; exit 1; }
+          done
+
           licenses="$app/Contents/Resources/licenses"
           mkdir -p "$licenses"
           cp "$RUNNER_TEMP/libzip/share/licenses/libzip/LICENSE" "$licenses/libzip.txt"
@@ -523,6 +573,7 @@ jobs:
               -exec cp {} "$licenses/$formula/" \;
             if [ -z "$(ls "$licenses/$formula")" ]; then echo "::error::no licence for $name ($formula)"; exit 1; fi
           done
+          { echo "Qt $(qmake -query QT_VERSION)"; brew list --versions $(ls "$licenses") 2> /dev/null || true; } | tee "$licenses/versions.txt"
           find "$licenses" -type f | sort
           for licence in qink/LICENSE qink/LICENSE.LGPL-3.0 qink/NOTICE.txt libzip.txt qpdf/LICENSE.txt poppler/COPYING; do
             test -s "$licenses/$licence" || { echo "::error::no $licence in the bundle"; exit 1; }
@@ -535,7 +586,8 @@ jobs:
           if [ "$oldest" != 15.0 ]; then echo "::error::QInk.app says it runs on macOS $oldest"; exit 1; fi
           codesign --force --deep --sign - "$app"
 
-      # --version creates the application, so a missing library or plugin fails here.
+      # --version creates the application, so a missing library or platform plugin fails here (the other
+      # plugins are looked for above).
       - name: Start
         run: build/bin/QInk.app/Contents/MacOS/QInk --version
 
@@ -547,7 +599,7 @@ jobs:
           ln -s /Applications dmg/Applications
           hdiutil create -volname "QInk $VERSION" -srcfolder dmg -format UDZO -ov "QInk-$VERSION-macOS.dmg"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: macos
           path: QInk-*.dmg
@@ -555,7 +607,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [version, source, appimage, windows, macos]
+    needs: [version, tests, source, appimage, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -563,21 +615,28 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: packages
           merge-multiple: true
 
       - name: Checksums
         working-directory: packages
-        run: sha256sum * | tee SHA256SUMS
+        run: |
+          sha256sum -- * > ../SHA256SUMS # beside the folder: in it, the list could name itself
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
 
       # The notes are the tag's message without its first line, read through the API as this job
-      # has no checkout. A version with a label (0.1.0-beta.1) is marked as a pre-release.
+      # has no checkout; the version job saw that it has some. A version with a label (0.1.0-beta.1)
+      # is marked as a pre-release.
       - name: Draft release
+        shell: bash
         run: |
           tag=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
           gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag" --jq .message | tail -n +3 > notes.md
+          test -s notes.md
           prerelease=()
           [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
           gh release create "$GITHUB_REF_NAME" packages/* --repo "$GITHUB_REPOSITORY" \
