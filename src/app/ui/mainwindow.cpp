@@ -1961,7 +1961,17 @@ void MainWindow::quickmenu(QPointF pos)
     quickMenu->ensurePolished();
     quickMenu->layout()->activate();
     // Its contents, not its frame (popups have none, but a platform could add one).
-    quickMenu->setGeometry(QRect(m_mainWidget->mapToGlobal(pos.toPoint()) - quickMenu->anchor(), quickMenu->size()));
+    const QPoint pen = m_mainWidget->mapToGlobal(pos.toPoint());
+    QRect menu(pen - quickMenu->anchor(), quickMenu->size());
+    // Whole on the screen: a Wayland compositor sees to that itself, and only it knows where the
+    // window is; elsewhere a popup shows where it is put.
+    if (!QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        const QScreen *under = QGuiApplication::screenAt(pen);
+        const QRect area = (under ? under : screen())->availableGeometry();
+        menu.moveLeft(std::max(area.left(), std::min(menu.left(), area.right() + 1 - menu.width())));
+        menu.moveTop(std::max(area.top(), std::min(menu.top(), area.bottom() + 1 - menu.height())));
+    }
+    quickMenu->setGeometry(menu);
     quickMenu->show();
 }
 

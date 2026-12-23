@@ -49,6 +49,7 @@ private Q_SLOTS:
     void snippetKeptAfterAClockSetBackIsNewest();
     void anotherStoreSeesChanges();
     void storeOnAMissingFolderSeesAnothersFirstDrawing();
+    void storeFollowsItsFolderRemovedAndPutBack();
     void damagedSnippetSkipped();
     void unwritableFolderAddFails();
     void savedItemOpensAsADocument();
@@ -390,6 +391,40 @@ void TestSettings::storeOnAMissingFolderSeesAnothersFirstDrawing()
     SnippetStore second(folder);
     QVERIFY(second.add(strokeSelection(100, 100)));
     QTRY_COMPARE(first.snippets().size(), 1);
+}
+
+void TestSettings::storeFollowsItsFolderRemovedAndPutBack()
+{
+    QTemporaryDir dir;
+    const QString data = dir.path() + QStringLiteral("/data");
+    const QString folder = data + QStringLiteral("/snippets");
+    SnippetStore first(folder);
+    SnippetStore second(folder);
+    const QString kept = *first.add(strokeSelection(100, 100));
+    QTRY_COMPARE(second.snippets().size(), 1);
+    // Moved away, and a drawing kept anew by another QInk.
+    const QString away = dir.path() + QStringLiteral("/away");
+    QVERIFY(QDir().rename(folder, away));
+    for (const SnippetStore *store : {&first, &second}) {
+        QTRY_COMPARE(store->snippets().size(), 0);
+    }
+    const QString added = *second.add(strokeSelection(100, 100));
+    QTRY_COMPARE(first.snippets().size(), 1);
+    QCOMPARE(first.snippets().front().id, added);
+    // The new folder is watched, not the one moved away.
+    QVERIFY(second.add(strokeSelection(100, 100)));
+    QTRY_COMPARE(first.snippets().size(), 2);
+    // Gone with the folder it is in, and what was there put back by hand.
+    QVERIFY(QDir(data).removeRecursively());
+    for (const SnippetStore *store : {&first, &second}) {
+        QTRY_COMPARE(store->snippets().size(), 0);
+    }
+    QVERIFY(QDir().mkpath(data));
+    QVERIFY(QDir().rename(away, folder));
+    for (const SnippetStore *store : {&first, &second}) {
+        QTRY_COMPARE(store->snippets().size(), 1);
+        QCOMPARE(store->snippets().front().id, kept);
+    }
 }
 
 void TestSettings::damagedSnippetSkipped()

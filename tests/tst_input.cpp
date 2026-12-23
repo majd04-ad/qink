@@ -450,6 +450,7 @@ private slots:
     void panelListReadsPenMouseAndFinger();
     void sidePanelRememberedWithTheWindow();
     void penDragsAPageToANewPlace();
+    void pageHeldWhileThePagesChangeIsLetGo();
     void mouseDragsAPage();
     void quickFingerScrollsTheList();
     void heldFingerDragsAPage();
@@ -5725,6 +5726,45 @@ void TestInput::penDragsAPageToANewPlace()
     sendTablet(w.list, QEvent::TabletRelease, w.gap(2));
     QCOMPARE(w.order(), QList<int>({1, 2, 0, 3}));
     QCOMPARE(w.canvas->editor().undoStack().count(), steps + 1);
+}
+
+void TestInput::pageHeldWhileThePagesChangeIsLetGo()
+{
+    // Ctrl+Z brings a page back above the one held: another page is where it was, and is not moved
+    // in its place.
+    PagesWindow w(4);
+    w.canvas->removePageAt(0);
+    QCoreApplication::processEvents();
+    const auto drag = [&w](const std::function<void()> &meanwhile, qsizetype last) {
+        const QPointF grabbed = w.centre(0);
+        sendTablet(w.list, QEvent::TabletPress, grabbed);
+        sendTablet(w.list, QEvent::TabletMove, grabbed + QPointF(0, 20));
+        meanwhile();
+        QCoreApplication::processEvents();
+        const QPointF end = w.gap(size_t(last));
+        sendTablet(w.list, QEvent::TabletMove, end);
+        sendTablet(w.list, QEvent::TabletRelease, end);
+    };
+    drag(
+        [&w] {
+            QTest::keyClick(&w.window, Qt::Key_Z, Qt::ControlModifier);
+        },
+        4);
+    QCOMPARE(w.order(), QList<int>({0, 1, 2, 3}));
+    // The page held goes away.
+    drag(
+        [&w] {
+            w.canvas->removePageAt(0);
+        },
+        3);
+    QCOMPARE(w.order(), QList<int>({1, 2, 3}));
+    // One added below leaves it where it is: the drag goes on.
+    drag(
+        [&w] {
+            w.canvas->removePageAt(2);
+        },
+        2);
+    QCOMPARE(w.order(), QList<int>({2, 1}));
 }
 
 void TestInput::mouseDragsAPage()

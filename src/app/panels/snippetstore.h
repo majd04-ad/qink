@@ -45,6 +45,7 @@ Q_SIGNALS:
 private:
     // Reads the folder again; tells when what it holds changed.
     void reload();
+    // The folder, for what other QInks add and remove, and the one above it, for the folder itself.
     void watch();
     QString fileName(const QString &id) const;
 

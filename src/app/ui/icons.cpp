@@ -21,11 +21,18 @@
 namespace
 {
 
+// The Breeze text, accent and negative colours in the bundled icons, which QInk replaces.
+constexpr char BreezeTextColor[] = "#232629";
+constexpr char BreezeAccentColor[] = "#3daee9";
+constexpr char BreezeNegativeColor[] = "#da4453";
+
 // The colours of an icon in a mode, from the application's palette: its lines, and the accent
 // that marks a part of some icons (as Breeze's own theme takes the desktop's accent colour).
+// Breeze's red, which the palette has nothing for, stays, but in the modes of one colour.
 struct IconColors {
     QColor foreground;
     QColor accent;
+    QColor negative; // delete and remove
 };
 
 IconColors iconColors(QIcon::Mode mode)
@@ -34,17 +41,17 @@ IconColors iconColors(QIcon::Mode mode)
     switch (mode) {
     case QIcon::Disabled: {
         const QColor color = palette.color(QPalette::Disabled, QPalette::WindowText);
-        return {color, color};
+        return {color, color, color};
     }
     case QIcon::Selected: {
         const QColor color = palette.color(QPalette::Active, QPalette::HighlightedText);
-        return {color, color};
+        return {color, color, color};
     }
     case QIcon::Normal:
     case QIcon::Active:
         break;
     }
-    return {palette.color(QPalette::Active, QPalette::WindowText), palette.color(QPalette::Active, QPalette::Highlight)};
+    return {palette.color(QPalette::Active, QPalette::WindowText), palette.color(QPalette::Active, QPalette::Highlight), QColor(BreezeNegativeColor)};
 }
 
 // An icon drawn on demand in the colours of the mode it is shown in. Its pixmaps are cached by
@@ -72,12 +79,13 @@ public:
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override
     {
         const IconColors colors = iconColors(mode);
-        const QString key = QStringLiteral("qink-icon:%1:%2x%3:%4:%5")
+        const QString key = QStringLiteral("qink-icon:%1:%2x%3:%4:%5:%6")
                                 .arg(m_id)
                                 .arg(size.width())
                                 .arg(size.height())
                                 .arg(colors.foreground.rgba(), 8, 16, QLatin1Char('0'))
-                                .arg(colors.accent.rgba(), 8, 16, QLatin1Char('0'));
+                                .arg(colors.accent.rgba(), 8, 16, QLatin1Char('0'))
+                                .arg(colors.negative.rgba(), 8, 16, QLatin1Char('0'));
         QPixmap pixmap;
         if (QPixmapCache::find(key, &pixmap)) {
             return pixmap;
@@ -106,10 +114,6 @@ private:
     QString m_id;
     Draw m_draw;
 };
-
-// The Breeze text and accent colours in the bundled icons, which QInk replaces with the palette's.
-constexpr char BreezeTextColor[] = "#232629";
-constexpr char BreezeAccentColor[] = "#3daee9";
 
 QByteArray bundledSvg(const QString &name)
 {
@@ -142,6 +146,7 @@ QIcon bundled(const QString &name)
         QByteArray svg = bundledSvg(name);
         svg.replace(BreezeTextColor, colors.foreground.name(QColor::HexRgb).toLatin1());
         svg.replace(BreezeAccentColor, colors.accent.name(QColor::HexRgb).toLatin1());
+        svg.replace(BreezeNegativeColor, colors.negative.name(QColor::HexRgb).toLatin1());
         QSvgRenderer renderer(svg);
         renderer.setAspectRatioMode(Qt::KeepAspectRatio);
         // A palette colour may be translucent, which an SVG colour cannot be.

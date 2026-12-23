@@ -32,7 +32,6 @@ SnippetStore::SnippetStore(const QString &folder, QObject *parent)
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &SnippetStore::reload);
     // Made at once, so that it is watched before any QInk keeps the first drawing in it.
     QDir().mkpath(m_folder);
-    watch();
     reload();
 }
 
@@ -65,9 +64,29 @@ QString SnippetStore::fileName(const QString &id) const
 
 void SnippetStore::watch()
 {
-    if (m_watcher.directories().isEmpty() && QFileInfo(m_folder).isDir()) {
-        m_watcher.addPath(m_folder);
+    if (const QStringList watched = m_watcher.directories(); !watched.isEmpty()) {
+        m_watcher.removePaths(watched); // a folder renamed is still watched, by its old name
     }
+    // The nearest folder there is above, which tells when this one is renamed or comes back. Looked
+    // for again once watched: one nearer may have come in between.
+    const auto nearest = [this] {
+        QString above = QFileInfo(m_folder).path();
+        while (!QFileInfo(above).isDir() && QFileInfo(above).path() != above) {
+            above = QFileInfo(above).path();
+        }
+        return above;
+    };
+    QString watched;
+    for (QString above = nearest(); above != watched; above = nearest()) {
+        if (!watched.isEmpty()) {
+            m_watcher.removePath(watched);
+        }
+        if (!m_watcher.addPath(above)) {
+            break;
+        }
+        watched = above;
+    }
+    m_watcher.addPath(m_folder); // not while it is gone
 }
 
 std::optional<QString> SnippetStore::add(const QInkDoc::Selection &elements)
@@ -108,6 +127,7 @@ bool SnippetStore::remove(const QString &id)
 
 void SnippetStore::reload()
 {
+    watch(); // first: what is added while the folder is read is told
     QStringList names = QDir(m_folder).entryList({QStringLiteral("*") + Suffix}, QDir::Files, QDir::Name);
     std::reverse(names.begin(), names.end()); // newest first
     // Unchanged drawings are not read again, nor files found not to be drawings: a file is never
@@ -149,7 +169,6 @@ void SnippetStore::reload()
     }
     m_snippets = std::move(read);
     m_unreadable = std::move(unreadable);
-    watch();
     if (before != after) {
         Q_EMIT changed();
     }

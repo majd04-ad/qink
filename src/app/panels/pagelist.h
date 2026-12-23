@@ -148,6 +148,7 @@ private:
     bool m_scrollConnected = false;
     int m_labelHeight = 0;
     std::optional<size_t> m_dragged; // the page being dragged
+    quint64 m_draggedRevision = 0; // what it is told from others by, should the pages change
     size_t m_dropGap = 0;
     bool m_dropOutside = false; // the dragged page is out of the list's view: let go, it stays
     QPointF m_dragPos; // on the screen

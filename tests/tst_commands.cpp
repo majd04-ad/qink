@@ -692,6 +692,8 @@ private Q_SLOTS:
     void cloneOfWindowWritingText();
     void quickMenuIsPopupAtPen_data();
     void quickMenuIsPopupAtPen();
+    void quickMenuIsWholeOnTheScreen_data();
+    void quickMenuIsWholeOnTheScreen();
     void windowClosesWithQuickMenuOpen();
     void widgetLivesInItsScrollArea();
     void clipboardIsSharedBetweenWindows();
@@ -3720,7 +3722,7 @@ void TestCommands::quickMenuIsPopupAtPen()
     auto canvas = window.findChild<Widget *>();
     QVERIFY(canvas);
 
-    const QPoint pen(200, 150);
+    const QPoint pen(300, 350); // far enough from the screen's edges for the whole menu
     QTest::mousePress(canvas, Qt::RightButton, {}, pen);
     auto menu = window.findChild<QuickMenu *>();
     QVERIFY(menu);
@@ -3739,6 +3741,41 @@ void TestCommands::quickMenuIsPopupAtPen()
     QTest::keyClick(menu, Qt::Key_Escape);
     QTRY_VERIFY(!window.findChild<QuickMenu *>());
     QVERIFY(canvas->inputEnabled());
+}
+
+void TestCommands::quickMenuIsWholeOnTheScreen_data()
+{
+    QTest::addColumn<bool>("right");
+    QTest::addColumn<bool>("bottom");
+    QTest::newRow("top left") << false << false;
+    QTest::newRow("top right") << true << false;
+    QTest::newRow("bottom left") << false << true;
+    QTest::newRow("bottom right") << true << true;
+}
+
+// Opened at a corner of the screen, the menu is moved onto it, as far as it must be.
+void TestCommands::quickMenuIsWholeOnTheScreen()
+{
+    QFETCH(bool, right);
+    QFETCH(bool, bottom);
+    MainWindow window;
+    window.setWindowFlag(Qt::FramelessWindowHint);
+    const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+    window.setGeometry(screen);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *canvas = window.findChild<Widget *>();
+    // A press there needs no canvas under it: the menu is asked for at the point.
+    const QPoint corner(right ? screen.right() - 5 : screen.left() + 5, bottom ? screen.bottom() - 5 : screen.top() + 5);
+    emit canvas->quickmenu(canvas->mapFromGlobal(corner));
+    auto *menu = window.findChild<QuickMenu *>();
+    QVERIFY(menu && menu->isVisible());
+    const QRect shown = menu->frameGeometry();
+    QVERIFY2(screen.contains(shown), qPrintable(QStringLiteral("%1,%2 %3x%4").arg(shown.x()).arg(shown.y()).arg(shown.width()).arg(shown.height())));
+    // At the edge, but for the frame the offscreen platform keeps on the screen.
+    QVERIFY(right ? screen.right() - shown.right() <= 4 : shown.left() - screen.left() <= 4);
+    QVERIFY(bottom ? screen.bottom() - shown.bottom() <= 4 : shown.top() - screen.top() <= 4);
+    QTest::keyClick(menu, Qt::Key_Escape);
 }
 
 // A window can go away while its quick menu is open.

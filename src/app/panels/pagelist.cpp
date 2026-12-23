@@ -35,6 +35,12 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     // size with their own signals, or all at once with a new document (modifiedChanged): laid out
     // again.
     const auto changed = [this] {
+        // Another page where the one held was, as when a shortcut brings a page above it back: it
+        // would be moved instead.
+        const auto &pages = m_editor.document().pages;
+        if (m_dragged && (*m_dragged >= pages.size() || pages.at(*m_dragged).revision() != m_draggedRevision)) {
+            gesture().cancel();
+        }
         ++m_generation;
         layOut();
         scheduleRefresh();
@@ -68,6 +74,9 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
 
     connect(&gesture(), &ListGesture::dragStarted, this, [this](QPointF globalPos) {
         m_dragged = pageAt(mapFromGlobal(globalPos));
+        if (m_dragged) {
+            m_draggedRevision = m_editor.document().pages.at(*m_dragged).revision();
+        }
     });
     connect(&gesture(), &ListGesture::dragMoved, this, &PageList::dragTo);
     connect(&gesture(), &ListGesture::dropped, this, &PageList::drop);

@@ -114,6 +114,7 @@ private slots:
     void bundledIconsTakeThePaletteTextColor();
     void bundledIconsTakeThePaletteAccent();
     void redBundledIconsStayRed();
+    void disabledIconsAreOfOneColor();
     void themedIconsFallBackToBundledOnes();
     void themedIconsAreTheThemesOnlyByTheirOwnName();
     void iconsAreSharpAtDisplayScales();
@@ -178,6 +179,21 @@ void TestIcons::bundledIconsTakeThePaletteAccent()
     QCOMPARE(opaqueColors(imageOf(snap)), (QSet<QRgb>{QColor(0x10, 0x20, 0x30).rgb() & RGB_MASK, QColor(0xc0, 0x40, 0x90).rgb() & RGB_MASK}));
     // Disabled, the whole icon is in the disabled text colour.
     QCOMPARE(opaqueColors(imageOf(snap, QIcon::Disabled)), only(QColor(0x80, 0x80, 0x80)));
+}
+
+void TestIcons::disabledIconsAreOfOneColor()
+{
+    const TextColors colors(QColor(0x10, 0x20, 0x30), QColor(0x80, 0x90, 0xa0));
+    const QStringList files = QDir(QStringLiteral(":/toolbar")).entryList({QStringLiteral("*.svg")});
+    for (const QString &file : files) {
+        const QString name = QFileInfo(file).completeBaseName();
+        const QSet<QRgb> shown = opaqueColors(imageOf(Icons::bundled(name), QIcon::Disabled));
+        for (const QRgb color : shown) {
+            // Where see-through parts lie over others, the colour is rounded.
+            const bool same = std::abs(qRed(color) - 0x80) <= 2 && std::abs(qGreen(color) - 0x90) <= 2 && std::abs(qBlue(color) - 0xa0) <= 2;
+            QVERIFY2(same, qPrintable(name + QLatin1Char(' ') + QColor(color).name()));
+        }
+    }
 }
 
 // Breeze draws delete and remove in its red, which no palette colour replaces. The stroke eraser
