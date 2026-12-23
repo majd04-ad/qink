@@ -5174,16 +5174,19 @@ void TestCommands::newerFileOpensWithTheWarning()
     file.close();
 
     Window w;
-    QStringList titles;
-    const std::function<void(QWidget *)> note = [&titles](QWidget *modal) {
+    QStringList texts; // not the titles: macOS shows none, and says so by an empty one
+    const std::function<void(QWidget *)> note = [&texts](QWidget *modal) {
         if (auto box = qobject_cast<QMessageBox *>(modal)) {
-            titles.append(box->windowTitle());
+            texts.append(box->text());
             box->button(QMessageBox::Ok)->click();
         }
     };
     const auto answering = answerModals({note, note});
     QVERIFY(w.window.loadFile(fileName));
-    QCOMPARE(titles, warned ? QStringList(QStringLiteral("Newer document version")) : QStringList());
+    QCOMPARE(texts.size(), warned ? 1 : 0);
+    if (warned) {
+        QVERIFY2(texts.first().contains(QStringLiteral("newer version of QInk")), qPrintable(texts.first()));
+    }
 }
 
 // A save that fails is said so, naming the file; the document keeps the name it had, unsaved.
