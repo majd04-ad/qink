@@ -18,10 +18,11 @@ inline QString pageSummary(const QInkDoc::Page &page)
                  .arg(page.width())
                  .arg(page.height())
                  .arg(page.backgroundColor().name(QColor::HexArgb), page.background().styleName(), page.background().configString());
-    for (const auto &element : page.elements()) {
-        const QRectF box = element->boundingRect();
+    for (const auto &held : page.elements()) {
+        const QInkDoc::Element &element = *held;
+        const QRectF box = element.boundingRect();
         parts << QStringLiteral("%1 %2,%3 %4x%5")
-                     .arg(QString::fromLatin1(typeid(*element).name()))
+                     .arg(QString::fromLatin1(typeid(element).name()))
                      .arg(box.x(), 0, 'f', 2)
                      .arg(box.y(), 0, 'f', 2)
                      .arg(box.width(), 0, 'f', 2)

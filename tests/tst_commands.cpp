@@ -72,6 +72,7 @@
 #include <QToolBar>
 #include <QTouchEvent>
 #include <QXmlStreamWriter>
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <thread>
@@ -338,12 +339,14 @@ leftover(const QString &folder, const QString &docName, const QString &original,
         }
         path = copy.path();
     }
-    for (const QInkDoc::Recovery::Leftover &found : QInkDoc::Recovery::leftovers(folder)) {
-        if (found.copyPath == path) {
-            return found;
-        }
+    const auto all = QInkDoc::Recovery::leftovers(folder);
+    const auto found = std::find_if(all.begin(), all.end(), [&path](const QInkDoc::Recovery::Leftover &one) {
+        return one.copyPath == path;
+    });
+    if (found == all.end()) {
+        qFatal("no leftover");
     }
-    qFatal("no leftover");
+    return *found;
 }
 
 std::function<void(QWidget *)> clickNamed(const QString &buttonName)

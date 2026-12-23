@@ -227,7 +227,7 @@ void TestRuler::numbersRunFromZeroToTwenty()
     QCOMPARE(Ruler::WidthMm, 25.0);
     const Ruler r = ruler();
     const int top = 300 - 50 + 22; // 5.5 mm
-    const auto label = [top](qreal x) {
+    const auto label = [](qreal x) {
         return QRect(qRound(x - 16), top, 32, 16);
     };
     const qreal zero = 500 - 420 + 20;

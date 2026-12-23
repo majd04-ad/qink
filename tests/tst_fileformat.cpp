@@ -1497,7 +1497,9 @@ void TestFileFormat::clipboardElementsRoundTrip()
     for (size_t i = 0; i < 3; ++i) {
         QVERIFY2(QLineF(read->elements().at(i)->boundingRect().topLeft(), selection.elements().at(i)->boundingRect().topLeft() - box.topLeft()).length() < 0.01,
                  qPrintable(QString::number(i)));
-        QCOMPARE(typeid(*read->elements().at(i)), typeid(*selection.elements().at(i)));
+        const QInkDoc::Element &readElement = *read->elements().at(i);
+        const QInkDoc::Element &element = *selection.elements().at(i);
+        QCOMPARE(typeid(readElement), typeid(element));
     }
     QVERIFY(QLineF(elementsBox(*read).topLeft(), QPointF(0, 0)).length() < 0.01);
     QVERIFY(read->boundingRect().contains(elementsBox(*read))); // its box around them, to be pasted
