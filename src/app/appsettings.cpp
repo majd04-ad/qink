@@ -45,6 +45,8 @@ void AppSettings::migrateFrom(QSettings &old)
         return;
     }
 
+    // Its own keys alone: on macOS those of the whole system would come with them.
+    old.setFallbacksEnabled(false);
     const QStringList keys = old.allKeys();
     if (keys.isEmpty()) {
         return;

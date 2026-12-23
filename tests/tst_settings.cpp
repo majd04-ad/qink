@@ -61,6 +61,7 @@ private Q_SLOTS:
     void migrationKeepsExistingSettings();
     void migrationWithoutUpstreamSettings();
     void migrationMovesMrWriterSettings();
+    void migrationTakesNoOtherSettings();
     void penButtonActionsRoundTrip();
     void penButtonsDefaultToTodaysBehaviour();
     void unknownPenButtonSettingFallsBackToDefault();
@@ -179,6 +180,26 @@ void TestSettings::migrationMovesMrWriterSettings()
     QCOMPARE(AppSettings().value(QStringLiteral("cursorIcon")).toInt(), 1);
     QVERIFY(!QFileInfo::exists(oldFile.filePath()));
     QVERIFY(!QFileInfo::exists(oldFile.path()));
+}
+
+void TestSettings::migrationTakesNoOtherSettings()
+{
+    // QSettings also shows an application what is set for all of an organization's, and on macOS for
+    // the whole system: none of that is upstream's.
+    QTemporaryDir dir;
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("unruhschuh")).setValue(QStringLiteral("AppleLocale"), "en");
+    {
+        QSettings old(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("unruhschuh"), QStringLiteral("MrWriter"));
+        QVERIFY(old.contains(QStringLiteral("AppleLocale")));
+        AppSettings::migrateFrom(old);
+    }
+    QVERIFY(!QFileInfo::exists(AppSettings::path()));
+
+    QSettings old(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("unruhschuh"), QStringLiteral("MrWriter"));
+    old.setValue(QStringLiteral("cursorIcon"), 1);
+    AppSettings::migrateFrom(old);
+    QCOMPARE(AppSettings().allKeys(), QStringList(QStringLiteral("cursorIcon")));
 }
 
 void TestSettings::penButtonActionsRoundTrip()

@@ -299,7 +299,11 @@ private:
     void showCopyWarning();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
+    void applyPenCursor(Widget::Cursor cursor);
     void applyPressure(bool enabled);
+    // Those View > show Toolbar shows and hides, all at once; it is checked while any shows.
+    std::array<QToolBar *, 4> toolBars() const;
+    void updateToolbarAction();
     void applyShapeFill(int fill);
     // Shows a pen button's choice in this window and uses it for its canvas.
     void applyButtonAction(PenButtons::Button button, const PenButtons::Action &action);

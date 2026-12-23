@@ -7,6 +7,7 @@
 // on an editor alone.
 
 #include "answermodals.h"
+#include "app/appsettings.h"
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
@@ -721,6 +722,8 @@ private Q_SLOTS:
     void aRestoredImportHasNoFile();
     void xoppLossMessageListsEveryLoss();
     void toolbarsKeepTheirPlace();
+    void toolbarActionFollowsTheToolbars();
+    void penCursorChosenIsKept();
     void pagePositionsWithMixedPageSizes();
     void textEditorMatchesThePage_data();
     void textEditorMatchesThePage();
@@ -3863,6 +3866,68 @@ void TestCommands::toolbarsKeepTheirPlace()
     QCOMPARE(toolsToolBarArea(), Qt::LeftToolBarArea);
     moveToolsToolBar(Qt::TopToolBarArea); // leaves the test settings as they were
     QCOMPARE(toolsToolBarArea(), Qt::TopToolBarArea);
+}
+
+void TestCommands::toolbarActionFollowsTheToolbars()
+{
+    // Hidden with T, they are hidden in the next window too, and one T brings them back.
+    const QString name = QStringLiteral("show Toolbar");
+    {
+        Window w;
+        QAction *show = actionNamed(w.window, name);
+        QVERIFY(show && show->isChecked());
+        show->trigger();
+        QVERIFY(w.window.close());
+    }
+    Window w;
+    auto *file = w.window.findChild<QToolBar *>(QStringLiteral("fileToolBar"));
+    auto *tools = w.window.findChild<QToolBar *>(QStringLiteral("toolsToolBar"));
+    QAction *show = actionNamed(w.window, name);
+    QVERIFY(!file->isVisible());
+    QVERIFY(!show->isChecked());
+    show->trigger();
+    QVERIFY(file->isVisible() && tools->isVisible());
+    QVERIFY(show->isChecked());
+
+    // Hidden one by one, by the toolbars' own menu: checked while any shows.
+    const QList<QToolBar *> all = w.window.findChildren<QToolBar *>();
+    for (QToolBar *toolBar : all) {
+        QVERIFY(show->isChecked());
+        toolBar->toggleViewAction()->trigger();
+    }
+    QVERIFY(!show->isChecked());
+    show->trigger();
+    for (QToolBar *toolBar : all) {
+        QVERIFY(toolBar->isVisible());
+    }
+    w.window.showMinimized();
+    QVERIFY(show->isChecked());
+    w.window.showNormal();
+    QVERIFY(w.window.close()); // leaves the test settings as they were
+}
+
+void TestCommands::penCursorChosenIsKept()
+{
+    const QString dot = QStringLiteral("Dot Cursor");
+    const auto leave = qScopeGuard([]() {
+        AppSettings().remove(QStringLiteral("cursorIcon"));
+    });
+    Window a;
+    Window b;
+    actionNamed(a.window, dot)->trigger();
+    for (const Window *w : {&a, &b}) { // a choice of every window, as pressure is
+        QCOMPARE(w->widget->penCursor(), Widget::Cursor::DOT);
+        QVERIFY(actionNamed(w->window, dot)->isChecked());
+    }
+    // Brought back after it was minimized.
+    a.window.showMinimized();
+    a.window.showNormal();
+    QVERIFY(QTest::qWaitForWindowExposed(&a.window));
+    QCOMPARE(a.widget->penCursor(), Widget::Cursor::DOT);
+    // And in a window made later, while none has closed yet.
+    Window c;
+    QCOMPARE(c.widget->penCursor(), Widget::Cursor::DOT);
+    QVERIFY(actionNamed(c.window, dot)->isChecked());
 }
 
 void TestCommands::initTestCase()

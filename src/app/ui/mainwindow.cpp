@@ -143,6 +143,18 @@ void checkCurrent(const std::vector<std::pair<T, QAction *>> &choices, const T &
     }
 }
 
+// A choice made in one window is every window's.
+template<typename Change>
+void forEachWindow(const Change &change)
+{
+    const QWidgetList widgets = QApplication::topLevelWidgets();
+    for (QWidget *widget : widgets) {
+        if (auto *window = qobject_cast<MainWindow *>(widget)) {
+            change(*window);
+        }
+    }
+}
+
 }
 
 namespace
@@ -260,7 +272,12 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     createActions();
     createMenus();
     createToolBars();
+    applyPenCursor(static_cast<Widget::Cursor>(AppSettings().value(QStringLiteral("cursorIcon")).toInt()));
     loadMyState(); // where the user left the toolbars
+    // Each can also be hidden alone, by the toolbars' own menu.
+    for (QToolBar *toolBar : toolBars()) {
+        connect(toolBar, &QToolBar::visibilityChanged, this, &MainWindow::updateToolbarAction);
+    }
 
     m_autosave = new Autosave(*m_mainWidget, QInkDoc::Recovery::defaultFolder(), this);
     // A failed copy is told in a message box the first time, and by a sign in the status bar for as
@@ -653,12 +670,9 @@ void MainWindow::createActions()
         const int value = fill;
         connect(action, &QAction::triggered, m_mainWidget, [value] {
             AppSettings().setValue(QStringLiteral("shapeFill"), value);
-            const QWidgetList windows = QApplication::topLevelWidgets();
-            for (QWidget *window : windows) {
-                if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
-                    mainWindow->applyShapeFill(value);
-                }
-            }
+            forEachWindow([value](MainWindow &window) {
+                window.applyShapeFill(value);
+            });
         });
         m_fillActions.push_back(action);
     }
@@ -696,12 +710,9 @@ void MainWindow::createActions()
             connect(action, &QAction::triggered, m_mainWidget, [button, choice] {
                 AppSettings settings;
                 PenButtons::save(settings, button, choice);
-                const QWidgetList windows = QApplication::topLevelWidgets();
-                for (QWidget *window : windows) {
-                    if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
-                        mainWindow->applyButtonAction(button, choice);
-                    }
-                }
+                forEachWindow([button, choice](MainWindow &window) {
+                    window.applyButtonAction(button, choice);
+                });
             });
         }
         applyButtonAction(button, PenButtons::load(AppSettings(), button));
@@ -716,12 +727,9 @@ void MainWindow::createActions()
     applyPressure(AppSettings().value("pressure", true).toBool());
     connect(m_pressureAct, &QAction::triggered, m_mainWidget, [](bool checked) {
         AppSettings().setValue("pressure", checked);
-        const QWidgetList windows = QApplication::topLevelWidgets();
-        for (QWidget *window : windows) {
-            if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
-                mainWindow->applyPressure(checked);
-            }
-        }
+        forEachWindow([checked](MainWindow &window) {
+            window.applyPressure(checked);
+        });
     });
 
     const struct {
@@ -735,8 +743,11 @@ void MainWindow::createActions()
         action->setStatusTip(tr(preset.name));
         action->setCheckable(true);
         const Widget::Cursor cursor = preset.cursor;
-        connect(action, &QAction::triggered, m_mainWidget, [this, cursor] {
-            m_mainWidget->setPenCursor(cursor);
+        connect(action, &QAction::triggered, m_mainWidget, [cursor] {
+            AppSettings().setValue(QStringLiteral("cursorIcon"), static_cast<int>(cursor));
+            forEachWindow([cursor](MainWindow &window) {
+                window.applyPenCursor(cursor);
+            });
         });
         m_cursorActions.emplace_back(cursor, action);
     }
@@ -1845,12 +1856,9 @@ void MainWindow::calibrateRealSize()
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     // Every window on the screen shows its zoom by the new calibration; pages keep their size.
     connect(dialog, &QDialog::accepted, this, [] {
-        const QWidgetList windows = QApplication::topLevelWidgets();
-        for (QWidget *window : windows) {
-            if (auto mainWindow = qobject_cast<MainWindow *>(window)) {
-                mainWindow->updateRealSize();
-            }
-        }
+        forEachWindow([](MainWindow &window) {
+            window.updateRealSize();
+        });
     });
     dialog->open();
 }
@@ -2017,16 +2025,23 @@ void MainWindow::about()
 
 void MainWindow::toolbar()
 {
-    bool vis;
-    if (m_toolbarAct->isChecked()) {
-        vis = true;
-    } else {
-        vis = false;
+    const bool shown = m_toolbarAct->isChecked(); // each toolbar shown or hidden sets it anew
+    for (QToolBar *toolBar : toolBars()) {
+        toolBar->setVisible(shown);
     }
-    m_fileToolBar->setVisible(vis);
-    m_editToolBar->setVisible(vis);
-    m_viewToolBar->setVisible(vis);
-    m_toolsToolBar->setVisible(vis);
+}
+
+std::array<QToolBar *, 4> MainWindow::toolBars() const
+{
+    return {m_fileToolBar, m_editToolBar, m_viewToolBar, m_toolsToolBar};
+}
+
+void MainWindow::updateToolbarAction()
+{
+    const std::array<QToolBar *, 4> all = toolBars();
+    m_toolbarAct->setChecked(std::any_of(all.begin(), all.end(), [](const QToolBar *toolBar) {
+        return !toolBar->isHidden();
+    }));
 }
 
 void MainWindow::statusbar()
@@ -2116,10 +2131,7 @@ void MainWindow::showEvent(QShowEvent *event)
     // On another screen the page keeps its size there; the zoom shown is of that screen's real size.
     connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::followScreen, Qt::UniqueConnection);
     followScreen(windowHandle()->screen());
-
-    AppSettings settings;
-    Widget::Cursor storedValue = static_cast<Widget::Cursor>(settings.value("cursorIcon").toInt());
-    m_mainWidget->setPenCursor(storedValue);
+    updateToolbarAction(); // as the toolbars were restored
 }
 
 void MainWindow::applyButtonAction(PenButtons::Button button, const PenButtons::Action &action)
@@ -2142,6 +2154,12 @@ void MainWindow::applyShapeFill(int fill)
     updateToolStatus();
 }
 
+void MainWindow::applyPenCursor(Widget::Cursor cursor)
+{
+    m_mainWidget->setPenCursor(cursor);
+    checkCurrent(m_cursorActions, m_mainWidget->penCursor());
+}
+
 void MainWindow::applyPressure(bool enabled)
 {
     m_mainWidget->setPressureEnabled(enabled);
@@ -2158,8 +2176,6 @@ void MainWindow::closeEvent(QCloseEvent *event)
         event->ignore();
         return;
     }
-    AppSettings settings;
-    settings.setValue("cursorIcon", static_cast<int>(m_mainWidget->penCursor()));
     m_mainWidget->finishEditing();
     if (maybeSave()) {
         discardIfAsked();
