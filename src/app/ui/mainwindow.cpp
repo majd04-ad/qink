@@ -1181,7 +1181,12 @@ void MainWindow::waitForSaves()
     m_autosave->finishSaves();
 }
 
-void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state)
+void MainWindow::saveFinished(const QString &fileName,
+                              bool ok,
+                              bool shown,
+                              bool cancelled,
+                              const std::optional<QInkDoc::Recovery::FileState> &state,
+                              bool outOfMemory)
 {
     m_lastSaveOk = ok;
     if (shown && ok) {
@@ -1195,7 +1200,9 @@ void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool
         m_mainWidget->editor().document().setFileName(m_goodFile);
     }
     if (!ok && !cancelled) {
-        m_saveWarnings << tr("Couldn't save %1.").arg(QDir::toNativeSeparators(fileName));
+        m_saveWarnings << (outOfMemory ? tr("There is not enough memory to save %1. Close other documents or programs, then save again.")
+                                       : tr("Couldn't save %1."))
+                              .arg(QDir::toNativeSeparators(fileName));
         showSaveWarnings();
     }
     setTitle();
@@ -1650,6 +1657,21 @@ bool MainWindow::readInBackground(const QString &name, const BackgroundOpen::Rea
         return false;
     }
     if (opening.cancelled()) {
+        m_cancelled = true;
+        return false;
+    }
+    if (opening.outOfMemory()) {
+        // Said here as well.
+        MessageBox box(QMessageBox::Warning,
+                       tr("Not Enough Memory"),
+                       (purpose == BackgroundOpen::Purpose::Open
+                            ? tr("There is not enough memory to open %1. The file is unchanged. Close other documents or programs, then try again.")
+                            : tr("There is not enough memory to export %1. It was not written. Close other documents or programs, then try again."))
+                           .arg(name),
+                       QMessageBox::Ok,
+                       this);
+        box.setObjectName(QStringLiteral("notEnoughMemory")); // macOS shows no title
+        box.exec();
         m_cancelled = true;
         return false;
     }

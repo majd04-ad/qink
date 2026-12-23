@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/pagedrawqueue.h"
+#include "core/logging.h"
 
 #include <QThread>
 
 #include <algorithm>
+#include <new>
 
 namespace
 {
@@ -140,7 +142,12 @@ void PageDrawQueue::work()
         }
         QImage image;
         if (!job->stop) {
-            image = PageRenderer::draw(*job->page, job->request.settings, job->request.region, job->request.pdf, &job->stop, job->over);
+            try {
+                image = PageRenderer::draw(*job->page, job->request.settings, job->request.region, job->request.pdf, &job->stop, job->over);
+            } catch (const std::bad_alloc &) {
+                // The page keeps what it shows until it is drawn again. Thrown on, it would end QInk.
+                qCWarning(lcUi) << "Not enough memory to draw a page";
+            }
         }
         const bool stopped = job->stop;
         if (!stopped && !image.isNull()) {

@@ -66,6 +66,8 @@ public:
         std::optional<SizeLimit::Size> measured;
         // The file as it was left, if ok.
         std::optional<FileState> state;
+        // Not written: there was not enough memory to.
+        bool outOfMemory = false;
     };
     // Writes the snapshot as the file fileName, as Document::saveQInk does. Copies' remove,
     // discard and begin do not drop it. id comes back with its result, and with saveProgress.

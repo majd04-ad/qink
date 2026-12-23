@@ -31,6 +31,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -446,6 +447,8 @@ bool write(const Document &document, const QString &fileName, QString *error, Lo
         writer.write();
     } catch (const Cancelled &) {
         return cancelled();
+    } catch (const std::bad_alloc &) {
+        throw; // told apart by who asked for the export
     } catch (const std::exception &e) {
         return fail(tr("The PDF could not be made: %1").arg(QString::fromLocal8Bit(e.what())));
     }

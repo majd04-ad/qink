@@ -18,10 +18,12 @@
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "lookcompare.h"
+#include "nomemory.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QPainter>
+#include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QThread>
@@ -523,6 +525,7 @@ private slots:
     void noInkGoesMissing();
     void strokeOfNoWidthIsAHairline();
     void queueDrawsAsTheRendererDoes();
+    void queueGoesOnWithoutMemory();
     void queueDrawsRegions();
     void queueDropsRequestsNoLongerWanted();
     void queueStopsAStaleJob();
@@ -788,6 +791,32 @@ void TestDrawing::queueDrawsAsTheRendererDoes()
     QCOMPARE(results.first().image.size(), QSize(request.page->pixelWidth(1.5, 1.25), request.page->pixelHeight(1.5, 1.25)));
     QCOMPARE(results.first().image, expected);
     QCOMPARE(results.first().request.pageNum, size_t(0));
+}
+
+// A page there is no memory to draw is not drawn; the pages after it are, and the queue does not
+// wait for it.
+void TestDrawing::queueGoesOnWithoutMemory()
+{
+    auto page = std::make_shared<QInkDoc::Page>();
+    page->appendElement(std::make_unique<NoMemory>());
+    PageDrawRequest without = requestOf(page);
+    PageDrawRequest with = requestOf(pageOf(300));
+    with.pageNum = 1;
+    PageDrawQueue queue;
+    QList<size_t> drawn;
+    connect(&queue, &PageDrawQueue::drawn, this, [&drawn](const PageDrawResult &result) {
+        drawn.append(result.request.pageNum);
+    });
+    const auto enough = qScopeGuard([] {
+        NoMemory::fails = false;
+    });
+    NoMemory::fails = true;
+    queue.request({without, with});
+    QTRY_COMPARE(drawn, QList<size_t>{1});
+    QTRY_VERIFY(!queue.started(without)); // reported, and let go of
+    NoMemory::fails = false;
+    queue.request({without});
+    QTRY_COMPARE(drawn, (QList<size_t>{1, 0}));
 }
 
 // A region of a page is drawn alone, on whole device pixels, as the renderer draws it.

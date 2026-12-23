@@ -37,6 +37,8 @@ public:
     // Whether Cancel stopped it. An export that ended written all the same, Cancel coming too late
     // to stop it, was not: its files are there. An open cancelled opens nothing, whatever was read.
     bool cancelled() const;
+    // Whether it stopped because there was not enough memory for it. It wrote or opened nothing.
+    bool outOfMemory() const;
     // The reading's progress: whether it stopped for the document's size, and the size measured.
     const QInkDoc::LoadProgress &progress() const;
 
@@ -48,6 +50,7 @@ private:
     QString m_name;
     Purpose m_purpose;
     bool m_written = false;
+    bool m_outOfMemory = false;
     QInkDoc::LoadProgress m_progress;
 };
 

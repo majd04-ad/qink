@@ -300,7 +300,7 @@ private:
     void discardIfAsked();
     // Removes the leftover this window restored, once it holds nothing the window lacks.
     void forgetRestored();
-    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state);
+    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state, bool outOfMemory);
     void showSaveWarnings();
     void showCopyWarning();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);

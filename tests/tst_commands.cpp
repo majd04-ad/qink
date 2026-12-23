@@ -37,6 +37,7 @@
 #include "core/model/stroke.h"
 #include "core/model/text.h"
 #include "dragevents.h"
+#include "nomemory.h"
 #include "pagesummary.h"
 #include "pdffixtures.h"
 #include "photofixture.h"
@@ -662,6 +663,8 @@ private Q_SLOTS:
     void pdfOfTooLargeAPageIsRefused();
     void slowStopIsSaid();
     void failedSaveWarnsAndKeepsTheOldName();
+    void saveWithoutMemorySaysSo();
+    void exportWithoutMemorySaysSo();
     void closeWaitsForTheSaveUnderWay();
     void saveInTheCloseQuestionWaits();
     void failedSaveThenSavedKeepsTheName();
@@ -680,6 +683,7 @@ private Q_SLOTS:
     void restoreCancelledAtStartIsNotUnreadable();
     void dropWaitsForTextEditing();
     void backgroundOpenReadsOffTheMainThread();
+    void backgroundOpenWithoutMemoryGivesUp();
     void backgroundOpenAsksOnTheMainThread();
     void backgroundOpenCancels();
     void backgroundExportFinishedCountsOverCancel();
@@ -767,6 +771,7 @@ private Q_SLOTS:
     void zoomAsksForTheNewSize();
     void hugePdfDrawsOnlyThePagesInView();
     void failedPageShowsPaperOnce();
+    void pdfPageWithoutMemoryShowsPaper();
     void cacheStaysInBudget();
     void closingWhileDrawingIsSafe();
     void newDocumentDropsLateResults();
@@ -3099,6 +3104,23 @@ void TestCommands::backgroundOpenReadsOffTheMainThread()
     QVERIFY(!opening.run({}, [](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &) {
         return false;
     }));
+}
+
+// A file there is no memory for is given up, and nothing else: the next one is read.
+void TestCommands::backgroundOpenWithoutMemoryGivesUp()
+{
+    QWidget window;
+    window.show();
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QVERIFY(!opening.run({}, [](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &) -> bool {
+        throw std::bad_alloc();
+    }));
+    QVERIFY(opening.outOfMemory());
+    QVERIFY(!opening.cancelled());
+    QVERIFY(opening.run({}, [](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &) {
+        return true;
+    }));
+    QVERIFY(!opening.outOfMemory());
 }
 
 // The password is asked on the main thread, where windows are, and reaches the reading thread.
@@ -6997,6 +7019,71 @@ void TestCommands::failedSaveWarnsAndKeepsTheOldName()
     QCOMPARE(w.window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"))->text(), QStringLiteral("Unsaved"));
 }
 
+// A save there is no memory for says that, not only that it failed; the document stays unsaved.
+void TestCommands::saveWithoutMemorySaysSo()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    Window w;
+    QInkDoc::Document document;
+    document.pages.edit(0).appendElement(std::make_unique<NoMemory>());
+    document.setDocumentChanged(true);
+    w.widget->setDocument(document);
+    QString told;
+    const auto answering = answerModals({[&told](QWidget *modal) {
+        if (auto box = qobject_cast<QMessageBox *>(modal)) {
+            told = box->text();
+            box->button(QMessageBox::Ok)->click();
+        }
+    }});
+    const auto enough = qScopeGuard([] {
+        NoMemory::fails = false;
+    });
+    NoMemory::fails = true;
+    QVERIFY(w.window.saveAs(fileName));
+    w.window.waitForSaves();
+    NoMemory::fails = false;
+    QTRY_VERIFY2(told.contains(QStringLiteral("not enough memory to save")), qPrintable(told));
+    QVERIFY(told.contains(QDir::toNativeSeparators(fileName)));
+    QVERIFY(!QFile::exists(fileName));
+    QVERIFY(w.widget->editor().document().documentChanged());
+}
+
+// An export there is no memory for leaves the file there was, and says so once.
+void TestCommands::exportWithoutMemorySaysSo()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString out = dir.filePath(QStringLiteral("out.pdf"));
+    QVERIFY(PdfFixtures::write(out, "there before"));
+    Window w;
+    QInkDoc::Document document;
+    document.pages.edit(0).appendElement(std::make_unique<NoMemory>());
+    w.widget->setDocument(document);
+    QString name;
+    QString told;
+    const auto answering = answerModals({[&](QWidget *modal) {
+        if (auto box = qobject_cast<QMessageBox *>(modal)) {
+            name = box->objectName();
+            told = box->text();
+            box->button(QMessageBox::Ok)->click();
+        }
+    }});
+    const auto enough = qScopeGuard([] {
+        NoMemory::fails = false;
+    });
+    NoMemory::fails = true;
+    QVERIFY(!w.window.exportPdfTo(out));
+    NoMemory::fails = false;
+    QCOMPARE(name, QStringLiteral("notEnoughMemory"));
+    QVERIFY2(told.contains(QFileInfo(out).fileName()), qPrintable(told));
+    QFile file(out);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("there before"));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden).size(), 1);
+}
+
 // Closing right after Ctrl+S waits for the save instead of asking to save again.
 void TestCommands::closeWaitsForTheSaveUnderWay()
 {
@@ -8502,6 +8589,29 @@ void TestCommands::failedPageShowsPaperOnce()
     }
     QCOMPARE(tried.load(), 1);
     QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+}
+
+// Without memory for it a PDF's page shows paper, and the pages after it are drawn.
+void TestCommands::pdfPageWithoutMemoryShowsPaper()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    Window w;
+    std::atomic<int> tried = 0;
+    w.widget->pdfQueue().setRenderFunction([&tried](const QInkDoc::PdfRef &, int, QSize size, const std::atomic<bool> &) {
+        if (++tried == 1) {
+            throw std::bad_alloc();
+        }
+        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::red);
+        return image;
+    });
+    QVERIFY(w.window.loadFile(redSquarePdf(dir)));
+    QTRY_COMPARE(tried.load(), 1);
+    QVERIFY(isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
+    w.widget->zoomTo(1.5); // another size: asked for anew
+    QTRY_VERIFY(tried.load() > 1);
+    QTRY_VERIFY(!isWhitePixel(bufferPixel(w.widget, 0, QPointF(40, 80))));
 }
 
 void TestCommands::cacheStaysInBudget()

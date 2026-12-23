@@ -18,6 +18,7 @@
 
 #include <limits>
 #include <memory>
+#include <new>
 
 BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name, Purpose purpose)
     : m_window(window)
@@ -29,6 +30,7 @@ BackgroundOpen::BackgroundOpen(QWidget *window, const QString &name, Purpose pur
 bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read &read)
 {
     m_written = false;
+    m_outOfMemory = false;
     QProgressDialog dialog((m_purpose == Purpose::Export ? QCoreApplication::translate("BackgroundOpen", "Exporting %1…")
                                                          : QCoreApplication::translate("BackgroundOpen", "Opening %1…"))
                                .arg(m_name),
@@ -166,7 +168,13 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
 
     bool result = false;
     const std::unique_ptr<QThread> thread(QThread::create([&] {
-        result = read(m_progress, askOnMainThread);
+        try {
+            result = read(m_progress, askOnMainThread);
+        } catch (const std::bad_alloc &) {
+            // Only this file is given up: thrown on, it would end QInk, with what is unsaved in
+            // its windows.
+            m_outOfMemory = true;
+        }
     }));
     QEventLoop loop;
     // Queued: the loop ends even if reading ends before it starts. Once shown, the dialog stays
@@ -209,6 +217,11 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
 const QInkDoc::LoadProgress &BackgroundOpen::progress() const
 {
     return m_progress;
+}
+
+bool BackgroundOpen::outOfMemory() const
+{
+    return m_outOfMemory;
 }
 
 void BackgroundOpen::cancel()

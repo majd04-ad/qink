@@ -10,7 +10,10 @@
 #include <QThread>
 
 #include <atomic>
+#include <exception>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 namespace QInkDoc::ReadThreads
 {
@@ -66,17 +69,37 @@ bool run(size_t count, const std::function<bool(size_t i, const std::atomic_bool
     struct State {
         std::atomic_bool stop = false;
         std::atomic_bool failed = false;
+        std::mutex mutex;
+        std::exception_ptr thrown; // the first; under the mutex
         QSemaphore finished;
+        void give(std::exception_ptr exception)
+        {
+            const std::lock_guard lock(mutex);
+            if (!thrown) {
+                thrown = std::move(exception);
+            }
+            stop = true;
+        }
     };
     const auto state = std::make_shared<State>();
     for (size_t i = 0; i < count; ++i) {
-        pool().start([state, &read, i] {
-            if (!state->stop && !read(i, state->stop)) {
-                state->failed = true;
-                state->stop = true;
-            }
+        try {
+            pool().start([state, &read, i] {
+                try {
+                    if (!state->stop && !read(i, state->stop)) {
+                        state->failed = true;
+                        state->stop = true;
+                    }
+                } catch (...) {
+                    state->give(std::current_exception());
+                }
+                state->finished.release();
+            });
+        } catch (...) {
+            // Not even started; those that are read from the caller's stack and are waited for.
+            state->give(std::current_exception());
             state->finished.release();
-        });
+        }
     }
     // Every read is waited for, as each reads from what lives on the caller's stack.
     do {
@@ -87,6 +110,9 @@ bool run(size_t count, const std::function<bool(size_t i, const std::atomic_bool
             }
         }
     } while (!state->finished.tryAcquire(static_cast<int>(count), 50));
+    if (state->thrown) {
+        std::rethrow_exception(state->thrown);
+    }
     return !state->stop && !state->failed;
 }
 

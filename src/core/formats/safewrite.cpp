@@ -106,6 +106,11 @@ bool replaceInPlace(const QString &fileName, QIODevice &content, QString *error,
     if (old.size() != oldSize) {
         return fail(); // it could not be put back
     }
+    QBuffer before; // made here: nothing below asks for memory with the file half written
+    before.setData(old);
+    if (!before.open(QIODevice::ReadOnly)) {
+        return false;
+    }
     if (told) {
         told(InPlace::Begins);
     }
@@ -115,10 +120,8 @@ bool replaceInPlace(const QString &fileName, QIODevice &content, QString *error,
         return true;
     }
     fail();
-    QBuffer before;
-    before.setData(old);
     // What was only made longer needs only be cut.
-    const bool putBack = !longer || (before.open(QIODevice::ReadOnly) && copyRange(before, file, 0, oldSize));
+    const bool putBack = !longer || copyRange(before, file, 0, oldSize);
     if (putBack && file.resize(oldSize) && syncToDisk(file)) {
         if (told) {
             told(InPlace::Undone);

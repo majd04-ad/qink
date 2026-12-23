@@ -43,6 +43,7 @@
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 
 #include <poppler-qt6.h>
 #include <qpdf/Buffer.hh>
@@ -58,6 +59,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <new>
 #include <optional>
 #include <random>
 #include <vector>
@@ -261,6 +263,7 @@ private Q_SLOTS:
     void picturesStayAsTheyWere();
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
+    void readThreadsGiveOnWhatIsThrown();
     void saveInPlace_data();
     void saveInPlace();
     void failedSaveInPlaceKeepsTheFile_data();
@@ -1127,6 +1130,40 @@ void TestFileFormat::picturesKeepTheirFileData()
     const QString name =
         QStringLiteral("images/") + QString::fromLatin1(QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256).toHex()) + QStringLiteral(".jpg");
     QCOMPARE(savedEntries(fileName)[name], jpeg);
+}
+
+// What is thrown on a reading thread, as where memory runs out, reaches the one who asked for the
+// reading, once no thread reads any more.
+void TestFileFormat::readThreadsGiveOnWhatIsThrown()
+{
+    std::atomic<int> reading = 0;
+    std::atomic<int> read = 0;
+    const auto run = [&](bool enough) {
+        return QInkDoc::ReadThreads::run(
+            200,
+            [&](size_t i, const std::atomic_bool &) {
+                ++reading;
+                const auto done = qScopeGuard([&reading] {
+                    --reading;
+                });
+                QThread::msleep(1);
+                if (!enough && i == 5) {
+                    throw std::bad_alloc();
+                }
+                ++read;
+                return true;
+            },
+            [] {
+                return 0.0;
+            },
+            nullptr);
+    };
+    QVERIFY_THROWS_EXCEPTION(std::bad_alloc, run(false));
+    QCOMPARE(reading.load(), 0);
+    QVERIFY(read < 199); // the rest is not read
+    read = 0;
+    QVERIFY(run(true));
+    QCOMPARE(read.load(), 200);
 }
 
 // A save whose write stops part way, as on a full disk, says so, and leaves the file as it was.

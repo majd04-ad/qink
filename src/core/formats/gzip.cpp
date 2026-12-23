@@ -6,6 +6,7 @@
 #include "core/formats/safewrite.h"
 
 #include <QFile>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <array>
@@ -52,6 +53,9 @@ QByteArray gzipCompress(const QByteArray &data, const std::function<bool(qreal d
     if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GzipWindowBits, DefaultMemLevel, Z_DEFAULT_STRATEGY) != Z_OK) {
         return {};
     }
+    const auto end = qScopeGuard([&stream] {
+        deflateEnd(&stream);
+    });
 
     // zlib's output depends on how the input is split up. Feeding it ChunkSize bytes at a time,
     // as MrWriter always has, keeps saved files byte-identical to those of earlier versions.
@@ -69,7 +73,6 @@ QByteArray gzipCompress(const QByteArray &data, const std::function<bool(qreal d
             if (keepGoing && taken - told >= TellEvery) {
                 told = taken;
                 if (!keepGoing(qreal(taken) / qreal(data.size()))) {
-                    deflateEnd(&stream);
                     return {};
                 }
             }
@@ -81,8 +84,6 @@ QByteArray gzipCompress(const QByteArray &data, const std::function<bool(qreal d
         result = deflate(&stream, remaining == 0 ? Z_FINISH : Z_NO_FLUSH);
         compressed.append(chunk.data(), qsizetype(chunk.size() - stream.avail_out));
     }
-    deflateEnd(&stream);
-
     return result == Z_STREAM_END ? compressed : QByteArray();
 }
 
@@ -104,6 +105,9 @@ std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSi
     if (inflateInit2(&stream, GzipWindowBits) != Z_OK) {
         return std::nullopt;
     }
+    const auto end = qScopeGuard([&stream] {
+        inflateEnd(&stream);
+    });
     stream.next_in = zlibInput(data);
     stream.avail_in = uInt(data.size());
 
@@ -124,8 +128,6 @@ std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSi
             break;
         }
     }
-    inflateEnd(&stream);
-
     if (tooLarge || result != Z_STREAM_END) {
         return std::nullopt;
     }

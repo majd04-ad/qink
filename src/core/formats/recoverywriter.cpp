@@ -8,6 +8,8 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <new>
+
 namespace QInkDoc::Recovery
 {
 
@@ -36,7 +38,13 @@ void Writer::post(std::function<void()> job)
         m_work,
         [this, job = std::move(job)]() {
             --m_posted;
-            job();
+            try {
+                job();
+            } catch (const std::bad_alloc &) {
+                // The work goes on without this job: thrown on, it would end QInk. Those that
+                // write a document say so themselves.
+                qCWarning(lcDocument) << "Not enough memory for a job of the recovery copy";
+            }
         },
         Qt::QueuedConnection);
 }
@@ -115,7 +123,13 @@ void Writer::writeWaiting(quint64 generation)
         waiting.swap(m_waiting);
         m_copyUnderWay = &progress; // under the same lock: a newer generation stops it
     }
-    const bool done = writeCopy(waiting->snapshot, &progress);
+    bool done = false;
+    bool outOfMemory = false;
+    try {
+        done = writeCopy(waiting->snapshot, &progress);
+    } catch (const std::bad_alloc &) {
+        outOfMemory = true;
+    }
     {
         const std::lock_guard lock(m_mutex);
         m_copyUnderWay = nullptr;
@@ -133,7 +147,8 @@ void Writer::writeWaiting(quint64 generation)
         qCDebug(lcDocument) << "Stopped the recovery copy" << m_copy->path() << "no longer wanted";
     } else {
         qCWarning(lcDocument) << "Could not write the recovery copy" << m_copy->path();
-        emit failed(tr("Could not keep a copy of unsaved changes in %1").arg(QDir::toNativeSeparators(m_folder)));
+        emit failed(outOfMemory ? tr("There is not enough memory to keep a copy of unsaved changes")
+                                : tr("Could not keep a copy of unsaved changes in %1").arg(QDir::toNativeSeparators(m_folder)));
     }
 }
 
@@ -193,18 +208,24 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool s
         progress.onPercent = [this, id](int percent) {
             emit saveProgress(id, percent);
         };
-        const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
         // Written in place, the file is neither old nor new for a moment: a crash then finds this
         // copy. It goes once the file has it all, or has what it had and no copy was here before.
         const bool hadCopy = m_copy && m_copy->exists();
         bool kept = false;
         bool undone = false;
-        const bool ok = data && writeFileSafely(fileName, *data, [&](InPlace what) {
-                            if (what == InPlace::Begins) {
-                                kept = keepBeforeInPlace(*held);
-                            }
-                            undone = what == InPlace::Undone;
-                        });
+        bool ok = false;
+        bool outOfMemory = false;
+        try {
+            const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
+            ok = data && writeFileSafely(fileName, *data, [&](InPlace what) {
+                     if (what == InPlace::Begins) {
+                         kept = keepBeforeInPlace(*held);
+                     }
+                     undone = what == InPlace::Undone;
+                 });
+        } catch (const std::bad_alloc &) {
+            outOfMemory = true; // the file is as it was
+        }
         if (kept && (ok || (undone && !hadCopy))) {
             m_copy->remove();
         }
@@ -221,7 +242,7 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool s
             Qt::QueuedConnection);
         {
             const std::lock_guard lock(m_mutex);
-            m_saveResults.push_back(SaveResult{fileName, id, ok, progress.stoppedForSize, progress.measured, state});
+            m_saveResults.push_back(SaveResult{fileName, id, ok, progress.stoppedForSize, progress.measured, state, outOfMemory});
         }
         emit saveDone();
     });

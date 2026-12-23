@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/pdfrenderqueue.h"
+#include "core/logging.h"
 
 #include <QThread>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <new>
 
 PdfRenderQueue::PdfRenderQueue(QObject *parent)
     : QObject(parent)
@@ -216,15 +218,20 @@ void PdfRenderQueue::run()
         }
 
         QImage image;
-        if (render) {
-            image = render(request.source, request.pageIndex, request.size, m_abort);
-        } else {
-            std::unique_ptr<QInkDoc::Pdf::Reader> &reader = readers[request.source->entryName];
-            if (!reader) {
-                reader = std::make_unique<QInkDoc::Pdf::Reader>(request.source);
-                m_readerCount = static_cast<int>(readers.size());
+        try {
+            if (render) {
+                image = render(request.source, request.pageIndex, request.size, m_abort);
+            } else {
+                std::unique_ptr<QInkDoc::Pdf::Reader> &reader = readers[request.source->entryName];
+                if (!reader) {
+                    reader = std::make_unique<QInkDoc::Pdf::Reader>(request.source);
+                    m_readerCount = static_cast<int>(readers.size());
+                }
+                image = reader->render(request.pageIndex, request.size, &m_abort);
             }
-            image = reader->render(request.pageIndex, request.size, &m_abort);
+        } catch (const std::bad_alloc &) {
+            // As a page that cannot be drawn: it shows paper. Thrown on, it would end QInk.
+            qCWarning(lcUi) << "Not enough memory to draw a page of a PDF";
         }
         ++m_rendered;
         if (QThread::currentThread() == thread()) {

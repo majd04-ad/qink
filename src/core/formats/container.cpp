@@ -4,6 +4,8 @@
 #include "core/formats/container.h"
 #include "core/logging.h"
 
+#include <QScopeGuard>
+
 #include <zip.h>
 
 #include <algorithm>
@@ -25,6 +27,9 @@ std::optional<QByteArray> sourceBytes(zip_source_t *source)
     if (zip_source_open(source) < 0) {
         return std::nullopt;
     }
+    const auto close = qScopeGuard([source] {
+        zip_source_close(source);
+    });
     QByteArray bytes;
     zip_stat_t stat;
     if (zip_source_stat(source, &stat) == 0 && (stat.valid & ZIP_STAT_SIZE) && stat.size <= zip_uint64_t(MaxDecompressedSize)) {
@@ -35,7 +40,6 @@ std::optional<QByteArray> sourceBytes(zip_source_t *source)
     while ((got = zip_source_read(source, chunk.data(), chunk.size())) > 0) {
         bytes.append(chunk.data(), qsizetype(got));
     }
-    zip_source_close(source);
     if (got < 0) {
         return std::nullopt;
     }
@@ -117,9 +121,10 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress 
         zip_source_free(archive);
         return std::nullopt;
     }
-    std::optional<QByteArray> bytes = sourceBytes(archive);
-    zip_source_free(archive);
-    return bytes;
+    const auto freeArchive = qScopeGuard([archive] { // also where there is no memory for its bytes
+        zip_source_free(archive);
+    });
+    return sourceBytes(archive);
 }
 
 bool isZip(QByteArrayView data)
@@ -228,6 +233,9 @@ std::optional<QByteArray> Reader::read(const QString &name)
     if (!file) {
         return std::nullopt;
     }
+    auto closeFile = qScopeGuard([file] {
+        zip_fclose(file);
+    });
     // Its listed size, counted in what libzip unpacks, not taken from it.
     const qint64 most = qint64(stat.size);
     QByteArray bytes;
@@ -241,6 +249,7 @@ std::optional<QByteArray> Reader::read(const QString &name)
             break;
         }
     }
+    closeFile.dismiss();
     const bool closed = zip_fclose(file) == 0;
     if (tooLarge) {
         qCWarning(lcDocument) << "The entry" << name << "unpacks to more than its listed" << most << "bytes and is not read";

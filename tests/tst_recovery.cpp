@@ -17,12 +17,14 @@
 #include <QFile>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
 
 #include "failedwrites.h"
+#include "nomemory.h"
 #include "pdffixtures.h"
 
 #include <filesystem>
@@ -186,6 +188,7 @@ private slots:
     void discardedCopyIsKeptAWeekFromItsDiscard_data();
     void discardedCopyIsKeptAWeekFromItsDiscard();
     void failedWriteKeepsTheCopyBefore();
+    void writerGoesOnWithoutMemory();
     void savingInPlaceKeepsACopyMeanwhile();
     void failedSaveInPlaceLeavesNoCopyButTheOneBefore();
     void leftoverForFindsByOriginal();
@@ -450,6 +453,53 @@ void TestRecovery::failedWriteKeepsTheCopyBefore()
     QVERIFY(read.loadQInk(copy.path()));
     QCOMPARE(read.pages[0].elements().size(), size_t(1));
 #endif
+}
+
+// Without memory for it, a copy or a save says so and the file is as it was; the thread goes on with
+// what comes after.
+void TestRecovery::writerGoesOnWithoutMemory()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(documentWithStrokes(1).saveQInk(fileName));
+    Document doc = documentWithStrokes(2);
+    doc.pages.edit(0).appendElement(std::make_unique<NoMemory>());
+    Recovery::Writer writer(dir.filePath(QStringLiteral("recovery")));
+    Told told(writer);
+    QStringList failures;
+    connect(&writer, &Recovery::Writer::failed, this, [&failures](const QString &message) {
+        failures.append(message);
+    });
+    writer.begin(QStringLiteral("notes"), fileName);
+    const auto enough = qScopeGuard([] {
+        NoMemory::fails = false;
+    });
+    NoMemory::fails = true;
+    writer.write(doc, 1);
+    writer.finish();
+    writer.save(doc, fileName, 1);
+    writer.runOnThread([] {
+        throw std::bad_alloc();
+    });
+    writer.finish();
+    QTRY_COMPARE(failures.size(), 1);
+    QVERIFY2(failures.first().contains(QStringLiteral("not enough memory")), qPrintable(failures.first()));
+    std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
+    QVERIFY(result);
+    QVERIFY(!result->ok);
+    QVERIFY(result->outOfMemory);
+    QCOMPARE(strokesIn(fileName), size_t(1));
+    NoMemory::fails = false;
+    writer.write(doc, 2);
+    writer.finish();
+    writer.save(doc, fileName, 2);
+    writer.finish();
+    QTRY_COMPARE(told.written, std::vector<quint64>{2});
+    result = writer.takeSaveResult();
+    QVERIFY(result);
+    QVERIFY(result->ok);
+    QVERIFY(!result->outOfMemory);
+    QCOMPARE(strokesIn(fileName), size_t(2));
 }
 
 // A save that writes its file in place has a copy of it all beside it until the file is whole: the

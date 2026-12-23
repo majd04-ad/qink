@@ -94,7 +94,7 @@ signals:
     // A save asked for is finished: written, or not (ok false). shown: the document saved is still
     // the one on the canvas. cancelled: not written, as the user chose when asked.
     // state: the file as it was left, if ok.
-    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state);
+    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state, bool outOfMemory);
 
 private:
     struct Saving {
@@ -117,7 +117,8 @@ private:
                     bool ok,
                     const Saving &saving,
                     bool cancelled = false,
-                    const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt);
+                    const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt,
+                    bool outOfMemory = false);
     // A save stopped as too large to open here: asked about, then saved again or not.
     void tooLarge(const QString &fileName, const Saving &saving, const QInkDoc::SizeLimit::Size &size);
     // Asks about the save held while a gesture was under way, if any.

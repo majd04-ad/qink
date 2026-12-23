@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <utility>
 
 Autosave::Autosave(Widget &canvas, const QString &folder, QObject *parent)
@@ -131,17 +132,23 @@ void Autosave::save(const QString &fileName)
         const QInkDoc::Document snapshot = m_canvas.snapshot();
         QInkDoc::LoadProgress progress;
         progress.stopIfTooLargeToOpen = !confirmed;
-        std::optional<QByteArray> data = snapshot.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress);
-        if (progress.stoppedForSize && progress.measured) {
-            if (m_tooLargeQuestion && !m_tooLargeQuestion(fileName, *progress.measured)) {
-                finishSave(fileName, false, saving, true);
-                return;
+        bool ok = false;
+        bool outOfMemory = false;
+        try {
+            std::optional<QByteArray> data = snapshot.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress);
+            if (progress.stoppedForSize && progress.measured) {
+                if (m_tooLargeQuestion && !m_tooLargeQuestion(fileName, *progress.measured)) {
+                    finishSave(fileName, false, saving, true);
+                    return;
+                }
+                m_tooLargeConfirmed = m_document;
+                data = snapshot.qinkFileData();
             }
-            m_tooLargeConfirmed = m_document;
-            data = snapshot.qinkFileData();
+            ok = data && QInkDoc::writeFileSafely(fileName, *data);
+        } catch (const std::bad_alloc &) {
+            outOfMemory = true; // the file is as it was
         }
-        const bool ok = data && QInkDoc::writeFileSafely(fileName, *data);
-        finishSave(fileName, ok, saving, false, ok ? QInkDoc::Recovery::fileState(fileName) : std::nullopt);
+        finishSave(fileName, ok, saving, false, ok ? QInkDoc::Recovery::fileState(fileName) : std::nullopt, outOfMemory);
         return;
     }
     const quint64 id = ++m_lastSaveId;
@@ -304,11 +311,16 @@ void Autosave::saveDone()
             tooLarge(result->fileName, saving, *result->measured);
             continue;
         }
-        finishSave(result->fileName, result->ok, saving, false, result->state);
+        finishSave(result->fileName, result->ok, saving, false, result->state, result->outOfMemory);
     }
 }
 
-void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state)
+void Autosave::finishSave(const QString &fileName,
+                          bool ok,
+                          const Saving &saving,
+                          bool cancelled,
+                          const std::optional<QInkDoc::Recovery::FileState> &state,
+                          bool outOfMemory)
 {
     const bool shown = saving.document == m_document;
     if (ok && shown) {
@@ -331,7 +343,7 @@ void Autosave::finishSave(const QString &fileName, bool ok, const Saving &saving
     if (!ok && shown && !isSaving() && !isProtected() && hasUnsavedChanges()) {
         keepAgain(); // the save let go of the copy that was waiting, for the file was to have it all
     }
-    emit saveFinished(fileName, ok, shown, cancelled, state);
+    emit saveFinished(fileName, ok, shown, cancelled, state, outOfMemory);
 }
 
 bool Autosave::isProtected() const
