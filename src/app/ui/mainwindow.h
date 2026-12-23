@@ -312,6 +312,10 @@ private:
     // program or computer changed it.
     bool fileChangedOnDisk();
     void warnAboutNewerVersion();
+    // Said when a document opens with placeholders for pictures on these pages.
+    void warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged);
+    void showPictureUnreadable(const QString &name);
+    void showPictureMadeSmaller(QSize from, QSize to);
 
     // The status bar, left to right: the canvas's hint; the tool, its colour and what changes how
     // it draws; the page in view, its paper and the zoom; and whether the document is saved.

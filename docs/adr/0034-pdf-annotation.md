@@ -66,7 +66,8 @@ UTF-8 is tried in Latin-1 too.
 
 **Xournal++.** Import finds the PDF where the `.xopp` names it or beside
 it under the same name; a PDF missing or unreadable leaves those pages
-blank and says so. Export writes the PDF to `<file>.xopp.bg.pdf`, where
+blank and says so. (Since [ADR 0046](0046-pictures-in-files.md) a PDF
+outside the `.xopp`'s folder is taken only if the user says so.) Export writes the PDF to `<file>.xopp.bg.pdf`, where
 Xournal++ looks for one attached; other PDFs of the document become
 pictures of their pages.
 

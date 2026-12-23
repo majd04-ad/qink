@@ -155,7 +155,7 @@ void Editor::sendSelectionToBack()
 Selection Editor::imageSelection(const QImage &image)
 {
     Image element(QPointF(0, 0));
-    element.m_image = image;
+    element.m_image = Image::fitted(image);
     element.transform(QTransform::fromScale(0.5, 0.5));
     Selection selection;
     selection.appendElement(element.clone());

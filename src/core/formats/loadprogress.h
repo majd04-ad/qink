@@ -6,6 +6,7 @@
 
 #include "core/formats/sizelimit.h"
 
+#include <QString>
 #include <QtGlobal>
 
 #include <atomic>
@@ -25,6 +26,9 @@ public:
     // Opening: asked on the reading thread when a document is past SizeLimit::askAbove() and
     // within the stop; true opens it. Unset: it is not opened (SizeLimit::Gate).
     std::function<bool(const SizeLimit::Size &)> askToOpenLarge;
+    // Importing: asked on the reading thread before a .xopp's PDF is taken that lies outside the
+    // .xopp's folder, with its whole path; true takes it into the document. Unset: it is not taken.
+    std::function<bool(const QString &path)> askToUsePdf;
     // Saving: stop before writing a document past SizeLimit::stopAbove(), which this machine would
     // not open; the user is asked, then it is saved again without this.
     bool stopIfTooLargeToOpen = false;

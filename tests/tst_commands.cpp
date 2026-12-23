@@ -25,10 +25,12 @@
 #include "app/ui/recoverydialog.h"
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
+#include "core/formats/container.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/recovery.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/xopp.h"
+#include "core/model/image.h"
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
@@ -613,6 +615,9 @@ private Q_SLOTS:
     void newerFileIsNotSavedOver();
     void restoredCopyOfANewerFileIsNotSavedOver();
     void fileForANewerVersionSaysSo();
+    void unreadablePicturesAreSaid_data();
+    void unreadablePicturesAreSaid();
+    void aPdfFromElsewhereIsAskedAbout();
     void failedSaveWarnsAndKeepsTheOldName();
     void closeWaitsForTheSaveUnderWay();
     void saveInTheCloseQuestionWaits();
@@ -640,6 +645,8 @@ private Q_SLOTS:
     void backgroundOpenShowsProgressLongEnoughToRead();
     void backgroundOpenStaysHiddenAfterCancel();
     void droppedPhotoLiesUpright();
+    void dropOfNoPictureChangesNothing();
+    void tooLargePictureIsMadeSmallerAndSaysSo();
     void cloneOfWindowWritingText();
     void eraserGrowsWithZoom_data();
     void eraserGrowsWithZoom();
@@ -2957,6 +2964,83 @@ void TestCommands::droppedPhotoLiesUpright()
     QCOMPARE(fromPhoto, dropped(uprightFile));
 }
 
+// A file that is no picture, whatever it is called, changes nothing: what was selected stays so,
+// there is no undo step, and the user is told which file it was.
+void TestCommands::dropOfNoPictureChangesNothing()
+{
+    QTemporaryDir folder;
+    const QString name = folder.filePath(QStringLiteral("holiday.png"));
+    QFile file(name);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("not a picture");
+    file.close();
+    Window w;
+    w.widget->zoomTo(1.0);
+    w.draw(100);
+    w.widget->selectAll();
+    QVERIFY(w.widget->editor().isSelectionShown());
+    const int steps = w.widget->editor().undoStack().count();
+
+    QMimeData mimeData;
+    mimeData.setUrls({QUrl::fromLocalFile(name)});
+    QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+    drop.ignore();
+    const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+    QApplication::sendEvent(w.widget, enter.get()); // a drop goes to where the drag is
+    QString told;
+    const auto answering = answerModals({[&told](QWidget *modal) {
+        auto *box = qobject_cast<QMessageBox *>(modal);
+        QVERIFY2(box, modal->metaObject()->className());
+        told = box->text();
+        box->button(QMessageBox::Ok)->click();
+    }});
+    QApplication::sendEvent(w.widget, &drop);
+    QVERIFY(told.isEmpty()); // not while the drop goes on
+    QTRY_VERIFY(told.contains(QStringLiteral("holiday.png")));
+    QVERIFY(!drop.isAccepted());
+    QCOMPARE(w.widget->editor().undoStack().count(), steps);
+    QVERIFY(w.widget->editor().isSelectionShown());
+    QCOMPARE(w.widget->editor().selection().elements().size(), size_t(1));
+}
+
+void TestCommands::tooLargePictureIsMadeSmallerAndSaysSo()
+{
+    QTemporaryDir folder;
+    QImage large(70000, 10, QImage::Format_RGB32);
+    large.fill(Qt::red);
+    const QString name = folder.filePath(QStringLiteral("large.png"));
+    QVERIFY(large.save(name));
+    for (const bool pasted : {true, false}) {
+        Window w;
+        QString told;
+        const auto answering = answerModals({[&told](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
+            QVERIFY2(box, modal->metaObject()->className());
+            told = box->text();
+            box->button(QMessageBox::Ok)->click();
+        }});
+        if (pasted) {
+            QGuiApplication::clipboard()->setImage(large);
+            w.widget->pasteImage();
+        } else {
+            QMimeData mimeData;
+            mimeData.setUrls({QUrl::fromLocalFile(name)});
+            const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+            QApplication::sendEvent(w.widget, enter.get());
+            QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(w.widget, &drop);
+        }
+        QTRY_VERIFY(!told.isEmpty());
+        const QLocale locale;
+        QVERIFY2(told.contains(locale.toString(70000)) && told.contains(locale.toString(65500)), qPrintable(told));
+        const auto elements = w.widget->editor().selection().elements();
+        QCOMPARE(elements.size(), size_t(1));
+        QCOMPARE(dynamic_cast<const QInkDoc::Image *>(elements.at(0).get())->m_image.size(), QSize(65500, 9));
+        w.widget->editor().undoStack().setClean(); // nothing to ask when the window goes
+    }
+    QGuiApplication::clipboard()->clear();
+}
+
 // A window cloned while text is being written shows the document without the text editor, ready
 // to be drawn on.
 void TestCommands::cloneOfWindowWritingText()
@@ -3647,7 +3731,9 @@ void TestCommands::xoppLossMessageListsEveryLoss()
                                  XoppLoss::UprightText,
                                  XoppLoss::PdfAsPicture,
                                  XoppLoss::ControlCharacters,
-                                 XoppLoss::PdfUnreadable};
+                                 XoppLoss::PdfUnreadable,
+                                 XoppLoss::PdfNotTaken,
+                                 XoppLoss::ImageMadeSmaller};
     QSet<QString> lines;
     for (XoppLoss loss : all) {
         const QString message = MainWindow::xoppLossMessage({loss});
@@ -5881,6 +5967,101 @@ void TestCommands::fileForANewerVersionSaysSo()
     openFile(w.window);
     QVERIFY2(told.contains(QStringLiteral("only be opened with that version")), qPrintable(told));
     QVERIFY(w.widget->editor().document().docName().isEmpty());
+}
+
+void TestCommands::unreadablePicturesAreSaid_data()
+{
+    QTest::addColumn<bool>("damaged");
+    QTest::newRow("a picture this version cannot show") << false;
+    QTest::newRow("a picture damaged in the file") << true;
+}
+
+// Placeholders are in their places, and the user is told why and on which pages. The file keeps the
+// data, or, if that is damaged, is not saved over.
+void TestCommands::unreadablePicturesAreSaid()
+{
+    QFETCH(bool, damaged);
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    const QByteArray picture = "surely not a picture";
+    QByteArray content = *QInkDoc::Container::build({{QStringLiteral("document.xml"),
+                                                      "<QInk docversion=\"8\"><page width=\"200\" height=\"300\"/><page width=\"200\" height=\"300\"><layer>"
+                                                      "<image src=\"images/a.png\" matrix=\"1 0 0 0 1 0 0 0 1\"/></layer></page></QInk>",
+                                                      true},
+                                                     {QStringLiteral("images/a.png"), picture, false}});
+    if (damaged) {
+        content.replace(picture, "SURELY not a picture");
+    }
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(content), content.size());
+    }
+    Window w;
+    QString told;
+    {
+        const auto answering = answerModals({[&told](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
+            QVERIFY2(box, modal->metaObject()->className());
+            told = box->text();
+            box->button(QMessageBox::Ok)->click();
+        }});
+        QVERIFY(w.window.loadFile(fileName));
+    }
+    QVERIFY2(told.contains(QStringLiteral("these pages cannot be shown: 2.")), qPrintable(told));
+    QCOMPARE(told.contains(QStringLiteral("another name")), damaged);
+    w.draw(100);
+    if (damaged) {
+        const auto cancelling = answerModals({[](QWidget *modal) {
+            QVERIFY2(qobject_cast<QFileDialog *>(modal), modal->metaObject()->className());
+            static_cast<QDialog *>(static_cast<QFileDialog *>(modal))->reject();
+        }});
+        QVERIFY(!w.window.saveFile());
+        QCOMPARE(bytesOf(fileName), content);
+    } else {
+        const auto nothingAsked = answerModals({});
+        QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
+        QVERIFY(bytesOf(fileName).contains(picture));
+    }
+}
+
+// Importing an .xopp whose PDF is in another folder asks first, with the PDF's whole path.
+void TestCommands::aPdfFromElsewhereIsAskedAbout()
+{
+    QTemporaryDir dir;
+    QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("sent")));
+    const QString pdf = dir.filePath(QStringLiteral("payroll.pdf"));
+    QVERIFY(PdfFixtures::write(pdf, PdfFixtures::pages({PdfFixtures::Spec()})));
+    const QString xopp = dir.filePath(QStringLiteral("sent/homework.xopp"));
+    {
+        QFile file(xopp);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(
+            "<xournal><page width=\"200\" height=\"300\"><background type=\"pdf\" domain=\"absolute\" filename=\"../payroll.pdf\" "
+            "pageno=\"1\"/><layer/></page></xournal>");
+    }
+    for (const bool use : {false, true}) {
+        emptyRecoveryFolder();
+        Window w;
+        QString asked;
+        bool byDefault = true;
+        QList<std::function<void(QWidget *)>> answers{[&](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
+            QVERIFY2(box, modal->metaObject()->className());
+            asked = box->text();
+            byDefault = box->defaultButton() == box->button(QMessageBox::Yes);
+            box->button(use ? QMessageBox::Yes : QMessageBox::No)->click();
+        }};
+        if (!use) {
+            answers << clickButton(QMessageBox::Ok); // that the page is blank
+        }
+        const auto answering = answerModals(answers);
+        QVERIFY(w.window.loadFile(xopp));
+        QVERIFY2(asked.contains(QDir::toNativeSeparators(QFileInfo(pdf).canonicalFilePath())), qPrintable(asked));
+        QVERIFY(!byDefault);
+        QCOMPARE(w.widget->editor().document().pages.at(0).hasPdf(), use);
+    }
 }
 
 // A save that fails is said so, naming the file; the document keeps the name it had, unsaved.

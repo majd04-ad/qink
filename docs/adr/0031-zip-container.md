@@ -62,7 +62,9 @@ unpacking, never taken from the archive's own sizes; each entry is read
 once, and a picture named many times is decoded once, its copies sharing
 it. Nothing is unpacked to disk. A named picture that is missing or does
 not decode, or a `mimetype` that is not QInk's, refuses the file and
-leaves the open document as it was.
+leaves the open document as it was. (Since
+[ADR 0046](0046-pictures-in-files.md) such a picture no longer does: a
+placeholder is shown, and what the file has of it is kept.)
 
 **Elsewhere.** The clipboard between QInk processes keeps its pictures in
 its XML (one piece of data). The side panel's saved drawings (ADR 0030)
@@ -110,7 +112,8 @@ Set aside:
 - Building QInk needs libzip (README).
 - Not limited yet: the pixels of many different pictures, each small in
   the file but large when decoded. Bytes are limited; decoded pixels may
-  need a budget with autosave or PDFs.
+  need a budget with autosave or PDFs. (Limited since
+  [ADR 0046](0046-pictures-in-files.md).)
 - Tests: `tst_fileformat` (archives built and read, their layout, the
   limits; saving and opening containers, pictures as entries named by
   content, shared and decoded once; damaged, foreign and re-zipped

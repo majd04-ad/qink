@@ -256,12 +256,15 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
         // one that lost something.
         QHash<QString, std::optional<QByteArray>> others;
         bool unknownEntries = false;
+        bool damagedPicture = false;
         for (const QString &name : reader->names()) {
             if (!Container::isKnown(name)) {
                 qCWarning(lcDocument) << fileName << "has an entry this version does not know:" << name;
                 unknownEntries = true;
             } else if (name != u"document.xml" && name != u"mimetype") {
-                others.insert(name, reader->read(name));
+                std::optional<QByteArray> data = reader->read(name);
+                damagedPicture |= !data && name.startsWith(u"images/") && !name.endsWith(u'/');
+                others.insert(name, std::move(data));
             }
         }
         const std::optional<QByteArray> xml = reader->read(QStringLiteral("document.xml"));
@@ -281,10 +284,12 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
                 },
                 prompt,
                 {},
-                progress)) {
+                progress,
+                &gate)) {
             return false;
         }
         m_fromNewerVersion |= unknownEntries;
+        m_hasDamagedPicture = damagedPicture;
     } else {
         const std::optional<QByteArray> xml = readXmlCounted(content, gate);
         if (reportAndCheck(progress, 1.0)) {
@@ -293,7 +298,7 @@ bool Document::loadQInk(QString fileName, const Pdf::PasswordPrompt &prompt, Loa
         if (progress) {
             progress->setPart(0.10, 1.0);
         }
-        if (!xml || !fromQInkXml(*xml, fileName, {}, {}, {}, progress)) {
+        if (!xml || !fromQInkXml(*xml, fileName, {}, {}, {}, progress, &gate)) {
             return false;
         }
     }
@@ -306,17 +311,19 @@ namespace
 
 // What reading a document's pages shares, between the threads reading them when there are several.
 struct PageReading {
-    PageReading(const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt, const PdfLookup &known)
+    PageReading(const QString &source, const EntryLookup &entries, const Pdf::PasswordPrompt &prompt, const PdfLookup &known, SizeLimit::Gate &gate)
         : source(source)
         , entries(entries)
         , prompt(prompt)
         , known(known)
+        , gate(gate)
     {
     }
     const QString &source;
     const EntryLookup &entries;
     const Pdf::PasswordPrompt &prompt;
     const PdfLookup &known;
+    SizeLimit::Gate &gate; // the pictures' pixels are counted as they are met
     // The root's (readRoot), the same for every thread.
     int docVersion = 0;
     QString namespaceUri; // its elements', and so those of all that is read
@@ -329,6 +336,7 @@ struct PageReading {
     // The pictures named so far (<image src>), by name.
     QMutex picturesLock;
     QHash<QString, Image> decoded;
+    QSet<QString> counted; // those whose pixels the gate knows
     // The PDFs named so far (<background pdf>), by name, with their page counts. Locked while one is
     // opened, so that each is opened and its password asked once.
     QMutex pdfsLock;
@@ -470,10 +478,23 @@ bool readBackground(QXmlStreamReader &reader, PageReading &reading, Page &page, 
     return true;
 }
 
-// Reads the picture the reader is at, up to its end, onto page. False if it cannot be read.
+// Reads a picture's data into picture, a placeholder if this version cannot show it. False if its
+// pixels are more than the user, or the machine, allows; counted is false for data counted already.
+bool readPicture(const QByteArray &data, Image &picture, PageReading &reading, bool counted = true)
+{
+    if (counted && !reading.gate.add({0, 0, Image::pixelBytes(data)})) {
+        return false;
+    }
+    if (!picture.loadFromData(data)) {
+        qCWarning(lcDocument) << "A picture of" << data.size() << "bytes in" << reading.source << "cannot be shown";
+        picture.keepUnreadable(data);
+    }
+    return true;
+}
+
+// Reads the picture the reader is at, up to its end, onto page. False if reading is to stop.
 bool readImage(QXmlStreamReader &reader, PageReading &reading, Page &page)
 {
-    const QString &source = reading.source;
     Image newImage(QPointF(0, 0));
     const QXmlStreamAttributes attributes = reader.attributes();
     if (attributes.hasAttribute(QStringLiteral("src"))) {
@@ -483,29 +504,42 @@ bool readImage(QXmlStreamReader &reader, PageReading &reading, Page &page)
         // outside the lock; a thread that decoded it too keeps the first one's.
         const QString name = attributes.value(QStringLiteral("src")).toString();
         std::optional<Image> known;
+        bool first = false;
         {
             const QMutexLocker lock(&reading.picturesLock);
             if (const auto it = reading.decoded.constFind(name); it != reading.decoded.constEnd()) {
                 known = *it;
+            } else if (!reading.counted.contains(name)) {
+                reading.counted.insert(name);
+                first = true;
             }
         }
         if (!known) {
-            const std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt;
-            if (!data || !newImage.loadFromData(*data)) {
-                qCDebug(lcDocument) << "Could not open" << source << "because its picture" << name << "is missing or damaged";
-                return false;
+            if (const std::optional<QByteArray> data = reading.entries ? reading.entries(name) : std::nullopt) {
+                if (!readPicture(*data, newImage, reading, first)) {
+                    return false;
+                }
+            } else {
+                qCWarning(lcDocument) << "The picture" << name << "of" << reading.source << "is missing or damaged";
+                newImage.keepMissing(name);
             }
             const QMutexLocker lock(&reading.picturesLock);
             const auto it = reading.decoded.constFind(name); // decoded by another thread meanwhile
             known = it != reading.decoded.constEnd() ? *it : *reading.decoded.insert(name, newImage);
         }
-        newImage.m_image = known->m_image;
-        newImage.m_data = known->m_data;
-        newImage.readPlacement(attributes);
+        newImage = *known;
         reader.skipCurrentElement();
     } else {
-        newImage.fromXml(reader);
+        // In the XML, before docversion 6 and on the clipboard.
+        const QByteArray data = QByteArray::fromBase64(reader.readElementText(QXmlStreamReader::SkipChildElements).toLatin1());
+        if (data.isEmpty()) {
+            return true; // nothing that could be shown or kept
+        }
+        if (!readPicture(data, newImage, reading)) {
+            return false;
+        }
     }
+    newImage.readPlacement(attributes);
     page.appendElement(newImage.clone());
     return true;
 }
@@ -684,13 +718,22 @@ bool Document::fromQInkXml(const QByteArray &xml,
                            const EntryLookup &entries,
                            const Pdf::PasswordPrompt &prompt,
                            const PdfLookup &known,
-                           LoadProgress *progress)
+                           LoadProgress *progress,
+                           SizeLimit::Gate *gate)
 {
+    // Not from a file, whose size was decided on as it was read: the XML is all there is.
+    std::optional<SizeLimit::Gate> own;
+    if (!gate) {
+        gate = &own.emplace(progress);
+        if (!gate->allow({xml.size(), 0})) {
+            return false;
+        }
+    }
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
     int strokeCount = 0;
     m_needsNewerVersion = false;
-    PageReading reading(source, entries, prompt, known);
+    PageReading reading(source, entries, prompt, known, *gate);
 
     if (const std::optional<bool> threaded = readOnThreads(xml, reading, loaded, strokeCount, progress)) {
         if (!*threaded) {
@@ -749,6 +792,7 @@ bool Document::fromQInkXml(const QByteArray &xml,
     }
     pages = PageList(std::move(loaded));
     m_fromNewerVersion = reading.fromNewerVersion || reading.passedOver;
+    m_hasDamagedPicture = false;
     return true;
 }
 
@@ -760,7 +804,8 @@ std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries 
     if (progress) {
         progress->setPart(0.0, 0.6);
     }
-    const QByteArray xml = toQInkXml(&pictures, &pdfs, progress);
+    qint64 pixels = 0;
+    const QByteArray xml = toQInkXml(&pictures, &pdfs, progress, &pixels);
     if (xml.isEmpty()) {
         return std::nullopt;
     }
@@ -775,7 +820,7 @@ std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries 
     }
     // Measured as opening will measure it (SizeLimit): every entry, PDFs beside it too.
     if (progress) {
-        SizeLimit::Size size{xml.size(), 0};
+        SizeLimit::Size size{xml.size(), 0, pixels};
         for (const Container::Entry &entry : entries) {
             if (entry.name != u"document.xml") {
                 size.other += entry.data.size();
@@ -814,7 +859,7 @@ bool Document::saveQInk(QString fileName)
     return true;
 }
 
-QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadProgress *progress) const
+QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadProgress *progress, qint64 *pixels) const
 {
     QByteArray uncompressedData;
 
@@ -871,11 +916,17 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadP
             if (const auto *image = dynamic_cast<const Image *>(element.get())) {
                 const QString name = image->entryName();
                 if (name.isEmpty()) {
-                    qCWarning(lcDocument) << "A picture with no pixels is left out";
-                    continue;
+                    if (!image->m_image.isNull()) {
+                        qCWarning(lcDocument) << "A picture could not be encoded: nothing is written";
+                        return {};
+                    }
+                    continue; // nothing in it
                 }
                 if (pictures) {
-                    pictures->try_emplace(name, image->fileData());
+                    // A missing one is only named, as it was: there is no data of it.
+                    if (const QByteArray data = image->fileData(); !data.isEmpty() && pictures->try_emplace(name, data).second && pixels) {
+                        *pixels += image->m_image.sizeInBytes();
+                    }
                     image->toXml(writer, name);
                     continue;
                 }
@@ -935,6 +986,37 @@ bool Document::isFromNewerVersion() const
 void Document::setFromNewerVersion(bool fromNewer)
 {
     m_fromNewerVersion = fromNewer;
+}
+
+std::vector<size_t> Document::pagesWithUnreadablePictures() const
+{
+    std::vector<size_t> numbers;
+    for (size_t i = 0; i < pages.size(); ++i) {
+        const ElementList elements = pages[i].elements();
+        if (std::any_of(elements.begin(), elements.end(), [](const auto &element) {
+                const auto *image = dynamic_cast<const Image *>(element.get());
+                return image && image->isPlaceholder();
+            })) {
+            numbers.push_back(i + 1);
+        }
+    }
+    return numbers;
+}
+
+bool Document::hasDamagedPicture() const
+{
+    return m_hasDamagedPicture;
+}
+
+bool Document::wouldLoseBySaving() const
+{
+    return m_fromNewerVersion || m_hasDamagedPicture;
+}
+
+void Document::savedAsOwn()
+{
+    m_fromNewerVersion = false;
+    m_hasDamagedPicture = false;
 }
 
 bool Document::needsNewerVersion() const

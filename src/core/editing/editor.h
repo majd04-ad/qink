@@ -66,7 +66,8 @@ public:
     // Puts the shown selection back onto its page, below everything else.
     void sendSelectionToBack();
 
-    // Selections to paste: an image (at half its pixel size) or a text, at the page's top left.
+    // Selections to paste: an image (at half its pixel size, made smaller past Image::MaxPixels) or
+    // a text, at the page's top left.
     static Selection imageSelection(const QImage &image);
     static Selection textSelection(const QString &text);
 

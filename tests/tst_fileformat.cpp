@@ -2416,8 +2416,6 @@ void TestFileFormat::damagedContainersAreRefused_data()
     const QByteArray good = containerOf({mimetype, xml, picture});
     QTest::newRow("no document.xml") << containerOf({mimetype, picture});
     QTest::newRow("document.xml not XML") << containerOf({mimetype, {QStringLiteral("document.xml"), "not XML", true}, picture});
-    QTest::newRow("missing picture") << containerOf({mimetype, xml});
-    QTest::newRow("picture not decodable") << containerOf({mimetype, xml, {QStringLiteral("images/x.png"), "not a picture", false}});
     QTest::newRow("other mimetype") << containerOf({{QStringLiteral("mimetype"), "application/vnd.oasis.opendocument.text", false}, xml, picture});
     QTest::newRow("truncated") << good.left(good.size() / 2);
 }
@@ -2478,8 +2476,7 @@ void TestFileFormat::sameEntryNamedTwiceIsReadOnce()
     QCOMPARE(static_cast<const void *>(imageAt(doc, 0)->m_data.constData()), static_cast<const void *>(imageAt(doc, 1)->m_data.constData()));
 }
 
-// A picture with no pixels, as an older file with broken picture data opens with, is left out when
-// saving: it shows nothing, and written it would make a file that does not open.
+// A picture with nothing in it is none, in a file or in the document.
 void TestFileFormat::emptyPictureIsLeftOut()
 {
     const QByteArray xml =
@@ -2491,7 +2488,8 @@ void TestFileFormat::emptyPictureIsLeftOut()
     QVERIFY(writeFile(fileName, QInkDoc::gzipCompress(xml)));
     Document doc;
     QVERIFY(doc.loadQInk(fileName));
-    QCOMPARE(doc.pages.at(0).elements().size(), size_t(2));
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(1));
+    doc.pages.edit(0).appendElement(QInkDoc::Image(QPointF(0, 0)).clone());
     QVERIFY(doc.saveQInk(fileName));
     Document reloaded;
     QVERIFY(reloaded.loadQInk(fileName));

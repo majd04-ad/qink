@@ -130,7 +130,9 @@ The status bar at the bottom shows, from left to right: a hint while you select 
 
 **Files**
 
-QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture and each PDF is a file of its own beside them, kept exactly as it came in and stored once, however often you paste it or however many pages show it. QInk opens `.qink` files saved by older versions, and saves them in the new form. It opens MrWriter's `.moj` files too, but never writes them: the first Save asks for a name for the `.qink` file.
+QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture and each PDF is a file of its own beside them, kept exactly as it came in (a very large picture is made smaller, see below) and stored once, however often you paste it or however many pages show it. QInk opens `.qink` files saved by older versions, and saves them in the new form. It opens MrWriter's `.moj` files too, but never writes them: the first Save asks for a name for the `.qink` file.
+
+A picture may have up to 67 million pixels, such as 8,192 × 8,192. A larger one is made smaller when you add it, and QInk says so. If a picture in a file is missing, damaged or of a kind QInk does not read, the document opens all the same: a crossed frame is in the picture's place, QInk names the pages, and saving keeps what the file has of the picture. If a picture's part of the file is damaged, <b>Save</b> asks for a new name, so that the damaged file stays as it is.
 
 <b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front. QInk 0.3 and older cannot open files saved by this version; QInk 0.4 opens them with a warning and shows their text in its default font.
 
@@ -154,7 +156,7 @@ QInk draws the PDF pages you look at on the side, so that writing and scrolling 
 
 Exporting, to PDF or to Xournal++, never holds the window up either: an export that takes a while shows how far it has come, and <b>Cancel</b> stops it and leaves no file, and any file of that name as it was. While a document is exported, its window waits for it.
 
-A Xournal++ document drawn on a PDF opens with its PDF if the PDF is where the document says, or beside the document under the same name; otherwise those pages come in blank, and QInk says so. Exporting to Xournal++ writes the PDF beside the `.xopp` file, as `<name>.xopp.bg.pdf`, where Xournal++ looks for it. Xournal++ shows one PDF a document: the pages of any other PDF are saved as pictures of their pages, and QInk says so.
+A Xournal++ document drawn on a PDF opens with its PDF if the PDF is where the document says, or beside the document under the same name. If that is outside the document's folder, QInk shows you where and asks before it uses the PDF, since a document somebody sent you could name any PDF of yours. Without the PDF those pages come in blank, and QInk says so. Exporting to Xournal++ writes the PDF beside the `.xopp` file, as `<name>.xopp.bg.pdf`, where Xournal++ looks for it. Xournal++ shows one PDF a document: the pages of any other PDF are saved as pictures of their pages, and QInk says so.
 
 **Unsaved work is kept**
 

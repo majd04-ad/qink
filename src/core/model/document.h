@@ -59,6 +59,15 @@ public:
     // number, or an element or entry was passed over. Until it is saved as a file of this version.
     bool isFromNewerVersion() const;
     void setFromNewerVersion(bool fromNewer);
+    // The pages, from 1, with a picture that could not be read: placeholders are shown.
+    std::vector<size_t> pagesWithUnreadablePictures() const;
+    // True after loadQInk read a file with the data of a picture in it that is damaged, so that not
+    // even the data can be kept.
+    bool hasDamagedPicture() const;
+    // Saving over the file it was read from would lose something the file holds: what this version
+    // does not know, or a damaged picture. Until it is saved as a file of its own (savedAsOwn()).
+    bool wouldLoseBySaving() const;
+    void savedAsOwn();
     // True after loadQInk refused a file that asks for a reader of a higher version (readversion).
     bool needsNewerVersion() const;
     // Saves it as a ZIP container: mimetype, document.xml, each picture once in images/ and each
@@ -70,25 +79,28 @@ public:
     std::optional<QByteArray> qinkFileData(PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr, LoadProgress *progress = nullptr) const;
 
     // The XML of a QInk document, as in a .qink file's document.xml; empty if it could not be
-    // written. Without pictures, each picture is written in it (base64), as on the clipboard;
-    // with it, each is named (<image src="images/...">) and its data added to pictures once. A
-    // picture with no pixels is left out. Reading it replaces the pages (not the name or path),
-    // or, for XML QInk cannot read, changes nothing and returns false. A named picture is read
-    // through entries; without them, or if a picture is missing or cannot be decoded, reading
-    // fails. source names it in messages. A page showing a PDF names its entry (pdfs/...) and page
+    // written, as when a picture cannot be encoded. Without pictures, each picture is written in it
+    // (base64), as on the clipboard; with it, each is named (<image src="images/...">) and its data
+    // added to pictures once, and what their pixels take to pixels, if given. Reading it replaces the
+    // pages (not the name or path), or, for XML QInk cannot read, changes nothing and returns false.
+    // A named picture is read through entries; one that is missing or cannot be shown is kept as a
+    // placeholder (Image::isPlaceholder()). source names it in messages. A page showing a PDF names its entry (pdfs/...) and page
     // in its <background>; with pdfs, each PDF is added to them once. Reading opens each PDF named
     // once, through entries, asking prompt for a password it needs; a PDF missing, damaged, without
     // the page named or whose password is not given makes reading fail. Without pdfs, each PDF is
     // written in it once (<pdf name="pdfs/...">, base64), before the pages, as on the clipboard;
     // a PDF known already (known) is used as it is, neither read nor asked about. Writing is
-    // reported through progress, page by page, and gives an empty XML once it is cancelled.
-    QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr, LoadProgress *progress = nullptr) const;
+    // reported through progress, page by page, and gives an empty XML once it is cancelled. How large a
+    // document is read is decided by gate, which knows the XML's size already; without one, by
+    // progress (SizeLimit).
+    QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr, LoadProgress *progress = nullptr, qint64 *pixels = nullptr) const;
     bool fromQInkXml(const QByteArray &xml,
                      const QString &source = QString(),
                      const EntryLookup &entries = {},
                      const Pdf::PasswordPrompt &prompt = {},
                      const PdfLookup &known = {},
-                     LoadProgress *progress = nullptr);
+                     LoadProgress *progress = nullptr,
+                     SizeLimit::Gate *gate = nullptr);
 
     // The document's name, as shown: its file's name without the last suffix; empty for a document
     // never saved.
@@ -113,6 +125,7 @@ private:
     bool m_documentChanged = false;
     bool m_fromNewerVersion = false;
     bool m_needsNewerVersion = false;
+    bool m_hasDamagedPicture = false;
 
     QString m_path;
     QString m_file; // its name in that folder

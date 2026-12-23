@@ -90,11 +90,31 @@ Gate::Gate(LoadProgress *progress)
 
 bool Gate::allow(const Size &size)
 {
+    const std::lock_guard lock(m_mutex);
+    m_size = size;
+    return allowed();
+}
+
+bool Gate::add(const Size &more)
+{
+    const std::lock_guard lock(m_mutex);
+    m_added = {m_added.xml + more.xml, m_added.other + more.other, m_added.pixels + more.pixels};
+    return allowed();
+}
+
+bool Gate::allowed()
+{
+    if (m_stopped) {
+        return false; // answered on another thread: not asked again
+    }
+    const Size size{m_size.xml + m_added.xml, m_size.other + m_added.other, m_size.pixels + m_added.pixels};
+    m_stopped = true; // unless it goes on
     if (m_progress) {
         m_progress->measured = size;
     }
     switch (verdict(size)) {
     case Verdict::Open:
+        m_stopped = false;
         return true;
     case Verdict::Stop:
         if (m_progress) {
@@ -105,6 +125,7 @@ bool Gate::allow(const Size &size)
         break;
     }
     if (m_asked) {
+        m_stopped = false;
         return true;
     }
     if (!m_progress) {
@@ -115,6 +136,7 @@ bool Gate::allow(const Size &size)
         m_progress->cancel();
         return false;
     }
+    m_stopped = false;
     return true;
 }
 

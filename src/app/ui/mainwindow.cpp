@@ -171,6 +171,9 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     // What another QInk copies can be pasted here too.
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &MainWindow::updateEditActions);
     connect(m_mainWidget, &Widget::statusTextChanged, &m_statusStatus, &QLabel::setText);
+    // Said once the drop is over: until then the program dragged from waits.
+    connect(m_mainWidget, &Widget::pictureUnreadable, this, &MainWindow::showPictureUnreadable, Qt::QueuedConnection);
+    connect(m_mainWidget, &Widget::pictureMadeSmaller, this, &MainWindow::showPictureMadeSmaller, Qt::QueuedConnection);
     // Page adds and removals, and their undo and redo, all go through the undo stack.
     connect(&m_mainWidget->editor().undoStack(), &QUndoStack::indexChanged, this, &MainWindow::updatePageActions);
 
@@ -1111,7 +1114,7 @@ QString MainWindow::askForFileName()
     QFileInfo proposed(
         document.fileName().isEmpty()
             ? QDir::home().filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd'-Note-'HH-mm")) + QInkSuffix)
-            : QDir(document.path()).filePath((document.isFromNewerVersion() ? tr("%1 copy").arg(document.docName()) : document.docName()) + QInkSuffix));
+            : QDir(document.path()).filePath((document.wouldLoseBySaving() ? tr("%1 copy").arg(document.docName()) : document.docName()) + QInkSuffix));
     while (true) {
         QFileDialog dialog(this, tr("Save"), proposed.absolutePath(), tr("QInk Files (*.qink)"));
         dialog.setAcceptMode(QFileDialog::AcceptSave);
@@ -1171,7 +1174,7 @@ void MainWindow::saveFinished(const QString &fileName, bool ok, bool shown, bool
     if (shown && ok) {
         m_goodFile = fileName;
         m_fileState = state;
-        m_mainWidget->editor().document().setFromNewerVersion(false); // the file is this version's
+        m_mainWidget->editor().document().savedAsOwn(); // the file holds what the window does
         forgetRestored();
     } else if (shown && !m_autosave->isSaving()) {
         // A later save that worked named it; the last one failed or was cancelled: the name before
@@ -1232,9 +1235,10 @@ bool MainWindow::saveFile(SaveWait wait)
     if (!isQInkFile(fileName)) {
         return saveFileAs(wait);
     }
-    // Nor is a newer QInk's file saved over: what this version does not know would be gone from it.
-    // Once a save of this version's own is under way, Save goes there.
-    if (m_mainWidget->editor().document().isFromNewerVersion() && !m_autosave->isSaving()) {
+    // Nor is a file saved over that holds more than the window: what this version does not know, or
+    // what is left of a damaged picture, would be gone. Once a save of its own is under way, Save goes
+    // there.
+    if (m_mainWidget->editor().document().wouldLoseBySaving() && !m_autosave->isSaving()) {
         return saveFileAs(wait);
     }
     if (fileChangedOnDisk()) {
@@ -1712,6 +1716,12 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
             break;
         case XoppLoss::PdfUnreadable:
             lines.append(tr("PDF backgrounds: the PDF could not be read, or lacks those pages, so those pages are blank."));
+            break;
+        case XoppLoss::PdfNotTaken:
+            lines.append(tr("PDF backgrounds: the PDF in another folder was not used, so those pages are blank."));
+            break;
+        case XoppLoss::ImageMadeSmaller:
+            lines.append(tr("Very large images: made smaller."));
             break;
         }
     }
@@ -2465,6 +2475,8 @@ void MainWindow::showDocument(QInkDoc::Document document,
 {
     discardIfAsked();
     const bool fromNewerVersion = document.isFromNewerVersion();
+    const std::vector<size_t> unreadable = document.pagesWithUnreadablePictures();
+    const bool damaged = document.hasDamagedPicture();
     m_mainWidget->setDocument(std::move(document));
     m_fileState = state;
     m_autosave->documentShown(file);
@@ -2472,6 +2484,9 @@ void MainWindow::showDocument(QInkDoc::Document document,
     modified();
     if (fromNewerVersion) {
         warnAboutNewerVersion();
+    }
+    if (!unreadable.empty()) {
+        warnAboutUnreadablePictures(unreadable, damaged);
     }
     tellXoppLosses(tr("Imported with changes"), tr("Some of this Xournal++ document could not be imported as it was:"), losses);
 }
@@ -2483,6 +2498,44 @@ void MainWindow::warnAboutNewerVersion()
                          tr("This file was saved by a newer version of QInk, or holds something this version does not know. "
                             "Parts of it may not be shown, and a file saved by this version will not have them. "
                             "So that the file keeps them, Save asks for another name."));
+}
+
+void MainWindow::warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged)
+{
+    constexpr size_t MostNamed = 10;
+    QStringList numbers;
+    for (size_t i = 0; i < std::min(pages.size(), MostNamed); ++i) {
+        numbers << QString::number(pages[i]);
+    }
+    QString list = numbers.join(QStringLiteral(", "));
+    if (pages.size() > MostNamed) {
+        list += QStringLiteral(", …");
+    }
+    QMessageBox::warning(this,
+                         tr("Pictures Not Shown"),
+                         tr("Pictures on these pages cannot be shown: %1. They are missing, damaged, or of a kind or size QInk does not read. "
+                            "Crossed frames are in their places.")
+                                 .arg(list)
+                             + u' '
+                             + (damaged ? tr("So that the file keeps what is left of them, Save asks for another name.")
+                                        : tr("What the file holds of them stays in it when you save.")));
+}
+
+void MainWindow::showPictureUnreadable(const QString &name)
+{
+    QMessageBox::warning(this,
+                         tr("Picture Not Added"),
+                         name.isEmpty() ? tr("The picture could not be read.") : tr("%1 could not be read as a picture.").arg(name));
+}
+
+void MainWindow::showPictureMadeSmaller(QSize from, QSize to)
+{
+    const QLocale locale;
+    QMessageBox::information(
+        this,
+        tr("Picture Made Smaller"),
+        tr("The picture is larger than QInk keeps, so it was made smaller: from %1 × %2 to %3 × %4 pixels.")
+            .arg(locale.toString(from.width()), locale.toString(from.height()), locale.toString(to.width()), locale.toString(to.height())));
 }
 
 Widget::Tool MainWindow::currentTool()

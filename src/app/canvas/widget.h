@@ -283,6 +283,10 @@ signals:
     // Something was copied or cut into the clipboard, which all windows share.
     void clipboardChanged();
     void statusTextChanged(const QString &text);
+    // A picture pasted or dropped was not added, as it cannot be read (name: its file's, if any); or
+    // it was, made smaller to what a document holds.
+    void pictureUnreadable(const QString &name);
+    void pictureMadeSmaller(QSize from, QSize to);
     // The text being written changed: a key, or the editor opened or closed.
     void unsavedTextChanged();
     // A gesture that leaves the state as it was, as erasing does, ended.

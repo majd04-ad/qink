@@ -244,6 +244,9 @@ private Q_SLOTS:
     void importFindsThePdfWhereNamed();
     void importFindsThePdfBeside();
     void importFindsAnAttachedPdf();
+    void importAsksBeforeTakingAPdfFromElsewhere_data();
+    void importAsksBeforeTakingAPdfFromElsewhere();
+    void importDoesNotLookOnTheNetwork();
     void importWithoutThePdfIsBlank();
     void pagenoWithSuffixIsRead();
     void importAsksThePdfsPassword();
@@ -301,6 +304,7 @@ private Q_SLOTS:
     void cleanup();
     void largeXoppAsks();
     void tooLargeXoppStopsWhileUnpacking();
+    void xoppPdfBackgroundCounts_data();
     void xoppPdfBackgroundCounts();
     void largePlainXoppAsks();
     void exportStopsPastLimitWhenAsked();
@@ -1536,6 +1540,102 @@ void TestXopp::importFindsThePdfBeside()
     QVERIFY(doc.pages[0].hasPdf());
 }
 
+void TestXopp::importAsksBeforeTakingAPdfFromElsewhere_data()
+{
+    QTest::addColumn<QString>("named"); // HOME: the folder all is in
+    QTest::addColumn<QString>("domain");
+    QTest::newRow("by its whole path") << QStringLiteral("HOME/Documents/payroll.pdf") << QStringLiteral("absolute");
+    QTest::newRow("out of the folder") << QStringLiteral("../Documents/payroll.pdf") << QStringLiteral("absolute");
+    QTest::newRow("in and out of the folder") << QStringLiteral("HOME/Downloads/../Documents/payroll.pdf") << QStringLiteral("absolute");
+    QTest::newRow("a folder of a like name") << QStringLiteral("HOME/Downloads2/payroll.pdf") << QStringLiteral("absolute");
+    QTest::newRow("attached, out of a folder") << QStringLiteral("x/../../Documents/payroll.pdf") << QStringLiteral("attach");
+#ifdef Q_OS_UNIX
+    QTest::newRow("by a link") << QStringLiteral("link.pdf") << QStringLiteral("absolute");
+#endif
+}
+
+// What a file from somebody else names may be any PDF of the user's, and all of it would go into
+// what they save and send back: it is taken only if they say so, seeing which it is.
+void TestXopp::importAsksBeforeTakingAPdfFromElsewhere()
+{
+    QFETCH(QString, named);
+    QFETCH(QString, domain);
+    QTemporaryDir home;
+    for (const QString &folder : {QStringLiteral("Documents"), QStringLiteral("Downloads2"), QStringLiteral("Downloads/homework.xopp.x")}) {
+        QVERIFY(QDir(home.path()).mkpath(folder));
+    }
+    const QString file =
+        QFileInfo(home.filePath(named.contains(u"Downloads2") ? QStringLiteral("Downloads2/payroll.pdf") : QStringLiteral("Documents/payroll.pdf")))
+            .absoluteFilePath();
+    const QByteArray data = writePdf(file);
+    const QString canonical = QFileInfo(file).canonicalFilePath();
+#ifdef Q_OS_UNIX
+    QVERIFY(QFile::link(file, home.filePath(QStringLiteral("Downloads/link.pdf"))));
+#endif
+    named.replace(QStringLiteral("HOME"), home.path());
+    const QString xopp = home.filePath(QStringLiteral("Downloads/homework.xopp"));
+    QFile out(xopp);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    out.write(xournal(pdfPage("<background type=\"pdf\" domain=\"" + domain.toUtf8() + "\" filename=\"" + named.toUtf8() + "\" pageno=\"1\"/>")));
+    out.close();
+
+    const auto load = [&xopp](Document &doc, XoppLosses &losses, QInkDoc::LoadProgress *progress) {
+        return QInkDoc::loadXopp(doc, xopp, losses, {}, progress);
+    };
+    for (const bool use : {false, true}) {
+        QStringList asked;
+        QInkDoc::LoadProgress progress;
+        progress.askToUsePdf = [&asked, use](const QString &path) {
+            asked << path;
+            return use;
+        };
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(load(doc, losses, &progress));
+        QCOMPARE(asked, QStringList{canonical});
+        QCOMPARE(doc.pages[0].hasPdf(), use);
+        QCOMPARE(losses, use ? XoppLosses() : XoppLosses({XoppLoss::PdfNotTaken}));
+    }
+    // With nobody to ask it is not taken.
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(load(doc, losses, nullptr));
+    QVERIFY(!doc.pages[0].hasPdf());
+    // Not taken, the one of its name beside the .xopp is, which came with it.
+    if (!named.endsWith(QStringLiteral("link.pdf"))) {
+        QVERIFY(QFile::copy(file, home.filePath(QStringLiteral("Downloads/payroll.pdf"))));
+        losses.clear();
+        QVERIFY(load(doc, losses, nullptr));
+        QVERIFY(doc.pages[0].hasPdf());
+        QCOMPARE(losses, XoppLosses());
+    }
+}
+
+// On Windows, only looking for a file on another computer sends that computer the user's login:
+// the user is asked first, whether it is there or not.
+void TestXopp::importDoesNotLookOnTheNetwork()
+{
+    for (const QByteArray &named : {QByteArray("//192.0.2.1/share/x.pdf"),
+#ifdef Q_OS_WIN
+                                    QByteArray("\\\\192.0.2.1\\share\\x.pdf")
+#endif
+         }) {
+        QTemporaryDir dir;
+        const QString xopp = writeFile(dir, xournal(pdfPage("<background type=\"pdf\" domain=\"absolute\" filename=\"" + named + "\" pageno=\"1\"/>")));
+        QStringList asked;
+        QInkDoc::LoadProgress progress;
+        progress.askToUsePdf = [&asked](const QString &path) {
+            asked << path;
+            return false;
+        };
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(QInkDoc::loadXopp(doc, xopp, losses, {}, &progress));
+        QCOMPARE(asked, QStringList{QStringLiteral("//192.0.2.1/share/x.pdf")});
+        QCOMPARE(losses, XoppLosses({XoppLoss::PdfNotTaken}));
+    }
+}
+
 // Attached, as Xournal++ writes it: <file>.xopp.bg.pdf.
 void TestXopp::importFindsAnAttachedPdf()
 {
@@ -1815,12 +1915,22 @@ void TestXopp::tooLargeXoppStopsWhileUnpacking()
     QVERIFY(progress.measured->xml < xml.size() / 2);
 }
 
-// The PDF an .xopp's pages lie on counts in its one estimate, before its pages are read.
+void TestXopp::xoppPdfBackgroundCounts_data()
+{
+    QTest::addColumn<QByteArray>("background");
+    QTest::newRow("as Xournal++ writes it") << QByteArray(R"(<background type="pdf" domain="attach" filename="bg.pdf" pageno="2"/>)");
+    QTest::newRow("a reference in it") << QByteArray(R"(<background type="&#112;df" domain="attach" filename="bg.pdf" pageno="2"/>)");
+    QTest::newRow("a > before it") << QByteArray(R"(<background name="a>b" type="pdf" domain="attach" filename="bg.pdf" pageno="2"/>)");
+}
+
+// The PDF an .xopp's pages lie on counts in its one estimate, before it is read, however the file
+// spells it.
 void TestXopp::xoppPdfBackgroundCounts()
 {
+    QFETCH(QByteArray, background);
     QTemporaryDir dir;
     const QByteArray pdf = writePdf(dir.filePath(QStringLiteral("note.xopp.bg.pdf")));
-    const QByteArray xml = xournal(pdfPage(R"(<background type="pdf" domain="attach" filename="bg.pdf" pageno="2"/>)"));
+    const QByteArray xml = xournal(pdfPage(background));
     const QString fileName = writeFile(dir, xml);
     // The XML alone is within the stop; with its PDF it is past it.
     SizeLimit::setMachineMemoryForTests(2 * (SizeLimit::XmlFactor * xml.size() + pdf.size() / 2));

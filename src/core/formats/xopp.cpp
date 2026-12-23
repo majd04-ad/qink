@@ -231,17 +231,25 @@ void readText(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
 }
 
 // An image, or a LaTeX formula stored as a picture, filling the box given by its attributes.
-void readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, bool latex)
+// False if its pixels are more than the user, or the machine, allows.
+bool readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, SizeLimit::Gate &gate, bool latex)
 {
     const QXmlStreamAttributes attributes = reader.attributes();
     const QRectF box(QPointF(number(attributes.value(QLatin1String("left"))), number(attributes.value(QLatin1String("top")))),
                      QPointF(number(attributes.value(QLatin1String("right"))), number(attributes.value(QLatin1String("bottom")))));
     const QByteArray data = QByteArray::fromBase64(reader.readElementText().toLatin1());
+    if (!gate.add({0, 0, Image::pixelBytes(data)})) {
+        return false;
+    }
     Image image(box.topLeft());
     // A box without an area would make an image that can be neither seen nor chosen.
-    if (box.width() == 0 || box.height() == 0 || !image.loadFromData(data)) {
+    const Image::Loaded loaded = box.width() == 0 || box.height() == 0 ? Image::Loaded::No : image.loadFitted(data);
+    if (loaded == Image::Loaded::No) {
         losses.insert(latex ? XoppLoss::LatexLeftOut : XoppLoss::ImageLeftOut);
-        return;
+        return true;
+    }
+    if (loaded == Image::Loaded::MadeSmaller) {
+        losses.insert(XoppLoss::ImageMadeSmaller);
     }
     if (latex) {
         losses.insert(XoppLoss::LatexPicture);
@@ -249,6 +257,7 @@ void readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, bool la
     const QImage &picture = image.m_image;
     image.m_transform = QTransform(box.width() / picture.width(), 0, 0, box.height() / picture.height(), box.left(), box.top());
     page.appendElement(image.clone());
+    return true;
 }
 
 // The PDF a document's pages are drawn on: named by the first PDF page, as Xournal++ writes it.
@@ -288,8 +297,8 @@ void readBackground(QXmlStreamReader &reader, Page &page, size_t pageIndex, Xopp
 }
 
 // Reads a page onto pages, whose first is the file's page firstPage (counted from 0); false if it
-// has no usable size.
-bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPage, XoppLosses &losses, PdfBackgrounds &pdfs)
+// has no usable size, or reading is to stop.
+bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPage, XoppLosses &losses, PdfBackgrounds &pdfs, SizeLimit::Gate &gate)
 {
     Page page;
     page.setWidth(number(reader.attributes().value(QLatin1String("width"))));
@@ -310,10 +319,10 @@ bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPa
                     readStroke(reader, page, losses);
                 } else if (reader.name() == u"text") {
                     readText(reader, page, losses);
-                } else if (reader.name() == u"image") {
-                    readImage(reader, page, losses, false);
-                } else if (reader.name() == u"teximage") {
-                    readImage(reader, page, losses, true);
+                } else if (reader.name() == u"image" || reader.name() == u"teximage") {
+                    if (!readImage(reader, page, losses, gate, reader.name() == u"teximage")) {
+                        return false;
+                    }
                 } else {
                     reader.skipCurrentElement();
                 }
@@ -345,6 +354,7 @@ struct XoppPiece {
 bool readXoppPiece(const XmlPieces::Piece &piece,
                    const QXmlStreamNamespaceDeclarations &namespaces,
                    XoppPiece &read,
+                   SizeLimit::Gate &gate,
                    const std::atomic_bool &stop,
                    std::atomic<qint64> &done)
 {
@@ -363,7 +373,7 @@ bool readXoppPiece(const XmlPieces::Piece &piece,
         const qint64 offset = std::min<qint64>(reader.characterOffset(), piece.bytes.size());
         done += offset - counted;
         counted = offset;
-        if (!readPage(reader, read.pages, 0, read.losses, read.pdfs)) {
+        if (!readPage(reader, read.pages, 0, read.losses, read.pdfs, gate)) {
             return false;
         }
     }
@@ -377,7 +387,8 @@ bool readXoppPiece(const XmlPieces::Piece &piece,
 
 // The pages of xml read on threads, a piece of pages each, onto pages, losses and pdfs: true or
 // false as read, std::nullopt where the XML is to be read on one thread (small, or unusual).
-std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pages, XoppLosses &losses, PdfBackgrounds &pdfs, LoadProgress *progress)
+std::optional<bool>
+importOnThreads(const QByteArray &xml, std::vector<Page> &pages, XoppLosses &losses, PdfBackgrounds &pdfs, SizeLimit::Gate &gate, LoadProgress *progress)
 {
     if (!ReadThreads::enabled()) {
         return std::nullopt;
@@ -415,7 +426,7 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
     const bool all = ReadThreads::run(
         read.size(),
         [&](size_t i, const std::atomic_bool &stop) {
-            return readXoppPiece(cut.pieces[i], namespaces, read[i], stop, done);
+            return readXoppPiece(cut.pieces[i], namespaces, read[i], gate, stop, done);
         },
         [&] {
             return static_cast<qreal>(done.load()) / total;
@@ -441,32 +452,61 @@ std::optional<bool> importOnThreads(const QByteArray &xml, std::vector<Page> &pa
     return true;
 }
 
+// A place the PDF of a .xopp may be.
+struct PdfCandidate {
+    QString path;
+    bool elsewhere; // not in the .xopp's folder nor below it: only the user can say it may be taken
+};
+
+// Whether path is on another computer: only looking for it would send this one's name and login
+// there, on Windows.
+bool isOnNetwork(const QString &path)
+{
+    return path.startsWith(u"//") || path.startsWith(u"\\\\");
+}
+
+// Whether path is in folder or below it, links followed.
+bool isWithin(const QString &path, const QString &folder)
+{
+    const QString file = QFileInfo(path).canonicalFilePath(); // empty if there is none
+    QString inside = QFileInfo(folder).canonicalFilePath();
+    if (!inside.endsWith(u'/')) {
+        inside += u'/';
+    }
+    return !file.isEmpty() && file.startsWith(inside);
+}
+
 // Where to look for the PDF a .xopp names: where it names it (attached: beside it, as
 // <file>.<name>), then beside it under the PDF's own name, as when both came from another computer.
-QStringList pdfCandidates(const QString &xopp, const PdfBackgrounds &pdfs)
+QList<PdfCandidate> pdfCandidates(const QString &xopp, const PdfBackgrounds &pdfs)
 {
     const QString folder = QFileInfo(xopp).absolutePath();
-    QStringList candidates;
-    if (pdfs.domain == u"attach") {
-        candidates.append(xopp + QLatin1Char('.') + pdfs.fileName);
-    } else {
-        const QString named = QDir::fromNativeSeparators(pdfs.fileName);
-        candidates.append(QFileInfo(named).isRelative() ? folder + QLatin1Char('/') + named : named);
-    }
-    const QString beside = folder + QLatin1Char('/') + QFileInfo(QDir::fromNativeSeparators(pdfs.fileName)).fileName();
-    if (!candidates.contains(beside)) {
-        candidates.append(beside);
+    const QString name = QDir::fromNativeSeparators(pdfs.fileName);
+    const QString beside = folder + QLatin1Char('/') + QFileInfo(name).fileName();
+    const QString named = pdfs.domain == u"attach" ? xopp + QLatin1Char('.') + name : QFileInfo(name).isRelative() ? folder + QLatin1Char('/') + name : name;
+    QList<PdfCandidate> candidates;
+    const QStringList paths = named == beside ? QStringList{named} : QStringList{named, beside};
+    for (const QString &path : paths) {
+        if (isOnNetwork(path) && !path.startsWith(folder + QLatin1Char('/'))) {
+            candidates.append({path, true}); // not even looked for
+        } else if (QFileInfo(path).isFile()) {
+            const bool elsewhere = !isWithin(path, folder);
+            candidates.append({elsewhere ? QFileInfo(path).canonicalFilePath() : path, elsewhere}); // the file itself, not a link to it
+        }
     }
     return candidates;
 }
 
 // Puts the PDF under the pages drawn on it; pages whose PDF is not found, cannot be read or lacks
-// their page stay blank (a loss of either kind). False if the user cancelled its password.
+// their page stay blank (a loss of either kind). One outside the .xopp's folder is taken only if the
+// user says so: it goes into the document, whole, and a file from somebody else may name any PDF of
+// the user's. False if the user cancelled its password, or it is more than gate allows.
 bool placePdf(Document &imported,
               const QString &xopp,
               const PdfBackgrounds &pdfs,
               XoppLosses &losses,
               const Pdf::PasswordPrompt &prompt,
+              SizeLimit::Gate &gate,
               LoadProgress *progress)
 {
     if (pdfs.pages.empty()) {
@@ -474,13 +514,27 @@ bool placePdf(Document &imported,
     }
     Pdf::OpenedFile opened;
     bool found = false; // a file is where the PDF should be
+    bool declined = false;
     if (pdfs.named && !pdfs.fileName.isEmpty()) {
-        for (const QString &candidate : pdfCandidates(xopp, pdfs)) {
-            if (!QFileInfo(candidate).isFile()) {
+        const QList<PdfCandidate> candidates = pdfCandidates(xopp, pdfs);
+        for (const PdfCandidate &candidate : candidates) {
+            if (candidate.elsewhere && !(progress && progress->askToUsePdf && progress->askToUsePdf(candidate.path))) {
+                if (progress && progress->cancelled()) {
+                    return false;
+                }
+                declined = true;
+                continue;
+            }
+            const QFileInfo info(candidate.path);
+            if (!info.isFile()) {
                 continue;
             }
             found = true;
-            opened = Pdf::openFile(candidate, prompt, progress);
+            // Where it is really opened: nothing the file says keeps it from being counted.
+            if (!gate.add({0, info.size(), 0})) {
+                return false;
+            }
+            opened = Pdf::openFile(candidate.path, prompt, progress);
             if (opened.cancelled) {
                 return false;
             }
@@ -497,7 +551,7 @@ bool placePdf(Document &imported,
         if (opened.source && pdfPage >= 0 && pdfPage < int(opened.pageSizes.size())) {
             imported.pages.edit(pageIndex).setPdf(opened.source, pdfPage);
         } else {
-            losses.insert(found ? XoppLoss::PdfUnreadable : XoppLoss::PdfBackground);
+            losses.insert(found ? XoppLoss::PdfUnreadable : declined ? XoppLoss::PdfNotTaken : XoppLoss::PdfBackground);
         }
     }
     return true;
@@ -688,7 +742,8 @@ Drawing drawingOf(const Image &image)
     const QTransform &transform = image.m_transform;
     const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
     const qreal pixelsPerPoint = 1.0 / std::sqrt(std::abs(transform.determinant()));
-    const QSize size(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint));
+    // Within what a document holds, and so what QInk reads again.
+    const QSize size = Image::fittedSize(QSize(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint)));
     return {size,
             transform * QTransform::fromTranslate(-box.left(), -box.top()) * QTransform::fromScale(size.width() / box.width(), size.height() / box.height())};
 }
@@ -719,9 +774,16 @@ struct PngCache {
     QHash<Look, QByteArray> pngs;
 };
 
-void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = nullptr)
+// What writing the pictures comes to.
+struct WrittenPictures {
+    qint64 pixels = 0; // the memory they take read again, each showing its own
+    bool leftOut = false; // one could not be written
+};
+
+void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &written, PngCache *cache = nullptr)
 {
     if (image.m_image.isNull()) {
+        written.leftOut |= image.isPlaceholder();
         return;
     }
     const QRectF box = image.m_transform.mapRect(QRectF(image.m_image.rect()));
@@ -751,6 +813,12 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     if (cache && --*left == 0) {
         cache->pngs.remove(look); // its last showing
     }
+    if (png.isEmpty()) {
+        written.leftOut = true;
+        return;
+    }
+    const QSize shown = isUpright(image.m_transform) ? image.m_image.size() : drawingOf(image).size;
+    written.pixels += qint64(shown.width()) * shown.height() * image.m_image.depth() / 8;
 
     writer.writeStartElement(QStringLiteral("image"));
     writer.writeAttribute(QStringLiteral("left"), decimal(box.left()));
@@ -759,51 +827,6 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, PngCache *cache = 
     writer.writeAttribute(QStringLiteral("bottom"), decimal(box.bottom()));
     writer.writeCharacters(QLatin1StringView(png));
     writer.writeEndElement();
-}
-
-// The size of the PDF the pages lie on, found as placePdf will find it, before the pages are read:
-// the first <background type="pdf"> is looked for in the bytes, not by reading the XML through.
-qint64 pdfBackgroundSize(const QByteArray &xml, const QString &xopp)
-{
-    static const QRegularExpression pdfType(QStringLiteral(R"(\stype\s*=\s*["']pdf["'])"));
-    qsizetype from = 0;
-    while (true) {
-        const qsizetype start = xml.indexOf("<background", from);
-        if (start < 0) {
-            return 0;
-        }
-        const qsizetype end = xml.indexOf('>', start);
-        if (end < 0) {
-            return 0;
-        }
-        from = end;
-        QByteArray element = xml.mid(start, end - start);
-        if (!pdfType.match(QString::fromUtf8(element)).hasMatch()) {
-            continue;
-        }
-        if (element.endsWith('/')) {
-            element.chop(1);
-        }
-        QXmlStreamReader reader(element + "/>");
-        if (!reader.readNextStartElement()) {
-            return 0;
-        }
-        const QXmlStreamAttributes attributes = reader.attributes();
-        PdfBackgrounds pdfs;
-        pdfs.named = true;
-        pdfs.domain = attributes.value(QLatin1String("domain")).toString();
-        pdfs.fileName = attributes.value(QLatin1String("filename")).toString();
-        if (pdfs.fileName.isEmpty()) {
-            return 0;
-        }
-        for (const QString &candidate : pdfCandidates(xopp, pdfs)) {
-            const QFileInfo info(candidate);
-            if (info.isFile()) {
-                return info.size();
-            }
-        }
-        return 0;
-    }
 }
 
 }
@@ -824,17 +847,13 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     if (XmlText::clean(*xml)) {
         found.insert(XoppLoss::ControlCharacters);
     }
-    // Its PDF too, in the one estimate, before the long reading of its pages.
-    if (const qint64 pdfSize = pdfBackgroundSize(*xml, fileName); pdfSize > 0 && !gate.allow({xml->size(), pdfSize})) {
-        return false;
-    }
     if (progress) {
         progress->report(1.0);
         progress->setPart(0.10, 0.95);
     }
     std::vector<Page> pages;
     PdfBackgrounds pdfs;
-    if (const std::optional<bool> threaded = importOnThreads(*xml, pages, found, pdfs, progress)) {
+    if (const std::optional<bool> threaded = importOnThreads(*xml, pages, found, pdfs, gate, progress)) {
         if (!*threaded) {
             qCDebug(lcDocument) << "Could not import" << fileName;
             return false;
@@ -857,7 +876,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
                         return false;
                     }
                 }
-                if (!readPage(reader, pages, 0, found, pdfs)) {
+                if (!readPage(reader, pages, 0, found, pdfs, gate)) {
                     return false;
                 }
             } else {
@@ -874,7 +893,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     if (progress) {
         progress->setPart(0.95, 1.0);
     }
-    if (!placePdf(imported, fileName, pdfs, found, prompt, progress)) {
+    if (!placePdf(imported, fileName, pdfs, found, prompt, gate, progress)) {
         return false;
     }
     if (progress) {
@@ -915,6 +934,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     bool attachedNamed = false;
     std::map<QString, std::unique_ptr<Pdf::Reader>> readers; // of the other PDFs, drawn as pictures
     PngCache pngs;
+    WrittenPictures written;
     for (const Page &page : document.pages) {
         for (const auto &element : page.elements()) {
             if (auto image = dynamic_cast<const Image *>(element.get())) {
@@ -970,7 +990,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             picture.m_image = reader->render(page.pdfPage(), QSize(qCeil(page.width() * PixelsPerPoint), qCeil(page.height() * PixelsPerPoint)));
             if (!picture.m_image.isNull()) {
                 picture.m_transform = QTransform::fromScale(page.width() / picture.m_image.width(), page.height() / picture.m_image.height());
-                writeImage(writer, picture);
+                writeImage(writer, picture, written);
             }
         }
         for (const auto &element : page.elements()) {
@@ -979,7 +999,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             } else if (auto text = dynamic_cast<const Text *>(element.get())) {
                 writeText(writer, *text, found);
             } else if (auto image = dynamic_cast<const Image *>(element.get())) {
-                writeImage(writer, *image, &pngs);
+                writeImage(writer, *image, written, &pngs);
             }
         }
         writer.writeEndElement(); // layer
@@ -991,9 +1011,12 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     if (writer.hasError()) {
         return false;
     }
+    if (written.leftOut) {
+        found.insert(XoppLoss::ImageLeftOut);
+    }
     // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF.
     if (progress) {
-        progress->measured = SizeLimit::Size{xml.size(), attached ? attached->data.size() : 0};
+        progress->measured = SizeLimit::Size{xml.size(), attached ? attached->data.size() : 0, written.pixels};
         if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop) {
             progress->stoppedForSize = true;
             return false;

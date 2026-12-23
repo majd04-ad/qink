@@ -26,19 +26,22 @@ enum class XoppLoss {
     Audio, // import: recordings linked to strokes or text, left out
     LatexPicture, // import: LaTeX formulas, which come in as pictures (their LaTeX is left out)
     LatexLeftOut, // import: LaTeX formulas stored in a form QInk cannot show, left out
-    ImageLeftOut, // import: images stored in a form QInk cannot read, such as zip attachments
+    ImageLeftOut, // import: images stored in a form QInk cannot read, such as zip attachments; export: placeholders
     UprightText, // export: rotated or stretched text, saved upright: Xournal++ 1.3 cannot turn text
     PdfAsPicture, // export: pages of a second PDF, saved as pictures: Xournal++ shows one PDF a document
     ControlCharacters, // import: characters XML cannot hold, left out or made line breaks (XmlText)
     PdfUnreadable, // import: pages drawn on a PDF found but damaged, or on a page it lacks, which come in blank
+    PdfNotTaken, // import: pages drawn on a PDF in another folder the user did not want taken, which come in blank
+    ImageMadeSmaller, // import: images larger than a document holds (Image::MaxPixels)
 };
 using XoppLosses = std::set<XoppLoss>;
 
 // Reads a Xournal++ document into document, merging each page's layers into one; see-through
 // highlighter strokes stay see-through. Returns false, leaving document as it was, if the file
 // cannot be read or is not a Xournal++ document. The document gets no name: it was imported.
-// A PDF the pages are drawn on is looked for where the file names it, then beside the file; its
-// password, if it has one, is asked of prompt; cancelled, nothing is imported (false).
+// A PDF the pages are drawn on is looked for where the file names it, then beside the file; one
+// outside the file's folder is taken only if progress's askToUsePdf says so. Its password, if it has one, is asked of prompt; cancelled, nothing is imported
+// (false).
 bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt = {}, LoadProgress *progress = nullptr);
 
 // Writes document as a Xournal++ document. Images that are rotated, flipped or stretched are saved

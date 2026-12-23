@@ -31,7 +31,7 @@ A `.qink` file is a ZIP archive ([ADR 0031](adr/0031-zip-container.md)):
 | --- | --- |
 | `mimetype` | `application/x-qink`, without a line break. The first entry, stored, with no extra field, so that the type stands at byte 30 of the file. |
 | `document.xml` | The pages. Must be there. |
-| `images/…` | A picture each, a PNG or JPEG file as it is. |
+| `images/…` | A picture each, a PNG or JPEG file as it is ([`image`](#image)). |
 | `pdfs/…` | A PDF each, as it is, password and all. |
 
 - Entries are **stored or deflated**, never encrypted, and their names are UTF-8. An entry packed
@@ -188,6 +188,16 @@ Why not the font string of Qt, as before: [ADR 0045](adr/0045-document-version-8
 | `matrix` | Places the picture, one of its pixels being 1 unit wide and high before the matrix. |
 
 The picture's own resolution and its EXIF orientation are not used: a photo's turn is in its matrix.
+
+A picture is a **PNG or JPEG** file, told by its first bytes, not by its name. It has at most
+67,108,864 pixels (8,192 × 8,192), and no side is longer than 65,500.
+
+A picture that breaks these rules, is cut short or cannot be decoded does not make the file
+unreadable. QInk shows a crossed frame in its place, as large as the picture's header says or else
+200 × 150, and writes its bytes back as they came. If they are neither PNG nor JPEG, the entry is
+named by its hash with no suffix. A picture that `src` names and the archive lacks is shown the same
+way, and its `src` is written again. An `image` with neither `src` nor data is passed over.
+Why: [ADR 0046](adr/0046-pictures-in-files.md).
 
 ## Without an archive
 

@@ -31,6 +31,7 @@
 #include <QScrollBar>
 #include <QTimer>
 #include <QTouchEvent>
+#include <QUrl>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -2371,7 +2372,15 @@ void Widget::pasteImage()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();
     if (mimeData->hasImage()) {
-        pasteSelection(QInkDoc::Editor::imageSelection(qvariant_cast<QImage>(mimeData->imageData())));
+        const QImage image = qvariant_cast<QImage>(mimeData->imageData());
+        if (image.isNull()) {
+            emit pictureUnreadable(QString());
+            return;
+        }
+        pasteSelection(QInkDoc::Editor::imageSelection(image));
+        if (!QInkDoc::Image::fits(image.size())) {
+            emit pictureMadeSmaller(image.size(), QInkDoc::Image::fittedSize(image.size()));
+        }
     }
 }
 
@@ -2536,6 +2545,38 @@ void Widget::dragLeaveEvent(QDragLeaveEvent *event)
     Q_UNUSED(event)
 }
 
+// The picture of a drop, lying at the page's origin: its one file, or the picture itself where there
+// is no file or it is none; std::nullopt if it cannot be read.
+static std::optional<QInkDoc::Image> droppedPicture(const QMimeData &data, std::optional<QSize> &madeSmallerFrom)
+{
+    constexpr qint64 LargestFile = qint64(512) << 20; // no picture of a size a document holds needs more
+    using Loaded = QInkDoc::Image::Loaded;
+    QInkDoc::Image image(QPointF(0, 0));
+    if (data.hasUrls() && data.urls().size() == 1) {
+        QFile file(data.urls().at(0).toLocalFile());
+        if (file.size() <= LargestFile && file.open(QIODevice::ReadOnly)) {
+            const QByteArray content = file.readAll();
+            const Loaded loaded = image.loadDropped(content); // a photo keeps its data, and is shown upright
+            if (loaded == Loaded::MadeSmaller) {
+                file.seek(0);
+                madeSmallerFrom = QImageReader(&file).size();
+            }
+            if (loaded != Loaded::No) {
+                return image;
+            }
+        }
+    }
+    const QImage pixels = data.hasImage() ? qvariant_cast<QImage>(data.imageData()) : QImage();
+    if (pixels.isNull()) {
+        return std::nullopt;
+    }
+    image.m_image = QInkDoc::Image::fitted(pixels);
+    if (!QInkDoc::Image::fits(pixels.size())) {
+        madeSmallerFrom = pixels.size();
+    }
+    return image;
+}
+
 void Widget::dropEvent(QDropEvent *event)
 {
     qCDebug(lcUi) << "Drop with formats" << event->mimeData()->formats();
@@ -2543,6 +2584,14 @@ void Widget::dropEvent(QDropEvent *event)
         return;
     }
     if (event->mimeData()->hasImage() || (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1)) {
+        // Read before anything changes: what is no picture leaves all as it is.
+        std::optional<QSize> madeSmallerFrom;
+        const std::optional<QInkDoc::Image> dropped = droppedPicture(*event->mimeData(), madeSmallerFrom);
+        if (!dropped) {
+            const QList<QUrl> urls = event->mimeData()->urls();
+            emit pictureUnreadable(urls.size() == 1 ? urls.first().fileName() : QString());
+            return;
+        }
         endGesture();
         letGoSelection();
 
@@ -2550,18 +2599,8 @@ void Widget::dropEvent(QDropEvent *event)
         auto pageNum = pageLayout().pageAt(mousePos.y());
         auto pagePos = pageLayout().toPage(mousePos, pageNum);
 
-        QInkDoc::Image image(pagePos);
-
-        if (event->mimeData()->hasImage()) {
-            image.m_image = qvariant_cast<QImage>(event->mimeData()->imageData());
-        }
-
-        if (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1) {
-            QFile file(event->mimeData()->urls().at(0).toLocalFile());
-            if (file.open(QIODevice::ReadOnly)) {
-                image.loadDropped(file.readAll()); // a photo keeps its data, and is shown upright
-            }
-        }
+        QInkDoc::Image image = *dropped;
+        image.m_transform *= QTransform::fromTranslate(pagePos.x(), pagePos.y());
 
         // add image as selection
         QInkDoc::Selection tmpSelection;
@@ -2596,5 +2635,8 @@ void Widget::dropEvent(QDropEvent *event)
         update();
 
         event->acceptProposedAction();
+        if (madeSmallerFrom) {
+            emit pictureMadeSmaller(*madeSmallerFrom, image.m_image.size());
+        }
     }
 }

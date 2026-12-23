@@ -5,11 +5,13 @@
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLocale>
 #include <QMessageBox>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QThread>
 #include <QTimer>
 #include <QWidget>
@@ -112,6 +114,35 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
         return open;
     };
 
+    // Whether to take a PDF the file only names, from another folder.
+    m_progress.askToUsePdf = [this, &show, mainThread](const QString &path) {
+        bool use = false;
+        QMetaObject::invokeMethod(
+            mainThread,
+            [&] {
+                if (cancelled()) {
+                    return;
+                }
+                show();
+                QMessageBox box(QMessageBox::Question,
+                                QCoreApplication::translate("BackgroundOpen", "PDF in Another Folder"),
+                                QCoreApplication::translate("BackgroundOpen",
+                                                            "%1 is written on this PDF, which is in another folder:\n\n%2\n\n"
+                                                            "Use it? The whole PDF then becomes part of the document, and of every file you save from it.")
+                                    .arg(m_name, QDir::toNativeSeparators(path)),
+                                QMessageBox::Yes | QMessageBox::No,
+                                m_window);
+                box.setTextFormat(Qt::PlainText); // the path is the file's word
+                box.button(QMessageBox::Yes)->setText(QCoreApplication::translate("BackgroundOpen", "Use the PDF"));
+                box.button(QMessageBox::No)->setText(QCoreApplication::translate("BackgroundOpen", "Leave the Pages Blank"));
+                box.setDefaultButton(QMessageBox::No);
+                box.setObjectName(QStringLiteral("pdfElsewhere")); // macOS shows no title
+                use = box.exec() == QMessageBox::Yes;
+            },
+            Qt::BlockingQueuedConnection);
+        return use;
+    };
+
     bool result = false;
     const std::unique_ptr<QThread> thread(QThread::create([&] {
         result = read(m_progress, askOnMainThread);
@@ -146,6 +177,7 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
     }
     m_progress.onPercent = nullptr;
     m_progress.askToOpenLarge = nullptr;
+    m_progress.askToUsePdf = nullptr;
     dialog.hide();
     m_written = m_purpose == Purpose::Export && result;
     return result;

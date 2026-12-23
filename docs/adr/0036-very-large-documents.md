@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-12-12
 - Amends: ADR 0031 (the fixed 1 GiB limit)
+- Amended by: [ADR 0046](0046-pictures-in-files.md) (the pictures' decoded
+  pixels count too, as they are read)
 
 ## Context
 
