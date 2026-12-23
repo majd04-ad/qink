@@ -7324,6 +7324,7 @@ void TestInput::selectionReachingOverTheNextPageMovesFromThere()
     Stroke stroke;
     stroke.points = {QPointF(100, height - 20), QPointF(200, height + 60)};
     stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 1.0;
     w.canvas->editor().document().pages.edit(0).appendElement(stroke.clone());
     QVERIFY(w.canvas->editor().selectAll(0));
     w.canvas->scrollDocumentToPageNum(1);
@@ -7407,12 +7408,14 @@ void TestInput::resizedOrRotatedSelectionMeetsItsPage()
 
     // Near the top, turned upright.
     const QPointF middle = w.canvas->editor().selection().boundingRect().center();
-    w.tabletStroke({middle, middle - QPointF(0, 100), middle - QPointF(0, 200)}, {1, 1, 1});
+    const QList<QPointF> toTheTop{middle, middle - QPointF(0, 100), middle - QPointF(0, 260)};
+    w.tabletStroke(toTheTop, {1, 1, 1});
     w.canvas->rotateSelection(90);
     QVERIFY(selectionMeetsItsPage(w.canvas));
-    w.canvas->undo();
+    w.canvas->undo(); // the move and the turn are one step
 
     // The same by the rotate handle, above the box.
+    w.tabletStroke(toTheTop, {1, 1, 1});
     box = w.canvas->editor().selection().boundingRect();
     QVERIFY(box.width() > 300);
     const QPointF handle(box.center().x(), box.top() - 30);
