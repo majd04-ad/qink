@@ -49,7 +49,12 @@ inline void closeModal(QWidget *modal)
         if (expected) {
             queue->takeFirst()(modal);
         }
-        const bool left = modal && modal->isVisible();
+        // On macOS Escape presses a message box's button a moment later, as if by hand.
+        const bool left = !QTest::qWaitFor(
+            [&modal]() {
+                return !modal || !modal->isVisible();
+            },
+            1000);
         if (left) {
             closeModal(modal);
         }
