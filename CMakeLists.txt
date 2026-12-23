@@ -141,6 +141,7 @@ add_library(QInkCore STATIC
     src/core/model/document.h
     src/core/model/element.cpp
     src/core/model/element.h
+    src/core/model/elementlist.h
     src/core/model/image.cpp
     src/core/model/image.h
     src/core/model/page.cpp

@@ -34,6 +34,8 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <type_traits>
+#include <utility>
 
 using QInkDoc::Page;
 using QInkDoc::Stroke;
@@ -90,6 +92,7 @@ class TestModel : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void writingADocumentLeavesItsStrokesAlone();
     void revisionChangesWithEveryChange();
     void backgroundIsPlainByDefault();
     void copyKeepsTheBackground();
@@ -2055,6 +2058,33 @@ void TestModel::appendedSinceIsUnknownForAnotherBranch()
     page.appendElement(appendable(3));
     QCOMPARE(page.appendedSince(undone), std::nullopt);
 }
+
+// Writing reads pages that the window and other threads read too (ADR 0040). A stroke just drawn
+// shares its points with its undo command: they were copied, and the stroke changed, to be read.
+void TestModel::writingADocumentLeavesItsStrokesAlone()
+{
+    Stroke drawn;
+    drawn.points = QPolygonF({QPointF(10, 10), QPointF(20, 25), QPointF(30, 5)});
+    drawn.pressures = {0.5, 0.75, 1.0};
+    drawn.color = Qt::black;
+    drawn.penWidth = 1.5;
+    QInkDoc::Document document;
+    document.pages.edit(0).appendElement(drawn.clone());
+    const QInkDoc::Document snapshot = document;
+    const auto *stroke = dynamic_cast<const Stroke *>(snapshot.pages[0].elements().at(0).get());
+    QVERIFY(stroke);
+    const QPointF *points = stroke->points.constData();
+    const qreal *pressures = stroke->pressures.constData();
+    QVERIFY(!stroke->points.isDetached());
+
+    QVERIFY(!snapshot.toQInkXml().isEmpty());
+    QCOMPARE(stroke->points.constData(), points);
+    QCOMPARE(stroke->pressures.constData(), pressures);
+}
+
+// The compiler keeps the rule: what a page hands out cannot be changed.
+static_assert(std::is_same_v<decltype(*std::declval<const QInkDoc::Page &>().elements()[0]), const QInkDoc::Element &>);
+static_assert(std::is_same_v<decltype(*std::declval<QInkDoc::Page &>().elements()[0]), const QInkDoc::Element &>);
 
 QTEST_MAIN(TestModel)
 void TestModel::copiedPageSharesItsPdf()

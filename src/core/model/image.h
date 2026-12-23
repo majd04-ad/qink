@@ -18,10 +18,10 @@ public:
     explicit Image(QPointF position);
 
     void paint(QPainter &painter, qreal zoom, bool last = false) const override;
-    void toXml(QXmlStreamWriter &writer) override;
+    void toXml(QXmlStreamWriter &writer) const override;
     void fromXml(QXmlStreamReader &reader) override;
     std::unique_ptr<Element> clone() const override;
-    bool containedInPolygon(QPolygonF selectionPolygon) override;
+    bool containedInPolygon(QPolygonF selectionPolygon) const override;
     void transform(QTransform transform) override;
     std::optional<qreal> angle() const override;
     QPolygonF boundingPolygon() const;

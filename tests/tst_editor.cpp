@@ -61,7 +61,7 @@ struct TwoStrokes {
         editor.undoStack().push(new CreateSelectionCommand(&editor, 0, lasso(0, QRectF(90, 90, 30, 30))));
     }
 
-    const auto &elements(size_t pageNum = 0)
+    auto elements(size_t pageNum = 0)
     {
         return editor.document().pages.at(pageNum).elements();
     }
@@ -130,7 +130,7 @@ void TestEditor::addElementAndUndo()
     Editor editor;
     editor.undoStack().push(new AddElementCommand(&editor, 0, strokeAt(100, 100)));
     editor.undoStack().push(new AddElementCommand(&editor, 0, strokeAt(300, 300), false, 0));
-    const auto &elements = editor.document().pages.at(0).elements();
+    const auto elements = editor.document().pages.at(0).elements();
     QCOMPARE(elements.size(), size_t(2));
     QCOMPARE(dynamic_cast<const Stroke *>(elements.at(0).get())->points.first(), QPointF(300, 300)); // inserted first
     editor.undoStack().undo();

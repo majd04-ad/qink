@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/model/element.h"
+#include "core/model/elementlist.h"
 #include "core/model/pagebackground.h"
 #include "core/model/pdfsource.h"
 
@@ -78,7 +79,8 @@ public:
     bool changeStrokeColor(size_t strokeNum, QColor color);
     bool changeStrokePattern(size_t strokeNum, QVector<qreal> pattern);
 
-    const std::vector<std::unique_ptr<Element>> &elements() const;
+    // To read; they change only through the functions here.
+    ElementList elements() const;
     // Where element i lies, as its boundingRect(): kept with the elements, so that drawing and
     // erasing need not work it out from every point each time.
     const QRectF &elementBounds(size_t i) const;
@@ -94,10 +96,10 @@ public:
     void insertElement(size_t position, std::unique_ptr<Element> element);
 
     void appendElement(std::unique_ptr<Element> element);
-    void appendElements(const std::vector<std::unique_ptr<Element>> &elements);
+    void appendElements(ElementList elements);
 
     void prependElement(std::unique_ptr<Element> element);
-    void prependElements(const std::vector<std::unique_ptr<Element>> &elements);
+    void prependElements(ElementList elements);
 
     /**
      * @brief paint

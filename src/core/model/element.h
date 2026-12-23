@@ -22,12 +22,12 @@ public:
     }
 
     virtual void paint(QPainter &painter, qreal zoom, bool last = false) const = 0;
-    virtual void toXml(QXmlStreamWriter &writer) = 0;
+    virtual void toXml(QXmlStreamWriter &writer) const = 0;
     virtual void fromXml(QXmlStreamReader &reader) = 0;
     virtual std::unique_ptr<Element> clone() const = 0;
     virtual QRectF boundingRect() const = 0;
     virtual void transform(QTransform _transform) = 0;
-    virtual bool containedInPolygon(QPolygonF selectionPolygon) = 0;
+    virtual bool containedInPolygon(QPolygonF selectionPolygon) const = 0;
     // The angle the element is turned by, in degrees as QTransform::rotate() takes them, if it has
     // a direction of its own: text and pictures have one, a stroke has none.
     virtual std::optional<qreal> angle() const = 0;

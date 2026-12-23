@@ -298,7 +298,7 @@ void Stroke::paintSeeThroughFilled(QPainter &painter, qreal zoom) const
     painter.restore();
 }
 
-void Stroke::toXml(QXmlStreamWriter &writer)
+void Stroke::toXml(QXmlStreamWriter &writer) const
 {
     writer.writeStartElement("stroke");
     writer.writeAttribute(QXmlStreamAttribute("tool", "pen"));
@@ -414,7 +414,7 @@ std::unique_ptr<Element> Stroke::clone() const
     return std::make_unique<Stroke>(*this);
 }
 
-bool Stroke::containedInPolygon(QPolygonF selectionPolygon)
+bool Stroke::containedInPolygon(QPolygonF selectionPolygon) const
 {
     bool containsStroke;
     if (QInk::polygonIsClockwise(selectionPolygon)) {

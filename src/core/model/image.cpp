@@ -32,7 +32,7 @@ void Image::paint(QPainter &painter, qreal zoom, bool last) const
     painter.setTransform(oldTransform);
 }
 
-void Image::toXml(QXmlStreamWriter &writer)
+void Image::toXml(QXmlStreamWriter &writer) const
 {
     writer.writeStartElement("image");
     writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
@@ -143,7 +143,7 @@ std::unique_ptr<Element> Image::clone() const
     return std::make_unique<Image>(*this);
 }
 
-bool Image::containedInPolygon(QPolygonF selectionPolygon)
+bool Image::containedInPolygon(QPolygonF selectionPolygon) const
 {
     QPolygonF poly = boundingPolygon();
 

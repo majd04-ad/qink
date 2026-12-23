@@ -763,8 +763,8 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadP
         }
         writer.writeStartElement("layer");
 
-        for (auto &element : pages[i].elements()) {
-            if (auto *image = dynamic_cast<Image *>(element.get())) {
+        for (const auto &element : pages[i].elements()) {
+            if (const auto *image = dynamic_cast<const Image *>(element.get())) {
                 const QString name = image->entryName();
                 if (name.isEmpty()) {
                     qCWarning(lcDocument) << "A picture with no pixels is left out";

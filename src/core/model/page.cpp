@@ -282,7 +282,7 @@ bool Page::changeStrokePattern(size_t elementNum, QVector<qreal> pattern)
     return false;
 }
 
-const std::vector<std::unique_ptr<Element>> &Page::elements() const
+ElementList Page::elements() const
 {
     return m_elements;
 }
@@ -415,18 +415,18 @@ void Page::prependElement(std::unique_ptr<Element> element)
     m_bounds.insert(m_bounds.begin(), bounds);
 }
 
-void Page::appendElements(const std::vector<std::unique_ptr<Element>> &elements)
+void Page::appendElements(ElementList elements)
 {
-    for (auto &element : elements) {
+    for (const auto &element : elements) {
         appendElement(element->clone());
     }
 }
 
-void Page::prependElements(const std::vector<std::unique_ptr<Element>> &elements)
+void Page::prependElements(ElementList elements)
 {
     // Prepend from the last element to the first, so that the elements keep their order.
-    for (auto element = elements.rbegin(); element != elements.rend(); ++element) {
-        prependElement((*element)->clone());
+    for (size_t i = elements.size(); i-- > 0;) {
+        prependElement(elements[i]->clone());
     }
 }
 }

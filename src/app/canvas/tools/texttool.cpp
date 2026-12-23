@@ -70,8 +70,8 @@ void TextTool::release(const ToolEvent &event)
     const QPointF pagePos = layout.toPage(event.pos, pageNum);
 
     size_t index = 0;
-    for (auto &element : m_host.editor().document().pages.at(pageNum).elements()) {
-        if (dynamic_cast<QInkDoc::Text *>(element.get()) && element->boundingRect().contains(pagePos)) {
+    for (const auto &element : m_host.editor().document().pages.at(pageNum).elements()) {
+        if (dynamic_cast<const QInkDoc::Text *>(element.get()) && element->boundingRect().contains(pagePos)) {
             startEditing(event.pos, index);
             return;
         }

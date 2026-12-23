@@ -237,7 +237,7 @@ struct Window {
         return layout.toPage(canvasPos, layout.pageAt(canvasPos.y()));
     }
 
-    const auto &elements(size_t pageNum = 0)
+    auto elements(size_t pageNum = 0)
     {
         return canvas->editor().document().pages.at(pageNum).elements();
     }

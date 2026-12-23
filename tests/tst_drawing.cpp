@@ -1515,7 +1515,7 @@ void TestDrawing::highlighterAndShapesAfterAZoomLandWhereDrawn()
         drag(canvas, {100, 100}, {300, 200});
         canvas.mouse(QEvent::MouseButtonRelease, canvas.widget->pageLayout().toCanvas({300, 200}, 0));
         QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
-        const auto &elements = canvas.widget->editor().document().pages.at(0).elements();
+        const auto elements = canvas.widget->editor().document().pages.at(0).elements();
         const auto *stroke = dynamic_cast<const Stroke *>(elements.back().get());
         QVERIFY(stroke);
         const QRectF box = stroke->points.boundingRect();

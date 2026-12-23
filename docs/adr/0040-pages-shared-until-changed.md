@@ -18,7 +18,9 @@ memory of a second document until it was written.
 `std::shared_ptr<Page>`. Copying the list copies no page. Reading gives
 only `const Page &`. A page is changed through `edit(i)`, which first
 copies it if a copy of the list still shares it. `Document::pages` is a
-`PageList`. The compiler makes every change go through `edit`.
+`PageList`. The compiler makes every change go through `edit`: a page's
+elements come as an `ElementList`, which gives none that can be changed,
+and writing them (`Element::toXml`) is `const`.
 
 **Painting is const** (`Element::paint`, `Page::paint`), so pages are
 drawn, exported and selected from without copying them. Nothing is

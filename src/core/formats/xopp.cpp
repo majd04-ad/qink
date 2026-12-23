@@ -918,7 +918,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     std::map<QString, std::unique_ptr<Pdf::Reader>> readers; // of the other PDFs, drawn as pictures
     PngCache pngs;
     for (const Page &page : document.pages) {
-        for (const std::unique_ptr<Element> &element : page.elements()) {
+        for (const auto &element : page.elements()) {
             if (auto image = dynamic_cast<const Image *>(element.get())) {
                 if (!image->m_image.isNull()) {
                     ++pngs.left[lookOf(*image)];
@@ -975,7 +975,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
                 writeImage(writer, picture);
             }
         }
-        for (const std::unique_ptr<Element> &element : page.elements()) {
+        for (const auto &element : page.elements()) {
             if (auto stroke = dynamic_cast<const Stroke *>(element.get())) {
                 writeStroke(writer, *stroke);
             } else if (auto text = dynamic_cast<const Text *>(element.get())) {

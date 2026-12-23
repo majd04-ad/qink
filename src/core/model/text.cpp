@@ -61,7 +61,7 @@ void Text::paint(QPainter &painter, qreal zoom, bool last) const
     painter.setTransform(oldTransform);
 }
 
-void Text::toXml(QXmlStreamWriter &writer)
+void Text::toXml(QXmlStreamWriter &writer) const
 {
     writer.writeStartElement("text");
     writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
@@ -92,7 +92,7 @@ std::unique_ptr<Element> Text::clone() const
     return std::make_unique<Text>(*this);
 }
 
-bool Text::containedInPolygon(QPolygonF selectionPolygon)
+bool Text::containedInPolygon(QPolygonF selectionPolygon) const
 {
     QPolygonF poly = boundingPolygon();
 

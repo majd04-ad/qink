@@ -384,7 +384,7 @@ void TestFileFormat::loadSampleDocuments()
     QCOMPARE(doc.pages.at(0).height(), 842.0);
     QCOMPARE(doc.pages.at(0).backgroundColor(), QColor(Qt::white));
 
-    const auto &elements = doc.pages.at(0).elements();
+    const auto elements = doc.pages.at(0).elements();
     QCOMPARE(elements.size(), size_t(strokeCount));
     for (const auto &element : elements) {
         auto stroke = dynamic_cast<const Stroke *>(element.get());
@@ -3830,7 +3830,7 @@ void TestFileFormat::textIsKeptAsXmlCanHoldIt()
     doc.pages.edit(0).appendElement(text.clone());
 
     const auto textOf = [](const Document &document) {
-        const auto &elements = document.pages.at(0).elements();
+        const auto elements = document.pages.at(0).elements();
         const auto *read = elements.size() == 2 ? dynamic_cast<const QInkDoc::Text *>(elements.at(1).get()) : nullptr;
         return read ? read->m_text : QStringLiteral("(no text)");
     };
