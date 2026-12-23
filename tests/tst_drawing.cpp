@@ -573,6 +573,11 @@ private slots:
     void heldRegionIsNotDrawnAgainAtResend();
     void manyStrokesWrittenMeanwhileAreDrawnNotPainted();
     void bufferOfAnotherPageSizeIsNotPaintedOn();
+    void inkStaysPutWhileDrawing_data();
+    void inkStaysPutWhileDrawing();
+    void inkStaysPutAsTheViewScrolls();
+    void penRepaintsAllItPaints_data();
+    void penRepaintsAllItPaints();
     void shapeLineAsksForItsRegionOnce();
     void heldResultsLaidInAskForNoPageTwice();
     void regionResultAfterAPageMoveIsNotLaid();
@@ -1751,6 +1756,178 @@ void TestDrawing::bufferOfAnotherPageSizeIsNotPaintedOn()
 }
 
 // A straight line, painted at once, has its region drawn again once, not twice.
+namespace
+{
+
+// One page of short, thin strokes all over: a pixel off, each of them shows it.
+QInkDoc::Document pageOfThinStrokes()
+{
+    QInkDoc::Document document;
+    QInkDoc::Page &page = document.pages.edit(0);
+    for (int s = 0; s < 600; ++s) {
+        Stroke stroke;
+        stroke.penWidth = 0.42;
+        stroke.color = Qt::darkBlue;
+        for (int i = 0; i < 30; ++i) {
+            stroke.points.append(QPointF(20 + (s % 40) * 13.7 + i * 0.4, 20 + (s / 40) * 9.3 + 3 * std::sin(i * 0.5)));
+            stroke.pressures.append(1.0);
+        }
+        page.appendElement(stroke.clone());
+    }
+    return document;
+}
+
+// What the screen shows of the canvas, as its repaints left it: not grab(), which paints it anew.
+QImage onScreen(Canvas &canvas)
+{
+    QCoreApplication::processEvents();
+    return QGuiApplication::primaryScreen()->grabWindow(canvas.area.winId()).toImage().convertToFormat(QImage::Format_RGB32);
+}
+
+int apart(QRgb a, QRgb b)
+{
+    return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+}
+
+// Pixels of a and b more than limit apart, of those where c and d, if given, are the same.
+int screenApart(const QImage &a, const QImage &b, int limit, const QImage &c = {}, const QImage &d = {})
+{
+    int count = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        for (int x = 0; x < a.width(); ++x) {
+            count += apart(a.pixel(x, y), b.pixel(x, y)) > limit && (c.isNull() || c.pixel(x, y) == d.pixel(x, y)) ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+}
+
+void TestDrawing::inkStaysPutWhileDrawing_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::addColumn<qreal>("zoom");
+    QTest::addColumn<int>("movesAPaint"); // several give the paint event several rectangles
+    QTest::newRow("pen") << Tool::PEN << 1.7 << 1;
+    QTest::newRow("pen, zoom 1") << Tool::PEN << 1.0 << 1;
+    QTest::newRow("pen, 3 moves a paint") << Tool::PEN << 1.7 << 3;
+    QTest::newRow("highlighter") << Tool::HIGHLIGHTER << 1.7 << 1;
+    QTest::newRow("line") << Tool::LINE << 1.7 << 1;
+    QTest::newRow("rectangle") << Tool::RECT << 1.7 << 1;
+    QTest::newRow("ellipse") << Tool::ELLIPSE << 1.7 << 1;
+    QTest::newRow("lasso") << Tool::SELECT << 1.7 << 1;
+}
+
+void TestDrawing::inkStaysPutWhileDrawing()
+{
+    // What is on the page stays on its pixels in the small areas repainted under the pen, at every
+    // display scale: at 125 % and the like it jumped by one.
+    QFETCH(Tool, tool);
+    QFETCH(qreal, zoom);
+    QFETCH(int, movesAPaint);
+    Canvas canvas(pageOfThinStrokes());
+    canvas.widget->zoomTo(zoom);
+    canvas.widget->setCurrentTool(tool);
+    canvas.widget->setPenWidth(1.41);
+    // An odd way from the window's corner: between two pixels at 125 %, 150 % and 175 %.
+    canvas.area.horizontalScrollBar()->setValue(57);
+    canvas.area.verticalScrollBar()->setValue(87);
+    const QPoint corner = canvas.widget->mapTo(&canvas.area, QPoint(0, 0));
+    canvas.area.horizontalScrollBar()->setValue(57 + (corner.x() % 2 == 0 ? 1 : 0));
+    canvas.area.verticalScrollBar()->setValue(87 + (corner.y() % 2 == 0 ? 1 : 0));
+    canvas.widget->updateAllPageBuffers();
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->update();
+    const QImage before = onScreen(canvas);
+    const QPointF middle = canvas.middleOfView();
+    const auto at = [&](int i) {
+        return middle + QPointF(200 * std::sin(0.13 * i), 150 * std::sin(0.09 * i + 0.5));
+    };
+    canvas.mouse(QEvent::MouseButtonPress, at(0));
+    for (int i = 1; i <= 60; ++i) {
+        canvas.mouse(QEvent::MouseMove, at(i));
+        if (i % movesAPaint == 0) {
+            QCoreApplication::processEvents();
+        }
+    }
+    const QImage during = onScreen(canvas);
+    canvas.widget->update();
+    const QImage duringWhole = onScreen(canvas);
+    // Where nothing was drawn, the screen shows what it did. Faint differences are the edge of
+    // what is drawn.
+    QCOMPARE(screenApart(during, before, 48, duringWhole, before), 0);
+    QCOMPARE(screenApart(during, duringWhole, 0), 0);
+    canvas.mouse(QEvent::MouseButtonRelease, at(60));
+}
+
+void TestDrawing::inkStaysPutAsTheViewScrolls()
+{
+    // The view scrolls what it shows, and paints only what comes in: the same as painted whole.
+    Canvas canvas(pageOfThinStrokes());
+    canvas.widget->zoomTo(1.7);
+    canvas.widget->updateAllPageBuffers();
+    QTRY_VERIFY(canvas.visibleSharp());
+    for (const int step : {1, 2, 3, 5, 8, 13}) {
+        canvas.area.verticalScrollBar()->setValue(canvas.area.verticalScrollBar()->value() + step);
+        canvas.area.horizontalScrollBar()->setValue(canvas.area.horizontalScrollBar()->value() + step);
+        const QImage scrolled = onScreen(canvas);
+        canvas.widget->update();
+        QCOMPARE(screenApart(scrolled, onScreen(canvas), 0), 0);
+    }
+}
+
+void TestDrawing::penRepaintsAllItPaints_data()
+{
+    QTest::addColumn<qreal>("zoom");
+    QTest::addColumn<qreal>("width");
+    QTest::addColumn<qreal>("pressure");
+    QTest::newRow("very thick pen, zoomed in, pressed hard") << 5.0 << 5.67 << 1.0;
+    QTest::newRow("off the page and back") << 1.0 << 1.41 << 0.5;
+    QTest::newRow("thin pen") << 2.0 << 0.42 << 0.3;
+}
+
+void TestDrawing::penRepaintsAllItPaints()
+{
+    // The areas repainted under the pen hold all of the ink it paints there, and of the part of a
+    // stroke painted again as the pen leaves the page.
+    QFETCH(qreal, zoom);
+    QFETCH(qreal, width);
+    QFETCH(qreal, pressure);
+    Canvas canvas((QInkDoc::Document()));
+    canvas.widget->zoomTo(zoom);
+    canvas.widget->setPenWidth(width);
+    canvas.widget->updateAllPageBuffers();
+    QTRY_VERIFY(canvas.visibleSharp());
+    canvas.widget->update();
+    QCoreApplication::processEvents();
+    static const QPointingDevice pen(QStringLiteral("test pen"),
+                                     2001,
+                                     QInputDevice::DeviceType::Stylus,
+                                     QPointingDevice::PointerType::Pen,
+                                     QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+                                     1,
+                                     3);
+    const auto tablet = [&](QEvent::Type type, QPointF pos) {
+        const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
+        QTabletEvent event(type, &pen, pos, canvas.widget->mapToGlobal(pos), pressure, 0, 0, 0, 0, 0, Qt::NoModifier, changed, Qt::LeftButton);
+        QApplication::sendEvent(canvas.widget, &event);
+    };
+    // At zoom 1 the page's right edge is within reach.
+    const QPointF middle = zoom > 1.0 ? canvas.middleOfView() : canvas.widget->pageLayout().toCanvas({500, 250}, 0);
+    const auto at = [&](int i) {
+        return middle + QPointF(250 * std::sin(0.13 * i), 180 * std::sin(0.09 * i + 0.5));
+    };
+    tablet(QEvent::TabletPress, at(0));
+    for (int i = 1; i <= 60; ++i) {
+        tablet(QEvent::TabletMove, at(i));
+        QCoreApplication::processEvents();
+    }
+    const QImage during = onScreen(canvas);
+    canvas.widget->update();
+    QCOMPARE(screenApart(during, onScreen(canvas), 0), 0);
+    tablet(QEvent::TabletRelease, at(60));
+}
+
 void TestDrawing::shapeLineAsksForItsRegionOnce()
 {
     Canvas canvas(documentWith({}));

@@ -35,6 +35,8 @@ private:
     bool choosePage(QPointF fromMousePos, QPointF toMousePos);
     void startStrokePart(QPointF pagePos, qreal pressure);
     void finishStrokePart();
+    // Repaints the canvas where the stroke goes through points of it, at most this hard pressed.
+    void repaint(const QRectF &points, qreal pressure);
 
     ToolHost &m_host;
     bool m_drawing = false;

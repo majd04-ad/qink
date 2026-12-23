@@ -860,56 +860,20 @@ QRect Widget::getWidgetGeometry() const
     return QRect(QPoint(0, 0), pageLayout().canvasSize());
 }
 
+// The point nearest to pos on a whole pixel of what is painted on. At a display scale such as 125 %
+// a page's place falls between pixels, and Qt rounds a picture copied there one way or another,
+// depending on the area repainted: small repaints showed what was there a pixel off.
+static QPointF onDevicePixel(const QPainter &painter, QPointF pos)
+{
+    const QTransform toDevice = painter.deviceTransform();
+    const QPointF onDevice = toDevice.map(pos);
+    return toDevice.inverted().map(QPointF(std::round(onDevice.x()), std::round(onDevice.y())));
+}
+
 void Widget::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
     const std::vector<QPixmap> &buffers = m_renderer.buffers();
-
-    if (m_currentState == State::DRAWING) {
-        // While drawing, mostly small areas around the pen are repainted, so each page copies only
-        // the part of its buffer that lies in the repainted area. Every page is copied, not just
-        // the one being drawn on, so that a repaint while the pen is down shows all of them.
-        const qreal dpr = devicePixelRatio();
-        CanvasTool *chosen = canvasTool(m_currentTool);
-        const QInkDoc::PageLayout layout = pageLayout();
-        qreal pageTop = 0.0;
-        for (size_t i = 0; i < buffers.size(); ++i) {
-            const QPixmap &buffer = buffers.at(i);
-            const QInkDoc::Page &page = m_editor.document().pages.at(i);
-            const QRectF pageRect(layout.pageLeft(i), pageTop, page.pixelWidth(m_zoom, dpr) / dpr, page.pixelHeight(m_zoom, dpr) / dpr);
-            const QRectF rectTarget = pageRect.intersected(event->rect());
-            if (!rectTarget.isEmpty()) {
-                // A picture of another size, as of a page changed whole and drawn again on a
-                // thread, is stretched until its new one comes; one of a page too large for a
-                // picture at this zoom always.
-                const qreal scaleX = buffer.width() / pageRect.width();
-                const qreal scaleY = buffer.height() / pageRect.height();
-                const QRectF rectSource((rectTarget.left() - pageRect.left()) * scaleX,
-                                        (rectTarget.top() - pageRect.top()) * scaleY,
-                                        rectTarget.width() * scaleX,
-                                        rectTarget.height() * scaleY);
-                if (buffer.isNull()) {
-                    painter.fillRect(rectTarget, page.backgroundColor());
-                } else if (rectSource.size() != rectTarget.size() * dpr) {
-                    // The whole of it, of which the painter shows the repainted area: a part drawn
-                    // alone is blended with nothing at its edges, which would show as seams.
-                    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-                    painter.drawPixmap(pageRect, buffer, QRectF(buffer.rect()));
-                    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-                } else {
-                    painter.drawPixmap(rectTarget, buffer, rectSource);
-                }
-                // What the chosen tool keeps between gestures, under a pen a button lends: a
-                // polygon's corners. Other tools paint nothing here.
-                if (chosen != m_gestureTool) {
-                    chosen->paintOverPage(painter, i, pageRect, QRectF(QPointF(0.0, 0.0), buffer.size()));
-                }
-            }
-            pageTop += m_editor.document().pages.at(i).pixelHeight(m_zoom, 1) + QInkDoc::PageLayout::PageGap;
-        }
-
-        return;
-    }
 
     const qreal dpr = devicePixelRatio();
     const QInkDoc::PageLayout layout = pageLayout();
@@ -929,9 +893,10 @@ void Widget::paintEvent(QPaintEvent *event)
             pageTop += pageHeight + QInkDoc::PageLayout::PageGap;
             continue;
         }
-        // Each page painted with the painter's origin at its top left.
+        // Each page painted with the painter's origin at its top left, and its whole picture, of
+        // which the painter shows the area repainted.
         painter.save();
-        painter.translate(layout.pageLeft(i), pageTop);
+        painter.translate(onDevicePixel(painter, QPointF(layout.pageLeft(i), pageTop)));
         const QRectF rectSource(0.0, 0.0, buffer.width(), buffer.height());
         const QRectF rectTarget(0.0, 0.0, page.pixelWidth(m_zoom, dpr) / dpr, page.pixelHeight(m_zoom, dpr) / dpr);
 

@@ -10,6 +10,7 @@
 #include <QPainterPath>
 
 #include <algorithm>
+#include <cmath>
 
 HighlighterTool::HighlighterTool(ToolHost &host)
     : m_host(host)
@@ -107,7 +108,9 @@ void HighlighterTool::addPoint(QPointF pagePos)
     }
     painter.end();
 
-    m_host.updateCanvas(changed);
+    // The region painted is of whole pixels of the overlay: it reaches past the change by up to one.
+    const int beyond = static_cast<int>(std::ceil(std::max(1.0, 1.0 / toOverlay)));
+    m_host.updateCanvas(changed.adjusted(-beyond, -beyond, beyond, beyond));
 }
 
 void HighlighterTool::paintNear(QPainter &painter, const QRectF &region) const

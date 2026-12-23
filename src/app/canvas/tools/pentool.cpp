@@ -144,18 +144,30 @@ void PenTool::move(const ToolEvent &event)
 
         const QPointF drawnFrom = m_previousMousePos + t0 * (mousePos - m_previousMousePos);
         const QPointF drawnTo = m_previousMousePos + t1 * (mousePos - m_previousMousePos);
-        QRect updateRect(drawnFrom.toPoint(), drawnTo.toPoint());
-        const int rad = static_cast<int>(m_stroke.penWidth * m_host.zoom() / 2.0) + 2;
-        updateRect = updateRect.normalized().adjusted(-rad, -rad, +rad, +rad);
-        m_host.updateCanvas(updateRect);
+        const qreal widest = std::max(m_stroke.pressures.last(), m_stroke.pressures.at(m_stroke.pressures.size() - 2));
+        repaint(QRectF(drawnFrom, drawnTo).normalized(), widest);
 
         if (t1 < 1.0) {
             finishStrokePart(); // the pen left the page
+            // Painted again whole, in its final look.
+            const QRectF part = m_finishedStrokes.back().points.boundingRect();
+            repaint(QRectF(layout.toCanvas(part.topLeft(), m_pageNum), layout.toCanvas(part.bottomRight(), m_pageNum)),
+                    *std::max_element(m_stroke.pressures.cbegin(), m_stroke.pressures.cend()));
         }
     }
 
     m_previousMousePos = mousePos;
     m_previousPressure = pressure;
+}
+
+void PenTool::repaint(const QRectF &points, qreal pressure)
+{
+    const qreal zoom = m_host.zoom();
+    // Half the stroke's width, and what smooth edges spread, more where the page's picture is
+    // stretched. A dot is as wide as the pen, however lightly tapped.
+    const qreal spread = 2.0 * std::max(1.0, zoom / std::max(m_host.paintZoom(m_pageNum), 0.01));
+    const qreal pad = m_stroke.penWidth * std::max(pressure, 1.0) * zoom / 2.0 + spread;
+    m_host.updateCanvas(points.adjusted(-pad, -pad, pad, pad).toAlignedRect());
 }
 
 void PenTool::release(const ToolEvent &event)
