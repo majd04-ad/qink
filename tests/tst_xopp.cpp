@@ -27,8 +27,11 @@
 #include <QRandomGenerator>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QXmlStreamWriter>
 
 #include <cmath>
+#include <functional>
+#include <memory>
 
 using QInkDoc::Document;
 using QInkDoc::Stroke;
@@ -36,6 +39,7 @@ using QInkDoc::XoppLoss;
 using QInkDoc::XoppLosses;
 
 Q_DECLARE_METATYPE(XoppLoss)
+Q_DECLARE_METATYPE(XoppLosses)
 
 namespace
 {
@@ -269,6 +273,8 @@ private Q_SLOTS:
     void importIgnoresPressuresThatDoNotFit();
     void importReadsLineStyles_data();
     void importReadsLineStyles();
+    void dashStylesComeBackByName_data();
+    void dashStylesComeBackByName();
     void importMakesHighlighterSeeThrough();
     void importReadsFillAndLineEnds_data();
     void importReadsFillAndLineEnds();
@@ -290,10 +296,17 @@ private Q_SLOTS:
     void exportKeepsFillAndLineEnds();
     void exportKeepsPointsWithoutPressure();
     void exportKeepsText();
+    void exportKeepsFontNames_data();
+    void exportKeepsFontNames();
+    void exportTellsWhatItChanges_data();
+    void exportTellsWhatItChanges();
+    void exportTellsOfASeeThroughPage();
     void exportKeepsPixelSizedText();
     void exportSavesTurnedTextUpright();
     void exportKeepsImages();
     void exportSavesTurnedImagesAsTheyLook();
+    void exportOfASqueezedTurnedPictureIsBounded_data();
+    void exportOfASqueezedTurnedPictureIsBounded();
     void exportPictureShownAgainLooksAsEachShows();
     void exportTurnedPictureShownAgainIsWrittenAsIfShownOnce();
     void xoppStrokeIsWrittenAsBefore();
@@ -501,15 +514,15 @@ void TestXopp::importIgnoresPressuresThatDoNotFit()
 
 void TestXopp::importReadsLineStyles_data()
 {
-    // Xournal++'s named dash styles become QInk's named patterns. Its custom styles are lengths in
-    // points; QInk's patterns are in multiples of the pen width, here 1.41.
+    // Xournal++'s dash lengths, those of its named styles too, are in points; QInk's patterns are in
+    // multiples of the pen width, here 1.41.
     QTest::addColumn<QByteArray>("style");
     QTest::addColumn<QVector<qreal>>("pattern");
     QTest::newRow("none") << QByteArray() << QInkDoc::solidLinePattern;
     QTest::newRow("plain") << QByteArray(R"( style="plain")") << QInkDoc::solidLinePattern;
-    QTest::newRow("dash") << QByteArray(R"( style="dash")") << QInkDoc::dashLinePattern;
-    QTest::newRow("dashdot") << QByteArray(R"( style="dashdot")") << QInkDoc::dashDotLinePattern;
-    QTest::newRow("dot") << QByteArray(R"( style="dot")") << QInkDoc::dotLinePattern;
+    QTest::newRow("dash") << QByteArray(R"( style="dash")") << QVector<qreal>({4.255319, 2.12766});
+    QTest::newRow("dashdot") << QByteArray(R"( style="dashdot")") << QVector<qreal>({4.255319, 2.12766, 0.35461, 2.12766});
+    QTest::newRow("dot") << QByteArray(R"( style="dot")") << QVector<qreal>({0.35461, 2.12766});
     QTest::newRow("custom") << QByteArray(R"( style="cust: 2.82 2.115 0.3525 1.41")") << QVector<qreal>({2.0, 1.5, 0.25, 1.0});
     QTest::newRow("custom, as QInk exports its dashes") << QByteArray(R"( style="cust: 8.46 4.23")") << QInkDoc::dashLinePattern;
     QTest::newRow("unknown") << QByteArray(R"( style="wavy")") << QInkDoc::solidLinePattern;
@@ -529,6 +542,40 @@ void TestXopp::importReadsLineStyles()
     const Stroke *stroke = elementAt<Stroke>(doc, 0, 0);
     QVERIFY(stroke);
     QCOMPARE(stroke->pattern, pattern);
+}
+
+void TestXopp::dashStylesComeBackByName_data()
+{
+    QTest::addColumn<QByteArray>("width");
+    for (const char *width : {"0.42", "0.85", "1", "1.41", "2", "2.26", "5.67", "33.3"}) {
+        QTest::newRow(width) << QByteArray(width);
+    }
+}
+
+void TestXopp::dashStylesComeBackByName()
+{
+    // Whatever the pen width, a named style of Xournal++ goes through QInk, and its own file, as it is.
+    QFETCH(QByteArray, width);
+    QTemporaryDir dir;
+    const QByteArrayList names = {"dash", "dashdot", "dot"};
+    QByteArray strokes;
+    for (const QByteArray &name : names) {
+        strokes += "<stroke tool=\"pen\" color=\"#000000ff\" width=\"" + width + "\" style=\"" + name + "\">0 0 10 10</stroke>";
+    }
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, xournal(page(layer(strokes)))), losses));
+    const QString between = dir.filePath(QStringLiteral("between.qink"));
+    QVERIFY(doc.saveQInk(between));
+    Document saved;
+    QVERIFY(saved.loadQInk(between));
+    const QString exported = dir.filePath(QStringLiteral("exported.xopp"));
+    QVERIFY(QInkDoc::saveXopp(saved, exported, losses));
+    const QByteArray xml = decompressedFile(exported);
+    for (const QByteArray &name : names) {
+        QVERIFY2(xml.contains(" style=\"" + name + "\""), xml.constData());
+    }
+    QVERIFY(losses.empty());
 }
 
 void TestXopp::importMakesHighlighterSeeThrough()
@@ -1042,6 +1089,127 @@ void TestXopp::exportKeepsText()
     QVERIFY(exportLosses.empty());
 }
 
+void TestXopp::exportKeepsFontNames_data()
+{
+    QTest::addColumn<QString>("family");
+    QTest::addColumn<int>("weight");
+    QTest::addColumn<bool>("italic");
+    QTest::addColumn<QByteArray>("written");
+    QTest::newRow("plain") << "DejaVu Sans" << 400 << false << QByteArray("DejaVu Sans");
+    QTest::newRow("light") << "DejaVu Sans" << 300 << false << QByteArray("DejaVu Sans Light");
+    QTest::newRow("semi-bold") << "DejaVu Sans" << 600 << true << QByteArray("DejaVu Sans Semi-Bold Italic");
+    QTest::newRow("black") << "DejaVu Sans" << 900 << false << QByteArray("DejaVu Sans Heavy");
+    // Pango reads such a word as a style, and a number as a size, unless a comma ends the family.
+    QTest::newRow("a weight in the family's name") << "Arial Black" << 400 << false << QByteArray("Arial Black,");
+    QTest::newRow("the same, bold") << "Arial Black" << 700 << true << QByteArray("Arial Black, Bold Italic");
+    QTest::newRow("a number in the family's name") << "Latin Modern 10" << 400 << false << QByteArray("Latin Modern 10,");
+}
+
+void TestXopp::exportKeepsFontNames()
+{
+    QFETCH(QString, family);
+    QFETCH(int, weight);
+    QFETCH(bool, italic);
+    QFETCH(QByteArray, written);
+    QFont font(family);
+    font.setPointSizeF(12);
+    font.setWeight(static_cast<QFont::Weight>(weight));
+    font.setItalic(italic);
+    Document doc;
+    doc.pages.edit(0).appendElement(makeText(QStringLiteral("Name"), font, QColor(0, 0, 0), QTransform()).clone());
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("exported.xopp"));
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, fileName, losses));
+    const QByteArray xml = decompressedFile(fileName);
+    QVERIFY2(xml.contains("font=\"" + written + "\""), xml.constData());
+    Document reloaded;
+    QVERIFY(QInkDoc::loadXopp(reloaded, fileName, losses));
+    QCOMPARE(losses, XoppLosses());
+    const QFont read = elementAt<QInkDoc::Text>(reloaded, 0, 0)->m_font;
+    QCOMPARE(read.family(), family);
+    QCOMPARE(int(read.weight()), weight);
+    QCOMPARE(read.italic(), italic);
+}
+
+void TestXopp::exportTellsWhatItChanges_data()
+{
+    // Everything else about these texts and strokes comes back: only what is told is changed.
+    QTest::addColumn<std::shared_ptr<QInkDoc::Element>>("element");
+    QTest::addColumn<XoppLosses>("told");
+    const auto text = [](const std::function<void(QInkDoc::Text &)> &change) {
+        QFont font(QStringLiteral("DejaVu Sans"));
+        font.setPointSizeF(12);
+        QInkDoc::Text text = makeText(QStringLiteral("Hello"), font, QColor(0, 0, 255), QTransform());
+        change(text);
+        return std::shared_ptr<QInkDoc::Element>(text.clone());
+    };
+    const auto stroke = [](int alpha, int fill) {
+        Stroke stroke =
+            makeStroke(QPolygonF({QPointF(0, 0), QPointF(50, 0), QPointF(50, 50)}), {1.0, 1.0, 1.0}, QColor(255, 0, 0, alpha), 2.0, QInkDoc::solidLinePattern);
+        stroke.fill = fill;
+        return std::shared_ptr<QInkDoc::Element>(stroke.clone());
+    };
+    const XoppLosses style = {XoppLoss::TextStyle};
+    const XoppLosses color = {XoppLoss::SeeThroughColor};
+    QTest::newRow("plain text") << text([](QInkDoc::Text &) { }) << XoppLosses();
+    QTest::newRow("underlined") << text([](QInkDoc::Text &t) {
+        t.m_font.setUnderline(true);
+    }) << style;
+    QTest::newRow("struck out") << text([](QInkDoc::Text &t) {
+        t.m_font.setStrikeOut(true);
+    }) << style;
+    QTest::newRow("stretched") << text([](QInkDoc::Text &t) {
+        t.m_font.setStretch(QFont::Condensed);
+    }) << style;
+    QTest::newRow("a weight without a name") << text([](QInkDoc::Text &t) {
+        t.m_font.setWeight(static_cast<QFont::Weight>(650));
+    }) << style;
+    QTest::newRow("see-through text") << text([](QInkDoc::Text &t) {
+        t.m_color.setAlpha(128);
+    }) << color;
+    QTest::newRow("pen") << stroke(255, -1) << XoppLosses();
+    QTest::newRow("pen, light fill") << stroke(255, 128) << XoppLosses();
+    QTest::newRow("highlighter") << stroke(0x7f, -1) << XoppLosses();
+    QTest::newRow("highlighter, filled") << stroke(0x7f, 255) << XoppLosses();
+    QTest::newRow("highlighter, light fill") << stroke(0x7f, 128) << color;
+    QTest::newRow("faint") << stroke(40, -1) << color;
+    QTest::newRow("faint, filled") << stroke(40, 255) << XoppLosses();
+}
+
+void TestXopp::exportTellsWhatItChanges()
+{
+    QFETCH(std::shared_ptr<QInkDoc::Element>, element);
+    QFETCH(XoppLosses, told);
+    Document doc;
+    doc.pages.edit(0).appendElement(element->clone());
+    XoppLosses exportLosses;
+    XoppLosses importLosses;
+    Document reloaded = roundTrip(doc, exportLosses, importLosses);
+    QCOMPARE(exportLosses, told);
+    const auto written = [](const Document &document) {
+        QByteArray xml;
+        QXmlStreamWriter writer(&xml);
+        document.pages.at(0).elements().at(0)->toXml(writer);
+        return xml;
+    };
+    if (told.empty()) {
+        QCOMPARE(written(reloaded), written(doc));
+    } else {
+        QVERIFY(written(reloaded) != written(doc));
+    }
+}
+
+void TestXopp::exportTellsOfASeeThroughPage()
+{
+    Document doc;
+    doc.pages.edit(0).setBackgroundColor(QColor(255, 255, 0, 100));
+    XoppLosses exportLosses;
+    XoppLosses importLosses;
+    roundTrip(doc, exportLosses, importLosses);
+    QCOMPARE(exportLosses, XoppLosses({XoppLoss::SeeThroughColor}));
+}
+
 void TestXopp::exportKeepsPixelSizedText()
 {
     // A font sized in pixels is drawn that many page units high, so 20 pixels are 20 points.
@@ -1139,6 +1307,48 @@ void TestXopp::exportSavesTurnedImagesAsTheyLook()
     const QImage saved = element->m_image.convertToFormat(QImage::Format_ARGB32);
     QCOMPARE(saved.pixelColor(saved.width() / 2, saved.height() / 2), QColor(255, 0, 0));
     QCOMPARE(saved.pixelColor(0, 0).alpha(), 0);
+}
+
+void TestXopp::exportOfASqueezedTurnedPictureIsBounded_data()
+{
+    QTest::addColumn<int>("side"); // of the picture, in pixels
+    QTest::addColumn<qreal>("stretch"); // times as wide, 1/stretch as high
+    QTest::addColumn<qreal>("angle");
+    QTest::addColumn<int>("most"); // pixels exported
+    QTest::newRow("turned") << 100 << 1.0 << 45.0 << 142 * 142;
+    QTest::newRow("4:1") << 100 << 2.0 << 45.0 << 178 * 178;
+    QTest::newRow("100:1") << 100 << 10.0 << 45.0 << 716 * 716; // small: as sharp as it is
+    QTest::newRow("1600:1") << 100 << 40.0 << 45.0 << 1025 * 1025;
+    QTest::newRow("a large one, 100:1") << 1000 << 10.0 << 45.0 << 2001 * 2001; // four times its pixels
+    QTest::newRow("beyond what a number holds") << 100 << 1e6 << 45.0 << 1025 * 1025;
+}
+
+void TestXopp::exportOfASqueezedTurnedPictureIsBounded()
+{
+    // A narrow strip, turned, lies in a box many times its own size: it asked for hundreds of times
+    // the picture's pixels, up to gigabytes.
+    QFETCH(int, side);
+    QFETCH(qreal, stretch);
+    QFETCH(qreal, angle);
+    QFETCH(int, most);
+    QInkDoc::Image image(QPointF(0, 0));
+    image.m_image = QImage(side, side, QImage::Format_RGB32);
+    image.m_image.fill(Qt::darkGreen);
+    image.m_transform = QTransform().translate(300, 300).rotate(angle).scale(stretch, 1.0 / stretch);
+    Document doc;
+    doc.pages.edit(0).appendElement(image.clone());
+    XoppLosses exportLosses;
+    XoppLosses importLosses;
+    Document reloaded = roundTrip(doc, exportLosses, importLosses);
+    QCOMPARE(exportLosses, XoppLosses());
+    const QInkDoc::Image *element = elementAt<QInkDoc::Image>(reloaded, 0, 0);
+    QVERIFY(element);
+    const QSize size = element->m_image.size();
+    QVERIFY2(size.width() * size.height() <= most, qPrintable(QStringLiteral("%1 x %2").arg(size.width()).arg(size.height())));
+    QVERIFY(size.width() * size.height() >= most * 9 / 10); // and no fewer than it needs
+    if (stretch < 100) {
+        QVERIFY(element->m_image.pixelColor(size.width() / 2, size.height() / 2).alpha() > 0);
+    }
 }
 
 void TestXopp::exportPictureShownAgainLooksAsEachShows()

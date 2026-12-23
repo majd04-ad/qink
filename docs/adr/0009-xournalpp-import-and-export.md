@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-05
+- Amended: 2026-12-24 (named dash styles, font weights, what is told, turned
+  pictures)
 
 ## Context
 
@@ -63,3 +65,23 @@ QInk can draw, including turned text, which `.xopp` cannot hold.
   styles of their lengths and the import divides custom styles by the pen
   width; and Xournal++ drops points of width 0, so the export gives points
   without pressure a thousandth of the pen width.
+
+## Amended 2026-12-24
+
+- Xournal++'s named dash styles are lengths in points too (`StrokeStyle.cpp`,
+  `StrokeViewHelper.cpp`): the import divides them by the pen width as it
+  does custom ones, and the export writes the name where the lengths are
+  those of a named style. Before, `dash` at a width of 2 showed twice as long
+  as in Xournal++ and went back as `cust: 12 6`.
+- A text's font is a Pango font name. The export writes any weight Pango has a
+  word for (`Semi-Bold`), and a comma after a family whose last word Pango
+  would take for a style or a size (`Arial Black,`); the import reads both.
+- The export also tells of underlined, struck out or stretched text and of
+  weights between Pango's, and of see-through colors: Xournal++ draws texts
+  opaque, and has one see-through for strokes, unless they are filled. The
+  last point's pressure is still changed without a word: that is so for every
+  stroke, and too little to see.
+- The picture of a turned, squeezed image has as many pixels as the image has
+  for its size, but no more than four times the image's own, or 2^20 if that is
+  more: a narrow strip turned by 45 degrees asked for hundreds of times its
+  pixels, up to gigabytes.

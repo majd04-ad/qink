@@ -4010,7 +4010,10 @@ void TestCommands::xoppLossMessageListsEveryLoss()
                                  XoppLoss::ControlCharacters,
                                  XoppLoss::PdfUnreadable,
                                  XoppLoss::PdfNotTaken,
-                                 XoppLoss::ImageMadeSmaller};
+                                 XoppLoss::ImageMadeSmaller,
+                                 XoppLoss::TextStyle,
+                                 XoppLoss::SeeThroughColor,
+                                 XoppLoss::Repaired};
     QSet<QString> lines;
     for (XoppLoss loss : all) {
         const QString message = MainWindow::xoppLossMessage({loss});

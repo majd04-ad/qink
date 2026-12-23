@@ -29,11 +29,13 @@
 #include <QXmlStreamWriter>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace QInkDoc
 {
@@ -86,50 +88,110 @@ QColor backgroundColor(QStringView text)
     return paperColors.value(text.toString(), color(text));
 }
 
-// Xournal++'s named dash styles become QInk's named patterns. Its custom styles are lengths in
-// points, while QInk's patterns are multiples of the pen width: they are divided by it, rounded to
-// millionths so that QInk's own patterns, as saveXopp writes them, come back exactly.
+// Xournal++'s named dash styles, in points: the numbers of QInk's named patterns, which are
+// multiples of the pen width.
+const std::array<std::pair<QLatin1StringView, const QVector<qreal> *>, 3> namedStyles = {{
+    {QLatin1StringView("dash"), &dashLinePattern},
+    {QLatin1StringView("dashdot"), &dashDotLinePattern},
+    {QLatin1StringView("dot"), &dotLinePattern},
+}};
+
+// A pattern read from a .xopp is rounded to the millionth of the pen width.
+constexpr qreal patternSteps = 1e6;
+
+// Xournal++'s dash lengths are in points, named or not, while QInk's patterns are multiples of the
+// pen width: they are divided by it, rounded so that QInk's own patterns, as saveXopp writes them,
+// come back exactly.
 QVector<qreal> linePattern(QStringView style, qreal penWidth)
 {
-    if (style == u"dash") {
-        return dashLinePattern;
+    if (penWidth <= 0) {
+        return solidLinePattern;
     }
-    if (style == u"dashdot") {
-        return dashDotLinePattern;
+    QVector<qreal> pattern;
+    const auto add = [&pattern, penWidth](qreal length) {
+        pattern.append(std::round(length / penWidth * patternSteps) / patternSteps);
+    };
+    for (const auto &[name, lengths] : namedStyles) {
+        if (style == name) {
+            std::for_each(lengths->cbegin(), lengths->cend(), add);
+            return linePatternOf(pattern);
+        }
     }
-    if (style == u"dot") {
-        return dotLinePattern;
-    }
-    if (style.startsWith(u"cust:") && penWidth > 0) {
-        QVector<qreal> pattern;
-        NumberText::forEach(style.mid(5), [&](std::optional<double> length) {
-            pattern.append(std::round(length.value_or(-1.0) / penWidth * 1e6) / 1e6); // no length: the line is solid
+    if (style.startsWith(u"cust:")) {
+        NumberText::forEach(style.mid(5), [&add](std::optional<double> length) {
+            add(length.value_or(-1.0)); // no length: the line is solid
         });
         return linePatternOf(pattern);
     }
     return solidLinePattern;
 }
 
-// A Pango font name: the family, then style words such as "Bold Italic".
+// The words Pango has for weights, without their hyphens and in lower case, as it compares them.
+// The first of a weight is the one written.
+struct WeightName {
+    const char *read;
+    const char *written;
+    int weight;
+};
+constexpr std::array<WeightName, 21> weightNames = {{
+    {"thin", "Thin", 100},
+    {"ultralight", "Ultra-Light", 200},
+    {"extralight", nullptr, 200},
+    {"light", "Light", 300},
+    {"semilight", "Semi-Light", 350},
+    {"demilight", nullptr, 350},
+    {"book", "Book", 380},
+    {"regular", "", 400},
+    {"normal", nullptr, 400},
+    {"medium", "Medium", 500},
+    {"semibold", "Semi-Bold", 600},
+    {"demibold", nullptr, 600},
+    {"bold", "Bold", 700},
+    {"ultrabold", "Ultra-Bold", 800},
+    {"extrabold", nullptr, 800},
+    {"heavy", "Heavy", 900},
+    {"black", nullptr, 900},
+    {"ultraheavy", "Ultra-Heavy", 1000},
+    {"extraheavy", nullptr, 1000},
+    {"ultrablack", nullptr, 1000},
+    {"extrablack", nullptr, 1000},
+}};
+
+std::optional<int> weightNamed(const QString &word)
+{
+    const QString plain = QString(word).remove(u'-').toLower();
+    const auto found = std::find_if(weightNames.begin(), weightNames.end(), [&plain](const WeightName &name) {
+        return plain == QLatin1StringView(name.read);
+    });
+    return found == weightNames.end() ? std::nullopt : std::make_optional(found->weight);
+}
+
+bool isSlanted(const QString &word)
+{
+    return word.compare(u"Italic", Qt::CaseInsensitive) == 0 || word.compare(u"Oblique", Qt::CaseInsensitive) == 0;
+}
+
+// A Pango font name: the family, then style words such as "Bold Italic". A comma ends a family
+// whose own last word could be taken for one of them.
 QFont font(QStringView name, qreal size)
 {
     QStringList words = name.toString().split(u' ', Qt::SkipEmptyParts);
-    bool bold = false;
+    int weight = QFont::Normal;
     bool italic = false;
     while (words.size() > 1) {
         const QString &word = words.last();
-        if (word.compare(u"Bold", Qt::CaseInsensitive) == 0) {
-            bold = true;
-        } else if (word.compare(u"Italic", Qt::CaseInsensitive) == 0 || word.compare(u"Oblique", Qt::CaseInsensitive) == 0) {
+        if (const std::optional<int> named = weightNamed(word)) {
+            weight = *named == QFont::Normal ? weight : *named;
+        } else if (isSlanted(word)) {
             italic = true;
-        } else if (word.compare(u"Regular", Qt::CaseInsensitive) != 0 && word.compare(u"Normal", Qt::CaseInsensitive) != 0) {
+        } else {
             break;
         }
         words.removeLast();
     }
-    QFont result(words.isEmpty() ? QStringLiteral("Sans") : words.join(u' '));
+    QFont result(words.isEmpty() ? QStringLiteral("Sans") : words.join(u' ')); // which drops the comma
     result.setPointSizeF(size > 0 ? size : 12.0);
-    result.setBold(bold);
+    result.setWeight(static_cast<QFont::Weight>(weight));
     result.setItalic(italic);
     return result;
 }
@@ -588,27 +650,49 @@ QString colorName(const QColor &color, int alpha)
 // (QInk's named patterns with a pen of 1 point).
 QString styleName(const QVector<qreal> &pattern, qreal penWidth)
 {
-    QVector<qreal> lengths;
-    for (const qreal dash : pattern) {
-        lengths.append(dash * penWidth);
-    }
-    if (lengths == dashLinePattern) {
-        return QStringLiteral("dash");
-    }
-    if (lengths == dashDotLinePattern) {
-        return QStringLiteral("dashdot");
-    }
-    if (lengths == dotLinePattern) {
-        return QStringLiteral("dot");
+    for (const auto &[name, lengths] : namedStyles) {
+        // As far apart as rounding a pattern read brings them.
+        if (std::equal(pattern.cbegin(), pattern.cend(), lengths->cbegin(), lengths->cend(), [penWidth](qreal dash, qreal length) {
+                return std::abs(dash * penWidth - length) <= penWidth / patternSteps;
+            })) {
+            return name;
+        }
     }
     QStringList dashes;
-    for (const qreal length : lengths) {
-        dashes.append(decimal(length));
+    for (const qreal dash : pattern) {
+        dashes.append(decimal(dash * penWidth));
     }
     return QStringLiteral("cust: ") + dashes.join(u' ');
 }
 
-void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke)
+// A font as Pango names it, which font() reads. What it has no words for is told.
+QString fontName(const QFont &font, XoppLosses &losses)
+{
+    QString name = font.family();
+    const QString lastWord = name.section(u' ', -1);
+    if (name.contains(u' ') && (weightNamed(lastWord) || isSlanted(lastWord) || lastWord.front().isDigit())) {
+        name += u','; // the family's own: neither a style nor a size
+    }
+    const WeightName *nearest = nullptr;
+    for (const WeightName &weight : weightNames) {
+        if (weight.written && (!nearest || std::abs(weight.weight - font.weight()) < std::abs(nearest->weight - font.weight()))) {
+            nearest = &weight;
+        }
+    }
+    if (*nearest->written) {
+        name += u' ' + QLatin1StringView(nearest->written);
+    }
+    if (font.italic()) {
+        name += QStringLiteral(" Italic");
+    }
+    const bool stretched = font.stretch() != QFont::AnyStretch && font.stretch() != QFont::Unstretched;
+    if (nearest->weight != font.weight() || font.underline() || font.strikeOut() || stretched) {
+        losses.insert(XoppLoss::TextStyle);
+    }
+    return name;
+}
+
+void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke, XoppLosses &losses)
 {
     if (stroke.points.isEmpty()) {
         return;
@@ -616,6 +700,10 @@ void writeStroke(QXmlStreamWriter &writer, const Stroke &stroke)
     // A see-through stroke is a highlighter stroke to Xournal++, which keeps no other see-through
     // colors.
     const bool seeThrough = stroke.color.alpha() < 255;
+    // Filled, all of it is as see-through as its fill.
+    if (seeThrough && (stroke.fill >= 0 ? stroke.fill != 255 : stroke.color.alpha() != highlighterAlpha)) {
+        losses.insert(XoppLoss::SeeThroughColor);
+    }
     QPolygonF points = stroke.points;
     QVector<qreal> pressures = stroke.pressures;
     pressures.resize(points.size(), pressures.isEmpty() ? 1.0 : pressures.last());
@@ -683,17 +771,13 @@ void writeText(QXmlStreamWriter &writer, const Text &text, XoppLosses &losses)
         losses.insert(XoppLoss::UprightText);
     }
     const QPointF position = transform.map(QPointF(0, 0));
-    QString fontName = text.m_font.family();
-    if (text.m_font.bold()) {
-        fontName += QStringLiteral(" Bold");
-    }
-    if (text.m_font.italic()) {
-        fontName += QStringLiteral(" Italic");
+    if (text.m_color.alpha() < 255) {
+        losses.insert(XoppLoss::SeeThroughColor);
     }
     const qreal pointSize = text.m_font.pointSizeF() > 0 ? text.m_font.pointSizeF() : text.m_font.pixelSize(); // pixels are page units too
 
     writer.writeStartElement(QStringLiteral("text"));
-    writer.writeAttribute(QStringLiteral("font"), fontName);
+    writer.writeAttribute(QStringLiteral("font"), fontName(text.m_font, losses));
     writer.writeAttribute(QStringLiteral("size"), decimal(pointSize * scale));
     writer.writeAttribute(QStringLiteral("x"), decimal(position.x()));
     writer.writeAttribute(QStringLiteral("y"), decimal(position.y()));
@@ -717,7 +801,9 @@ bool isUpright(const QTransform &transform)
 }
 
 // How a turned, flipped or stretched picture is drawn for Xournal++ 1.3, which fills an upright
-// box with an image: a picture of how it looks, with at least as many pixels per point as it has.
+// box with an image: a picture of how it looks, with as many pixels per point as it has. A narrow
+// strip turned lies in a box many times its own size, where that would take hundreds of times its
+// pixels: then no more than a few times as many, or as show it sharp on a page seen whole.
 struct Drawing {
     QSize size;
     QTransform transform; // from the picture's pixels to the drawing's
@@ -727,9 +813,20 @@ Drawing drawingOf(const Image &image)
 {
     const QTransform &transform = image.m_transform;
     const QRectF box = transform.mapRect(QRectF(image.m_image.rect()));
-    const qreal pixelsPerPoint = 1.0 / std::sqrt(std::abs(transform.determinant()));
+    constexpr qreal MostTimes = 4.0; // a square turned by 45 degrees takes 2
+    constexpr qreal SharpPixels = 1 << 20;
+    const qreal own = qreal(image.m_image.width()) * image.m_image.height();
+    const qreal area = box.width() * box.height();
+    const qreal wanted = area / std::abs(transform.determinant());
+    if (!std::isfinite(wanted) || area <= 0) {
+        return {}; // squeezed to nothing
+    }
+    const qreal scale = std::sqrt(std::min(wanted, std::max(MostTimes * own, SharpPixels)) / area);
+    const auto pixels = [scale](qreal side) {
+        return std::clamp(qCeil(std::min(side * scale, qreal(Image::MaxSide))), 1, Image::MaxSide);
+    };
     // Within what a document holds, and so what QInk reads again.
-    const QSize size = Image::fittedSize(QSize(qCeil(box.width() * pixelsPerPoint), qCeil(box.height() * pixelsPerPoint)));
+    const QSize size = Image::fittedSize(QSize(pixels(box.width()), pixels(box.height())));
     return {size,
             transform * QTransform::fromTranslate(-box.left(), -box.top()) * QTransform::fromScale(size.width() / box.width(), size.height() / box.height())};
 }
@@ -784,6 +881,10 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &w
         if (!isUpright(image.m_transform)) {
             const Drawing drawing = drawingOf(image);
             picture = QImage(drawing.size, QImage::Format_ARGB32_Premultiplied);
+            if (picture.isNull()) {
+                written.leftOut = true; // no memory for it, or nothing to see
+                return;
+            }
             picture.fill(Qt::transparent);
             QPainter painter(&picture);
             painter.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -946,6 +1047,9 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
         writer.writeAttribute(QStringLiteral("width"), decimal(page.width()));
         writer.writeAttribute(QStringLiteral("height"), decimal(page.height()));
         writer.writeEmptyElement(QStringLiteral("background"));
+        if (!page.hasPdf() && page.backgroundColor().alpha() < 255) {
+            found.insert(XoppLoss::SeeThroughColor);
+        }
         if (page.hasPdf() && page.pdf()->entryName == attached->entryName) {
             // In Xournal++'s order, which the first Xournal needs; the file named once.
             writer.writeAttribute(QStringLiteral("type"), QStringLiteral("pdf"));
@@ -977,11 +1081,13 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             if (!picture.m_image.isNull()) {
                 picture.m_transform = QTransform::fromScale(page.width() / picture.m_image.width(), page.height() / picture.m_image.height());
                 writeImage(writer, picture, written);
+            } else {
+                found.insert(XoppLoss::PdfUnreadable);
             }
         }
         for (const auto &element : page.elements()) {
             if (auto stroke = dynamic_cast<const Stroke *>(element.get())) {
-                writeStroke(writer, *stroke);
+                writeStroke(writer, *stroke, found);
             } else if (auto text = dynamic_cast<const Text *>(element.get())) {
                 writeText(writer, *text, found);
             } else if (auto image = dynamic_cast<const Image *>(element.get())) {

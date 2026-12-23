@@ -158,7 +158,7 @@ QInk draws the PDF pages you look at on the side, so that writing and scrolling 
 
 Exporting, to PDF or to Xournal++, never holds the window up either: an export that takes a while shows how far it has come, and <b>Cancel</b> stops it and leaves no file, and any file of that name as it was. While a document is exported, its window waits for it.
 
-A Xournal++ document drawn on a PDF opens with its PDF if the PDF is where the document says, or beside the document under the same name. If that is outside the document's folder, QInk shows you where and asks before it uses the PDF, since a document somebody sent you could name any PDF of yours. Without the PDF those pages come in blank, and QInk says so. Exporting to Xournal++ writes the PDF beside the `.xopp` file, as `<name>.xopp.bg.pdf`, where Xournal++ looks for it. Xournal++ shows one PDF a document: the pages of any other PDF are saved as pictures of their pages, and QInk says so.
+A Xournal++ document drawn on a PDF opens with its PDF if the PDF is where the document says, or beside the document under the same name. If that is outside the document's folder, QInk shows you where and asks before it uses the PDF, since a document somebody sent you could name any PDF of yours. Without the PDF those pages come in blank, and QInk says so. Exporting to Xournal++ writes the PDF beside the `.xopp` file, as `<name>.xopp.bg.pdf`, where Xournal++ looks for it. Xournal++ shows one PDF a document: the pages of any other PDF are saved as pictures of their pages, and QInk says so. It also says so when a document has other things Xournal++ cannot keep: turned text, underlined or struck out text, and see-through colors other than the highlighter's.
 
 **Unsaved work is kept**
 

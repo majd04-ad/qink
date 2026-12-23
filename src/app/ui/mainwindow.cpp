@@ -1722,10 +1722,16 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
             lines.append(tr("LaTeX formulas stored as PDF: left out."));
             break;
         case XoppLoss::ImageLeftOut:
-            lines.append(tr("Images QInk cannot read: left out."));
+            lines.append(tr("Images QInk cannot read or draw: left out."));
             break;
         case XoppLoss::UprightText:
             lines.append(tr("Rotated or stretched text: saved upright."));
+            break;
+        case XoppLoss::TextStyle:
+            lines.append(tr("Underlined, struck out or stretched text, and unusual weights: saved without them."));
+            break;
+        case XoppLoss::SeeThroughColor:
+            lines.append(tr("See-through colors: strokes saved as see-through as Xournal++'s highlighter, texts and pages opaque."));
             break;
         case XoppLoss::PdfAsPicture:
             lines.append(tr("Pages of a second PDF: saved as pictures, as Xournal++ shows one PDF a document."));
