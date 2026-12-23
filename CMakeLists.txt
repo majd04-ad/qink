@@ -131,6 +131,10 @@ add_library(QInkCore STATIC
     src/core/formats/recoverywriter.h
     src/core/formats/xmlpieces.cpp
     src/core/formats/xmlpieces.h
+    src/core/formats/strokepoints.cpp
+    src/core/formats/strokepoints.h
+    src/core/formats/xmlbounds.cpp
+    src/core/formats/xmlbounds.h
     src/core/formats/xmltext.cpp
     src/core/formats/xmltext.h
     src/core/formats/xopp.cpp

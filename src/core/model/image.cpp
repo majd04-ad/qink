@@ -144,19 +144,28 @@ void Image::toXml(QXmlStreamWriter &writer, const QString &entryName) const
     writer.writeAttribute(QXmlStreamAttribute("matrix", QInk::transformToString(m_transform)));
 }
 
-void Image::fromXml(QXmlStreamReader &reader)
+bool Image::fromXml(QXmlStreamReader &reader)
 {
     QXmlStreamAttributes attributes = reader.attributes();
     QString elementText = reader.readElementText(QXmlStreamReader::SkipChildElements);
     if (const QByteArray data = QByteArray::fromBase64(elementText.toLatin1()); !data.isEmpty() && !loadFromData(data)) {
         keepUnreadable(data);
     }
-    readPlacement(attributes);
+    return readPlacement(attributes);
 }
 
-void Image::readPlacement(const QXmlStreamAttributes &attributes)
+bool Image::readPlacement(const QXmlStreamAttributes &attributes)
 {
-    m_transform = QInk::stringToTransform(attributes.value("", "matrix").toString());
+    m_transform = QTransform();
+    if (!attributes.hasAttribute(QLatin1String("matrix"))) {
+        return true;
+    }
+    const std::optional<QTransform> read = QInk::stringToTransform(attributes.value(QLatin1String("matrix")));
+    if (!read || !QInk::isWithinReach(read->mapRect(QRectF(QPointF(0, 0), QSizeF(size()))))) {
+        return false;
+    }
+    m_transform = *read;
+    return true;
 }
 
 QByteArray Image::fileData() const

@@ -6,6 +6,7 @@
 
 #include <QtGlobal>
 
+#include <algorithm>
 #include <mutex>
 
 namespace QInkDoc
@@ -24,6 +25,10 @@ namespace SizeLimit
 // (2026-12-12): file A opened at 6.25 times its XML (besides its pictures and PDF), file E at 5.4;
 // rounded up, to be strict.
 inline constexpr qint64 XmlFactor = 7;
+// What a page, and an element on one, take in memory at least, whatever their XML: a tag of 8
+// bytes makes an object of several hundred. Measured with glibc: 290 bytes a page, 260 a text and
+// 390 a picture.
+inline constexpr qint64 ObjectBytes = 400;
 // Past this much unpacked, opening asks first: 1 GiB.
 inline constexpr qint64 DefaultAskAbove = qint64(1) << 30;
 // The memory assumed when the machine's cannot be read: a common laptop's.
@@ -33,14 +38,16 @@ struct Size {
     qint64 xml = 0; // page XML, unpacked
     qint64 other = 0; // pictures, PDFs and anything else, as they are
     qint64 pixels = 0; // the pictures decoded: a file of a few KB may hold gigabytes of them
+    qint64 objects = 0; // pages and elements, at ObjectBytes each
     qint64 unpacked() const
     {
         return xml + other + pixels;
     }
-    // The memory the document is estimated to need.
+    // The memory the document is estimated to need: by its XML, or by its objects where they take
+    // more, as in a crafted file of empty elements.
     qint64 needed() const
     {
-        return XmlFactor * xml + other + pixels;
+        return std::max(XmlFactor * xml, objects) + other + pixels;
     }
     bool operator==(const Size &) const = default;
 };
@@ -78,6 +85,8 @@ public:
     bool allow(const Size &size);
     // The same, for what is found while the document is read: more than the size allowed so far.
     bool add(const Size &more);
+    // Whether the user cancelled the reading.
+    bool cancelled() const;
 
 private:
     bool allowed();
@@ -88,6 +97,20 @@ private:
     Size m_added;
     bool m_asked = false;
     bool m_stopped = false;
+};
+
+// Counts the pages and elements one thread reads against the gate. Both return false if reading is
+// to stop, for the size or for a Cancel, which is so heeded within a page too.
+class ObjectCount
+{
+public:
+    explicit ObjectCount(Gate &gate);
+    bool addOne();
+    bool flush(); // to be called at a page's end
+
+private:
+    Gate &m_gate;
+    int m_waiting = 0;
 };
 
 }

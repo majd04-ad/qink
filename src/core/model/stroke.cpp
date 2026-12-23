@@ -3,6 +3,7 @@
 
 #include "core/model/stroke.h"
 #include "core/formats/numbertext.h"
+#include "core/formats/strokepoints.h"
 #include "core/geometry.h"
 #include "core/model/strokeoutline.h"
 
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 
 namespace QInkDoc
 {
@@ -327,13 +329,14 @@ void Stroke::toXml(QXmlStreamWriter &writer) const
     writer.writeAttribute(QXmlStreamAttribute("width", QString::number(width)));
     // The numbers as QString::number writes them, without a QString each: a document has millions.
     QByteArray numbers;
-    numbers.resize(this->pressures.size() * (QInkDoc::NumberText::MaxLength + 1));
+    // One a point, whatever the stroke has: a file never holds what a reader would have to repair.
+    numbers.resize(this->points.size() * (QInkDoc::NumberText::MaxLength + 1));
     char *at = numbers.data();
-    for (qsizetype k = 0; k < this->pressures.size(); ++k) {
+    for (qsizetype k = 0; k < this->points.size(); ++k) {
         if (k > 0) {
             *at++ = ' ';
         }
-        at = QInkDoc::NumberText::write(at, this->pressures[k], 6);
+        at = QInkDoc::NumberText::write(at, this->pressures.value(k, StrokePoints::UsualPressure), 6);
     }
     numbers.truncate(at - numbers.constData());
     writer.writeAttribute(QStringLiteral("pressures"), QLatin1StringView(numbers));
@@ -360,30 +363,7 @@ void Stroke::toXml(QXmlStreamWriter &writer) const
     writer.writeEndElement(); // closing "stroke"
 }
 
-namespace
-{
-// Numbers told apart by white space, read where they stand: no string is made for each, which made
-// opening a large document mostly making and freeing strings.
-template<typename Out>
-void readNumbers(QStringView text, Out &&out)
-{
-    const auto isSpace = [](QChar c) {
-        return c == u' ' || c == u'\n' || c == u'\t' || c == u'\r';
-    };
-    qsizetype start = -1; // of the number at hand
-    for (qsizetype at = 0; at <= text.size(); ++at) {
-        const bool between = at == text.size() || isSpace(text[at]);
-        if (!between && start < 0) {
-            start = at;
-        } else if (between && start >= 0) {
-            out(text.sliced(start, at - start).toDouble());
-            start = -1;
-        }
-    }
-}
-}
-
-void Stroke::fromXml(QXmlStreamReader &reader)
+bool Stroke::fromXml(QXmlStreamReader &reader)
 {
     // The attributes first: readElementText moves the reader past them.
     const QXmlStreamAttributes attributes = reader.attributes();
@@ -395,8 +375,8 @@ void Stroke::fromXml(QXmlStreamReader &reader)
                                      : QInkDoc::solidLinePattern;
     if (style == u"custom") {
         QVector<qreal> lengths;
-        readNumbers(attributes.value(QLatin1String("dashes")), [&lengths](double length) {
-            lengths.append(length);
+        NumberText::forEach(attributes.value(QLatin1String("dashes")), [&lengths](std::optional<double> length) {
+            lengths.append(length.value_or(-1.0)); // no length: the line is solid
         });
         this->pattern = linePatternOf(lengths);
     }
@@ -405,32 +385,20 @@ void Stroke::fromXml(QXmlStreamReader &reader)
     bool fillRead = false;
     const int fillValue = attributes.value(QLatin1String("fill")).toInt(&fillRead);
     fill = fillRead && fillValue >= 0 ? std::min(fillValue, 255) : -1;
-    this->penWidth = attributes.value(QLatin1String("width")).toDouble();
+    const std::optional<qreal> width = StrokePoints::usableWidth(NumberText::read(attributes.value(QLatin1String("width"))));
+    this->penWidth = width.value_or(StrokePoints::UsualWidth);
 
     const QStringView pressureText = attributes.value(QLatin1String("pressures"));
     this->pressures.clear();
     this->pressures.reserve(pressureText.count(u' ') + 1);
-    readNumbers(pressureText.trimmed(), [this](double pressure) {
-        this->pressures.append(pressure);
+    NumberText::forEach(pressureText, [this](std::optional<double> pressure) {
+        this->pressures.append(pressure.value_or(qQNaN()));
     });
-    if (this->pressures.isEmpty()) {
-        this->pressures.append(0.0); // as a stroke without pressures has always been read
-    }
-
-    // A pressure that does not match a point makes the loader refuse the file.
     const QString text = reader.readElementText(QXmlStreamReader::SkipChildElements);
-    this->points.clear();
-    this->points.reserve(this->pressures.size());
-    bool haveX = false;
-    double x = 0.0;
-    readNumbers(QStringView(text).trimmed(), [&](double value) {
-        if (haveX) {
-            this->points.append(QPointF(x, value));
-        } else {
-            x = value;
-        }
-        haveX = !haveX;
-    });
+    const StrokePoints::Points read = StrokePoints::readPoints(text);
+    this->points = read.points;
+    const bool pressuresSound = StrokePoints::fitPressures(this->pressures, read);
+    return width && read.sound && pressuresSound;
 }
 
 std::unique_ptr<Element> Stroke::clone() const
@@ -469,7 +437,7 @@ bool Stroke::containedInPolygon(QPolygonF selectionPolygon) const
 
 void Stroke::transform(QTransform _transform)
 {
-    qreal s = sqrt(_transform.determinant());
+    const qreal s = std::sqrt(std::abs(_transform.determinant())); // below 0 where it mirrors
 
     this->points = _transform.map(this->points);
     this->penWidth = this->penWidth * s;

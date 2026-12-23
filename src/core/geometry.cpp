@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/geometry.h"
+#include "core/formats/numbertext.h"
 #include <QLineF>
 
 #include <algorithm>
@@ -129,25 +130,29 @@ QString QInk::transformToString(const QTransform &transform)
     return string;
 }
 
-QTransform QInk::stringToTransform(const QString &string)
+std::optional<QTransform> QInk::stringToTransform(QStringView string)
 {
-    QTransform transform;
-    QStringList list = string.simplified().split(u' ', Qt::SkipEmptyParts);
-    if (list.size() < 9) {
-        return transform;
+    std::array<qreal, 9> m{};
+    size_t count = 0;
+    bool usable = true;
+    QInkDoc::NumberText::forEach(string, [&](std::optional<double> number) {
+        if (count < m.size()) {
+            usable &= number.has_value();
+            m[count] = number.value_or(0.0);
+        }
+        ++count;
+    });
+    if (count < m.size() || !usable) {
+        return std::nullopt;
     }
-    qreal m11 = list.at(0).toDouble();
-    qreal m12 = list.at(1).toDouble();
-    qreal m13 = list.at(2).toDouble();
-    qreal m21 = list.at(3).toDouble();
-    qreal m22 = list.at(4).toDouble();
-    qreal m23 = list.at(5).toDouble();
-    qreal m31 = list.at(6).toDouble();
-    qreal m32 = list.at(7).toDouble();
-    qreal m33 = list.at(8).toDouble();
-    transform.setMatrix(m11, m12, m13, m21, m22, m23, m31, m32, m33);
+    const QTransform transform(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+    return transform.isAffine() && transform.determinant() != 0.0 ? std::optional(transform) : std::nullopt;
+}
 
-    return transform;
+bool QInk::isWithinReach(const QRectF &rect)
+{
+    constexpr qreal Reach = QInkDoc::NumberText::Largest;
+    return rect.left() >= -Reach && rect.top() >= -Reach && rect.right() <= Reach && rect.bottom() <= Reach;
 }
 
 std::optional<std::pair<qreal, qreal>> QInk::clipLine(QPointF from, QPointF to, const QRectF &rect)

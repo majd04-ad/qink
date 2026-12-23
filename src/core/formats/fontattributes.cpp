@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/fontattributes.h"
+#include "core/formats/numbertext.h"
+#include "core/model/page.h"
 
 #include <QXmlStreamAttributes>
 #include <QXmlStreamWriter>
@@ -51,10 +53,10 @@ int weightOfQt5(int weight)
     return nearest->second;
 }
 
-void setSize(QFont &font, qreal size)
+void setSize(QFont &font, QStringView text)
 {
-    if (std::isfinite(size) && size > 0.0) {
-        font.setPointSizeF(size);
+    if (const std::optional<double> size = NumberText::read(text); isUsableSize(size)) {
+        font.setPointSizeF(*size);
     }
 }
 
@@ -83,6 +85,11 @@ void write(QXmlStreamWriter &writer, const QFont &font)
     }
 }
 
+bool isUsableSize(std::optional<double> size)
+{
+    return size && *size > 0.0 && *size <= Page::MaxSide;
+}
+
 QFont read(const QXmlStreamAttributes &attributes)
 {
     if (!attributes.hasAttribute(QLatin1String("family")) && !attributes.hasAttribute(QLatin1String("size"))) {
@@ -92,7 +99,7 @@ QFont read(const QXmlStreamAttributes &attributes)
     if (const QStringView family = attributes.value(QLatin1String("family")); !family.isEmpty()) {
         font.setFamily(family.toString());
     }
-    setSize(font, attributes.value(QLatin1String("size")).toDouble());
+    setSize(font, attributes.value(QLatin1String("size")));
     bool ok = false;
     if (const int weight = attributes.value(QLatin1String("weight")).toInt(&ok); ok) {
         setWeight(font, weight);
@@ -124,12 +131,12 @@ QFont fromQtString(QStringView text)
         font.setFamily(fields.first().toString());
     }
     if (fields.size() > 1) {
-        setSize(font, fields.at(1).toDouble());
+        setSize(font, fields.at(1));
     }
     if (fields.size() < Qt5Fields) {
         return font;
     }
-    if (number(2) > 0) {
+    if (number(2) > 0 && isUsableSize(number(2))) {
         font.setPixelSize(number(2));
     }
     const bool qt6 = fields.size() >= Qt6Fields;

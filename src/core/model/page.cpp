@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/model/page.h"
+#include "core/formats/numbertext.h"
 #include "core/geometry.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
@@ -13,6 +14,7 @@
 
 #include <cmath>
 #include <memory>
+#include <optional>
 
 namespace QInkDoc
 {
@@ -20,13 +22,17 @@ namespace QInkDoc
 namespace
 {
 std::atomic<quint64> revisions{0};
+
+// A4 in whole points, as Qt has it (QPageSize::A4).
+constexpr qreal A4Width = 595.0;
+constexpr qreal A4Height = 842.0;
 }
 
 Page::Page()
 {
-    // A4 in whole points, as Qt has it (QPageSize::A4), with a white background
-    setWidth(595.0);
-    setHeight(842.0);
+    // A4, with a white background
+    setWidth(A4Width);
+    setHeight(A4Height);
     setBackgroundColor(QColor(255, 255, 255));
 }
 
@@ -100,19 +106,42 @@ qreal Page::width() const
     return m_width;
 }
 
+static int pixels(qreal length)
+{
+    constexpr qreal Most = 1e9; // within an int, whatever the size and the zoom
+    return static_cast<int>(std::ceil(std::min(Most, length)));
+}
+
 int Page::pixelHeight(const qreal zoom, qreal devicePixelRatio) const
 {
-    return static_cast<int>(std::ceil(m_height * zoom * devicePixelRatio));
+    return pixels(m_height * zoom * devicePixelRatio);
 }
 
 int Page::pixelWidth(const qreal zoom, qreal devicePixelRatio) const
 {
-    return static_cast<int>(std::ceil(m_width * zoom * devicePixelRatio));
+    return pixels(m_width * zoom * devicePixelRatio);
+}
+
+bool Page::setSizeFrom(QStringView width, QStringView height)
+{
+    bool sound = true;
+    const auto side = [&sound](QStringView text, qreal usual) {
+        if (text.isEmpty()) {
+            return usual;
+        }
+        const std::optional<double> read = NumberText::read(text);
+        const qreal length = read && *read > 0.0 ? std::clamp(*read, MinSide, MaxSide) : usual;
+        sound &= read == length;
+        return length;
+    };
+    setWidth(side(width, A4Width));
+    setHeight(side(height, A4Height));
+    return sound;
 }
 
 void Page::setHeight(qreal height)
 {
-    if (height > 0) {
+    if (height > 0 && std::isfinite(height)) {
         m_height = height;
         changed();
     }
@@ -120,7 +149,7 @@ void Page::setHeight(qreal height)
 
 void Page::setWidth(qreal width)
 {
-    if (width > 0) {
+    if (width > 0 && std::isfinite(width)) {
         m_width = width;
         changed();
     }

@@ -1054,8 +1054,19 @@ void TestModel::transformStringRoundTrip()
     QCOMPARE(string, QStringLiteral("1.5 0.25 0 -0.5 2 0 10.125 -20 1"));
     QCOMPARE(QInk::stringToTransform(string), transform);
 
-    // Too few numbers give the identity.
-    QCOMPARE(QInk::stringToTransform(QStringLiteral("1 2 3")), QTransform());
+    // What is no matrix of a plane that leaves something to see is none.
+    for (const char *none : {"",
+                             "1 2 3",
+                             "1 0 0 0 1 0 0 0 x",
+                             "nan 0 0 0 1 0 0 0 1",
+                             "1 0 0 0 inf 0 0 0 1",
+                             "1 0 0 0 1 0 1e308 0 1",
+                             "0 0 0 0 0 0 0 0 0",
+                             "1 2 0 2 4 0 5 5 1",
+                             "1 0 0.1 0 1 0 0 0 1",
+                             "1 0 0 0 1 0 0 0 2"}) {
+        QCOMPARE(QInk::stringToTransform(QString::fromLatin1(none)), std::nullopt);
+    }
 
     // reallyScaleTransform scales the linear part and the translation, not the projective column.
     QCOMPARE(QInk::reallyScaleTransform(transform, 2.0), QTransform(3, 0.5, 0, -1, 4, 0, 20.25, -40, 1));

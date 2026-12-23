@@ -33,7 +33,11 @@ bool boxesMeet(const QRectF &a, const QRectF &b);
 QTransform reallyScaleTransform(QTransform transform, qreal factor);
 
 QString transformToString(const QTransform &transform);
-QTransform stringToTransform(const QString &string);
+// The matrix of a file: nine numbers by rows. Nothing if they are fewer, one cannot be used, the
+// matrix is not of a plane (its third column not 0 0 1), or it leaves nothing to see.
+std::optional<QTransform> stringToTransform(QStringView string);
+// Whether a rectangle on a page is no farther out than a number of a file may be.
+bool isWithinReach(const QRectF &rect);
 
 }
 

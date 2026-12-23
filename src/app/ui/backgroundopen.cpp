@@ -53,6 +53,27 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
             shown.start();
         }
     };
+    // After a Cancel the windows still wait until the reading has stopped. That is soon, but where it
+    // is not, this says so: a window that takes no input without a word looks dead.
+    QProgressDialog stopping(QCoreApplication::translate("BackgroundOpen", "Stopping…"), QString(), 0, 0, m_window);
+    stopping.setObjectName(QStringLiteral("stopping"));
+    stopping.setWindowModality(Qt::ApplicationModal);
+    stopping.setMinimumDuration(std::numeric_limits<int>::max());
+    stopping.setAutoClose(false);
+    stopping.setAutoReset(false);
+    stopping.reset(); // else it shows of itself after 4 seconds, whatever its minimum duration
+    QTimer stoppingTimer;
+    stoppingTimer.setSingleShot(true);
+    stoppingTimer.setInterval(ShowAfterMilliseconds);
+    QObject::connect(&stoppingTimer, &QTimer::timeout, &stopping, [&] {
+        stopping.show();
+        shown.start();
+    });
+    const auto showStopping = [&] {
+        stoppingTimer.start();
+    };
+    QObject::connect(&dialog, &QProgressDialog::canceled, &stopping, showStopping);
+    QObject::connect(&stopping, &QDialog::finished, &stopping, showStopping); // Escape hides it: it comes back
     QTimer showTimer;
     showTimer.setSingleShot(true);
     QObject::connect(&showTimer, &QTimer::timeout, &dialog, show);
@@ -156,7 +177,7 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
         &loop,
         [&] {
             showTimer.stop();
-            const qint64 left = dialog.isVisible() ? ShowAtLeastMilliseconds - shown.elapsed() : 0;
+            const qint64 left = dialog.isVisible() || stopping.isVisible() ? ShowAtLeastMilliseconds - shown.elapsed() : 0;
             if (left > 0) {
                 QTimer::singleShot(left, &loop, &QEventLoop::quit);
             } else {
@@ -179,6 +200,8 @@ bool BackgroundOpen::run(const QInkDoc::Pdf::PasswordPrompt &prompt, const Read 
     m_progress.askToOpenLarge = nullptr;
     m_progress.askToUsePdf = nullptr;
     dialog.hide();
+    stopping.disconnect();
+    stopping.hide();
     m_written = m_purpose == Purpose::Export && result;
     return result;
 }

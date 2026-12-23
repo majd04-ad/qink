@@ -54,7 +54,8 @@ void addArc(QPolygonF &outline, QPointF centre, qreal start, qreal sweep, qreal 
     const qreal radius = std::max(r0, r1);
     // The angle a chord may span to stay within tolerance of the circle.
     const qreal step = radius > tolerance ? 2 * std::acos(1 - tolerance / radius) : M_PI / 2;
-    const int count = std::clamp(static_cast<int>(std::ceil(std::abs(sweep) / step)), 1, 256);
+    // In range before it is made an int: a step of 0, of a very wide stroke, asks for endless points.
+    const int count = static_cast<int>(std::max(1.0, std::min(256.0, std::ceil(std::abs(sweep) / step))));
     for (int i = 1; i <= count; ++i) {
         const qreal t = static_cast<qreal>(i) / count;
         const qreal angle = start + sweep * t;

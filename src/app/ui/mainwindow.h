@@ -312,6 +312,10 @@ private:
     // program or computer changed it.
     bool fileChangedOnDisk();
     void warnAboutNewerVersion();
+    // Said when a document opens of which something had to be put right or left out.
+    void warnAboutRepairs();
+    // Whether a PDF has a page larger than a document's may be. Says so: no other message is to follow.
+    bool isPdfTooLarge(const QInkDoc::Pdf::OpenedFile &opened, const QString &fileName);
     // Said when a document opens with placeholders for pictures on these pages.
     void warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged);
     void showPictureUnreadable(const QString &name);

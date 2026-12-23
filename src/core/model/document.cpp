@@ -10,8 +10,11 @@
 
 #include "core/formats/container.h"
 #include "core/formats/gzip.h"
+#include "core/formats/numbertext.h"
 #include "core/formats/readthreads.h"
 #include "core/formats/sizelimit.h"
+#include "core/formats/strokepoints.h"
+#include "core/formats/xmlbounds.h"
 #include "core/formats/xmlpieces.h"
 #include "core/formats/xmltext.h"
 #include "version.h"
@@ -52,9 +55,8 @@ namespace
 
 // The XML of a QInk or Xournal file, unpacked if it is gzipped and counted against the size
 // limits (SizeLimit); nothing if it cannot be read or is not to be opened.
-std::optional<QByteArray> readXml(const QString &fileName, LoadProgress *progress)
+std::optional<QByteArray> readXml(const QString &fileName, SizeLimit::Gate &gate)
 {
-    SizeLimit::Gate gate(progress);
     const std::optional<QByteArray> content = readFileCounted(fileName, gate);
     return content ? readXmlCounted(*content, gate) : std::nullopt;
 }
@@ -64,14 +66,47 @@ bool isStart(const QXmlStreamReader &reader, QStringView name)
     return reader.tokenType() == QXmlStreamReader::StartElement && reader.name() == name;
 }
 
-// A page with the size of the page element the reader is at.
-Page pageOf(const QXmlStreamReader &reader)
+// Gives page the size of the page element the reader is at. False if it could not be taken as it is.
+bool readSize(const QXmlStreamReader &reader, Page &page)
 {
     const QXmlStreamAttributes attributes = reader.attributes();
-    Page page;
-    page.setWidth(attributes.value("", "width").toDouble());
-    page.setHeight(attributes.value("", "height").toDouble());
-    return page;
+    return page.setSizeFrom(attributes.value(QLatin1String("width")), attributes.value(QLatin1String("height")));
+}
+
+// The stroke of a .xoj the reader is at, up to its end; sound is made false if something in it had to
+// be put right.
+Stroke readXojStroke(QXmlStreamReader &reader, bool &sound)
+{
+    const QXmlStreamAttributes attributes = reader.attributes();
+    Stroke stroke;
+    stroke.pattern = QInkDoc::solidLinePattern;
+    stroke.color = QInkDoc::stringToColor(attributes.value(QLatin1String("color")).toString());
+    // The pen's width, then that of each line between two points.
+    bool first = true;
+    bool usableWidth = false;
+    NumberText::forEach(attributes.value(QLatin1String("width")), [&](std::optional<double> number) {
+        if (first) {
+            const std::optional<qreal> width = StrokePoints::usableWidth(number);
+            usableWidth = width && *width > 0.0;
+            stroke.penWidth = usableWidth ? *width : StrokePoints::UsualWidth;
+            stroke.pressures.append(StrokePoints::UsualPressure);
+            first = false;
+        } else {
+            // A line is as wide as the mean of its two points' pressures.
+            stroke.pressures.append(std::max(0.0, 2 * number.value_or(qQNaN()) / stroke.penWidth - stroke.pressures.last()));
+        }
+    });
+    if (first) {
+        stroke.penWidth = StrokePoints::UsualWidth;
+    }
+    const StrokePoints::Points read = StrokePoints::readPoints(reader.readElementText(QXmlStreamReader::SkipChildElements));
+    stroke.points = read.points;
+    if (stroke.pressures.size() == 1) {
+        stroke.pressures.clear(); // of one width all along: one a point is made up
+    }
+    const bool pressuresSound = StrokePoints::fitPressures(stroke.pressures, read);
+    sound = sound && usableWidth && read.sound && pressuresSound;
+    return stroke;
 }
 
 }
@@ -135,8 +170,9 @@ qreal readThrough(const QXmlStreamReader &reader, const QByteArray &xml)
 
 bool Document::loadXOJ(QString fileName, LoadProgress *progress)
 {
-    std::optional<QByteArray> xml = readXml(fileName, progress);
-    if (!xml) {
+    SizeLimit::Gate gate(progress);
+    std::optional<QByteArray> xml = readXml(fileName, gate);
+    if (!xml || !XmlBounds::accepts(*xml)) {
         return false;
     }
     XmlText::clean(*xml); // a control character in a text, which QInk does not import, refuses no file
@@ -149,6 +185,8 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
     // Read whole before the document changes: a file QInk cannot read leaves it as it was.
     std::vector<Page> loaded;
     int strokeCount = 0;
+    bool sound = true;
+    SizeLimit::ObjectCount count(gate);
 
     while (!reader.atEnd()) {
         reader.readNext();
@@ -156,7 +194,10 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
             if (reportAndCheck(progress, readThrough(reader, *xml))) {
                 return false;
             }
-            loaded.push_back(pageOf(reader));
+            if (!count.addOne()) {
+                return false;
+            }
+            sound &= readSize(reader, loaded.emplace_back());
             continue;
         }
         const bool background = isStart(reader, u"background");
@@ -167,35 +208,21 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
         if (background) {
             loaded.back().setBackgroundColor(QInkDoc::stringToColor(reader.attributes().value("", "color").toString()));
         }
-        if (stroke) {
-            QXmlStreamAttributes attributes = reader.attributes();
-            QStringView tool = attributes.value("", "tool");
-            if (tool == u"pen") {
-                Stroke newStroke;
-                newStroke.pattern = QInkDoc::solidLinePattern;
-                QStringView color = attributes.value("", "color");
-                newStroke.color = QInkDoc::stringToColor(color.toString());
-                QStringView strokeWidth = attributes.value("", "width");
-                QStringList strokeWidthList = strokeWidth.toString().split(" ");
-                newStroke.penWidth = strokeWidthList.at(0).toDouble();
-                newStroke.pressures.append(newStroke.penWidth / strokeWidthList.at(0).toDouble());
-                for (int i = 1; i < strokeWidthList.size(); ++i) {
-                    newStroke.pressures.append(2 * strokeWidthList.at(i).toDouble() / newStroke.penWidth - newStroke.pressures.at(i - 1));
-                }
-                QString elementText = reader.readElementText();
-                QStringList elementTextList = elementText.split(" ");
-                for (int i = 0; i + 1 < elementTextList.size(); i = i + 2) {
-                    newStroke.points.append(QPointF(elementTextList.at(i).toDouble(), elementTextList.at(i + 1).toDouble()));
-                }
-                while (newStroke.points.size() > newStroke.pressures.size()) {
-                    newStroke.pressures.append(1.0);
-                }
+        if (stroke && reader.attributes().value(QLatin1String("tool")) == u"pen") {
+            Stroke newStroke = readXojStroke(reader, sound);
+            if (!count.addOne()) {
+                return false;
+            }
+            if (!newStroke.points.isEmpty()) {
                 loaded.back().appendElement(std::make_unique<Stroke>(std::move(newStroke)));
                 strokeCount++;
             }
         }
     }
 
+    if (!count.flush()) {
+        return false;
+    }
     if (reader.hasError() || loaded.empty()) {
         qCDebug(lcDocument) << "Could not import" << fileName << reader.errorString();
         return false;
@@ -209,6 +236,9 @@ bool Document::loadXOJ(QString fileName, LoadProgress *progress)
         page.clearDirtyRect();
     }
     pages = PageList(std::move(loaded));
+    m_fromNewerVersion = false;
+    m_hasDamagedPicture = false;
+    m_repaired = !sound;
     setDocumentChanged(true);
     return true;
 }
@@ -331,6 +361,8 @@ struct PageReading {
     bool needsNewerVersion = false;
     // An element this version does not know was passed over.
     std::atomic_bool passedOver = false;
+    // Something could not be used and was put right or left out.
+    std::atomic_bool repaired = false;
     // A piece met a PDF written in the XML, which the pages of the others may show.
     std::atomic_bool needsOneThread = false;
     // The pictures named so far (<image src>), by name.
@@ -539,15 +571,20 @@ bool readImage(QXmlStreamReader &reader, PageReading &reading, Page &page)
             return false;
         }
     }
-    newImage.readPlacement(attributes);
+    if (!newImage.readPlacement(attributes)) {
+        reading.repaired = true;
+    }
     page.appendElement(newImage.clone());
     return true;
 }
 
 // Reads the element the reader is at, up to its end, onto page. False if the document cannot be
 // read.
-bool readElement(QXmlStreamReader &reader, PageReading &reading, Page &page, int &strokeCount)
+bool readElement(QXmlStreamReader &reader, PageReading &reading, Page &page, int &strokeCount, SizeLimit::ObjectCount &count)
 {
+    if (!count.addOne()) {
+        return false;
+    }
     if (isOwn(reader, reading, u"stroke")) {
         const QStringView tool = reader.attributes().value(QLatin1String("tool"));
         if (!tool.isEmpty() && tool != u"pen") {
@@ -555,9 +592,11 @@ bool readElement(QXmlStreamReader &reader, PageReading &reading, Page &page, int
             return true;
         }
         Stroke newStroke;
-        newStroke.fromXml(reader);
-        if (newStroke.pressures.size() != newStroke.points.size()) {
-            return false;
+        if (!newStroke.fromXml(reader)) {
+            reading.repaired = true;
+        }
+        if (newStroke.points.isEmpty()) {
+            return true; // nothing to see or to choose
         }
         page.appendElement(std::make_unique<Stroke>(std::move(newStroke)));
         ++strokeCount;
@@ -568,7 +607,12 @@ bool readElement(QXmlStreamReader &reader, PageReading &reading, Page &page, int
     }
     if (isOwn(reader, reading, u"text")) {
         Text newText;
-        newText.fromXml(reader);
+        if (!newText.fromXml(reader)) {
+            reading.repaired = true;
+        }
+        if (newText.m_text.isEmpty()) {
+            return true;
+        }
         // Before docversion 3, text was drawn with the screen's DPI: a font of 12 points was
         // 16 units high on Linux and Windows. It keeps that size now that points are units.
         if (reading.docVersion < 3 && newText.m_font.pointSizeF() > 0) {
@@ -590,7 +634,14 @@ bool readPage(QXmlStreamReader &reader,
               int &strokeCount,
               const std::atomic_bool *stop = nullptr)
 {
-    Page &page = loaded.emplace_back(pageOf(reader));
+    Page &page = loaded.emplace_back();
+    if (!readSize(reader, page)) {
+        reading.repaired = true;
+    }
+    SizeLimit::ObjectCount count(reading.gate);
+    if (!count.addOne()) {
+        return false;
+    }
     while (reader.readNextStartElement()) {
         if (isOwn(reader, reading, u"background")) {
             if (!readBackground(reader, reading, page, pageNumber, stop)) {
@@ -599,15 +650,15 @@ bool readPage(QXmlStreamReader &reader,
         } else if (isOwn(reader, reading, u"layer")) {
             // One a page is written; the elements of several lie over one another in their order.
             while (reader.readNextStartElement()) {
-                if (!readElement(reader, reading, page, strokeCount)) {
+                if (!readElement(reader, reading, page, strokeCount, count)) {
                     return false;
                 }
             }
-        } else if (!readElement(reader, reading, page, strokeCount)) { // or straight in the page
+        } else if (!readElement(reader, reading, page, strokeCount, count)) { // or straight in the page
             return false;
         }
     }
-    return true;
+    return count.flush();
 }
 
 // Reads one piece of pages; false if it cannot be read or reading is to stop.
@@ -733,6 +784,9 @@ bool Document::fromQInkXml(const QByteArray &xml,
     std::vector<Page> loaded;
     int strokeCount = 0;
     m_needsNewerVersion = false;
+    if (!XmlBounds::accepts(xml)) {
+        return false;
+    }
     PageReading reading(source, entries, prompt, known, *gate);
 
     if (const std::optional<bool> threaded = readOnThreads(xml, reading, loaded, strokeCount, progress)) {
@@ -793,6 +847,7 @@ bool Document::fromQInkXml(const QByteArray &xml,
     pages = PageList(std::move(loaded));
     m_fromNewerVersion = reading.fromNewerVersion || reading.passedOver;
     m_hasDamagedPicture = false;
+    m_repaired = reading.repaired;
     return true;
 }
 
@@ -820,7 +875,7 @@ std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries 
     }
     // Measured as opening will measure it (SizeLimit): every entry, PDFs beside it too.
     if (progress) {
-        SizeLimit::Size size{xml.size(), 0, pixels};
+        SizeLimit::Size size{xml.size(), 0, pixels, objectBytes()};
         for (const Container::Entry &entry : entries) {
             if (entry.name != u"document.xml") {
                 size.other += entry.data.size();
@@ -930,6 +985,8 @@ QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadP
                     image->toXml(writer, name);
                     continue;
                 }
+            } else if (const auto *stroke = dynamic_cast<const Stroke *>(element.get()); stroke && stroke->points.isEmpty()) {
+                continue; // nothing in it, as in a picture above
             }
             element->toXml(writer);
         }
@@ -1008,15 +1065,30 @@ bool Document::hasDamagedPicture() const
     return m_hasDamagedPicture;
 }
 
+bool Document::wasRepaired() const
+{
+    return m_repaired;
+}
+
 bool Document::wouldLoseBySaving() const
 {
-    return m_fromNewerVersion || m_hasDamagedPicture;
+    return m_fromNewerVersion || m_hasDamagedPicture || m_repaired;
+}
+
+qint64 Document::objectBytes() const
+{
+    size_t objects = pages.size();
+    for (size_t i = 0; i < pages.size(); ++i) {
+        objects += pages[i].elements().size();
+    }
+    return static_cast<qint64>(objects) * SizeLimit::ObjectBytes;
 }
 
 void Document::savedAsOwn()
 {
     m_fromNewerVersion = false;
     m_hasDamagedPicture = false;
+    m_repaired = false;
 }
 
 bool Document::needsNewerVersion() const

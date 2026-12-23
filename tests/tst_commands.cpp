@@ -618,6 +618,10 @@ private Q_SLOTS:
     void unreadablePicturesAreSaid_data();
     void unreadablePicturesAreSaid();
     void aPdfFromElsewhereIsAskedAbout();
+    void repairedFileIsSaidAndNotSavedOver();
+    void repairedImportIsSaid();
+    void pdfOfTooLargeAPageIsRefused();
+    void slowStopIsSaid();
     void failedSaveWarnsAndKeepsTheOldName();
     void closeWaitsForTheSaveUnderWay();
     void saveInTheCloseQuestionWaits();
@@ -2760,7 +2764,8 @@ void TestCommands::backgroundExportFinishedCountsOverCancel()
 namespace
 {
 
-// When progress dialogs show and hide, from the moment it is made.
+// When progress dialogs show and hide, from the moment it is made; not the one that says that a
+// cancelled reading is stopping.
 class ProgressWatch : public QObject
 {
 public:
@@ -2775,7 +2780,8 @@ public:
     }
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if ((event->type() == QEvent::Show || event->type() == QEvent::Hide) && qobject_cast<QProgressDialog *>(watched)) {
+        if ((event->type() == QEvent::Show || event->type() == QEvent::Hide) && qobject_cast<QProgressDialog *>(watched)
+            && watched->objectName() != u"stopping") {
             events.append({event->type(), clock.elapsed()});
         }
         return false;
@@ -6024,6 +6030,172 @@ void TestCommands::unreadablePicturesAreSaid()
         QVERIFY(w.window.saveFile(MainWindow::SaveWait::Yes));
         QVERIFY(bytesOf(fileName).contains(picture));
     }
+}
+
+// A file with a number of no use in it opens put right, which is said, and Save asks for another name.
+void TestCommands::repairedFileIsSaidAndNotSavedOver()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    const QByteArray content =
+        "<QInk docversion=\"8\"><page width=\"200\" height=\"300\"><layer><stroke tool=\"pen\" color=\"#000000ff\" "
+        "width=\"inf\" pressures=\"1 1\">1 2 30 40</stroke></layer></page></QInk>";
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(content), content.size());
+    }
+    Window w;
+    QString told;
+    {
+        const auto answering = answerModals({[&told](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
+            QVERIFY2(box, modal->metaObject()->className());
+            told = box->text();
+            box->button(QMessageBox::Ok)->click();
+        }});
+        QVERIFY(w.window.loadFile(fileName));
+    }
+    QVERIFY2(told.contains(QStringLiteral("put right or left out")), qPrintable(told));
+    const auto cancelling = answerModals({[](QWidget *modal) {
+        QVERIFY2(qobject_cast<QFileDialog *>(modal), modal->metaObject()->className());
+        static_cast<QDialog *>(static_cast<QFileDialog *>(modal))->reject();
+    }});
+    QVERIFY(!w.window.saveFile());
+    QCOMPARE(bytesOf(fileName), content);
+}
+
+void TestCommands::repairedImportIsSaid()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.xopp"));
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<xournal><page width=\"200\" height=\"300000\"><background type=\"solid\" color=\"white\" style=\"plain\"/><layer/></page></xournal>");
+    }
+    Window w;
+    QString told;
+    const auto answering = answerModals({[&told](QWidget *modal) {
+        auto *box = qobject_cast<QMessageBox *>(modal);
+        QVERIFY2(box, modal->metaObject()->className());
+        told = box->text();
+        box->button(QMessageBox::Ok)->click();
+    }});
+    QVERIFY(w.window.loadFile(fileName));
+    QVERIFY2(told.contains(QStringLiteral("Damaged parts")), qPrintable(told));
+}
+
+void TestCommands::pdfOfTooLargeAPageIsRefused()
+{
+    emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString large = dir.filePath(QStringLiteral("large.pdf"));
+    const QString largest = dir.filePath(QStringLiteral("largest.pdf"));
+    PdfFixtures::Spec page;
+    page.size = QSizeF(20, 14402);
+    QVERIFY(PdfFixtures::write(large, PdfFixtures::pages({PdfFixtures::Spec(), page})));
+    page.size = QSizeF(20, 14400);
+    QVERIFY(PdfFixtures::write(largest, PdfFixtures::pages({page})));
+    Window w;
+    const size_t before = w.widget->editor().document().pages.size();
+    for (const bool insert : {false, true}) {
+        QString told;
+        const auto answering = answerModals({[&told](QWidget *modal) {
+            auto *box = qobject_cast<QMessageBox *>(modal);
+            QVERIFY2(box, modal->metaObject()->className());
+            told = box->text();
+            box->button(QMessageBox::Ok)->click();
+        }});
+        QVERIFY(!(insert ? w.window.insertPdf(large) : w.window.loadFile(large)));
+        QVERIFY2(told.contains(QStringLiteral("large.pdf has a page longer")), qPrintable(told));
+        QCOMPARE(w.widget->editor().document().pages.size(), before);
+    }
+    const auto nothingSaid = answerModals({});
+    QVERIFY(w.window.insertPdf(largest));
+    QCOMPARE(w.widget->editor().document().pages.size(), before + 1);
+    w.widget->editor().undoStack().undo();
+}
+
+// Where reading does not stop at once after a Cancel, the window says that it is stopping, and goes
+// on saying so whatever is pressed: it takes no input meanwhile.
+void TestCommands::slowStopIsSaid()
+{
+    QWidget window;
+    window.show();
+    const auto shown = [&window]() -> QProgressDialog * {
+        for (QProgressDialog *dialog : window.findChildren<QProgressDialog *>()) {
+            if (dialog->isVisible()) {
+                return dialog;
+            }
+        }
+        return nullptr;
+    };
+    std::atomic_bool release = false;
+    QStringList seen;
+    BackgroundOpen opening(&window, QStringLiteral("file.qink"));
+    QTimer::singleShot(0, &window, [&] {
+        const auto finally = qScopeGuard([&release] {
+            release = true;
+        });
+        QTRY_VERIFY(shown());
+        seen << shown()->labelText();
+        shown()->findChild<QPushButton *>()->click();
+        QVERIFY(!shown()); // most often it is over now
+        for (int times = 0; times < 2; ++times) {
+            QTRY_VERIFY(shown());
+            seen << shown()->labelText();
+            QVERIFY(!shown()->findChild<QPushButton *>());
+            QTest::keyClick(shown(), Qt::Key_Escape);
+        }
+        QTRY_VERIFY(shown());
+    });
+    QVERIFY(!opening.run({}, [&release](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        while (!release) {
+            QThread::msleep(5);
+        }
+        return !progress.cancelled();
+    }));
+    QVERIFY(opening.cancelled());
+    QVERIFY(!shown());
+    QCOMPARE(seen, QStringList({QStringLiteral("Opening file.qink…"), QStringLiteral("Stopping…"), QStringLiteral("Stopping…")}));
+
+    // Nor is it said while a file is read that nobody cancelled, however long (Qt would show such a
+    // dialog of itself after 4 seconds).
+    seen.clear();
+    QTimer looking;
+    connect(&looking, &QTimer::timeout, &window, [&] {
+        for (QProgressDialog *dialog : window.findChildren<QProgressDialog *>()) {
+            if (dialog->isVisible() && !seen.contains(dialog->labelText())) {
+                seen << dialog->labelText();
+            }
+        }
+    });
+    looking.start(50);
+    BackgroundOpen slow(&window, QStringLiteral("slow.qink"));
+    QVERIFY(slow.run({}, [](QInkDoc::LoadProgress &, const QInkDoc::Pdf::PasswordPrompt &) {
+        QThread::msleep(4500);
+        return true;
+    }));
+    looking.stop();
+    QCOMPARE(seen, QStringList{QStringLiteral("Opening slow.qink…")});
+
+    // Stopped at once, nothing is said, then or later.
+    seen.clear();
+    BackgroundOpen quick(&window, QStringLiteral("file.qink"));
+    QTimer::singleShot(20, &window, [&quick] {
+        quick.cancel();
+    });
+    QVERIFY(!quick.run({}, [](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &) {
+        while (!progress.cancelled()) {
+            QThread::msleep(5);
+        }
+        return false;
+    }));
+    QTest::qWait(BackgroundOpen::ShowAfterMilliseconds + 100);
+    QVERIFY(!shown());
 }
 
 // Importing an .xopp whose PDF is in another folder asks first, with the PDF's whole path.

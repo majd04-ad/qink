@@ -3,6 +3,7 @@
 
 #include "core/model/text.h"
 #include "core/formats/fontattributes.h"
+#include "core/formats/numbertext.h"
 #include "core/formats/qinkdoc.h"
 #include "core/formats/xmltext.h"
 #include "core/geometry.h"
@@ -10,7 +11,9 @@
 #include <QImage>
 #include <QtMath>
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace QInkDoc
 {
@@ -73,19 +76,35 @@ void Text::toXml(QXmlStreamWriter &writer) const
     writer.writeEndElement();
 }
 
-void Text::fromXml(QXmlStreamReader &reader)
+bool Text::fromXml(QXmlStreamReader &reader)
 {
     QXmlStreamAttributes attributes = reader.attributes();
     // With the words of elements inside it, as a later version may mark parts of a text.
     m_text = reader.readElementText(QXmlStreamReader::IncludeChildElements);
 
-    QString matrixString = attributes.value("", "matrix").toString();
-    m_transform = QInk::stringToTransform(matrixString);
-
     QStringView color = attributes.value("", "color");
     m_color = stringToColor(color.toString());
 
     m_font = FontAttributes::read(attributes);
+    const QStringView size = attributes.value(QLatin1String("size"));
+    bool sound = size.isEmpty() || FontAttributes::isUsableSize(NumberText::read(size));
+
+    m_transform = QTransform();
+    if (attributes.hasAttribute(QLatin1String("matrix"))) {
+        if (const std::optional<QTransform> read = QInk::stringToTransform(attributes.value(QLatin1String("matrix")))) {
+            m_transform = *read;
+        } else {
+            sound = false; // at the page's top left, where it is seen
+        }
+        // Measured only where it may matter: measuring text takes long.
+        constexpr qreal Large = 100.0;
+        if (std::max({std::abs(m_transform.m11()), std::abs(m_transform.m12()), std::abs(m_transform.m21()), std::abs(m_transform.m22())}) > Large
+            && !QInk::isWithinReach(boundingRect())) {
+            m_transform = QTransform();
+            sound = false;
+        }
+    }
+    return sound;
 }
 
 std::unique_ptr<Element> Text::clone() const

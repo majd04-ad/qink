@@ -64,10 +64,15 @@ public:
     // True after loadQInk read a file with the data of a picture in it that is damaged, so that not
     // even the data can be kept.
     bool hasDamagedPicture() const;
+    // True after a file was read in which something could not be used, such as a coordinate that is
+    // no number, and was put right or left out.
+    bool wasRepaired() const;
     // Saving over the file it was read from would lose something the file holds: what this version
-    // does not know, or a damaged picture. Until it is saved as a file of its own (savedAsOwn()).
+    // does not know, a damaged picture, or what was repaired. Until it is saved as a file of its own (savedAsOwn()).
     bool wouldLoseBySaving() const;
     void savedAsOwn();
+    // What its pages and elements count for in SizeLimit::Size::objects.
+    qint64 objectBytes() const;
     // True after loadQInk refused a file that asks for a reader of a higher version (readversion).
     bool needsNewerVersion() const;
     // Saves it as a ZIP container: mimetype, document.xml, each picture once in images/ and each
@@ -126,6 +131,7 @@ private:
     bool m_fromNewerVersion = false;
     bool m_needsNewerVersion = false;
     bool m_hasDamagedPicture = false;
+    bool m_repaired = false;
 
     QString m_path;
     QString m_file; // its name in that folder

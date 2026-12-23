@@ -5,6 +5,7 @@
 #include "core/formats/loadprogress.h"
 
 #include <atomic>
+#include <utility>
 
 #if defined(Q_OS_WIN)
 #include <windows.h>
@@ -70,7 +71,8 @@ Verdict verdict(const Size &size)
     if (size.needed() > stopAbove()) {
         return Verdict::Stop;
     }
-    return size.unpacked() > askAbove() ? Verdict::Ask : Verdict::Open;
+    // Or more memory than any document that unpacks to less may need.
+    return size.unpacked() > askAbove() || size.needed() > XmlFactor * askAbove() ? Verdict::Ask : Verdict::Open;
 }
 
 void setMachineMemoryForTests(qint64 bytes)
@@ -98,8 +100,30 @@ bool Gate::allow(const Size &size)
 bool Gate::add(const Size &more)
 {
     const std::lock_guard lock(m_mutex);
-    m_added = {m_added.xml + more.xml, m_added.other + more.other, m_added.pixels + more.pixels};
+    m_added = {m_added.xml + more.xml, m_added.other + more.other, m_added.pixels + more.pixels, m_added.objects + more.objects};
     return allowed();
+}
+
+bool Gate::cancelled() const
+{
+    return m_progress && m_progress->cancelled();
+}
+
+ObjectCount::ObjectCount(Gate &gate)
+    : m_gate(gate)
+{
+}
+
+bool ObjectCount::addOne()
+{
+    constexpr int Batch = 1024; // the gate is shared by the threads: not asked for each
+    ++m_waiting;
+    return m_waiting < Batch ? !m_gate.cancelled() : flush();
+}
+
+bool ObjectCount::flush()
+{
+    return m_gate.add({0, 0, 0, ObjectBytes * std::exchange(m_waiting, 0)}) && !m_gate.cancelled();
 }
 
 bool Gate::allowed()
@@ -107,7 +131,7 @@ bool Gate::allowed()
     if (m_stopped) {
         return false; // answered on another thread: not asked again
     }
-    const Size size{m_size.xml + m_added.xml, m_size.other + m_added.other, m_size.pixels + m_added.pixels};
+    const Size size{m_size.xml + m_added.xml, m_size.other + m_added.other, m_size.pixels + m_added.pixels, m_size.objects + m_added.objects};
     m_stopped = true; // unless it goes on
     if (m_progress) {
         m_progress->measured = size;

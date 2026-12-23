@@ -7,6 +7,7 @@
 // and index arithmetic, with QPainter where it has cairo.
 
 #include "core/model/pagebackground.h"
+#include "core/model/page.h"
 
 #include <QLocale>
 #include <QPainter>
@@ -58,7 +59,26 @@ constexpr StyleName StyleNames[] = {
 // step apart from 0, lie within min and max and at least margin inside 0 and length.
 std::pair<int, int> indexBounds(qreal min, qreal max, qreal step, qreal margin, qreal length)
 {
+    // No length, width or spacing is past a page's longest side (usable()): these are ints.
     return {static_cast<int>(std::ceil(std::max(min, margin) / step)), static_cast<int>(std::floor(std::min(max, length - margin) / step))};
+}
+
+// The most dots drawn on a page. A crafted file may ask for one at each point of a page of 200
+// inches: 200 million, minutes of drawing.
+constexpr qreal MostDots = 2e6;
+
+// A spacing for dots, made so many times wider that they are not more than MostDots, areaOfDot being
+// the part of the page each has at a spacing of 1.
+qreal spacingForDots(qreal spacing, QSizeF page, qreal areaOfDot)
+{
+    const qreal dots = page.width() * page.height() / (areaOfDot * spacing * spacing);
+    return dots > MostDots ? spacing * std::ceil(std::sqrt(dots / MostDots)) : spacing;
+}
+
+// Whether a length of a paper's settings can be used: none is longer than a page can be.
+bool usable(std::optional<qreal> length)
+{
+    return length && std::abs(*length) <= Page::MaxSide;
 }
 
 // A number at the start of a value, as an istringstream reads one: "24abc" is 24.
@@ -228,20 +248,21 @@ qreal PageBackground::spacing() const
         return 0.0;
     }
     const std::optional<qreal> read = number(u"r1");
-    return read && *read >= MinimumSpacing ? *read : fallback;
+    return usable(read) && *read >= MinimumSpacing ? *read : fallback;
 }
 
 qreal PageBackground::lineWidth() const
 {
     const qreal fallback = style == Style::Dotted || style == Style::IsoDotted ? 1.5 : style == Style::IsoGraph ? 1.0 : 0.5;
     const std::optional<qreal> read = number(u"lw");
-    return read && *read >= 0.0 ? *read : fallback;
+    return usable(read) && *read >= 0.0 ? *read : fallback;
 }
 
 qreal PageBackground::margin() const
 {
     const qreal fallback = style == Style::Lined ? 72.0 : 0.0; // an inch; negative from the right
-    return number(u"m1").value_or(fallback);
+    const std::optional<qreal> read = number(u"m1");
+    return usable(read) ? *read : fallback;
 }
 
 bool PageBackground::roundMargin() const
@@ -258,7 +279,7 @@ int PageBackground::boldInterval() const
 qreal PageBackground::boldLineWidth() const
 {
     const std::optional<qreal> read = number(u"blw");
-    return read && *read >= 0.0 ? *read : 1.5;
+    return usable(read) && *read >= 0.0 ? *read : 1.5;
 }
 
 QColor PageBackground::lineColor(const QColor &pageColor) const
@@ -424,7 +445,7 @@ void PageBackground::paint(QPainter &painter, QSizeF pageSize, const QColor &pag
     case Style::Dotted: {
         // DottedBackgroundView: round dots, a zero-length line with round caps there, a filled
         // circle here.
-        const qreal squareSize = spacing();
+        const qreal squareSize = spacingForDots(spacing(), pageSize, 1.0);
         const qreal halfLineWidth = 0.5 * lw;
         const auto [firstX, lastX] = indexBounds(minX - halfLineWidth, maxX + halfLineWidth, squareSize, halfLineWidth, pageWidth);
         const auto [firstY, lastY] = indexBounds(minY - halfLineWidth, maxY + halfLineWidth, squareSize, halfLineWidth, pageHeight);
@@ -441,7 +462,9 @@ void PageBackground::paint(QPainter &painter, QSizeF pageSize, const QColor &pag
     case Style::IsoDotted:
     case Style::IsoGraph: {
         // BaseIsometricBackgroundView
-        const qreal triangleSize = spacing();
+        // Two dots, one at a corner of each of two triangles, in a box of two columns by two rows.
+        const qreal areaOfDot = std::sqrt(3.0) / 2.0;
+        const qreal triangleSize = style == Style::IsoDotted ? spacingForDots(spacing(), pageSize, areaOfDot) : spacing();
         const qreal xstep = std::sqrt(3.0) / 2.0 * triangleSize;
         const qreal ystep = triangleSize / 2.0;
         const qreal isoMargin = triangleSize;

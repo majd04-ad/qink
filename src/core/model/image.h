@@ -19,7 +19,7 @@ public:
 
     void paint(QPainter &painter, qreal zoom, bool last = false) const override;
     void toXml(QXmlStreamWriter &writer) const override;
-    void fromXml(QXmlStreamReader &reader) override;
+    bool fromXml(QXmlStreamReader &reader) override;
     std::unique_ptr<Element> clone() const override;
     bool containedInPolygon(QPolygonF selectionPolygon) const override;
     void transform(QTransform transform) override;
@@ -73,8 +73,9 @@ public:
     QString entryName() const;
     // <image src="..." matrix="..."/>: the picture named, its data written as entryName.
     void toXml(QXmlStreamWriter &writer, const QString &entryName) const;
-    // Its matrix, from the attributes of an <image> element.
-    void readPlacement(const QXmlStreamAttributes &attributes);
+    // Its matrix, from the attributes of an <image> element, once its pixels are read. False if it
+    // cannot be used: the picture then lies at the page's top left, as large as it is.
+    bool readPlacement(const QXmlStreamAttributes &attributes);
 
     QImage m_image;
     QTransform m_transform;

@@ -6,6 +6,9 @@
 #include "core/formats/gzip.h"
 #include "core/formats/numbertext.h"
 #include "core/formats/readthreads.h"
+#include "core/formats/sizelimit.h"
+#include "core/formats/strokepoints.h"
+#include "core/formats/xmlbounds.h"
 #include "core/formats/xmlpieces.h"
 #include "core/formats/xmltext.h"
 #include "core/logging.h"
@@ -48,41 +51,14 @@ std::optional<QByteArray> readXml(const QString &fileName, SizeLimit::Gate &gate
     return content ? readXmlCounted(*content, gate) : std::nullopt;
 }
 
-// A number from the file; 0 if it cannot be read. inf and nan are not read: no coordinate, width
-// or size can be endless.
-qreal number(QStringView text)
+// A number from the file; 0 if it is not there or cannot be used.
+qreal number(QStringView text, XoppLosses &losses)
 {
-    const qreal value = text.toDouble();
-    return std::isfinite(value) ? value : 0.0;
-}
-
-// The finite numbers in text, between ASCII white space (as the regular expression \s that read them
-// before); tokens that are not numbers are skipped. Scanned in place: a large file has millions.
-QList<qreal> numbers(QStringView text)
-{
-    const auto isSpace = [](QChar c) {
-        return c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\v' || c == u'\f';
-    };
-    QList<qreal> values;
-    values.reserve(text.size() / 8);
-    qsizetype at = 0;
-    while (at < text.size()) {
-        while (at < text.size() && isSpace(text[at])) {
-            ++at;
-        }
-        const qsizetype start = at;
-        while (at < text.size() && !isSpace(text[at])) {
-            ++at;
-        }
-        if (at > start) {
-            bool ok = false;
-            const qreal value = text.sliced(start, at - start).toDouble(&ok);
-            if (ok && std::isfinite(value)) {
-                values.append(value);
-            }
-        }
+    const std::optional<double> read = NumberText::read(text);
+    if (!read && !text.isEmpty()) {
+        losses.insert(XoppLoss::Repaired);
     }
-    return values;
+    return read.value_or(0.0);
 }
 
 // A color as Xournal++ reads it: #rrggbbaa or one of Xournal's names, always opaque (Xournal++
@@ -126,9 +102,9 @@ QVector<qreal> linePattern(QStringView style, qreal penWidth)
     }
     if (style.startsWith(u"cust:") && penWidth > 0) {
         QVector<qreal> pattern;
-        for (const qreal length : numbers(style.mid(5))) {
-            pattern.append(std::round(length / penWidth * 1e6) / 1e6);
-        }
+        NumberText::forEach(style.mid(5), [&](std::optional<double> length) {
+            pattern.append(std::round(length.value_or(-1.0) / penWidth * 1e6) / 1e6); // no length: the line is solid
+        });
         return linePatternOf(pattern);
     }
     return solidLinePattern;
@@ -166,19 +142,23 @@ void readStroke(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
         losses.insert(XoppLoss::Audio);
     }
 
-    const QList<qreal> widths = numbers(attributes.value(QLatin1String("width")));
-    const QList<qreal> coordinates = numbers(reader.readElementText());
+    QList<std::optional<double>> widths;
+    NumberText::forEach(attributes.value(QLatin1String("width")), [&widths](std::optional<double> width) {
+        widths.append(width);
+    });
+    const StrokePoints::Points read = StrokePoints::readPoints(reader.readElementText());
     // Xournal++ refuses strokes of fewer than two points.
-    if (widths.isEmpty() || coordinates.size() < 4 || coordinates.size() % 2 != 0) {
+    if (widths.isEmpty() || read.points.size() < 2) {
+        if (!read.sound) {
+            losses.insert(XoppLoss::Repaired);
+        }
         return;
     }
 
     Stroke stroke;
-    stroke.points.reserve(coordinates.size() / 2);
-    for (qsizetype i = 0; i + 1 < coordinates.size(); i += 2) {
-        stroke.points.append(QPointF(coordinates.at(i), coordinates.at(i + 1)));
-    }
-    stroke.penWidth = widths.first();
+    stroke.points = read.points;
+    const std::optional<qreal> penWidth = StrokePoints::usableWidth(widths.first());
+    stroke.penWidth = penWidth.value_or(StrokePoints::UsualWidth);
     stroke.color = color(attributes.value(QLatin1String("color")));
     if (highlighter) {
         stroke.color.setAlpha(highlighterAlpha);
@@ -201,14 +181,15 @@ void readStroke(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
     // With pressure, the pen width is followed by the width at every point but the last. QInk
     // keeps pressures relative to the pen width; the last point keeps the one before it. Xournal++
     // drops pressures that do not match the points.
-    const qsizetype pointCount = stroke.points.size();
-    if (widths.size() == pointCount && stroke.penWidth > 0) {
-        for (qsizetype i = 1; i < pointCount; ++i) {
-            stroke.pressures.append(widths.at(i) / stroke.penWidth);
+    if (widths.size() == read.listed && stroke.penWidth > 0) {
+        for (qsizetype i = 1; i < read.listed; ++i) {
+            stroke.pressures.append(widths.at(i).value_or(qQNaN()) / stroke.penWidth);
         }
         stroke.pressures.append(stroke.pressures.last());
-    } else {
-        stroke.pressures = QVector<qreal>(pointCount, 1.0);
+    }
+    const bool pressuresSound = StrokePoints::fitPressures(stroke.pressures, read);
+    if (!penWidth || !read.sound || !pressuresSound) {
+        losses.insert(XoppLoss::Repaired);
     }
     page.appendElement(stroke.clone());
 }
@@ -220,9 +201,9 @@ void readText(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
         losses.insert(XoppLoss::Audio);
     }
     Text text;
-    text.m_font = font(attributes.value(QLatin1String("font")), number(attributes.value(QLatin1String("size"))));
+    text.m_font = font(attributes.value(QLatin1String("font")), number(attributes.value(QLatin1String("size")), losses));
     text.m_color = color(attributes.value(QLatin1String("color")));
-    text.m_transform = QTransform::fromTranslate(number(attributes.value(QLatin1String("x"))), number(attributes.value(QLatin1String("y"))));
+    text.m_transform = QTransform::fromTranslate(number(attributes.value(QLatin1String("x")), losses), number(attributes.value(QLatin1String("y")), losses));
     text.m_text = reader.readElementText();
     // Xournal++ does not keep empty text either.
     if (!text.m_text.isEmpty()) {
@@ -235,8 +216,8 @@ void readText(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
 bool readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, SizeLimit::Gate &gate, bool latex)
 {
     const QXmlStreamAttributes attributes = reader.attributes();
-    const QRectF box(QPointF(number(attributes.value(QLatin1String("left"))), number(attributes.value(QLatin1String("top")))),
-                     QPointF(number(attributes.value(QLatin1String("right"))), number(attributes.value(QLatin1String("bottom")))));
+    const QRectF box(QPointF(number(attributes.value(QLatin1String("left")), losses), number(attributes.value(QLatin1String("top")), losses)),
+                     QPointF(number(attributes.value(QLatin1String("right")), losses), number(attributes.value(QLatin1String("bottom")), losses)));
     const QByteArray data = QByteArray::fromBase64(reader.readElementText().toLatin1());
     if (!gate.add({0, 0, Image::pixelBytes(data)})) {
         return false;
@@ -296,14 +277,16 @@ void readBackground(QXmlStreamReader &reader, Page &page, size_t pageIndex, Xopp
     reader.skipCurrentElement();
 }
 
-// Reads a page onto pages, whose first is the file's page firstPage (counted from 0); false if it
-// has no usable size, or reading is to stop.
+// Reads a page onto pages, whose first is the file's page firstPage (counted from 0); false if
+// reading is to stop.
 bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPage, XoppLosses &losses, PdfBackgrounds &pdfs, SizeLimit::Gate &gate)
 {
     Page page;
-    page.setWidth(number(reader.attributes().value(QLatin1String("width"))));
-    page.setHeight(number(reader.attributes().value(QLatin1String("height"))));
-    if (!(page.width() > 0 && page.height() > 0)) {
+    if (!page.setSizeFrom(reader.attributes().value(QLatin1String("width")), reader.attributes().value(QLatin1String("height")))) {
+        losses.insert(XoppLoss::Repaired);
+    }
+    SizeLimit::ObjectCount count(gate);
+    if (!count.addOne()) {
         return false;
     }
 
@@ -315,6 +298,9 @@ bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPa
             // Layers are stacked bottom first; merged, their elements keep that order.
             const size_t before = page.elements().size();
             while (reader.readNextStartElement()) {
+                if (!count.addOne()) {
+                    return false;
+                }
                 if (reader.name() == u"stroke") {
                     readStroke(reader, page, losses);
                 } else if (reader.name() == u"text") {
@@ -339,7 +325,7 @@ bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPa
     }
     page.clearDirtyRect();
     pages.push_back(std::move(page));
-    return true;
+    return count.flush();
 }
 
 // What one piece of pages holds.
@@ -839,7 +825,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     }
     SizeLimit::Gate gate(progress);
     std::optional<QByteArray> xml = readXml(fileName, gate);
-    if (!xml) {
+    if (!xml || !XmlBounds::accepts(*xml)) {
         return false;
     }
     XoppLosses found;
@@ -1016,7 +1002,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     }
     // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF.
     if (progress) {
-        progress->measured = SizeLimit::Size{xml.size(), attached ? attached->data.size() : 0, written.pixels};
+        progress->measured = SizeLimit::Size{xml.size(), attached ? attached->data.size() : 0, written.pixels, document.objectBytes()};
         if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop) {
             progress->stoppedForSize = true;
             return false;

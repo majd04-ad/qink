@@ -151,4 +151,11 @@ QByteArray of(double value, int precision)
     return out;
 }
 
+std::optional<double> read(QStringView text)
+{
+    bool ok = false;
+    const double value = text.toDouble(&ok);
+    return ok && std::abs(value) <= Largest ? std::optional(value) : std::nullopt; // nan is not either
+}
+
 } // namespace QInkDoc::NumberText

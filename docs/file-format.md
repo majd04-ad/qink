@@ -57,8 +57,12 @@ unsaved work.
 
 ## `document.xml`
 
-XML 1.0, in UTF-8. The root and all elements of the format are in one XML namespace, the root's;
-QInk writes none.
+XML 1.0, in UTF-8, without a document type declaration. The root and all elements of the format are
+in one XML namespace, the root's; QInk writes none.
+
+So that no file keeps a reader busy for hours, a tag has at most **64 attributes**, the whole
+document declares at most **16 namespaces**, and elements lie at most **64 deep**. A reader refuses
+a file past these ([ADR 0047](adr/0047-damaged-and-crafted-files.md)). A later version keeps to them.
 
 ```
 QInk
@@ -111,20 +115,38 @@ misread raises `readversion` too.
   size of text. The origin is the page's top left corner, x goes right and y goes down. Elements may
   lie partly or wholly outside their page.
 - **Numbers** are decimal, with `.` whatever the language, and may have an exponent: `12`, `-0.25`,
-  `1e-07`. They are finite: `nan` and `inf` are not numbers of this format. QInk writes 6 significant
-  digits; a reader takes any number of them.
+  `1e-07`. They are finite, `nan` and `inf` being no numbers of this format, and none is above
+  10,000,000 or below -10,000,000. QInk writes 6 significant digits; a reader takes any number of
+  them.
 - **Lists of numbers** are told apart by any XML white space.
 - **Colours** are `#RRGGBBAA` in hex, the last two digits the opacity. A reader also takes `#RRGGBB`,
   which is opaque, and Xournal's names: black, blue, red, green, gray, lightblue, lightgreen, magenta,
   orange, yellow, white.
 - **A matrix** is nine numbers, `m11 m12 m13 m21 m22 m23 m31 m32 m33`, by rows. A point (x, y) of the
   element lies on the page at (m11·x + m21·y + m31, m12·x + m22·y + m32). The third column
-  (`m13 m23 m33`) is `0 0 1`.
+  (`m13 m23 m33`) is `0 0 1`, and it leaves an area to see.
 - **True or false** is `true` when true; the attribute is left out when false.
+
+### What cannot be used
+
+A number that is none, or out of its range, never costs the document. A reader puts it right or
+leaves out what it belongs to:
+
+| | |
+| --- | --- |
+| A page's side | above 14,400, it is 14,400; above 0 and below 1, it is 1; otherwise that of A4 (595 × 842), as when it is left out. |
+| A point | is left out, with its pressure; so is a coordinate without its other one. |
+| A pressure | is 1. Missing ones are 1 too, and those past the last point are left out. |
+| A pen's width | is 1.41. |
+| A matrix | is that of the page's top left corner, without turn or scale. |
+| A font's size | is the application's usual one. |
+
+A `stroke` without points and a `text` without words are passed over. **QInk says that it repaired
+the file and does not save over it**: Save asks for another name.
 
 ### `page`
 
-`width` and `height`, both above 0.
+`width` and `height`, each from 1 to 14,400 (200 inches, the most a PDF page has too).
 
 ### `background`
 
@@ -151,8 +173,8 @@ The points, as `x y x y …`, are the element's text.
 | --- | --- |
 | `tool` | `pen`. A missing one is `pen`. |
 | `color` | |
-| `width` | The pen's width. |
-| `pressures` | A factor of the width for each point, as many as there are points. The line between two points is as wide as the mean of theirs. |
+| `width` | The pen's width, from 0 to 14,400. |
+| `pressures` | A factor of the width for each point, as many as there are points, none above 1,000. The line between two points is as wide as the mean of theirs. |
 | `style` | `solid`, `dash`, `dashdot`, `dot` or `custom`. |
 | `dashes` | For `custom`: the lengths of dashes and gaps by turns, starting with a dash, in pen widths. An odd number of them goes round twice. |
 | `capStyle` | How the line ends: `butt` or `square`; round when left out. |
@@ -171,7 +193,7 @@ never broken elsewhere, and lines start at the left.
 | `matrix` | Places the text's top left corner. |
 | `color` | |
 | `family` | The font's family. Another is shown where it is missing; the name stays. |
-| `size` | The font's size, in points. |
+| `size` | The font's size, in points, above 0 and up to 14,400. |
 | `weight` | 1 to 1000: 400 is normal, 700 is bold. |
 | `slant` | `italic` or `oblique`; upright when left out. |
 | `stretch` | The font's width in per cent, 1 to 4000; the family's usual one when left out. |

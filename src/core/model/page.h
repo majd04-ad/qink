@@ -40,6 +40,14 @@ public:
     int pixelWidth(const qreal zoom, qreal devicePixelRatio = 1.0) const;
 
     void setWidth(qreal width);
+    // What a side may measure, in points, in a file (docs/file-format.md): up to 200 inches, as in
+    // a PDF.
+    static constexpr qreal MinSide = 1.0;
+    static constexpr qreal MaxSide = 14400.0;
+    // Takes the size a file gives, a side past the bounds as the bound it is past and one that is
+    // no size as A4's. False if it could not be taken as it is; a side not given is A4's.
+    bool setSizeFrom(QStringView width, QStringView height);
+
     void setHeight(qreal height);
 
     void setBackgroundColor(QColor backgroundColor);

@@ -7,6 +7,8 @@
 #include <QFont>
 #include <QStringView>
 
+#include <optional>
+
 class QXmlStreamAttributes;
 class QXmlStreamWriter;
 
@@ -21,6 +23,8 @@ namespace QInkDoc::FontAttributes
 void write(QXmlStreamWriter &writer, const QFont &font);
 // The font an element's attributes give: its own ones, or the font attribute of older files.
 QFont read(const QXmlStreamAttributes &attributes);
+// Whether a file's font may be this large, in points; read() passes over other sizes.
+bool isUsableSize(std::optional<double> size);
 // The font a string of QFont::toString() describes, as any Qt wrote it: 10 or 11 fields by Qt 5, 16
 // or 17 by Qt 6, more since Qt 6.11. QFont::fromString() of an older Qt refuses a newer one's. What
 // QInk has no use for is passed over: only what write() writes is taken.

@@ -33,6 +33,7 @@ enum class XoppLoss {
     PdfUnreadable, // import: pages drawn on a PDF found but damaged, or on a page it lacks, which come in blank
     PdfNotTaken, // import: pages drawn on a PDF in another folder the user did not want taken, which come in blank
     ImageMadeSmaller, // import: images larger than a document holds (Image::MaxPixels)
+    Repaired, // import: numbers that cannot be used, and page sizes past Page::MaxSide, put right or left out
 };
 using XoppLosses = std::set<XoppLoss>;
 

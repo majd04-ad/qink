@@ -998,8 +998,8 @@ void TestFileFormat::loadFailsForMissingFile()
     QVERIFY(!doc.loadXOJ(dataFile(QStringLiteral("does-not-exist.xoj"))));
 }
 
-// A file QInk could not have written is refused, and the document is left as it was: a file without
-// pages or with a stroke whose pressures do not match its points.
+// A file that is no document, such as one without pages, is refused, and the document is left as it
+// was.
 void TestFileFormat::malformedFilesAreRefused_data()
 {
     QTest::addColumn<bool>("xoj");
@@ -1011,15 +1011,6 @@ void TestFileFormat::malformedFilesAreRefused_data()
     QTest::newRow("no pages") << false << QByteArray("<QInk docversion=\"3\"></QInk>");
     QTest::newRow("strokes, but no page") << false << QByteArray("<QInk docversion=\"3\">" + stroke + "</QInk>");
     QTest::newRow("cut off") << false << QByteArray("<QInk docversion=\"3\">" + page + "<page width=\"595\"");
-    // Every point of a stroke has its pressure.
-    QTest::newRow("stroke without pressures")
-        << false
-        << QByteArray(
-               "<QInk docversion=\"3\"><page width=\"595\" height=\"842\"><stroke tool=\"pen\" color=\"#000000ff\" width=\"1\">1 2 3 4</stroke></page></QInk>");
-    QTest::newRow("stroke with too few pressures") << false
-                                                   << QByteArray(
-                                                          "<QInk docversion=\"3\"><page width=\"595\" height=\"842\"><stroke tool=\"pen\" color=\"#000000ff\" "
-                                                          "width=\"1\" pressures=\"1\">1 2 3 4</stroke></page></QInk>");
     QTest::newRow("Xournal: no pages") << true << QByteArray("<xournal></xournal>");
     QTest::newRow("Xournal: stroke before a page") << true
                                                    << QByteArray("<xournal><stroke tool=\"pen\" color=\"black\" width=\"1\">1 2 3 4</stroke></xournal>");
@@ -1553,7 +1544,7 @@ void TestFileFormat::strokeNumbersOnLinesOfTheirOwnRead()
     QCOMPARE(stroke->pressures, QVector<qreal>({0.5, 1}));
 }
 
-// A dot without pressures has opened as a dot of pressure 0, and still does.
+// A dot without pressures is as wide as its pen.
 void TestFileFormat::pointWithoutPressuresStillOpens()
 {
     Document read;
@@ -1563,7 +1554,7 @@ void TestFileFormat::pointWithoutPressuresStillOpens()
     const auto *stroke = dynamic_cast<const Stroke *>(read.pages.at(0).elements().at(0).get());
     QVERIFY(stroke);
     QCOMPARE(stroke->points, QPolygonF({QPointF(5, 6)}));
-    QCOMPARE(stroke->pressures, QVector<qreal>({0}));
+    QCOMPARE(stroke->pressures, QVector<qreal>({1}));
 }
 
 // Other applications get a picture of a huge page no larger than ClipboardPictureMax a side.
@@ -1991,11 +1982,9 @@ void TestFileFormat::threadedReadRefusesABadPage()
 {
     QByteArray xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<QInk docversion=\"7\">\n";
     for (int i = 0; i < 40; ++i) {
-        const QByteArray pressures = i == 29 ? "1" : "1 1";
-        xml +=
-            "<page width=\"200\" height=\"300\"><background type=\"solid\" color=\"#ffffffff\" style=\"plain\"/>"
-            "<stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"1\" pressures=\""
-            + pressures + "\">0 0 10 10</stroke></page>\n";
+        const QByteArray pdf = i == 29 ? " pdf=\"pdfs/none.pdf\" pdfpage=\"0\"" : "";
+        xml += "<page width=\"200\" height=\"300\"><background color=\"#ffffffff\" style=\"plain\"" + pdf
+            + "/><stroke tool=\"pen\" color=\"#000000ff\" style=\"solid\" width=\"1\" pressures=\"1 1\">0 0 10 10</stroke></page>\n";
     }
     xml += "</QInk>\n";
     QInkDoc::ReadThreads::setPieceBytes(1);
@@ -2003,7 +1992,7 @@ void TestFileFormat::threadedReadRefusesABadPage()
     QVERIFY(!doc.fromQInkXml(xml));
     QCOMPARE(doc.pages.size(), size_t(1));
     QVERIFY(doc.pages.at(0).elements().empty());
-    xml.replace("pressures=\"1\"", "pressures=\"1 1\"");
+    xml.replace(" pdf=\"pdfs/none.pdf\" pdfpage=\"0\"", "");
     QVERIFY(doc.fromQInkXml(xml));
     QCOMPARE(doc.pages.size(), size_t(40));
 }

@@ -466,22 +466,23 @@ void TestXopp::importReadsPressures()
     QCOMPARE(stroke->pressures, QVector<qreal>({0.5, 0.75, 1.25, 1.25}));
 }
 
-// Numbers in a stroke are read as before: any white space XML allows between them, words and numbers
-// that are not finite skipped, a non-breaking space part of its token.
+// Any white space XML allows lies between a stroke's numbers; a non-breaking space is part of its
+// word. A word that is no number, or not finite, costs its point: those after it stay in place.
 void TestXopp::strokeNumbersReadAsXournalppWritesThem()
 {
     QTemporaryDir dir;
     const QString fileName = writeFile(dir,
                                        xournal(page(layer("<stroke tool=\"pen\" color=\"#000000ff\" width=\"  2 \t 1.5\n1 \">"
                                                           "\n\t10 20  abc 30\t40 inf\r\n50 60 \r70\n80 1\xc2\xa0"
-                                                          "2 90 100 </stroke>"))));
+                                                          "2 90 100 110 </stroke>"))));
     Document doc;
     XoppLosses losses;
     QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
     const Stroke *stroke = elementAt<Stroke>(doc, 0, 0);
     QVERIFY(stroke);
-    QCOMPARE(stroke->points, QPolygonF({QPointF(10, 20), QPointF(30, 40), QPointF(50, 60), QPointF(70, 80), QPointF(90, 100)}));
+    QCOMPARE(stroke->points, QPolygonF({QPointF(10, 20), QPointF(50, 60), QPointF(70, 80), QPointF(100, 110)}));
     QCOMPARE(stroke->penWidth, 2.0);
+    QCOMPARE(losses, XoppLosses{XoppLoss::Repaired});
 }
 
 void TestXopp::importIgnoresPressuresThatDoNotFit()
@@ -752,8 +753,8 @@ void TestXopp::importLeavesOutNumbersThatAreNotFinite()
 {
     // inf and nan read as numbers, but no size, point or width can be endless: they count as
     // unreadable, as other words do. An unreadable number among a stroke's points is left out, and
-    // an unreadable page size, image corner or text position reads as 0, which leaves a page at
-    // its usual size.
+    // an unreadable image corner or text position reads as 0; a page and a pen have their usual
+    // size. The user is told.
     QTemporaryDir dir;
     const QString fileName = writeFile(dir,
                                        xournal(R"(<page width="inf" height="841">)" + solidWhite
@@ -768,14 +769,18 @@ void TestXopp::importLeavesOutNumbersThatAreNotFinite()
     XoppLosses losses;
     QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
     QCOMPARE(doc.pages.at(0).width(), QInkDoc::Page().width());
-    QCOMPARE(doc.pages.at(0).elements().size(), size_t(3));
+    QCOMPARE(losses, XoppLosses{XoppLoss::Repaired});
+    QCOMPARE(doc.pages.at(0).elements().size(), size_t(4));
     const Stroke *stroke = elementAt<Stroke>(doc, 0, 0);
     QVERIFY(stroke);
     QCOMPARE(stroke->points, QPolygonF({QPointF(0, 0), QPointF(10, 10)}));
-    const QInkDoc::Text *text = elementAt<QInkDoc::Text>(doc, 0, 1);
+    stroke = elementAt<Stroke>(doc, 0, 1);
+    QVERIFY(stroke);
+    QCOMPARE(stroke->penWidth, 1.41);
+    const QInkDoc::Text *text = elementAt<QInkDoc::Text>(doc, 0, 2);
     QVERIFY(text);
     QCOMPARE(text->m_transform, QTransform());
-    const QInkDoc::Image *image = elementAt<QInkDoc::Image>(doc, 0, 2);
+    const QInkDoc::Image *image = elementAt<QInkDoc::Image>(doc, 0, 3);
     QVERIFY(image);
     QCOMPARE(image->m_transform.mapRect(QRectF(image->m_image.rect())), QRectF(0, 0, 10, 10));
 }
@@ -1939,7 +1944,7 @@ void TestXopp::xoppPdfBackgroundCounts()
     XoppLosses losses;
     QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
     QVERIFY(progress.stoppedForSize);
-    QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), pdf.size()}));
+    QCOMPARE(progress.measured, std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), pdf.size(), 0, SizeLimit::ObjectBytes}));
 }
 
 // An .xopp written without gzip counts at its file's size.

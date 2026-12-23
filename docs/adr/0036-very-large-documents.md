@@ -4,7 +4,9 @@
 - Date: 2026-12-12
 - Amends: ADR 0031 (the fixed 1 GiB limit)
 - Amended by: [ADR 0046](0046-pictures-in-files.md) (the pictures' decoded
-  pixels count too, as they are read)
+  pixels count too, as they are read) and
+  [ADR 0047](0047-damaged-and-crafted-files.md) (pages and elements count at
+  400 bytes each where that is more than 7 × the XML)
 
 ## Context
 

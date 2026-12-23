@@ -1401,8 +1401,8 @@ std::vector<QInkDoc::Page> pagesOf(const QInkDoc::Pdf::OpenedFile &opened)
     std::vector<QInkDoc::Page> pages;
     for (size_t i = 0; i < opened.pageSizes.size(); ++i) {
         QInkDoc::Page page;
-        page.setWidth(opened.pageSizes[i].width());
-        page.setHeight(opened.pageSizes[i].height());
+        page.setWidth(std::clamp(opened.pageSizes[i].width(), QInkDoc::Page::MinSide, QInkDoc::Page::MaxSide));
+        page.setHeight(std::clamp(opened.pageSizes[i].height(), QInkDoc::Page::MinSide, QInkDoc::Page::MaxSide));
         page.setPdf(opened.source, static_cast<int>(i));
         page.clearDirtyRect();
         pages.push_back(std::move(page));
@@ -1412,18 +1412,35 @@ std::vector<QInkDoc::Page> pagesOf(const QInkDoc::Pdf::OpenedFile &opened)
 
 }
 
+bool MainWindow::isPdfTooLarge(const QInkDoc::Pdf::OpenedFile &opened, const QString &fileName)
+{
+    constexpr qreal Rounding = 0.5; // of a size given in another unit
+    const bool tooLarge = std::any_of(opened.pageSizes.begin(), opened.pageSizes.end(), [](QSizeF size) {
+        return std::max(size.width(), size.height()) > QInkDoc::Page::MaxSide + Rounding;
+    });
+    if (tooLarge) {
+        QMessageBox::warning(this,
+                             tr("Page Too Large"),
+                             tr("%1 has a page longer or wider than 5 m (200 inches), which is more than a page may be.").arg(QFileInfo(fileName).fileName()));
+        m_cancelled = true;
+    }
+    return tooLarge;
+}
+
 bool MainWindow::insertPdf(const QString &fileName)
 {
     m_cancelled = false;
     m_mainWidget->finishEditing();
     QInkDoc::Pdf::OpenedFile opened;
-    if (!readInBackground(QFileInfo(fileName).fileName(), [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
-            if (!QInkDoc::SizeLimit::Gate(&progress).allow({0, QFileInfo(fileName).size()})) {
-                return false;
-            }
-            opened = QInkDoc::Pdf::openFile(fileName, prompt, &progress);
-            return opened.source != nullptr;
-        })) {
+    if (!readInBackground(QFileInfo(fileName).fileName(),
+                          [&](QInkDoc::LoadProgress &progress, const QInkDoc::Pdf::PasswordPrompt &prompt) {
+                              if (!QInkDoc::SizeLimit::Gate(&progress).allow({0, QFileInfo(fileName).size()})) {
+                                  return false;
+                              }
+                              opened = QInkDoc::Pdf::openFile(fileName, prompt, &progress);
+                              return opened.source != nullptr;
+                          })
+        || isPdfTooLarge(opened, fileName)) {
         return false;
     }
     QInkDoc::Editor &editor = m_mainWidget->editor();
@@ -1719,6 +1736,9 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
             break;
         case XoppLoss::PdfNotTaken:
             lines.append(tr("PDF backgrounds: the PDF in another folder was not used, so those pages are blank."));
+            break;
+        case XoppLoss::Repaired:
+            lines.append(tr("Damaged parts: numbers that make no sense, or pages longer than 5 m, were put right or left out."));
             break;
         case XoppLoss::ImageMadeSmaller:
             lines.append(tr("Very large images: made smaller."));
@@ -2364,6 +2384,9 @@ bool MainWindow::loadFile(const QString &fileName)
         return false;
     }
     if (pdf) {
+        if (isPdfTooLarge(opened, fileName)) {
+            return false;
+        }
         // A new document to write on, never saved: Save asks where.
         document.pages = QInkDoc::PageList(pagesOf(opened));
         document.setDocumentChanged(true);
@@ -2477,6 +2500,7 @@ void MainWindow::showDocument(QInkDoc::Document document,
     const bool fromNewerVersion = document.isFromNewerVersion();
     const std::vector<size_t> unreadable = document.pagesWithUnreadablePictures();
     const bool damaged = document.hasDamagedPicture();
+    const bool repaired = document.wasRepaired();
     m_mainWidget->setDocument(std::move(document));
     m_fileState = state;
     m_autosave->documentShown(file);
@@ -2488,6 +2512,9 @@ void MainWindow::showDocument(QInkDoc::Document document,
     if (!unreadable.empty()) {
         warnAboutUnreadablePictures(unreadable, damaged);
     }
+    if (repaired) {
+        warnAboutRepairs();
+    }
     tellXoppLosses(tr("Imported with changes"), tr("Some of this Xournal++ document could not be imported as it was:"), losses);
 }
 
@@ -2498,6 +2525,14 @@ void MainWindow::warnAboutNewerVersion()
                          tr("This file was saved by a newer version of QInk, or holds something this version does not know. "
                             "Parts of it may not be shown, and a file saved by this version will not have them. "
                             "So that the file keeps them, Save asks for another name."));
+}
+
+void MainWindow::warnAboutRepairs()
+{
+    QMessageBox::warning(this,
+                         tr("File Repaired"),
+                         tr("Parts of this file could not be used, such as numbers that make no sense or a page longer than 5 m. "
+                            "They were put right or left out. So that the file stays as it is, Save asks for another name."));
 }
 
 void MainWindow::warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged)

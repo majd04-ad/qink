@@ -15,7 +15,8 @@ class QWidget;
 
 // Reads a file, or writes an export, on a thread of its own while the window stays painted. After
 // ShowAfterMilliseconds, or before a password is asked, an application-modal progress dialog shows
-// "Opening <name>…" (or "Exporting <name>…") with Cancel, for at least ShowAtLeastMilliseconds. Passwords, and whether to open a very large
+// "Opening <name>…" (or "Exporting <name>…") with Cancel, for at least ShowAtLeastMilliseconds; where stopping after a Cancel takes as long,
+// "Stopping…". Passwords, and whether to open a very large
 // document (SizeLimit), are asked on the main thread.
 class BackgroundOpen
 {

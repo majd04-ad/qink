@@ -134,13 +134,15 @@ QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the
 
 A picture may have up to 67 million pixels, such as 8,192 × 8,192. A larger one is made smaller when you add it, and QInk says so. If a picture in a file is missing, damaged or of a kind QInk does not read, the document opens all the same: a crossed frame is in the picture's place, QInk names the pages, and saving keeps what the file has of the picture. If a picture's part of the file is damaged, <b>Save</b> asks for a new name, so that the damaged file stays as it is.
 
+A page may be up to 5 m (200 inches) long and wide. If a file has something in it that cannot be used, such as a longer page or a point whose place is no number, QInk puts it right or leaves it out, and tells you; <b>Save</b> then asks for a new name, so that the file stays as it is. A PDF with a longer page is not opened.
+
 <b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front. QInk 0.3 and older cannot open files saved by this version; QInk 0.4 opens them with a warning and shows their text in its default font.
 
 A file saved by a newer version of QInk opens if this version can show it, and QInk tells you that parts of it may be missing. Such a file is not saved over, as the parts this version does not know would be lost: <b>Save</b> asks for another name.
 
 Saving never holds you up: you can keep writing while QInk writes the file, and the status bar says <b>Saving…</b> until it is written. What you write meanwhile is not in it, so the document stays unsaved. If the file cannot be written, QInk says so and the document keeps its changes, and its copy (below). Closing a window, or opening or starting another document, waits for a save under way first.
 
-Opening never holds the window up either: a file that takes a while to open, such as a large PDF or a document of many pages, shows how far it has come, and <b>Cancel</b> stops opening it and leaves the window as it was. While a file opens, the windows wait for it, and closing one stops opening the file, then closes the window.
+Opening never holds the window up either: a file that takes a while to open, such as a large PDF or a document of many pages, shows how far it has come, and <b>Cancel</b> stops opening it and leaves the window as it was (if stopping takes a moment, QInk says "Stopping…"). While a file opens, the windows wait for it, and closing one stops opening the file, then closes the window.
 
 **PDFs**
 
