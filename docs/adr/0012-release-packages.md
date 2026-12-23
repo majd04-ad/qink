@@ -1,6 +1,8 @@
 # 12. Release packages: AppImage, source tarball, Windows zip, macOS disk image
 
-- Status: Accepted
+- Status: Accepted; the systems the packages run on changed with ADR 0034
+  (Ubuntu 24.04, macOS 15 on Apple silicon), CI builds with Qt 6.8 only since
+  ADR 0017
 - Date: 2026-12-05
 
 ## Context
@@ -20,17 +22,20 @@ of other distributions need one download that runs on most of them.
 - **A source tarball** made with `git archive`, for distributions. GitHub's
   automatic archives were not used, because GitHub does not promise to keep
   their checksums.
-- **A Linux AppImage**, built on Ubuntu 22.04 (an AppImage runs on systems
-  with its glibc or newer) with Qt 6.8 from the Qt installer, since Ubuntu
-  22.04's own Qt is too old. linuxdeploy and its Qt plugin bundle the
+- **A Linux AppImage**, built on Ubuntu 24.04 (22.04 until poppler was added,
+  ADR 0034; an AppImage runs on systems with its glibc or newer) with Qt 6.8
+  from the Qt installer, since Ubuntu's own Qt is too old. linuxdeploy and its Qt plugin bundle the
   libraries and Qt's plugins, with Qt's Wayland platform plugin added to the
   default X11 one: without it QInk would run through XWayland, losing what
   Wayland gives it (fractional scaling, popups placed by the compositor).
 - **A Windows zip** of a folder with `QInk.exe`, the compiler's runtime
   (installed by CMake's `InstallRequiredSystemLibraries`) and Qt (from
-  `windeployqt`), with zlib linked statically. Not an installer.
-- **A macOS disk image** of one application for Apple silicon and Intel
-  Macs, signed ad hoc.
+  `windeployqt`), with the DLLs of vcpkg's libraries (ADR 0034). Not an
+  installer.
+- **A macOS disk image** of an application for Apple silicon and macOS 15 or
+  newer, signed ad hoc. (Until ADR 0034 it ran on Intel Macs and macOS 12
+  too: the libraries poppler needs come from Homebrew, which has them for the
+  runner's own system only.) Others build QInk from source.
 
 Each package is started once with `--version`, which creates the
 application: the AppImage under a headless Wayland compositor and under X11.
@@ -60,6 +65,5 @@ commit pass on every system. A version with a label is marked as a pre-release.
   newer one is a change to the workflow. The libraries of Ubuntu, vcpkg and
   Homebrew are those of the day; `licenses/versions.txt` in each package names
   them.
-- The AppImage and the Windows and macOS packages use Qt 6.8, while CI also
-  builds against Qt 6.4 on Linux.
+- The packages and CI use the same Qt, 6.8 (ADR 0017).
 - Releases are published by hand after checking the draft.

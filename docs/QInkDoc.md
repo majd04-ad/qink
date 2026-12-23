@@ -136,7 +136,9 @@ A picture may have up to 67 million pixels, such as 8,192 × 8,192. A larger one
 
 A page may be up to 5 m (200 inches) long and wide. If a file has something in it that cannot be used, such as a longer page or a point whose place is no number, QInk puts it right or leaves it out, and tells you; <b>Save</b> then asks for a new name, so that the file stays as it is. A PDF with a longer page is not opened.
 
-<b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front. QInk 0.3 and older cannot open files saved by this version; QInk 0.4 opens them with a warning and shows their text in its default font.
+<b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front.
+
+Every later version of QInk opens the files this version saves. The other way round, QInk 0.4 opens them with a warning and shows their text in its default font, and QInk 0.3 and older cannot open them.
 
 A file saved by a newer version of QInk opens if this version can show it, and QInk tells you that parts of it may be missing. Such a file is not saved over, as the parts this version does not know would be lost: <b>Save</b> asks for another name.
 

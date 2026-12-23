@@ -60,7 +60,7 @@ cd qink
 Install the dependencies, for example:
 
 * Arch Linux: `sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-svg zlib libzip poppler-qt6 qpdf`
-* Debian 13 or newer, Ubuntu 25.04 or newer: `sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev libgl-dev zlib1g-dev libzip-dev libpoppler-qt6-dev libqpdf-dev`
+* Debian 13 or newer, Ubuntu 25.04 or newer: `sudo apt install build-essential cmake ninja-build pkgconf qt6-base-dev qt6-svg-dev libgl-dev zlib1g-dev libzip-dev libpoppler-qt6-dev libqpdf-dev`
 
 Debian 12 and Ubuntu 24.04 ship Qt 6.4, which is too old: install Qt 6.8 or newer with the
 [Qt online installer](https://www.qt.io/download-qt-installer) and pass its path to CMake as on macOS.
@@ -75,7 +75,7 @@ cmake --build build
 
 ### macOS
 
-Install Qt 6.8 or newer with the [Qt online installer](https://www.qt.io/download-qt-installer) or with Homebrew (`brew install qt cmake ninja`); both come with Qt SVG. Install libzip and qpdf with Homebrew (`brew install libzip qpdf`). poppler-qt6 must be built against that Qt: `.github/scripts/build-poppler.sh <prefix> -DCMAKE_PREFIX_PATH="<Qt path>;$(brew --prefix)"` builds it as CI does, on what `brew install pkgconf freetype fontconfig jpeg-turbo libpng openjpeg little-cms2 boost` installs; add `<prefix>/lib/pkgconfig` to `PKG_CONFIG_PATH`. Then:
+Install Qt 6.8 or newer with the [Qt online installer](https://www.qt.io/download-qt-installer) or with Homebrew (`brew install qt cmake ninja`); both come with Qt SVG. Install libzip and qpdf with Homebrew (`brew install libzip qpdf`). poppler-qt6 must be built against that Qt: `.github/scripts/build-poppler.sh <prefix> -DCMAKE_PREFIX_PATH="<Qt path>;$(brew --prefix)"` builds it as CI does, on what `brew install pkgconf freetype fontconfig jpeg-turbo libpng openjpeg little-cms2 boost` installs; add `<prefix>/lib/pkgconfig` to `PKG_CONFIG_PATH`. Where a library is not found while linking (`-ljpeg`), `export LIBRARY_PATH="$(brew --prefix)/lib"`. The app runs on macOS 15 or newer; on an older macOS give CMake its version, as in `-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0`. Then:
 
 ```sh
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.y/macos
@@ -92,6 +92,7 @@ poppler-qt6 and qpdf are built as CI builds them (`.github/workflows/build.yml`,
 libraries `vcpkg install freetype libjpeg-turbo libpng openjpeg lcms boost-container pkgconf --triplet x64-windows`
 installs, `.github/scripts/build-poppler.sh` and `.github/scripts/build-qpdf.sh` (in Git Bash) put them in
 folders to add to `CMAKE_PREFIX_PATH` (qpdf) and `PKG_CONFIG_PATH` (poppler's `lib/pkgconfig`).
+vcpkg's `lib` folder goes into `LIB`, for the libraries qpdf names without one.
 Then, in a Developer PowerShell for Visual Studio 2022:
 
 ```powershell
@@ -103,7 +104,8 @@ build\bin\Release\QInk.exe
 ### Packages
 
 `.github/workflows/release.yml` builds the packages listed under [Download](#download) on GitHub
-Actions, and for a version tag puts them into a draft release.
+Actions, and for a version tag puts them into a draft release. [docs/releasing.md](docs/releasing.md)
+says how a release is made.
 
 To package QInk for a distribution, build the source tarball as above and install it with
 `cmake --install build` (`DESTDIR` and `CMAKE_INSTALL_PREFIX` are honored). It installs the

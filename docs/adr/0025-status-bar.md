@@ -1,6 +1,7 @@
 # 25. Status bar
 
-- Status: Accepted
+- Status: Accepted; a fourth text, "Saving…", came with ADR 0033, and "No
+  recovery copy" with ADR 0032
 - Date: 2026-12-07
 
 ## Context

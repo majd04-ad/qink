@@ -20,7 +20,7 @@ The Ruler is called the Line now.
   chosen last; its icon chooses that shape, and its arrow opens the list. It
   works as the Eraser and Select buttons do.
 - Tools › Shapes lists the eleven. Each pen button's list (ADR 0021) has them
-  in a Shapes submenu too, built by the same code.
+  in a Shapes submenu too, but for the Polygon, built by the same code.
 - Keys: <kbd>2</kbd> chooses the shape chosen last (Last Shape; the Line at
   start), <kbd>3</kbd> the Circle and <kbd>4</kbd> the Rectangle, as before.
 - The quick menu keeps its Line, Circle and Rectangle buttons.

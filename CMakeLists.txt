@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version (Qt 6.8 LTS supports macOS 12 and later)")
+# What CI and the packages build for, and Homebrew's libraries on their system. Qt 6.8 itself supports macOS
+# 12 and later: for an older system, give its version and libraries built for it.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "The oldest macOS QInk runs on")
 
 file(READ src/version.h ver)
 

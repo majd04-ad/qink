@@ -47,6 +47,10 @@ jobs:
               echo "::error::Tag $GITHUB_REF_NAME does not match src/version.h ($major.$minor.$patch$suffix)"
               exit 1
             fi
+            if [[ -z "$suffix" ]] && grep -q "beta software" README.md; then
+              echo "::error::README.md still calls QInk beta software"
+              exit 1
+            fi
             # Asked for from GitHub: a checkout may have made the tag anew, without its message.
             read -r type object < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')
             if [[ "$type" != tag ]]; then
@@ -81,7 +85,13 @@ jobs:
       # Made here rather than taken from GitHub's automatic archives, whose checksums GitHub does
       # not promise to keep.
       - name: Source tarball
-        run: git archive --format=tar.gz --prefix="qink-$VERSION/" -o "qink-$VERSION.tar.gz" HEAD
+        run: |
+          git archive --format=tar.gz --prefix="qink-$VERSION/" -o "qink-$VERSION.tar.gz" HEAD
+          # The README is in it: so is every file of the project it sends to.
+          mkdir unpacked && tar xzf "qink-$VERSION.tar.gz" -C unpacked
+          missing=$(cd "unpacked/qink-$VERSION" && grep -oE '(\.github|artwork|docs|src|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_]' README.md \
+            | sort -u | while read -r path; do [ -e "$path" ] || echo "$path"; done)
+          if [ -n "$missing" ]; then echo "::error::the README names what the tarball lacks:"; echo "$missing"; exit 1; fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

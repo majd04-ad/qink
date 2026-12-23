@@ -1,6 +1,7 @@
 # 7. Application library, with undo command tests on a real Widget
 
-- Status: Accepted
+- Status: Accepted; the names changed with ADR 0008 (`QInkApp`), the folders
+  with ADR 0013
 - Date: 2026-12-04
 
 ## Context

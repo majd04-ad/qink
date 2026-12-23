@@ -1,6 +1,6 @@
 # 30. Side panel: saved drawings
 
-- Status: Accepted
+- Status: Accepted; the drawings are kept as `.qink` containers since ADR 0031
 - Date: 2026-12-07
 
 ## Context

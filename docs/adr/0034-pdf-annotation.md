@@ -1,6 +1,6 @@
 # 34. Writing on PDFs: poppler to read, qpdf to export
 
-- Status: Accepted
+- Status: Accepted; an unreadable picture is kept since ADR 0046
 - Date: 2026-12-11
 
 ## Context

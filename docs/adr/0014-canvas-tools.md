@@ -1,6 +1,7 @@
 # 14. Canvas tools as classes, and lent tools
 
-- Status: Accepted
+- Status: Accepted; the shapes grew to eleven with ADR 0023, and its Ruler is
+  the Line
 - Date: 2026-12-05
 
 ## Context

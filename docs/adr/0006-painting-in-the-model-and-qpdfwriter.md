@@ -1,6 +1,7 @@
 # 6. Painting stays in the document model; PDF export uses QPdfWriter
 
-- Status: Accepted
+- Status: Accepted; PDFs are exported by `core/formats/pdfexport` with qpdf
+  since ADR 0034, on a thread since ADR 0041
 - Date: 2026-12-04
 
 ## Context

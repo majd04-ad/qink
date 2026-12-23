@@ -1,6 +1,6 @@
 # 36. Very large documents: a question, and a limit tied to the machine
 
-- Status: Accepted
+- Status: Accepted; amended by ADR 0047
 - Date: 2026-12-12
 - Amends: ADR 0031 (the fixed 1 GiB limit)
 - Amended by: [ADR 0046](0046-pictures-in-files.md) (the pictures' decoded

@@ -1,6 +1,6 @@
 # 8. Rename to QInk, with its own file extension
 
-- Status: Accepted
+- Status: Accepted; the PKGBUILD it speaks of is not in the repository
 - Date: 2026-12-05
 
 ## Context

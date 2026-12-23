@@ -1,6 +1,8 @@
 # 31. `.qink` files are ZIP containers
 
-- Status: Accepted
+- Status: Accepted; an unreadable picture no longer refuses the file since ADR
+  0046, the 1 GiB limit became a question with ADR 0036, the packages' systems
+  changed with ADR 0034
 - Date: 2026-12-08
 - Changed since: how large a file may be ([ADR 0036](0036-very-large-documents.md));
   at most 100,000 entries, also when writing, stored or deflated only, and

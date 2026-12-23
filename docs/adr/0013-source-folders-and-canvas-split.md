@@ -1,6 +1,6 @@
 # 13. Source folders, and splitting the canvas
 
-- Status: Accepted
+- Status: Accepted; the PKGBUILD it speaks of is not in the repository
 - Date: 2026-12-05
 
 ## Context

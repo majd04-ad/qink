@@ -1,6 +1,6 @@
 # 33. Save writes the file in the background
 
-- Status: Accepted
+- Status: Accepted; exports are written on a thread too since ADR 0041
 - Date: 2026-12-08
 
 ## Context
