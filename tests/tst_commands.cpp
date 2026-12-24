@@ -681,6 +681,7 @@ private Q_SLOTS:
     void offeredCopyIsClaimed();
     void offerDiscardAllMovesThem();
     void restoreCancelledAtStartIsNotUnreadable();
+    void restoreCancelledOnOpeningOpensNothing();
     void dropWaitsForTextEditing();
     void backgroundOpenReadsOffTheMainThread();
     void backgroundOpenWithoutMemoryGivesUp();
@@ -9072,6 +9073,36 @@ void TestCommands::restoreCancelledAtStartIsNotUnreadable()
     QCOMPARE(more, 0);
     QCOMPARE(otherWindows(before).size(), 1); // w's own window
     QCOMPARE(QInkDoc::Recovery::leftovers(folder).size(), size_t(1));
+}
+
+// Opening a file and its unsaved changes, cancelled at the copy's password: nothing is told, the
+// window stays as it was, without the older saved file either, and the copy is kept.
+void TestCommands::restoreCancelledOnOpeningOpensNothing()
+{
+    const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
+    QVERIFY(documentWith(1).saveQInk(fileName));
+    int opened = 0;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    const QInkDoc::Pdf::OpenedFile locked = QInkDoc::Pdf::openFile(pdf, answering(opened, "secret"));
+    QVERIFY(locked.source);
+    {
+        QInkDoc::Document document = documentWith(2);
+        document.pages.edit(0).setPdf(locked.source, 0);
+        QInkDoc::Recovery::Copy copy(folder, QStringLiteral("kept"), QDateTime::currentDateTime());
+        QVERIFY(copy.write(document, {QStringLiteral("kept"), fileName, QInkDoc::Recovery::fingerprint(fileName), QDateTime::currentDateTimeUtc()}));
+    }
+    Window w(60000, 60000);
+    const QByteArray before = snapshot(w.widget->editor().document());
+    int asked = 0;
+    w.window.setPasswordPrompt(answering(asked, QByteArray()));
+    const auto answers = answerModals({clickButton(QMessageBox::Yes)}); // any other dialog fails the test
+    QVERIFY(!w.window.loadFile(fileName));
+    QCOMPARE(asked, 1);
+    QVERIFY(w.window.wasCancelled());
+    QCOMPARE(snapshot(w.widget->editor().document()), before);
+    QVERIFY(QInkDoc::Recovery::leftoverFor(folder, fileName));
 }
 
 // Asked to quit while a file is read, the reading is stopped and nothing waits for good: not even

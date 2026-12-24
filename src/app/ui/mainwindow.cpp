@@ -2462,6 +2462,9 @@ bool MainWindow::loadFile(const QString &fileName)
             if (restore(*leftover)) {
                 return true;
             }
+            if (m_cancelled) {
+                return false; // the older saved file is not what was asked for; the copy is kept
+            }
             MessageBox::warning(this,
                                 tr("Unsaved Changes"),
                                 tr("The unsaved changes could not be opened. They are kept in %1.").arg(QDir::toNativeSeparators(folder)));
