@@ -25,11 +25,9 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       # A tag must name the version in src/version.h with its suffix (v0.1.0-beta.1). Other
-      # builds are named after the commit (0.1.0-12-g0746e67).
+      # builds are that version and the commit (0.1.0-beta.1-g0746e67), as the packages say the version.
       # Its message becomes the release's notes, so it must be an annotated tag that has one.
       - name: Version
         id: version
@@ -63,8 +61,7 @@ jobs:
               exit 1
             fi
           else
-            version=$(git describe --tags --always)
-            version="${version#v}"
+            version="$major.$minor.$patch$suffix-g$(git rev-parse --short=7 HEAD)"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
