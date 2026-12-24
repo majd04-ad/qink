@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextBoundaryFinder>
 
@@ -78,6 +79,14 @@ void moveToDiscarded(const QString &folder, const QString &base)
             qCWarning(lcDocument) << "Could not move" << pdfs << "to" << discarded;
         }
     }
+}
+
+// Whether name is what QSaveFile leaves of a copy or a description whose write was cut short: the
+// file's name with a dot and six random letters.
+bool isUnfinishedWrite(const QString &name)
+{
+    static const QRegularExpression unfinished(QStringLiteral("\\.(qink|json)\\.[A-Za-z]{6}$"));
+    return unfinished.match(name).hasMatch();
 }
 
 // Deletes base's copy, description and PDFs.
@@ -310,7 +319,8 @@ void prune(const QString &folder, const QDateTime &now, int days)
         }
     }
     // What a crash left half made: a copy without its description or a description without its
-    // copy, no window keeping it, and what an unfinished write leaves.
+    // copy, no window keeping it, and what an unfinished write leaves. Anything else stays: a later
+    // QInk may keep it beside its copies.
     const QDir dir(folder);
     for (const QFileInfo &file : dir.entryInfoList(QDir::Files)) {
         if (file.lastModified() >= oldest) {
@@ -323,8 +333,8 @@ void prune(const QString &folder, const QDateTime &now, int days)
             orphan = !QFile::exists(base + InfoSuffix) && lockFree(base);
         } else if (name.endsWith(InfoSuffix)) {
             orphan = !QFile::exists(base + CopySuffix) && lockFree(base);
-        } else if (!name.endsWith(LockSuffix)) {
-            orphan = true;
+        } else {
+            orphan = isUnfinishedWrite(name);
         }
         if (orphan) {
             QFile::remove(file.absoluteFilePath());

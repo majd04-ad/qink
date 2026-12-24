@@ -208,6 +208,7 @@ private slots:
     void newerDescriptionIsNotRead();
     void leftoverForFollowsLinks();
     void pruneTidiesOrphans();
+    void pruneLeavesUnknownKinds();
     void writtenSnapshotIsFreedOnTheMainThread();
     void saveWritesTheFile();
     void saveRunsInOrderWithCopyJobs();
@@ -1227,6 +1228,27 @@ void TestRecovery::discardMovesThePdfFolder()
     Recovery::discardLeftover(dir.path(), leftovers[0]);
     QVERIFY(QDir(dir.path()).entryList({QStringLiteral("*.pdfs")}, QDir::Dirs).isEmpty());
     QVERIFY(QDir(discarded + baseOf(QFileInfo(leftovers[0].copyPath).fileName()) + QStringLiteral(".pdfs")).exists());
+}
+
+// What a later QInk keeps beside its copies is not this one's to delete, however old: only what a
+// write of a copy or a description cut short leaves is known.
+void TestRecovery::pruneLeavesUnknownKinds()
+{
+    QTemporaryDir dir;
+    const auto oldFile = [&dir](const QString &name) {
+        const QString path = dir.filePath(name);
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && setAge(path, 30);
+    };
+    const QStringList unknown = {QStringLiteral("a.preview"), QStringLiteral("a.qink.index"), QStringLiteral("a.qink.part01")};
+    for (const QString &name : unknown) {
+        QVERIFY(oldFile(name));
+    }
+    QVERIFY(oldFile(QStringLiteral("a.qink.AbCdEf")));
+    QVERIFY(oldFile(QStringLiteral("a.json.GhIjKl")));
+
+    Recovery::prune(dir.path(), QDateTime::currentDateTimeUtc());
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files, QDir::Name), unknown);
 }
 
 // PDFs whose copy is gone are deleted; those of a copy kept, or being written, stay.

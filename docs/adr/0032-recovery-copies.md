@@ -67,8 +67,9 @@ discarded copy may lack the last strokes, or not exist if none was
 written yet. A restored leftover no copy of the window's own has replaced
 is moved there instead. A copy opened from `recovery/` or below opens
 untitled and unsaved, as QInk empties that folder: Save asks where.
-discarded copies are deleted a week later, with what a crash left half
-written. A closing window waits for its writes, then its thread ends.
+Discarded copies are deleted a week later, with what a crash left half
+written. Files of other kinds beside the copies stay: a later QInk may
+keep them there. A closing window waits for its writes, then its thread ends.
 
 **Offering it.** At start, the leftovers are listed (name, file or "never
 saved", when written): Restore opens each in a window (the first in the

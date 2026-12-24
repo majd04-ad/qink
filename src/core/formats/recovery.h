@@ -90,7 +90,8 @@ void discardLeftover(const QString &folder, const Leftover &leftover);
 void removeLeftover(const Leftover &leftover);
 // Deletes what was discarded more than days ago, and what a crash left half made as long ago: a
 // copy without its description, or a description without its copy, that no window keeps, and the
-// rest of an unfinished write. PDFs whose copy is gone go at once. Leftovers stay, however old.
+// rest of an unfinished write. PDFs whose copy is gone go at once. Leftovers stay, however old, and
+// so do files of kinds this QInk does not know.
 void prune(const QString &folder, const QDateTime &now, int days = 7);
 
 // One window's copy of its document. Used on one thread at a time.
