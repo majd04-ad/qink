@@ -37,7 +37,7 @@ public:
     QPointF toCanvas(QPointF pagePos, size_t pageNum) const;
 
     // The canvas that holds every page: as wide as the widest, as high as all of them and the gaps
-    // between them.
+    // between them, but no higher than a canvas can be.
     QSize canvasSize() const;
     // The largest zoom at which that canvas is no higher than height.
     qreal largestZoom(int height) const;

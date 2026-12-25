@@ -37,6 +37,7 @@
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "core/view/canvasplace.h"
 #include "dragevents.h"
 #include "nomemory.h"
 #include "pagesummary.h"
@@ -520,6 +521,7 @@ private Q_SLOTS:
     void textEditorFollowsTheScroll();
     void longDocumentZoomsNoFurtherThanItsLastPageShows();
     void pagesAddedAtTheLargestZoomCanBeReached();
+    void farDownALongDocument();
     void shiftPressedDuringADragIsSeen();
     void eraserReachesAsFarAsItsCursor();
     void eraserCutsAGapAsWideAsItsCursor_data();
@@ -1348,19 +1350,20 @@ QInkDoc::Document tallPages(int count)
 
 void TestCommands::longDocumentZoomsNoFurtherThanItsLastPageShows()
 {
-    // A canvas can be 16,777,215 pixels high: taller, its last pages could not be seen. The zoom
-    // stops before, and says so.
+    // A canvas can be CanvasPlace::MaxSide pixels high, half of what an int holds: taller, its last
+    // pages could not be reached. The zoom stops before, and says so.
     Canvas canvas{QString()};
-    canvas.widget->setDocument(tallPages(200)); // 2,880,000 points
+    canvas.widget->setDocument(tallPages(13000)); // 187,200,000 points
     canvas.widget->zoomTo(5.0);
     QCOMPARE(canvas.widget->zoom(), 5.0);
     QCOMPARE(canvas.widget->statusText(), QString());
     canvas.widget->zoomTo(8.0);
     QVERIFY(canvas.widget->zoom() > 5.7);
-    QCOMPARE(canvas.widget->canvasRect().height(), canvas.widget->pageLayout().canvasSize().height()); // not cut
+    QVERIFY(canvas.widget->canvasRect().height() < QInkDoc::CanvasPlace::MaxSide); // not cut
+    QVERIFY(canvas.widget->canvasRect().height() > QInkDoc::CanvasPlace::MaxSide * 0.999);
     QVERIFY(canvas.widget->statusText().contains(QStringLiteral("too long")));
     canvas.widget->pageLast();
-    QCOMPARE(canvas.widget->currentPage(), size_t(199));
+    QCOMPARE(canvas.widget->currentPage(), size_t(12999));
     const qreal largest = canvas.widget->zoom();
     canvas.widget->zoomIn();
     QCOMPARE(canvas.widget->zoom(), largest);
@@ -1378,7 +1381,7 @@ void TestCommands::longDocumentZoomsNoFurtherThanItsLastPageShows()
 void TestCommands::pagesAddedAtTheLargestZoomCanBeReached()
 {
     Canvas canvas{QString()};
-    canvas.widget->setDocument(tallPages(120));
+    canvas.widget->setDocument(tallPages(8000));
     canvas.widget->zoomTo(10.0);
     const qreal before = canvas.widget->zoom();
     canvas.widget->pageLast();
@@ -1392,9 +1395,9 @@ void TestCommands::pagesAddedAtTheLargestZoomCanBeReached()
                                                           QInkDoc::PageBackground()));
     }
     QVERIFY(canvas.widget->zoom() < before);
-    QCOMPARE(canvas.widget->canvasRect().height(), canvas.widget->pageLayout().canvasSize().height());
+    QVERIFY(canvas.widget->canvasRect().height() < QInkDoc::CanvasPlace::MaxSide);
     canvas.widget->pageLast();
-    QCOMPARE(canvas.widget->currentPage(), size_t(124));
+    QCOMPARE(canvas.widget->currentPage(), size_t(8004));
 }
 
 void TestCommands::shiftPressedDuringADragIsSeen()
@@ -2282,6 +2285,64 @@ void TestCommands::rulerIsPaintedOverThePage()
     const QImage after = viewImage(canvas);
     QVERIFY(pixelAt(before, inBody) != pixelAt(after, inBody));
     QCOMPARE(pixelAt(after, outside), pixelAt(before, outside));
+}
+
+// Millions of pixels down, past what a widget can be and what a float counts in whole pixels, the
+// pen draws where it is, and the ruler lies where it shows.
+void TestCommands::farDownALongDocument()
+{
+    Canvas canvas{QString()};
+    canvas.widget->setDocument(tallPages(8000));
+    canvas.widget->zoomTo(9.0); // 1,036,880,000 pixels
+    QCOMPARE(canvas.widget->zoom(), 9.0);
+    canvas.widget->pageLast();
+    canvas.area.verticalScrollBar()->setValue(canvas.area.verticalScrollBar()->value() + 3001);
+    canvas.widget->setCurrentTool(Widget::Tool::PEN);
+    canvas.widget->setPenWidth(1.0);
+    const double pageTop = 7999.0 * (QInkDoc::Page::MaxSide * 9.0 + 10.0);
+    QCOMPARE(canvas.widget->pageLayout().pageTop(7999), pageTop);
+
+    // By the scroll bar: the page's points under places in the view.
+    const double above = canvas.area.verticalScrollBar()->value() - pageTop;
+    const QPointF left = canvas.widget->toView(QPointF(0, 0));
+    const auto onPage = [&](QPointF inView) {
+        return QPointF(inView.x() - left.x(), inView.y() + above) / 9.0;
+    };
+    const QPointF from(300.25, 200.5);
+    const QPointF to(420.75, 200.5);
+    canvas.pen(QEvent::MouseButtonPress, canvas.widget->fromView(from));
+    canvas.pen(QEvent::MouseMove, canvas.widget->fromView(to));
+    canvas.pen(QEvent::MouseButtonRelease, canvas.widget->fromView(to));
+    const auto stroke = canvas.stroke(7999, 0);
+    QVERIFY(stroke);
+    QVERIFY(QLineF(stroke->points.first(), onPage(from)).length() < 0.01);
+    QVERIFY(QLineF(stroke->points.last(), onPage(to)).length() < 0.01);
+
+    // Its ink is there and nowhere else, as drawn and once the page is drawn sharp.
+    const auto inkAt = [&](QPointF inView) {
+        const QRect around(canvas.widget->fromView(inView).toPoint(), QSize(1, 1));
+        return pictureOf(*canvas.widget, around).pixelColor(0, 0).lightness() < 128;
+    };
+    for (const bool sharp : {false, true}) {
+        if (sharp) {
+            canvas.widget->updateAllPageBuffers(true);
+            QTRY_COMPARE(canvas.widget->drawQueue().unfinished(), 0);
+        }
+        QVERIFY(inkAt({360, 200}));
+        QVERIFY(!inkAt({360, 180}));
+        QVERIFY(!inkAt({360, 220}));
+        QVERIFY(!inkAt({280, 200}));
+        QVERIFY(!inkAt({440, 200}));
+    }
+
+    // The ruler comes to the middle of the view, and shows there.
+    const QPointF middle = QRectF(canvas.area.viewport()->rect()).center();
+    // In its body, between the angle in the middle and the ticks of the bottom edge.
+    const QPointF inBody = middle + QPointF(30.0, 7.0 * 72.0 / 25.4);
+    const QImage without = viewImage(canvas);
+    canvas.widget->setRulerShown(true);
+    QVERIFY(QLineF(canvas.widget->toView(canvas.widget->ruler().centre), middle).length() <= 1.0);
+    QVERIFY(pixelAt(viewImage(canvas), inBody) != pixelAt(without, inBody));
 }
 
 // The pages lie on a desk: the ruler shows whole over the desk beside the page too, not cut off

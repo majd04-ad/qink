@@ -3,6 +3,8 @@
 
 #include "core/view/pagelayout.h"
 
+#include "core/view/canvasplace.h"
+
 #include <algorithm>
 #include <limits>
 
@@ -80,14 +82,14 @@ qreal PageLayout::largestZoom(int height) const
 
 QSize PageLayout::canvasSize() const
 {
-    int height = 0;
+    qint64 height = 0;
     for (const Page &page : m_document.pages) {
         height += page.pixelHeight(m_zoom) + static_cast<int>(PageGap);
     }
     if (!m_document.pages.empty()) {
         height -= static_cast<int>(PageGap);
     }
-    return QSize(widestPage(), height);
+    return QSize(widestPage(), static_cast<int>(std::min<qint64>(height, CanvasPlace::MaxSide)));
 }
 
 }

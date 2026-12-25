@@ -1971,8 +1971,8 @@ void Widget::newFile()
 
 void Widget::fitCanvas()
 {
-    // Pages were added or grew: a canvas taller than a widget can be would hide the last ones.
-    if (pageLayout().largestZoom(QWIDGETSIZE_MAX) < m_zoom && m_zoom > MIN_ZOOM) {
+    // Pages were added or grew: a canvas higher than positions reach would hide the last ones.
+    if (pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom && m_zoom > MIN_ZOOM) {
         zoomTo(m_zoom); // as large as there is room for
     }
     layOut();
@@ -2033,7 +2033,7 @@ QPointF Widget::middleOfView() const
 void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 {
     stopGlide();
-    const qreal largest = std::max(MIN_ZOOM, pageLayout().largestZoom(QWIDGETSIZE_MAX));
+    const qreal largest = std::max(MIN_ZOOM, pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide));
     const bool tooLong = newZoom > largest && m_zoom > 0 && largest < m_maxZoom;
     newZoom = std::clamp(newZoom, MIN_ZOOM, std::min(m_maxZoom, largest));
     if (tooLong != m_zoomBounded) {

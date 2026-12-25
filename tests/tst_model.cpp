@@ -213,6 +213,7 @@ private Q_SLOTS:
     void layoutFindsThePageAtAHeight();
     void layoutConvertsPositions();
     void layoutRoundsPageHeightsUp();
+    void layoutOfFarTooManyPagesIsAsHighAsACanvasCanBe();
     void droppedPhotoIsUpright_data();
     void droppedPhotoIsUpright();
     void layoutCentresNarrowerPages();
@@ -1351,6 +1352,18 @@ void TestModel::droppedPhotoIsUpright()
     QInkDoc::Image read(QPointF(0, 0));
     QVERIFY(read.loadFromData(jpeg));
     QCOMPARE(read.boundingRect(), QRectF(0, 0, 80, 40));
+}
+
+// Pages higher together than an int holds: the canvas is cut, not of a height that overflowed.
+void TestModel::layoutOfFarTooManyPagesIsAsHighAsACanvasCanBe()
+{
+    QInkDoc::Document document;
+    QInkDoc::Page page;
+    page.setHeight(QInkDoc::Page::MaxSide);
+    for (int i = 0; i < 20000; ++i) {
+        document.pages.push_back(page);
+    }
+    QCOMPARE(QInkDoc::PageLayout(document, 10.0).canvasSize().height(), QInkDoc::CanvasPlace::MaxSide);
 }
 
 void TestModel::layoutCentresNarrowerPages()
