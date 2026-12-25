@@ -585,6 +585,7 @@ private slots:
     void inkStaysPutWhileDrawing();
     void smallRepaintsAtAPagesEdgeMeetTheWhole();
     void inkStaysPutAsTheViewScrolls();
+    void deskIsPaintedOnlyWhereThePagesWere();
     void penRepaintsAllItPaints_data();
     void penRepaintsAllItPaints();
     void shapeLineAsksForItsRegionOnce();
@@ -2006,6 +2007,70 @@ void TestDrawing::smallRepaintsAtAPagesEdgeMeetTheWhole()
             }
         }
         QCOMPARE(screenApart(onScreen(canvas), whole, 0), 0);
+    }
+}
+
+namespace
+{
+
+// What of a widget is painted.
+class PaintedRegion : public QObject
+{
+public:
+    explicit PaintedRegion(QWidget *widget)
+    {
+        widget->installEventFilter(this);
+    }
+    QRegion region;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint) {
+            region += static_cast<QPaintEvent *>(event)->region();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+}
+
+// Beside narrow pages most of the view is the plain desk: scrolling and zooming paint the pages and
+// their shadows, where they were and where they are, and leave the rest. Nothing stays behind.
+void TestDrawing::deskIsPaintedOnlyWhereThePagesWere()
+{
+    Canvas canvas(documentOf(4, 30));
+    Widget &widget = *canvas.widget;
+    widget.zoomTo(0.4);
+    QTRY_VERIFY(canvas.visibleSharp());
+    widget.update();
+    onScreen(canvas);
+    const QPoint farOnTheDesk(20, 300);
+    QVERIFY(widget.canvasRect().left() > 100);
+
+    PaintedRegion painted(&widget);
+    const auto shownAsWhole = [&] {
+        const QImage shown = onScreen(canvas);
+        const QRegion region = std::exchange(painted.region, QRegion());
+        widget.update();
+        const bool same = screenApart(shown, onScreen(canvas), 0) == 0;
+        painted.region = QRegion();
+        return std::pair(same, region);
+    };
+    for (const int scrolled : {40, 41, 300, 0}) {
+        canvas.area.verticalScrollBar()->setValue(scrolled);
+        const auto [same, region] = shownAsWhole();
+        QVERIFY(same);
+        QVERIFY(region.contains(widget.rect().center()));
+        QVERIFY(!region.contains(farOnTheDesk));
+    }
+    // Smaller, larger, and wider than the view, by steps.
+    for (int i = 0; i < 12; ++i) {
+        i < 3 || i > 8 ? widget.zoomOut() : widget.zoomIn();
+        const auto [same, region] = shownAsWhole();
+        QVERIFY(same);
+        QVERIFY(region.contains(widget.rect().center()));
+        QVERIFY(i > 3 || !region.contains(farOnTheDesk));
     }
 }
 

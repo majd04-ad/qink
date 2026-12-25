@@ -407,6 +407,7 @@ private:
     void scrolled();
     QInkDoc::CanvasPlace m_place;
     int m_placed = 0; // how often placeInView() ran
+    QRect m_shown; // canvasRect() as the view last showed it
     // Whether an event of the pen or the mouse is none of the tools', as the pointer hovers beside
     // the pages or went down there; beside keeps that for the pen and for the mouse.
     bool besideThePages(const QSinglePointEvent &event, bool &beside);
@@ -417,6 +418,8 @@ private:
     bool m_cursorBeside = false;
     // How far a page's shadow reaches, in logical pixels: within the gap between pages.
     static constexpr int ShadowReach = 5;
+    // The canvas with the shadows around it.
+    static QRect withShadows(const QRect &canvas);
     // One finger moves the view, two zoom and move it, none while the pen is near or down.
     // Whether the canvas took the touch: not one that begins on the text being written.
     bool touchEvent(const QTouchEvent &touch);

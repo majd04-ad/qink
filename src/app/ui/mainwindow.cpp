@@ -2140,7 +2140,6 @@ void MainWindow::verticalScrolling()
 {
     updatePageStatus();
     m_mainWidget->updateAllPageBuffers();
-    m_mainWidget->update();
 }
 
 void MainWindow::updatePageStatus()
