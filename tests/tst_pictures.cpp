@@ -475,7 +475,7 @@ void TestPictures::pixelsAreCounted()
     QInkDoc::ReadThreads::setPieceBytes(1);
     QInkDoc::ReadThreads::setEnabled(threads);
     // Four pages with a picture each, of 1,000 by 1,000 pixels of 32 bits; the last shows the first's
-    // again.
+    // again, and counts nothing.
     Document document;
     document.pages = QInkDoc::PageList(std::vector<QInkDoc::Page>(4));
     for (size_t i = 0; i < 4; ++i) {
@@ -485,7 +485,7 @@ void TestPictures::pixelsAreCounted()
         document.pages.edit(i).appendElement(image.clone());
     }
     const bool xopp = suffix == u"xopp";
-    const qint64 pixels = (xopp ? 4 : 3) * qint64(4000000);
+    const qint64 pixels = 3 * qint64(4000000);
     QTemporaryDir dir;
     const QString fileName = dir.filePath(QStringLiteral("pictures.") + suffix);
     QInkDoc::XoppLosses losses;
