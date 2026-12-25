@@ -33,6 +33,7 @@
 
 #include <QBuffer>
 #include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -44,6 +45,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QThreadPool>
 
 #include <poppler-qt6.h>
 #include <qpdf/Buffer.hh>
@@ -264,6 +266,7 @@ private Q_SLOTS:
     void picturesKeepTheirFileData();
     void failedSaveKeepsTheFile();
     void readThreadsGiveOnWhatIsThrown();
+    void readThreadsStopOnCancel();
     void saveInPlace_data();
     void saveInPlace();
     void failedSaveInPlaceKeepsTheFile_data();
@@ -1164,6 +1167,35 @@ void TestFileFormat::readThreadsGiveOnWhatIsThrown()
     read = 0;
     QVERIFY(run(true));
     QCOMPARE(read.load(), 200);
+}
+
+// A cancel reaches the reads under way, and those not begun never begin.
+void TestFileFormat::readThreadsStopOnCancel()
+{
+    QInkDoc::LoadProgress progress;
+    std::atomic<int> begun = 0;
+    std::atomic<int> stopped = 0;
+    // The reads wait for the cancel to reach them, but not for good if it never does.
+    const QDeadlineTimer patience(20000);
+    const bool all = QInkDoc::ReadThreads::run(
+        200,
+        [&](size_t, const std::atomic_bool &stop) {
+            ++begun;
+            progress.cancel();
+            while (!stop && !patience.hasExpired()) {
+                QThread::msleep(1);
+            }
+            stopped += stop ? 1 : 0;
+            return true;
+        },
+        [] {
+            return 0.0;
+        },
+        &progress);
+    QVERIFY(!all);
+    QVERIFY(begun > 0);
+    QCOMPARE(stopped.load(), begun.load());
+    QVERIFY(begun <= QInkDoc::ReadThreads::pool().maxThreadCount());
 }
 
 // A save whose write stops part way, as on a full disk, says so, and leaves the file as it was.
@@ -2209,6 +2241,13 @@ void TestFileFormat::threadedReadCancels()
     const QString fileName = dir.filePath(QStringLiteral("big.qink"));
     QVERIFY(big.saveQInk(fileName));
 
+    // One thread reads: many at once can be through in the 50 ms between two looks at the progress,
+    // in an optimized build, and a cancel then comes too late to be seen stopping them.
+    QThreadPool &pool = QInkDoc::ReadThreads::pool();
+    const auto allThreads = qScopeGuard([&pool, threads = pool.maxThreadCount()] {
+        pool.setMaxThreadCount(threads);
+    });
+    pool.setMaxThreadCount(1);
     QInkDoc::ReadThreads::setPieceBytes(1);
     QInkDoc::LoadProgress progress;
     int highest = 0;

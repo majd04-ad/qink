@@ -8051,8 +8051,10 @@ void TestCommands::inputToOtherWindowsIgnoredWhileOpening()
 
 namespace
 {
-// A document whose export takes a while: many pages of many strokes.
-QInkDoc::Document longToExport()
+// A document whose export takes a while: many pages of many strokes. times: the pages so many times
+// over, sharing their strokes' points. An export to be cancelled in its progress dialog has to last
+// well past the half second until that shows, however fast the build and the computer are.
+QInkDoc::Document longToExport(int times = 1)
 {
     QInkDoc::Document document;
     document.pages.clear();
@@ -8072,6 +8074,12 @@ QInkDoc::Document longToExport()
             page.appendElement(stroke.clone());
         }
         document.pages.push_back(std::move(page));
+    }
+    const QInkDoc::PageList once = document.pages;
+    for (int i = 1; i < times; ++i) {
+        for (const QInkDoc::Page &page : once) {
+            document.pages.push_back(page);
+        }
     }
     return document;
 }
@@ -8116,8 +8124,8 @@ void TestCommands::exportPdfShowsProgressAndCancels()
     emptyRecoveryFolder();
     QTemporaryDir dir;
     Window w;
-    w.widget->setDocument(longToExport());
-    const QByteArray before = snapshot(w.widget->editor().document());
+    w.widget->setDocument(longToExport(10));
+    const QInkDoc::PageList before = w.widget->editor().document().pages;
     QString label;
     const auto cancelling = cancelProgress(w.window, label);
     bool told = false;
@@ -8128,7 +8136,11 @@ void TestCommands::exportPdfShowsProgressAndCancels()
     QVERIFY(w.window.wasCancelled());
     QVERIFY(!told);
     QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList());
-    QCOMPARE(snapshot(w.widget->editor().document()), before);
+    const QInkDoc::PageList &after = w.widget->editor().document().pages;
+    QCOMPARE(after.size(), before.size());
+    for (size_t i = 0; i < before.size(); ++i) {
+        QVERIFY(after.shares(i, before)); // a page changed is a new one
+    }
 }
 
 // While an export runs, the window takes no input, as while a file opens.
@@ -8157,7 +8169,7 @@ void TestCommands::exportXournalppShowsProgressAndCancels()
     emptyRecoveryFolder();
     QTemporaryDir dir;
     Window w;
-    w.widget->setDocument(longToExport());
+    w.widget->setDocument(longToExport(10));
     QString label;
     const auto cancelling = cancelProgress(w.window, label);
     bool told = false;
