@@ -5,6 +5,7 @@
 // the way Xournal++ 1.3's SaveHandler writes them.
 
 #include "core/formats/xopp.h"
+#include "core/formats/xopppictures.h"
 #include "core/model/pagebackground.h"
 
 #include "core/formats/gzip.h"
@@ -327,6 +328,13 @@ private Q_SLOTS:
     void xoppPdfBackgroundCounts();
     void largePlainXoppAsks();
     void exportStopsPastLimitWhenAsked();
+    void pictureLifterKeepsEachOnce();
+    void pictureLifterTakesAnyChunks_data();
+    void pictureLifterTakesAnyChunks();
+    void pictureLifterPassesOn_data();
+    void pictureLifterPassesOn();
+    void pictureLifterBrokenBase64();
+    void pictureLifterEndsInsideAPicture();
 };
 
 void TestXopp::importReadsPages()
@@ -2342,6 +2350,138 @@ void TestXopp::exportStopsPastLimitWhenAsked()
     QVERIFY(QInkDoc::saveXopp(document, fileName, losses));
     QVERIFY(progress.measured->xml > 0);
     QVERIFY(progress.measured->xml <= decompressedFile(fileName).size()); // stopped as soon as it was past the limit
+}
+
+namespace
+{
+
+// The XML with its pictures lifted out, given in chunks of a size.
+QByteArray lifted(const QByteArray &xml, QInkDoc::LiftedPictures &pictures, qsizetype chunk = 1 << 16)
+{
+    QInkDoc::PictureLifter lifter(pictures);
+    for (qsizetype at = 0; at < xml.size(); at += chunk) {
+        lifter.add(QByteArrayView(xml).sliced(at, std::min(chunk, xml.size() - at)));
+    }
+    return lifter.takeXml();
+}
+
+QByteArray imageOf(const QByteArray &text)
+{
+    return R"(<image left="0" top="0" right="10" bottom="10">)" + text + "</image>";
+}
+
+}
+
+// A .xopp writes a picture again each time it is shown: taken out of the XML, it is there once.
+void TestXopp::pictureLifterKeepsEachOnce()
+{
+    const QByteArray a = pngBase64(twoColorImage());
+    const QByteArray b = QByteArray("another picture").toBase64();
+    const QByteArray formula = R"(<teximage text="x>y" left="0" top="0" right="1" bottom="1">)";
+    QInkDoc::LiftedPictures pictures;
+    QInkDoc::PictureLifter lifter(pictures);
+    const QByteArray xml = xournal(page(layer(imageOf(a) + imageOf(b) + formula + a + "</teximage>")));
+    lifter.add(xml);
+    QCOMPARE(pictures.bytes(), QByteArray::fromBase64(a).size() + 15);
+    QCOMPARE(lifter.pictureBytes(), pictures.bytes());
+    QCOMPARE(lifter.xmlBytes(), xml.size() - 2 * a.size() - b.size());
+    QCOMPARE(lifter.takeXml(), xournal(page(layer(imageOf("#0") + imageOf("#1") + formula + "#0</teximage>"))));
+    QCOMPARE(pictures.data(u"#0"), std::optional(QByteArray::fromBase64(a)));
+    QCOMPARE(pictures.data(u"#1"), std::optional(QByteArray("another picture")));
+    for (const QStringView none : {u"#2", u"#", u"#-1", u"# 1", u"1", u"", u"#99999999999999999999"}) {
+        QVERIFY(!pictures.data(none));
+    }
+}
+
+void TestXopp::pictureLifterTakesAnyChunks_data()
+{
+    QTest::addColumn<int>("chunk");
+    for (const int chunk : {1, 2, 3, 7, 64, 65536}) {
+        QTest::addRow("%d", chunk) << chunk;
+    }
+}
+
+// Whatever the chunks, the same comes out: with line breaks in the text and without padding, too,
+// decoded as Qt decodes it whole.
+void TestXopp::pictureLifterTakesAnyChunks()
+{
+    QFETCH(int, chunk);
+    const QByteArray a = pngBase64(twoColorImage());
+    QByteArray broken = a;
+    for (qsizetype at = 5; at < broken.size(); at += 11) {
+        broken.insert(at, "\r\n");
+    }
+    const QList<QByteArray> texts{a, broken, "QUI", "QUJD\n", "QUI=QUI=", ""};
+    QByteArray images;
+    for (const QByteArray &text : texts) {
+        images += imageOf(text) + "<image/><image left='>' />";
+    }
+    QInkDoc::LiftedPictures pictures;
+    QCOMPARE(lifted(xournal(page(layer(images))), pictures, chunk), xournal(page(layer([] {
+                 QByteArray expected;
+                 for (const char *token : {"#0", "#0", "#1", "#2", "#3", ""}) {
+                     expected += imageOf(token) + "<image/><image left='>' />";
+                 }
+                 return expected;
+             }()))));
+    QCOMPARE(pictures.data(u"#0"), std::optional(QByteArray::fromBase64(a)));
+    QCOMPARE(pictures.data(u"#1"), std::optional(QByteArray::fromBase64("QUI")));
+    QCOMPARE(pictures.data(u"#2"), std::optional(QByteArray::fromBase64("QUJD\n")));
+    QCOMPARE(pictures.data(u"#3"), std::optional(QByteArray::fromBase64("QUI=QUI=")));
+}
+
+void TestXopp::pictureLifterPassesOn_data()
+{
+    QTest::addColumn<QByteArray>("xml");
+    QTest::addColumn<QByteArray>("expected");
+    const QByteArray picture = imageOf("QUJDRA==");
+    const QByteArray token = imageOf("#0");
+    const auto same = [](const char *name, const QByteArray &xml) {
+        QTest::newRow(name) << xml << xml;
+    };
+    same("a comment before it", xournal("<!-- <image> -->" + picture));
+    same("CDATA before it", xournal("<![CDATA[<image>]]>" + picture));
+    same("an instruction before it", xournal("<?php ?>" + picture));
+    same("other tags", xournal("<images>QUJD</images><imag>QUJD</imag><x:image>QUJD</x:image><image2>QUJD</image2>"));
+    same("text in CDATA", xournal("<image><![CDATA[QUJDRA==]]></image>"));
+    same("a reference in it", xournal("<image>QUJ&#68;RA</image>"));
+    same("a tag in it", xournal("<image>QUJDR<b/>A</image>"));
+    QTest::newRow("a comment after it") << xournal(picture + "<!-- -->" + picture) << xournal(token + "<!-- -->" + picture);
+    QTest::newRow("a > in a value") << xournal("<image a='>\"/' b=\"<image>\">QUJDRA==</image>") << xournal("<image a='>\"/' b=\"<image>\">#0</image>");
+    QTest::newRow("a line break in the tag") << xournal("<image\n left='0'>QUJDRA==</image >") << xournal("<image\n left='0'>#0</image >");
+}
+
+// What is no plain picture, or may not be one, stays in the XML as it came, for the reader.
+void TestXopp::pictureLifterPassesOn()
+{
+    QFETCH(QByteArray, xml);
+    QFETCH(QByteArray, expected);
+    for (const qsizetype chunk : {1, 5, 1 << 16}) {
+        QInkDoc::LiftedPictures pictures;
+        QCOMPARE(lifted(xml, pictures, chunk), expected);
+    }
+}
+
+// Not base64: whatever its letters give is kept, as Qt decodes it, and is no picture later.
+void TestXopp::pictureLifterBrokenBase64()
+{
+    QInkDoc::LiftedPictures pictures;
+    QCOMPARE(lifted(xournal(imageOf("%% no base64 \xc3\xa4 !")), pictures), xournal(imageOf("#0")));
+    QCOMPARE(pictures.data(u"#0"), std::optional(QByteArray::fromBase64("%% no base64 \xc3\xa4 !")));
+}
+
+// A file cut off inside a picture: what there is comes out, without an end, and no picture.
+void TestXopp::pictureLifterEndsInsideAPicture()
+{
+    QInkDoc::LiftedPictures pictures;
+    const QByteArray whole = xournal(imageOf("QUJDRA=="));
+    const qsizetype text = whole.indexOf("QUJD");
+    for (qsizetype end = text; end <= text + 9; ++end) {
+        const QByteArray xml = lifted(whole.first(end), pictures);
+        QVERIFY(whole.startsWith(xml));
+        QCOMPARE(xml.size() >= text, true);
+    }
+    QCOMPARE(pictures.bytes(), 0);
 }
 
 QTEST_MAIN(TestXopp)

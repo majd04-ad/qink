@@ -151,6 +151,8 @@ add_library(QInkCore STATIC
     src/core/formats/xmltext.h
     src/core/formats/xopp.cpp
     src/core/formats/xopp.h
+    src/core/formats/xopppictures.cpp
+    src/core/formats/xopppictures.h
     src/core/geometry.cpp
     src/core/geometry.h
     src/core/logging.cpp
