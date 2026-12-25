@@ -332,6 +332,7 @@ private Q_SLOTS:
     void removingOneShowingLeavesTheOthers();
     void repeatedPicturesDoNotStopTheImport();
     void picturesPixelsAreCountedOnce();
+    void exportMeasuresAsImportDoes();
     void endlessXoppStops();
     void cutOffXoppIsRefused();
     void pictureLifterKeepsEachOnce();
@@ -2603,6 +2604,40 @@ void TestXopp::picturesPixelsAreCountedOnce()
         QCOMPARE(QInkDoc::loadXopp(doc, fileName, losses, {}, &progress), opens);
         QCOMPARE(progress.stoppedForSize, !opens);
     }
+}
+
+// What export says a document will need is what importing it finds: each picture once, however often
+// it is shown and whether it is kept meanwhile or not, a turned one drawn, and the PDF.
+void TestXopp::exportMeasuresAsImportDoes()
+{
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    Document doc = documentOn({{openPdf(dir.filePath(QStringLiteral("lecture.pdf"))), 0}});
+    QInkDoc::Image image(QPointF(0, 0));
+    QVERIFY(image.loadFromData(QByteArray::fromBase64(noisyPicture(60))));
+    QInkDoc::Image same(QPointF(0, 0)); // the same bytes, but not known to be: decoded by itself
+    QVERIFY(same.loadFromData(QByteArray::fromBase64(noisyPicture(60))));
+    QInkDoc::Image turned = image;
+    turned.m_transform.rotate(30);
+    for (int i = 0; i < 20; ++i) {
+        QInkDoc::Page page;
+        page.appendElement(image.clone());
+        page.appendElement(turned.clone());
+        doc.pages.push_back(std::move(page));
+    }
+    doc.pages.edit(0).appendElement(same.clone());
+    const QString fileName = dir.filePath(QStringLiteral("out.xopp"));
+    QInkDoc::LoadProgress writing;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::saveXopp(doc, fileName, losses, &writing));
+    QInkDoc::LoadProgress reading;
+    Document back;
+    QVERIFY(QInkDoc::loadXopp(back, fileName, losses, {}, &reading));
+    QVERIFY(writing.measured && reading.measured);
+    QCOMPARE(writing.measured->xml, reading.measured->xml);
+    QCOMPARE(writing.measured->other, reading.measured->other);
+    QCOMPARE(writing.measured->pixels, reading.measured->pixels);
+    QCOMPARE(writing.measured->objects, reading.measured->objects);
 }
 
 // A small file that unpacks to a gigabyte, of nothing or inside a picture, stops at the limit.

@@ -20,6 +20,7 @@
 #include "version.h"
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -27,6 +28,7 @@
 #include <QImage>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QSet>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
@@ -832,13 +834,20 @@ void writeText(QXmlStreamWriter &writer, const Text &text, XoppLosses &losses)
     writer.writeEndElement();
 }
 
-QByteArray pngBase64(const QImage &image)
+// A picture as a .xopp holds it.
+struct Png {
+    QByteArray base64; // empty if it could not be made
+    qint64 bytes = 0; // the file it stands for
+    QByteArray hash; // of that file
+};
+
+Png pngOf(const QImage &image)
 {
     QByteArray png;
     QBuffer buffer(&png);
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
-    return png.toBase64();
+    return {png.toBase64(), png.size(), QCryptographicHash::hash(png, QCryptographicHash::Sha256)};
 }
 
 bool isUpright(const QTransform &transform)
@@ -900,12 +909,16 @@ Look lookOf(const Image &image)
 // of PDF pages, each shown once.
 struct PngCache {
     QHash<Look, int> left; // how many showings of each look are still to be written
-    QHash<Look, QByteArray> pngs;
+    QHash<Look, Png> pngs;
 };
 
 // What writing the pictures comes to.
 struct WrittenPictures {
-    qint64 pixels = 0; // the memory they take read again, each showing its own
+    // What they take read again, each once however often it is shown (LiftedPictures).
+    qint64 pixels = 0;
+    qint64 bytes = 0;
+    QSet<QByteArray> counted; // by their hashes
+    qint64 base64 = 0; // their text in the XML, each showing's
     bool leftOut = false; // one could not be written
 };
 
@@ -921,8 +934,8 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &w
     if (left && *left < 2 && !cache->pngs.contains(look)) {
         cache = nullptr; // shown once: nothing to keep
     }
-    QByteArray png = cache ? cache->pngs.value(look) : QByteArray();
-    if (png.isEmpty()) {
+    Png png = cache ? cache->pngs.value(look) : Png();
+    if (png.base64.isEmpty()) {
         QImage picture = image.m_image;
         if (!isUpright(image.m_transform)) {
             const Drawing drawing = drawingOf(image);
@@ -938,7 +951,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &w
             painter.setTransform(drawing.transform);
             painter.drawImage(QPointF(0, 0), image.m_image);
         }
-        png = pngBase64(picture);
+        png = pngOf(picture);
         if (cache) {
             cache->pngs.insert(look, png);
         }
@@ -946,19 +959,24 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &w
     if (cache && --*left == 0) {
         cache->pngs.remove(look); // its last showing
     }
-    if (png.isEmpty()) {
+    if (png.base64.isEmpty()) {
         written.leftOut = true;
         return;
     }
-    const QSize shown = isUpright(image.m_transform) ? image.m_image.size() : drawingOf(image).size;
-    written.pixels += qint64(shown.width()) * shown.height() * image.m_image.depth() / 8;
+    written.base64 += png.base64.size();
+    if (!written.counted.contains(png.hash)) {
+        written.counted.insert(png.hash);
+        written.bytes += png.bytes;
+        const QSize shown = isUpright(image.m_transform) ? image.m_image.size() : drawingOf(image).size;
+        written.pixels += qint64(shown.width()) * shown.height() * image.m_image.depth() / 8;
+    }
 
     writer.writeStartElement(QStringLiteral("image"));
     writer.writeAttribute(QStringLiteral("left"), decimal(box.left()));
     writer.writeAttribute(QStringLiteral("top"), decimal(box.top()));
     writer.writeAttribute(QStringLiteral("right"), decimal(box.right()));
     writer.writeAttribute(QStringLiteral("bottom"), decimal(box.bottom()));
-    writer.writeCharacters(QLatin1StringView(png));
+    writer.writeCharacters(QLatin1StringView(png.base64));
     writer.writeEndElement();
 }
 
@@ -1089,14 +1107,14 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     if (progress) {
         progress->setPart(0.0, 0.97);
     }
-    // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF. It only
-    // grows: once it is too large, the rest need not be made to say so.
+    // Measured as importing it will measure it: the XML without its pictures, each picture once, and
+    // its PDF. It only grows: once it is too large, the rest need not be made to say so.
     const qint64 objects = document.objectBytes();
     const auto tooLarge = [&] {
         if (!progress) {
             return false;
         }
-        progress->measured = SizeLimit::Size{xml.bytesIn(), attached ? attached->data.size() : 0, written.pixels, objects};
+        progress->measured = SizeLimit::Size{xml.bytesIn() - written.base64, written.bytes + (attached ? attached->data.size() : 0), written.pixels, objects};
         progress->stoppedForSize = progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop;
         return progress->stoppedForSize;
     };
