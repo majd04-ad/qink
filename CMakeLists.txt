@@ -180,6 +180,8 @@ add_library(QInkCore STATIC
     src/core/model/strokeoutline.h
     src/core/model/text.cpp
     src/core/model/text.h
+    src/core/view/canvasplace.cpp
+    src/core/view/canvasplace.h
     src/core/view/pagelayout.cpp
     src/core/view/pagelayout.h
     src/version.h

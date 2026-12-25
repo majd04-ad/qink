@@ -17,6 +17,7 @@
 #include "core/model/stroke.h"
 #include "core/model/strokeoutline.h"
 #include "core/model/text.h"
+#include "core/view/canvasplace.h"
 #include "core/view/pagelayout.h"
 #include "photofixture.h"
 
@@ -97,6 +98,9 @@ class TestModel : public QObject
 
 private Q_SLOTS:
     void writingADocumentLeavesItsStrokesAlone();
+    void canvasLiesInItsView_data();
+    void canvasLiesInItsView();
+    void viewIsWithoutScrollBarsIfTheCanvasFits();
     void revisionChangesWithEveryChange();
     void backgroundIsPlainByDefault();
     void copyKeepsTheBackground();
@@ -2181,6 +2185,46 @@ void TestModel::appendedSinceIsUnknownForAnotherBranch()
     page = before; // as an undo puts back the copy it kept
     page.appendElement(appendable(3));
     QCOMPARE(page.appendedSince(undone), std::nullopt);
+}
+
+void TestModel::canvasLiesInItsView_data()
+{
+    using QInkDoc::CanvasPlace;
+    QTest::addColumn<QSize>("canvas");
+    QTest::addColumn<QPoint>("scroll");
+    QTest::addColumn<QPoint>("maximum");
+    QTest::addColumn<QPoint>("origin");
+    // In a view of 1000 by 600.
+    QTest::newRow("long, in the middle") << QSize(800, 5000) << QPoint(0, 300) << QPoint(0, 4400) << QPoint(100, -300);
+    QTest::newRow("of an odd width") << QSize(801, 5000) << QPoint(0, 0) << QPoint(0, 4400) << QPoint(100, 0);
+    QTest::newRow("wide, at the top") << QSize(1500, 500) << QPoint(200, 0) << QPoint(500, 0) << QPoint(-200, 0);
+    QTest::newRow("as large as the view") << QSize(1000, 600) << QPoint(0, 0) << QPoint(0, 0) << QPoint(0, 0);
+    QTest::newRow("a pixel larger") << QSize(1001, 601) << QPoint(1, 1) << QPoint(1, 1) << QPoint(-1, -1);
+    QTest::newRow("scrolled where it fits now") << QSize(800, 500) << QPoint(20, 30) << QPoint(0, 0) << QPoint(100, 0);
+    QTest::newRow("as large as can be") << QSize(CanvasPlace::MaxSide, CanvasPlace::MaxSide) << QPoint(CanvasPlace::MaxSide - 1000, CanvasPlace::MaxSide - 600)
+                                        << QPoint(CanvasPlace::MaxSide - 1000, CanvasPlace::MaxSide - 600)
+                                        << QPoint(1000 - CanvasPlace::MaxSide, 600 - CanvasPlace::MaxSide);
+}
+
+void TestModel::canvasLiesInItsView()
+{
+    QFETCH(QSize, canvas);
+    QFETCH(QPoint, scroll);
+    const QInkDoc::CanvasPlace place{canvas, QSize(1000, 600)};
+    QTEST(place.scrollMaximum(), "maximum");
+    QTEST(place.origin(scroll), "origin");
+}
+
+void TestModel::viewIsWithoutScrollBarsIfTheCanvasFits()
+{
+    const QSize with(985, 585);
+    const QSize without(1000, 600);
+    using QInkDoc::CanvasPlace;
+    QCOMPARE(CanvasPlace::viewFor(QSize(1000, 600), with, without), without);
+    QCOMPARE(CanvasPlace::viewFor(QSize(300, 300), with, without), without);
+    // One bar needed: the view of now, which the other bar goes from as its axis fits.
+    QCOMPARE(CanvasPlace::viewFor(QSize(990, 700), with, without), with);
+    QCOMPARE(CanvasPlace::viewFor(QSize(1001, 300), with, without), with);
 }
 
 // Writing reads pages that the window and other threads read too (ADR 0040). A stroke just drawn
