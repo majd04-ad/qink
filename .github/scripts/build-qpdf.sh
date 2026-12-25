@@ -10,13 +10,14 @@
 #
 # Usage: build-qpdf.sh <prefix> [extra CMake arguments...]
 #
-# To move to a newer qpdf: change QPDF_VERSION, download the new release from the URL below, and
-# put its `sha256sum` in QPDF_SHA256, checked against the one Arch's qpdf package has
-# (gitlab.archlinux.org/archlinux/packaging/packages/qpdf, PKGBUILD).
+# To move to a newer qpdf: change QPDF_VERSION, download the release and its .asc from the URL
+# below, check the signature (gpg --verify; Jay Berkenbilt's key
+# C2C96B10011FE009E6D1DF828A75D10998012C7E, the one Arch's qpdf PKGBUILD trusts), and put its
+# `sha256sum` in QPDF_SHA256.
 set -euo pipefail
 
-QPDF_VERSION=12.4.3
-QPDF_SHA256=c65364f01a47bdbbe3347288fcb47974138192b780827ef815fc677429733563
+QPDF_VERSION=12.4.4
+QPDF_SHA256=a01a144904e591f075ffb9e9e559efb52996279badd88ac46d662d3bbc5e36ef
 
 prefix=$1
 shift

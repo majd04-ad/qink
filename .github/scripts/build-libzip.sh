@@ -16,8 +16,8 @@
 # (gitlab.archlinux.org/archlinux/packaging/packages/libzip, PKGBUILD).
 set -euo pipefail
 
-LIBZIP_VERSION=1.11.4
-LIBZIP_SHA256=8a247f57d1e3e6f6d11413b12a6f28a9d388de110adc0ec608d893180ed7097b
+LIBZIP_VERSION=1.12.1
+LIBZIP_SHA256=c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913
 
 prefix=$1
 shift
