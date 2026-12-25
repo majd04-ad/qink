@@ -3,7 +3,9 @@
 - Status: Accepted; amended by ADR 0047
 - Date: 2026-12-12
 - Amends: ADR 0031 (the fixed 1 GiB limit)
-- Amended by: [ADR 0046](0046-pictures-in-files.md) (the pictures' decoded
+- Amended by: [ADR 0052](0052-pictures-of-a-xopp-once.md) (a `.xopp`'s pictures
+  count once each),
+  [ADR 0046](0046-pictures-in-files.md) (the pictures' decoded
   pixels count too, as they are read) and
   [ADR 0047](0047-damaged-and-crafted-files.md) (pages and elements count at
   400 bytes each where that is more than 7 × the XML)

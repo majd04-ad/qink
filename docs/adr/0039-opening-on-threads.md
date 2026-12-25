@@ -1,6 +1,7 @@
 # 39. Opening on threads
 
-- Status: Accepted
+- Status: Accepted; a `.xopp`'s pictures are read before its XML since
+  [ADR 0052](0052-pictures-of-a-xopp-once.md)
 - Date: 2026-12-16
 
 ## Context
