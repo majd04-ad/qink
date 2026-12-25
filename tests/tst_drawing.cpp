@@ -559,6 +559,7 @@ private slots:
     void dirtyRegionsAreNotDrawnOnTheMainThread();
     void penLiftDrawsNothingOnTheMainThread();
     void erasingShowsWhileTheEraserMoves();
+    void manyEraserMovesAtOnceAskForOneDrawing();
     void undoAndRedoDrawNothingOnTheMainThread();
     void shapeLineDrawsNothingOnTheMainThread();
     void regionUntouchedByAnEditElsewhereIsNotAskedAgain();
@@ -1420,6 +1421,37 @@ void TestDrawing::erasingShowsWhileTheEraserMoves()
     }
     canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({420, 140}, 0));
     QCOMPARE(canvas.widget->pageRenderer().mainThreadDraws(), draws);
+}
+
+// Each drawing asked for holds the page as it was until its result is taken: moves that come all at
+// once, as when QInk falls behind the pen, must not each leave a copy of the page behind.
+void TestDrawing::manyEraserMovesAtOnceAskForOneDrawing()
+{
+    std::vector<std::unique_ptr<Stroke>> strokes;
+    for (int i = 0; i < 60; ++i) {
+        strokes.push_back(lineOf({100.0 + 5 * i, 80}, {100.0 + 5 * i, 200}, Qt::blue, 2.0));
+    }
+    Canvas canvas(documentWith(std::move(strokes)));
+    QTRY_VERIFY(canvas.visibleSharp());
+    QTRY_COMPARE(canvas.widget->drawQueue().unfinished(), 0);
+    canvas.widget->setCurrentTool(Tool::ERASER);
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    const quint64 sequence = canvas.widget->drawQueue().nextSequence();
+    canvas.mouse(QEvent::MouseButtonPress, layout.toCanvas({90, 140}, 0));
+    for (int i = 0; i < 60; ++i) {
+        canvas.mouse(QEvent::MouseMove, layout.toCanvas({100.0 + 5 * i, 140}, 0));
+    }
+    // The events were handled one after another, with no return to the event loop.
+    QVERIFY2(canvas.widget->drawQueue().unfinished() <= 1, qPrintable(QString::number(canvas.widget->drawQueue().unfinished())));
+    QVERIFY(canvas.widget->drawQueue().nextSequence() - sequence <= 1);
+
+    // The eraser still down, all of it shows.
+    for (const int i : {0, 30, 59}) {
+        QTRY_VERIFY(colourAt(canvas, {100.0 + 5 * i, 140}).rgb() == colourAt(canvas, {60, 140}).rgb());
+        QVERIFY(colourAt(canvas, {100.0 + 5 * i, 100}).rgb() != colourAt(canvas, {60, 100}).rgb());
+    }
+    canvas.mouse(QEvent::MouseButtonRelease, layout.toCanvas({395, 140}, 0));
+    QTRY_COMPARE(canvas.widget->drawQueue().unfinished(), 0);
 }
 
 void TestDrawing::undoAndRedoDrawNothingOnTheMainThread()

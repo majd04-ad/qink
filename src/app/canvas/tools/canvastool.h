@@ -111,7 +111,8 @@ public:
     virtual void updateCanvas() = 0;
     virtual void updateCanvas(const QRect &rect) = 0;
 
-    // Renders the page regions that edits made dirty, and shows them.
+    // Renders the page regions that edits made dirty, and shows them: soon, once for all the events
+    // handled until then.
     virtual void renderDirtyPages() = 0;
     // Moves the view over the canvas by delta, as its scroll bars would.
     virtual void scrollBy(QPoint delta) = 0;

@@ -598,7 +598,18 @@ void Widget::updateCanvas(const QRect &rect)
 
 void Widget::renderDirtyPages()
 {
-    updateAllDirtyBuffers();
+    // Once for all the moves handled together: when QInk falls behind, many pen events come at once,
+    // and each drawing asked for holds the page as it was until its result is taken, after them all.
+    if (std::exchange(m_dirtyAsked, true)) {
+        return;
+    }
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            m_dirtyAsked = false;
+            updateAllDirtyBuffers();
+        },
+        Qt::QueuedConnection);
 }
 
 void Widget::scrollBy(QPoint delta)

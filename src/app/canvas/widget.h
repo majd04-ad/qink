@@ -518,6 +518,7 @@ private:
 
     QString m_statusText;
 
+    bool m_dirtyAsked = false; // renderDirtyPages has a drawing coming
     QTimer *m_updateDirtyTimer;
     // Running while zoom steps show stretched pages: when it fires, they are drawn sharp.
     QTimer m_zoomSettleTimer;
