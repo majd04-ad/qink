@@ -8,6 +8,7 @@
 #include "core/formats/pdfreader.h"
 #include "core/formats/recovery.h"
 #include "core/formats/recoverywriter.h"
+#include "core/formats/safewrite.h"
 #include "core/formats/sizelimit.h"
 #include "core/model/document.h"
 #include "core/model/image.h"
@@ -550,20 +551,23 @@ void TestRecovery::failedSaveInPlaceLeavesNoCopyButTheOneBefore()
         QSKIP("folder permissions do not stop root from writing");
     }
     QTemporaryDir dir;
-    // The copy keeps the PDF in a file of its own, so that each of its files is smaller than the
-    // one saved, and has room where that has none.
     Document doc = documentWithPdf();
     const QString whole = dir.filePath(QStringLiteral("whole.qink"));
     QVERIFY(doc.saveQInk(whole));
     const QString copies = dir.filePath(QStringLiteral("recovery"));
     Recovery::Writer writer(copies);
     writer.begin(QStringLiteral("notes"), locked.file());
+    // The disk fills up only as the file itself is written: until then the save is made elsewhere.
     const auto saveWithoutRoom = [&] {
-        const FileSizeLimit limit(static_cast<rlim_t>(QFileInfo(whole).size() - 1));
+        std::optional<FileSizeLimit> limit;
+        QInkDoc::setInPlaceBeginsForTests([&] {
+            limit.emplace(static_cast<rlim_t>(QFileInfo(whole).size() - 1));
+        });
         writer.save(doc, locked.file(), 1);
         writer.finish();
+        QInkDoc::setInPlaceBeginsForTests({});
         const std::optional<Recovery::Writer::SaveResult> result = writer.takeSaveResult();
-        return limit.isSet() && result && !result->ok;
+        return limit && limit->isSet() && result && !result->ok;
     };
     const auto copiesThere = [&copies] {
         return QDir(copies).entryList({QStringLiteral("*.qink")}, QDir::Files).size();

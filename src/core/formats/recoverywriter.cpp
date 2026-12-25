@@ -216,13 +216,13 @@ void Writer::save(Document snapshot, const QString &fileName, quint64 id, bool s
         bool ok = false;
         bool outOfMemory = false;
         try {
-            const std::optional<QByteArray> data = held->qinkFileData(PdfStorage::Inside, nullptr, &progress);
-            ok = data && writeFileSafely(fileName, *data, [&](InPlace what) {
-                     if (what == InPlace::Begins) {
-                         kept = keepBeforeInPlace(*held);
-                     }
-                     undone = what == InPlace::Undone;
-                 });
+            SafeFile file(fileName);
+            ok = file.open() && held->writeQInkFile(file.device(), PdfStorage::Inside, nullptr, &progress) && file.commit([&](InPlace what) {
+                if (what == InPlace::Begins) {
+                    kept = keepBeforeInPlace(*held);
+                }
+                undone = what == InPlace::Undone;
+            });
         } catch (const std::bad_alloc &) {
             outOfMemory = true; // the file is as it was
         }

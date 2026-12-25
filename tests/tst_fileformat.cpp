@@ -256,6 +256,8 @@ private Q_SLOTS:
     void qinkReadStops();
     void qinkWriteReportsProgress();
     void qinkWriteStops();
+    void savingHoldsOnePageOfXml();
+    void cancelledSaveLeavesNoFile();
     void containerBuildReportsProgressAndStops();
     void archiveOfPiecesReadsBack();
     void archiveStopsWhenAPieceFails();
@@ -918,6 +920,70 @@ void TestFileFormat::qinkWriteReportsProgress()
         QVERIFY(entry);
         QCOMPARE(entry, unreported->read(name));
     }
+}
+
+// The file is written as the pages' XML is made, not once all of it is there: with less than half
+// the pages made, over a quarter of the file is out already.
+void TestFileFormat::savingHoldsOnePageOfXml()
+{
+    Document doc;
+    doc.pages.clear();
+    std::mt19937 random(1); // the same numbers each time
+    std::uniform_real_distribution<double> anywhere(0.0, 500.0);
+    for (int i = 0; i < 200; ++i) {
+        QInkDoc::Page page;
+        auto stroke = std::make_unique<Stroke>();
+        for (int point = 0; point < 1000; ++point) {
+            stroke->points.append(QPointF(anywhere(random), anywhere(random)));
+            stroke->pressures.append(1.0);
+        }
+        page.appendElement(std::move(stroke));
+        doc.pages.push_back(std::move(page));
+    }
+    QBuffer file;
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QInkDoc::LoadProgress progress;
+    qint64 writtenBeforeHalf = 0;
+    progress.onPercent = [&](int percent) {
+        if (percent < 50) {
+            writtenBeforeHalf = file.size();
+        }
+    };
+    QVERIFY(doc.writeQInkFile(file, QInkDoc::PdfStorage::Inside, nullptr, &progress));
+    QVERIFY(file.size() > 1'000'000);
+    QVERIFY2(writtenBeforeHalf > file.size() / 4, qPrintable(QStringLiteral("%1 of %2").arg(writtenBeforeHalf).arg(file.size())));
+    Document again;
+    const auto reader = QInkDoc::Container::Reader::open(file.data());
+    QVERIFY(reader);
+    QVERIFY(again.fromQInkXml(reader->read(QStringLiteral("document.xml")).value_or(QByteArray())));
+    QCOMPARE(again.pages.size(), doc.pages.size());
+}
+
+// Cancelled half way, a save leaves the file as it was and nothing beside it.
+void TestFileFormat::cancelledSaveLeavesNoFile()
+{
+    QTemporaryDir folder;
+    Document doc;
+    QVERIFY(doc.loadQInk(fiftyPages(folder)));
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(PdfFixtures::write(fileName, "old"));
+    QInkDoc::LoadProgress progress;
+    progress.onPercent = [&progress](int percent) {
+        if (percent >= 50) {
+            progress.cancel();
+        }
+    };
+    {
+        QInkDoc::SafeFile file(fileName);
+        QVERIFY(file.open());
+        QVERIFY(!doc.writeQInkFile(file.device(), QInkDoc::PdfStorage::Inside, nullptr, &progress));
+        QVERIFY(progress.cancelled());
+    }
+    QFile file(fileName);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("old"));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList{QStringLiteral("notes.qink")});
 }
 
 // Stopped while it is turned into a file, a document gives none.

@@ -135,16 +135,19 @@ void Autosave::save(const QString &fileName)
         bool ok = false;
         bool outOfMemory = false;
         try {
-            std::optional<QByteArray> data = snapshot.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress);
+            const auto write = [&snapshot, &fileName](QInkDoc::LoadProgress *watched) {
+                QInkDoc::SafeFile file(fileName);
+                return file.open() && snapshot.writeQInkFile(file.device(), QInkDoc::PdfStorage::Inside, nullptr, watched) && file.commit();
+            };
+            ok = write(&progress);
             if (progress.stoppedForSize && progress.measured) {
                 if (m_tooLargeQuestion && !m_tooLargeQuestion(fileName, *progress.measured)) {
                     finishSave(fileName, false, saving, true);
                     return;
                 }
                 m_tooLargeConfirmed = m_document;
-                data = snapshot.qinkFileData();
+                ok = write(nullptr);
             }
-            ok = data && QInkDoc::writeFileSafely(fileName, *data);
         } catch (const std::bad_alloc &) {
             outOfMemory = true; // the file is as it was
         }

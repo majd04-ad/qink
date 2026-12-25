@@ -860,62 +860,235 @@ bool Document::fromQInkXml(const QByteArray &xml,
     return true;
 }
 
-std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries *beside, LoadProgress *progress) const
+namespace
+{
+
+// The document's XML in pieces, a page each, so that it need never be held whole.
+class XmlMaker
+{
+public:
+    // entries: pictures and PDFs are entries of an archive, only named here; otherwise within.
+    XmlMaker(const Document &document, bool entries, LoadProgress *progress)
+        : m_document(document)
+        , m_entries(entries)
+        , m_progress(progress)
+    {
+        m_buffer.open(QIODevice::WriteOnly);
+        m_writer.setDevice(&m_buffer);
+        writeHead();
+    }
+
+    // The next piece, none after the last; std::nullopt if it failed or was cancelled.
+    std::optional<QByteArray> next()
+    {
+        const size_t count = m_document.pages.size();
+        if (m_ended) {
+            return QByteArray();
+        }
+        if (reportAndCheck(m_progress, count == 0 ? 1.0 : static_cast<qreal>(m_page) / static_cast<qreal>(count))) {
+            return std::nullopt;
+        }
+        if (m_page < count) {
+            if (!writePage(m_document.pages[m_page++])) {
+                return std::nullopt;
+            }
+        } else {
+            m_writer.writeEndDocument();
+            m_ended = true;
+        }
+        if (m_writer.hasError()) {
+            return std::nullopt;
+        }
+        m_buffer.seek(0);
+        QByteArray piece = std::exchange(m_buffer.buffer(), {});
+        m_size += piece.size();
+        return piece;
+    }
+
+    bool ended() const
+    {
+        return m_ended;
+    }
+
+    qint64 size() const // of the pieces so far
+    {
+        return m_size;
+    }
+
+private:
+    void writeHead()
+    {
+        m_writer.setAutoFormatting(true);
+
+        m_writer.writeStartDocument("1.0", false);
+        m_writer.writeStartElement(QStringLiteral("QInk"));
+        const QString version = QStringLiteral("%1.%2.%3").arg(MAJOR_VERSION).arg(MINOR_VERSION).arg(PATCH_VERSION);
+        m_writer.writeAttribute(QXmlStreamAttribute("version", version));
+        QString docVersion = QString::number(DOC_VERSION);
+        m_writer.writeAttribute(QXmlStreamAttribute("docversion", docVersion));
+        m_writer.writeAttribute(QStringLiteral("readversion"), QString::number(DOC_READ_VERSION));
+
+        // Without entries to name, each PDF is written here once, before the pages naming it.
+        if (!m_entries) {
+            PdfEntries written;
+            for (const Page &page : m_document.pages) {
+                if (page.hasPdf() && written.try_emplace(page.pdf()->entryName, page.pdf()).second) {
+                    m_writer.writeStartElement(QStringLiteral("pdf"));
+                    m_writer.writeAttribute(QStringLiteral("name"), page.pdf()->entryName);
+                    m_writer.writeCharacters(QString::fromLatin1(page.pdf()->data.toBase64()));
+                    m_writer.writeEndElement();
+                }
+            }
+        }
+    }
+
+    bool writePage(const Page &page)
+    {
+        m_writer.writeStartElement("page");
+        m_writer.writeAttribute(QXmlStreamAttribute("width", QString::number(page.width())));
+        m_writer.writeAttribute(QXmlStreamAttribute("height", QString::number(page.height())));
+        m_writer.writeEmptyElement("background");
+        m_writer.writeAttribute(QXmlStreamAttribute("color", QInkDoc::toRGBA(page.backgroundColor().name(QColor::HexArgb))));
+        // The paper, with Xournal++'s attributes.
+        const PageBackground &paper = page.background();
+        m_writer.writeAttribute(QXmlStreamAttribute("style", paper.styleName()));
+        if (const QString config = paper.configString(); !config.isEmpty()) {
+            m_writer.writeAttribute(QXmlStreamAttribute("config", config));
+        }
+        if (const PdfRef &pdf = page.pdf()) {
+            m_writer.writeAttribute(QStringLiteral("pdf"), pdf->entryName);
+            m_writer.writeAttribute(QStringLiteral("pdfpage"), QString::number(page.pdfPage()));
+        }
+        m_writer.writeStartElement("layer");
+
+        for (const auto &element : page.elements()) {
+            if (const auto *image = dynamic_cast<const Image *>(element.get())) {
+                const QString name = image->entryName();
+                if (name.isEmpty()) {
+                    if (!image->m_image.isNull()) {
+                        qCWarning(lcDocument) << "A picture could not be encoded: nothing is written";
+                        return false;
+                    }
+                    continue; // nothing in it
+                }
+                if (m_entries) {
+                    image->toXml(m_writer, name);
+                    continue;
+                }
+            } else if (const auto *stroke = dynamic_cast<const Stroke *>(element.get()); stroke && stroke->points.isEmpty()) {
+                continue; // nothing in it, as in a picture above
+            }
+            element->toXml(m_writer);
+        }
+
+        m_writer.writeEndElement(); // closing "layer"
+        m_writer.writeEndElement(); // closing "page"
+        return true;
+    }
+
+    const Document &m_document;
+    const bool m_entries;
+    LoadProgress *m_progress;
+    QBuffer m_buffer;
+    QXmlStreamWriter m_writer;
+    size_t m_page = 0;
+    qint64 m_size = 0;
+    bool m_ended = false;
+};
+
+}
+
+bool Document::entries(PictureEntries &pictures, PdfEntries &pdfs, qint64 &pixels) const
+{
+    for (const Page &page : pages) {
+        if (page.hasPdf()) {
+            pdfs.try_emplace(page.pdf()->entryName, page.pdf());
+        }
+        for (const auto &element : page.elements()) {
+            const auto *image = dynamic_cast<const Image *>(element.get());
+            if (!image) {
+                continue;
+            }
+            const QString name = image->entryName();
+            if (name.isEmpty() && !image->m_image.isNull()) {
+                qCWarning(lcDocument) << "A picture could not be encoded: nothing is written";
+                return false;
+            }
+            // A missing one is only named, as it was: there is no data of it.
+            if (const QByteArray data = image->fileData(); !name.isEmpty() && !data.isEmpty() && pictures.try_emplace(name, data).second) {
+                pixels += image->m_image.sizeInBytes();
+            }
+        }
+    }
+    return true;
+}
+
+bool Document::writeQInkFile(QIODevice &out, PdfStorage storage, PdfEntries *beside, LoadProgress *progress) const
 {
     PictureEntries pictures;
     PdfEntries pdfs;
-    // About as long to write the XML as to compress it.
-    if (progress) {
-        progress->setPart(0.0, 0.6);
-    }
     qint64 pixels = 0;
-    const QByteArray xml = toQInkXml(&pictures, &pdfs, progress, &pixels);
-    if (xml.isEmpty()) {
-        return std::nullopt;
+    if (!entries(pictures, pdfs, pixels)) {
+        return false;
     }
-    if (progress) {
-        progress->setPart(0.6, 1.0);
-    }
-    // The mimetype first and stored, so that the file's type shows in its first bytes; pictures
-    // stored, as they are compressed already.
-    std::vector<Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(Container::MimeType), false}, {QStringLiteral("document.xml"), xml, true}};
+    // Pictures and PDFs only named, as opening will measure them (SizeLimit): PDFs beside it too.
+    SizeLimit::Size size{0, qint64(sizeof(Container::MimeType) - 1), pixels, objectBytes()};
     for (const auto &[name, data] : pictures) {
-        entries.push_back({name, data, false});
+        size.other += data.size();
     }
-    // Measured as opening will measure it (SizeLimit): every entry, PDFs beside it too.
+    for (const auto &[name, pdf] : pdfs) {
+        size.other += pdf->data.size();
+    }
     if (progress) {
-        SizeLimit::Size size{xml.size(), 0, pixels, objectBytes()};
-        for (const Container::Entry &entry : entries) {
-            if (entry.name != u"document.xml") {
-                size.other += entry.data.size();
+        progress->setPart(0.0, 0.9);
+    }
+    // Made as the archive is written, and compressed a page at a time: whole, the XML of a long
+    // document takes hundreds of megabytes.
+    XmlMaker xml(*this, true, progress);
+    const auto next = [&]() -> std::optional<QByteArray> {
+        std::optional<QByteArray> piece = xml.next();
+        if (piece && !piece->isEmpty() && xml.ended() && progress) {
+            progress->setPart(0.9, 1.0);
+            size.xml = xml.size();
+            progress->measured = size;
+            if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(size) == SizeLimit::Verdict::Stop) {
+                progress->stoppedForSize = true;
+                return std::nullopt;
             }
         }
-        for (const auto &[name, pdf] : pdfs) {
-            size.other += pdf->data.size();
-        }
-        progress->measured = size;
-        if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(size) == SizeLimit::Verdict::Stop) {
-            progress->stoppedForSize = true;
-            return std::nullopt;
-        }
+        return piece;
+    };
+    // The mimetype first and stored, so that the file's type shows in its first bytes; pictures
+    // stored, as they are compressed already.
+    std::vector<Container::Entry> entries{{QStringLiteral("mimetype"), QByteArray(Container::MimeType), false},
+                                          {QStringLiteral("document.xml"), {}, true, next}};
+    for (const auto &[name, data] : pictures) {
+        entries.push_back({name, data, false});
     }
     if (storage == PdfStorage::Beside) {
         if (beside) {
             *beside = std::move(pdfs);
         }
-        return Container::build(entries, progress);
+    } else {
+        // PDFs as they came, stored: they are compressed already.
+        for (const auto &[name, pdf] : pdfs) {
+            entries.push_back({name, pdf->data, false});
+        }
     }
-    // PDFs as they came, stored: they are compressed already.
-    for (const auto &[name, pdf] : pdfs) {
-        entries.push_back({name, pdf->data, false});
-    }
-    return Container::build(entries, progress);
+    return Container::write(out, entries, progress);
+}
+
+std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries *beside, LoadProgress *progress) const
+{
+    QBuffer file;
+    file.open(QIODevice::WriteOnly);
+    return writeQInkFile(file, storage, beside, progress) ? std::optional(file.data()) : std::nullopt;
 }
 
 bool Document::saveQInk(QString fileName)
 {
-    const std::optional<QByteArray> archive = qinkFileData();
-    if (!archive || !writeFileSafely(fileName, *archive)) {
+    SafeFile file(fileName);
+    if (!file.open() || !writeQInkFile(file.device()) || !file.commit()) {
         return false;
     }
     setDocumentChanged(false);
@@ -923,93 +1096,18 @@ bool Document::saveQInk(QString fileName)
     return true;
 }
 
-QByteArray Document::toQInkXml(PictureEntries *pictures, PdfEntries *pdfs, LoadProgress *progress, qint64 *pixels) const
+QByteArray Document::toQInkXml() const
 {
-    QByteArray uncompressedData;
-
-    QXmlStreamWriter writer(&uncompressedData);
-
-    writer.setAutoFormatting(true);
-
-    writer.writeStartDocument("1.0", false);
-    writer.writeStartElement(QStringLiteral("QInk"));
-    const QString version = QStringLiteral("%1.%2.%3").arg(MAJOR_VERSION).arg(MINOR_VERSION).arg(PATCH_VERSION);
-    writer.writeAttribute(QXmlStreamAttribute("version", version));
-    QString docVersion = QString::number(DOC_VERSION);
-    writer.writeAttribute(QXmlStreamAttribute("docversion", docVersion));
-    writer.writeAttribute(QStringLiteral("readversion"), QString::number(DOC_READ_VERSION));
-
-    // Without entries to name, each PDF is written here once, before the pages naming it.
-    if (!pdfs) {
-        PdfEntries written;
-        for (const Page &page : pages) {
-            if (page.hasPdf() && written.try_emplace(page.pdf()->entryName, page.pdf()).second) {
-                writer.writeStartElement(QStringLiteral("pdf"));
-                writer.writeAttribute(QStringLiteral("name"), page.pdf()->entryName);
-                writer.writeCharacters(QString::fromLatin1(page.pdf()->data.toBase64()));
-                writer.writeEndElement();
-            }
-        }
-    }
-
-    for (size_t i = 0; i < pages.size(); ++i) {
-        if (reportAndCheck(progress, static_cast<qreal>(i) / static_cast<qreal>(pages.size()))) {
+    XmlMaker pieces(*this, false, nullptr);
+    QByteArray xml;
+    while (!pieces.ended()) {
+        const std::optional<QByteArray> piece = pieces.next();
+        if (!piece) {
             return {};
         }
-        writer.writeStartElement("page");
-        writer.writeAttribute(QXmlStreamAttribute("width", QString::number(pages[i].width())));
-        writer.writeAttribute(QXmlStreamAttribute("height", QString::number(pages[i].height())));
-        writer.writeEmptyElement("background");
-        writer.writeAttribute(QXmlStreamAttribute("color", QInkDoc::toRGBA(pages[i].backgroundColor().name(QColor::HexArgb))));
-        // The paper, with Xournal++'s attributes.
-        const PageBackground &paper = pages[i].background();
-        writer.writeAttribute(QXmlStreamAttribute("style", paper.styleName()));
-        if (const QString config = paper.configString(); !config.isEmpty()) {
-            writer.writeAttribute(QXmlStreamAttribute("config", config));
-        }
-        if (const PdfRef &pdf = pages[i].pdf()) {
-            writer.writeAttribute(QStringLiteral("pdf"), pdf->entryName);
-            writer.writeAttribute(QStringLiteral("pdfpage"), QString::number(pages[i].pdfPage()));
-            if (pdfs) {
-                pdfs->try_emplace(pdf->entryName, pdf);
-            }
-        }
-        writer.writeStartElement("layer");
-
-        for (const auto &element : pages[i].elements()) {
-            if (const auto *image = dynamic_cast<const Image *>(element.get())) {
-                const QString name = image->entryName();
-                if (name.isEmpty()) {
-                    if (!image->m_image.isNull()) {
-                        qCWarning(lcDocument) << "A picture could not be encoded: nothing is written";
-                        return {};
-                    }
-                    continue; // nothing in it
-                }
-                if (pictures) {
-                    // A missing one is only named, as it was: there is no data of it.
-                    if (const QByteArray data = image->fileData(); !data.isEmpty() && pictures->try_emplace(name, data).second && pixels) {
-                        *pixels += image->m_image.sizeInBytes();
-                    }
-                    image->toXml(writer, name);
-                    continue;
-                }
-            } else if (const auto *stroke = dynamic_cast<const Stroke *>(element.get()); stroke && stroke->points.isEmpty()) {
-                continue; // nothing in it, as in a picture above
-            }
-            element->toXml(writer);
-        }
-
-        writer.writeEndElement(); // closing "layer"
-        writer.writeEndElement(); // closing "page"
+        xml += *piece;
     }
-
-    writer.writeEndDocument();
-
-    if (writer.hasError() || reportAndCheck(progress, 1.0)) {
-        return QByteArray();
-    }
-    return uncompressedData;
+    return xml;
 }
 
 QString Document::docName() const

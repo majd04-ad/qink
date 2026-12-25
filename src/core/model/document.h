@@ -13,6 +13,8 @@
 #include <map>
 #include <optional>
 
+class QIODevice;
+
 namespace QInkDoc
 {
 
@@ -83,22 +85,24 @@ public:
     // Reported through progress, if given; std::nullopt once it is cancelled.
     std::optional<QByteArray> qinkFileData(PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr, LoadProgress *progress = nullptr) const;
 
-    // The XML of a QInk document, as in a .qink file's document.xml; empty if it could not be
-    // written, as when a picture cannot be encoded. Without pictures, each picture is written in it
-    // (base64), as on the clipboard; with it, each is named (<image src="images/...">) and its data
-    // added to pictures once, and what their pixels take to pixels, if given. Reading it replaces the
-    // pages (not the name or path), or, for XML QInk cannot read, changes nothing and returns false.
-    // A named picture is read through entries; one that is missing or cannot be shown is kept as a
-    // placeholder (Image::isPlaceholder()). source names it in messages. A page showing a PDF names its entry (pdfs/...) and page
-    // in its <background>; with pdfs, each PDF is added to them once. Reading opens each PDF named
-    // once, through entries, asking prompt for a password it needs; a PDF missing, damaged, without
-    // the page named or whose password is not given makes reading fail. Without pdfs, each PDF is
-    // written in it once (<pdf name="pdfs/...">, base64), before the pages, as on the clipboard;
-    // a PDF known already (known) is used as it is, neither read nor asked about. Writing is
-    // reported through progress, page by page, and gives an empty XML once it is cancelled. How large a
-    // document is read is decided by gate, which knows the XML's size already; without one, by
-    // progress (SizeLimit).
-    QByteArray toQInkXml(PictureEntries *pictures = nullptr, PdfEntries *pdfs = nullptr, LoadProgress *progress = nullptr, qint64 *pixels = nullptr) const;
+    // The same, written to a device that can seek as it is made, so that little of it is in memory at
+    // once; false if it failed or was cancelled, with part of it written.
+    bool writeQInkFile(QIODevice &out, PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr, LoadProgress *progress = nullptr) const;
+
+    // The XML of a QInk document whole, as on the clipboard: pictures are written in it (base64), and
+    // each PDF once (<pdf name="pdfs/...">, base64), before the pages. Empty if it could not be
+    // written, as when a picture cannot be encoded. In a .qink file's document.xml both are only
+    // named, and lie in entries of their own.
+    QByteArray toQInkXml() const;
+    // Reading it replaces the pages (not the name or path), or, for XML QInk cannot read, changes
+    // nothing and returns false. A named picture (<image src="images/...">) is read through entries;
+    // one that is missing or cannot be shown is kept as a placeholder (Image::isPlaceholder()).
+    // source names it in messages. A page showing a PDF names its entry (pdfs/...) and page in its
+    // <background>. Each PDF named is opened once, through entries, asking prompt for a password it
+    // needs; a PDF missing, damaged, without the page named or whose password is not given makes
+    // reading fail. A PDF known already (known) is used as it is, neither read nor asked about. How
+    // large a document is read is decided by gate, which knows the XML's size already; without one,
+    // by progress (SizeLimit).
     bool fromQInkXml(const QByteArray &xml,
                      const QString &source = QString(),
                      const EntryLookup &entries = {},
@@ -127,6 +131,9 @@ public:
     PageList pages;
 
 private:
+    // The pictures and PDFs of the pages, each once, and what the pictures' pixels take; false if a
+    // picture cannot be encoded.
+    bool entries(PictureEntries &pictures, PdfEntries &pdfs, qint64 &pixels) const;
     bool m_documentChanged = false;
     bool m_fromNewerVersion = false;
     bool m_needsNewerVersion = false;

@@ -375,8 +375,9 @@ bool Copy::write(const Document &snapshot, const Info &info, LoadProgress *progr
     }
     // The PDFs beside it, each written once, before the copy naming them.
     PdfEntries pdfs;
-    const std::optional<QByteArray> data = snapshot.qinkFileData(PdfStorage::Beside, &pdfs, progress);
-    if (!data || !writePdfs(pdfs) || !writeFileSafely(m_base + CopySuffix, *data) || !writeFileSafely(m_base + InfoSuffix, info.toJson())) {
+    SafeFile copy(m_base + CopySuffix);
+    if (!copy.open() || !snapshot.writeQInkFile(copy.device(), PdfStorage::Beside, &pdfs, progress) || !writePdfs(pdfs) || !copy.commit()
+        || !writeFileSafely(m_base + InfoSuffix, info.toJson())) {
         return false;
     }
     dropPdfsBut(pdfs);
