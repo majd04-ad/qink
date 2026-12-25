@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/formats/safewrite.h"
+#include "core/formats/recovery.h"
 #include "core/logging.h"
 
 #include <QBuffer>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryFile>
 
 #include <algorithm>
 #include <array>
@@ -66,6 +69,17 @@ bool copyRange(QIODevice &content, QFile &file, qint64 from, qint64 to)
     return true;
 }
 
+std::function<void()> &inPlaceBegins()
+{
+    static std::function<void()> begins;
+    return begins;
+}
+
+}
+
+void setInPlaceBeginsForTests(std::function<void()> begins)
+{
+    inPlaceBegins() = std::move(begins);
 }
 
 bool writeFileSafely(const QString &fileName, const QByteArray &data, const InPlaceTold &told)
@@ -80,6 +94,49 @@ bool writeFileSafely(const QString &fileName, const QByteArray &data, const InPl
     QBuffer content;
     content.setData(data);
     return content.open(QIODevice::ReadOnly) && replaceInPlace(fileName, content, nullptr, told);
+}
+
+SafeFile::SafeFile(const QString &fileName)
+    : m_fileName(fileName)
+    , m_beside(std::make_unique<QSaveFile>(fileName))
+{
+}
+
+SafeFile::~SafeFile() = default;
+
+bool SafeFile::open()
+{
+    if (m_beside->open(QIODevice::WriteOnly)) {
+        return true;
+    }
+    m_beside.reset();
+    if (!canReplaceInPlace(m_fileName)) {
+        return false;
+    }
+    // Not in the system's temporary folder, which is memory on many systems: a large document would
+    // be held whole after all. Named as Recovery::prune deletes it, should a crash leave it.
+    const QString folder = Recovery::defaultFolder();
+    if (QDir().mkpath(folder)) {
+        m_elsewhere = std::make_unique<QTemporaryFile>(folder + QStringLiteral("/in-place.qink.XXXXXX"));
+        if (m_elsewhere->open()) {
+            return true;
+        }
+    }
+    m_elsewhere = std::make_unique<QTemporaryFile>();
+    return m_elsewhere->open();
+}
+
+QIODevice &SafeFile::device()
+{
+    return m_beside ? static_cast<QIODevice &>(*m_beside) : *m_elsewhere;
+}
+
+bool SafeFile::commit(const InPlaceTold &told)
+{
+    if (m_beside) {
+        return m_beside->commit(); // false too if a write before failed
+    }
+    return m_elsewhere->flush() && m_elsewhere->error() == QFileDevice::NoError && replaceInPlace(m_fileName, *m_elsewhere, nullptr, told);
 }
 
 bool canReplaceInPlace(const QString &fileName)
@@ -113,6 +170,9 @@ bool replaceInPlace(const QString &fileName, QIODevice &content, QString *error,
     }
     if (told) {
         told(InPlace::Begins);
+    }
+    if (inPlaceBegins()) {
+        inPlaceBegins()();
     }
     const qint64 shared = std::min(oldSize, newSize);
     const bool longer = copyRange(content, file, shared, newSize);

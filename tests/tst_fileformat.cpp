@@ -15,6 +15,7 @@
 #include "core/formats/pdfexport_p.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/readthreads.h"
+#include "core/formats/recovery.h"
 #include "core/formats/safewrite.h"
 #include "core/formats/sizelimit.h"
 #include "core/formats/xmlpieces.h"
@@ -272,6 +273,11 @@ private Q_SLOTS:
     void failedSaveInPlaceKeepsTheFile_data();
     void failedSaveInPlaceKeepsTheFile();
     void nothingIsWrittenInPlaceOverWhatIsNoFile();
+    void safeFileReplacesOnlyOnCommit();
+    void safeFileFullDiskLeavesTheFile();
+    void safeFileInPlaceWhereNoneCanBeMade();
+    void safeFileInPlaceFullDiskKeepsTheFile();
+    void safeFileHeldOpenLeavesTheFile();
     void failedExportInPlaceKeepsTheFile();
     void saveReplacesTheFileInOneStep();
     void exportPdfWritesEveryPage();
@@ -1242,6 +1248,179 @@ QByteArray contentOf(const QString &fileName)
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("not readable");
 }
 
+}
+
+namespace
+{
+
+QStringList filesIn(const QString &folder)
+{
+    return QDir(folder).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden);
+}
+
+}
+
+// A file written as it is made stays as it was until all of it is there and it is committed.
+void TestFileFormat::safeFileReplacesOnlyOnCommit()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    const QStringList alone{QStringLiteral("notes.qink")};
+    QVERIFY(PdfFixtures::write(fileName, "old"));
+    {
+        QInkDoc::SafeFile file(fileName);
+        QVERIFY(file.open());
+        QCOMPARE(file.device().write("new"), qint64(3));
+        QCOMPARE(contentOf(fileName), QByteArray("old"));
+    }
+    QCOMPARE(contentOf(fileName), QByteArray("old"));
+    QCOMPARE(filesIn(dir.path()), alone);
+    QInkDoc::SafeFile file(fileName);
+    QVERIFY(file.open());
+    QCOMPARE(file.device().write("new"), qint64(3));
+    QVERIFY(file.commit());
+    QCOMPARE(contentOf(fileName), QByteArray("new"));
+    QCOMPARE(filesIn(dir.path()), alone);
+}
+
+// A disk that fills up on the way: the write that failed is remembered, whatever is written after.
+void TestFileFormat::safeFileFullDiskLeavesTheFile()
+{
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(PdfFixtures::write(fileName, "old"));
+    {
+        QInkDoc::SafeFile file(fileName);
+        QVERIFY(file.open());
+        const FileSizeLimit limit(1000);
+        QVERIFY(limit.isSet());
+        for (int i = 0; i < 200; ++i) {
+            file.device().write(QByteArray(1000, 'n'));
+        }
+        QVERIFY(!file.commit());
+    }
+    QCOMPARE(contentOf(fileName), QByteArray("old"));
+    QCOMPARE(filesIn(dir.path()), QStringList{QStringLiteral("notes.qink")});
+#endif
+}
+
+// Where no file can be made beside it, it is written to one in the recovery folder first, which a
+// crash leaves for prune to delete, and then over the file.
+void TestFileFormat::safeFileInPlaceWhereNoneCanBeMade()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    const LockedFolder locked("old");
+    QVERIFY(locked.isReady());
+    if (canWriteInto(locked.path())) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
+    QTemporaryDir dir;
+    const QString recovery = dir.filePath(QStringLiteral("recovery")); // not there yet
+    const QString before = QInkDoc::Recovery::defaultFolder();
+    QInkDoc::Recovery::setDefaultFolder(recovery);
+    const auto restore = qScopeGuard([&before] {
+        QInkDoc::Recovery::setDefaultFolder(before);
+    });
+    int began = 0;
+    QInkDoc::setInPlaceBeginsForTests([&began] {
+        ++began;
+    });
+    const auto unset = qScopeGuard([] {
+        QInkDoc::setInPlaceBeginsForTests({});
+    });
+    QList<QInkDoc::InPlace> told;
+    {
+        QInkDoc::SafeFile file(locked.file());
+        QVERIFY(file.open());
+        QVERIFY(QFileInfo(recovery).isDir());
+        // Linux makes it without a name, where a crash leaves nothing.
+        const QStringList made = filesIn(recovery);
+        QVERIFY(made.isEmpty() || (made.size() == 1 && made.first().startsWith(QStringLiteral("in-place.qink."))));
+        QCOMPARE(file.device().write("new and longer"), qint64(14));
+        QCOMPARE(contentOf(locked.file()), QByteArray("old"));
+        QVERIFY(file.commit([&told](QInkDoc::InPlace what) {
+            told.append(what);
+        }));
+    }
+    QCOMPARE(told, QList<QInkDoc::InPlace>{QInkDoc::InPlace::Begins});
+    QCOMPARE(began, 1);
+    QCOMPARE(contentOf(locked.file()), QByteArray("new and longer"));
+    QCOMPARE(filesIn(recovery), QStringList());
+
+    // Where the recovery folder cannot be made either, the system's temporary folder does.
+    const QString plainFile = dir.filePath(QStringLiteral("file"));
+    QVERIFY(PdfFixtures::write(plainFile, "no folder"));
+    QInkDoc::Recovery::setDefaultFolder(plainFile + QStringLiteral("/recovery"));
+    QInkDoc::SafeFile file(locked.file());
+    QVERIFY(file.open());
+    QCOMPARE(file.device().write("again"), qint64(5));
+    QVERIFY(file.commit());
+    QCOMPARE(contentOf(locked.file()), QByteArray("again"));
+#endif
+}
+
+// In place, a disk that fills while the whole is still being made elsewhere: the file is not
+// touched at all.
+void TestFileFormat::safeFileInPlaceFullDiskKeepsTheFile()
+{
+#ifdef Q_OS_WIN
+    QSKIP("folder permissions do not stop writing on Windows");
+#else
+    const LockedFolder locked("old");
+    QVERIFY(locked.isReady());
+    if (canWriteInto(locked.path())) {
+        QSKIP("folder permissions do not stop root from writing");
+    }
+    QTemporaryDir dir;
+    const QString before = QInkDoc::Recovery::defaultFolder();
+    QInkDoc::Recovery::setDefaultFolder(dir.path());
+    const auto restore = qScopeGuard([&before] {
+        QInkDoc::Recovery::setDefaultFolder(before);
+    });
+    QList<QInkDoc::InPlace> told;
+    {
+        QInkDoc::SafeFile file(locked.file());
+        QVERIFY(file.open());
+        const FileSizeLimit limit(1000);
+        QVERIFY(limit.isSet());
+        for (int i = 0; i < 200; ++i) {
+            file.device().write(QByteArray(1000, 'n'));
+        }
+        QVERIFY(!file.commit([&told](QInkDoc::InPlace what) {
+            told.append(what);
+        }));
+    }
+    QCOMPARE(told, QList<QInkDoc::InPlace>());
+    QCOMPARE(contentOf(locked.file()), QByteArray("old"));
+    QCOMPARE(filesIn(dir.path()), QStringList());
+#endif
+}
+
+// Windows replaces no file another program holds open: the save fails, and leaves nothing behind.
+void TestFileFormat::safeFileHeldOpenLeavesTheFile()
+{
+#ifndef Q_OS_WIN
+    QSKIP("an open file is replaced as any other but on Windows");
+#else
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(PdfFixtures::write(fileName, "old"));
+    {
+        QFile held(fileName);
+        QVERIFY(held.open(QIODevice::ReadOnly));
+        QInkDoc::SafeFile file(fileName);
+        QVERIFY(file.open());
+        QCOMPARE(file.device().write("new"), qint64(3));
+        QVERIFY(!file.commit());
+    }
+    QCOMPARE(contentOf(fileName), QByteArray("old"));
+    QCOMPARE(filesIn(dir.path()), QStringList{QStringLiteral("notes.qink")});
+#endif
 }
 
 void TestFileFormat::saveInPlace_data()
