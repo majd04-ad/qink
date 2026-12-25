@@ -70,3 +70,8 @@ at scale 1; medians, in microseconds until painted:
 
 The scales 1.25 and 2 show no slowdown either: every median within 4 % of the
 canvas before or faster, which is the noise of these runs.
+
+A very long document opens fitted to the window's width now, where the old limit
+kept it smaller. The pictures of its pages are larger for it: 17,151 pages in
+a wide window at scale 2 open at 322 %, not 122 %, and take 50 MB more of 900
+while they open.
