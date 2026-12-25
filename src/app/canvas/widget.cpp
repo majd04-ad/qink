@@ -220,6 +220,8 @@ Widget::Widget(QScrollArea *scrollArea)
     m_scrollArea->viewport()->installEventFilter(this);
     m_scrollArea->viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
     m_scrollArea->viewport()->ungrabGesture(Qt::PanGesture);
+    // paintDesk covers it all with the canvas: Qt need not paint the window's background first.
+    m_scrollArea->viewport()->setAttribute(Qt::WA_OpaquePaintEvent);
     // Over the canvas, made after it so that it lies on top.
     m_rulerLayer = new RulerLayer(this);
 }
@@ -1552,28 +1554,46 @@ void Widget::paintDesk(const QPaintEvent &event)
     QWidget *viewport = m_scrollArea->viewport();
     QPainter painter(viewport);
     const QColor window = viewport->palette().color(QPalette::Window);
-    painter.fillRect(event.rect(), window.lightness() >= 128 ? window.darker(112) : window.lighter(130));
+    const QColor desk = window.lightness() >= 128 ? window.darker(112) : window.lighter(130);
 
     const QInkDoc::PageList &pages = m_editor.document().pages;
     if (pages.empty()) {
+        painter.fillRect(event.rect(), desk);
         return;
     }
     // Only the pages whose shadow meets the area painted: while the pen draws, a small one.
     const QPoint canvasOrigin = mapTo(viewport, QPoint(0, 0));
     const QRect onCanvas = event.rect().translated(-canvasOrigin).adjusted(0, -ShadowReach - 1, 0, ShadowReach);
     const QInkDoc::PageLayout layout = pageLayout();
-    painter.setPen(Qt::NoPen);
-    // Rings growing from the page, a pixel lower than it, each darkening the desk a little more
-    // nearer the page.
-    painter.setBrush(QColor(0, 0, 0, 16));
+    std::vector<QRectF> pageRects;
+    // Not under the pages, which hide it: that took most of the time of each frame of a scroll. Up
+    // to a little within their edges, as at a fractional scale a page may end short of them. Paper
+    // that is see-through shows the desk.
+    constexpr qreal Within = 2.0;
+    QRegion bare = event.region();
     size_t pageNum = layout.pageAt(onCanvas.top());
     for (qreal top = layout.pageTop(pageNum); pageNum < pages.size() && top <= onCanvas.bottom(); ++pageNum) {
         const QInkDoc::Page &page = pages[pageNum];
         const QRectF pageRect = QRectF(layout.pageLeft(pageNum), top, page.pixelWidth(m_zoom), page.pixelHeight(m_zoom)).translated(canvasOrigin);
+        pageRects.push_back(pageRect);
+        if (page.backgroundColor().alpha() == 255) {
+            bare -= pageRect.adjusted(Within, Within, -Within, -Within).toRect();
+        }
+        top += page.pixelHeight(m_zoom) + QInkDoc::PageLayout::PageGap;
+    }
+    if (bare.isEmpty()) {
+        return;
+    }
+    painter.setClipRegion(bare);
+    painter.fillRect(event.rect(), desk);
+    painter.setPen(Qt::NoPen);
+    // Rings growing from the page, a pixel lower than it, each darkening the desk a little more
+    // nearer the page.
+    painter.setBrush(QColor(0, 0, 0, 16));
+    for (const QRectF &pageRect : pageRects) {
         for (int reach = 1; reach <= ShadowReach; ++reach) {
             painter.drawRoundedRect(pageRect.adjusted(-reach, -reach + 1, reach, reach + 1), reach, reach);
         }
-        top += page.pixelHeight(m_zoom) + QInkDoc::PageLayout::PageGap;
     }
 }
 

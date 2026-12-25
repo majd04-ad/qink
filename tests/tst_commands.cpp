@@ -496,6 +496,7 @@ private Q_SLOTS:
     void documentShownWithoutCopyingItsElements();
     void pagesLieOnADeskWithAShadow_data();
     void pagesLieOnADeskWithAShadow();
+    void theDeskIsNotPaintedUnderPages();
     void shadowsLeaveNothingBehind();
     void viewCentredOnThePages();
     void undoingPageChangesResizesCanvas();
@@ -1944,6 +1945,42 @@ void TestCommands::pagesLieOnADeskWithAShadow()
     QVERIFY(darkness(below) >= darkness(beside));
     // Farther than the shadow reaches, the desk again.
     QCOMPARE(pixelAt(image, inView(QPointF(306, 200))), desk.rgb());
+}
+
+// Every frame of a scroll repaints the view: the desk and its shadows are not painted where a page
+// covers them, nor the window's background where the desk does. See-through paper, which older files
+// may hold, shows the desk.
+void TestCommands::theDeskIsNotPaintedUnderPages()
+{
+    Canvas canvas{QString()};
+    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
+    QWidget *viewport = canvas.area.viewport();
+    QVERIFY(viewport->testAttribute(Qt::WA_OpaquePaintEvent));
+    canvas.widget->zoomTo(0.5); // an A4 page 298 wide, 421 high, in an 800 wide view
+    const QRgb untouched = qRgb(255, 0, 255);
+    const auto deskAlone = [&] { // without the canvas on it
+        QImage image(viewport->size(), QImage::Format_RGB32);
+        image.fill(untouched);
+        viewport->render(&image, QPoint(), QRegion(), QWidget::RenderFlags());
+        return image;
+    };
+    const QPoint page = canvas.widget->mapTo(viewport, QPoint(0, 0));
+    QImage desk = deskAlone();
+    QCOMPARE(desk.pixel(page + QPoint(150, 200)), untouched);
+    QCOMPARE(desk.pixel(page + QPoint(3, 3)), untouched);
+    // Up to the page's edges and just within them, which may lie between pixels at other scales.
+    QVERIFY(desk.pixel(page + QPoint(-1, 200)) != untouched);
+    QVERIFY(desk.pixel(page + QPoint(0, 200)) != untouched);
+    QVERIFY(desk.pixel(page + QPoint(297, 200)) != untouched);
+    QVERIFY(desk.pixel(QPoint(10, 100)) != untouched);
+
+    canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(),
+                                                      0,
+                                                      QSizeF(595, 842),
+                                                      QColor(255, 255, 255, 128),
+                                                      canvas.widget->editor().document().pages[0].background()));
+    desk = deskAlone();
+    QVERIFY(desk.pixel(page + QPoint(150, 200)) != untouched);
 }
 
 // What the view shows once a page shrinks or moves is what a full repaint would show: its old
