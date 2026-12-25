@@ -24,6 +24,13 @@
     <p>QInk is based on MrWriter by Thomas Leitz.</p>
   </description>
   <launchable type="desktop-id">io.github.majd04_ad.QInk.desktop</launchable>
+  <!-- Named by the commit, so that the picture a version shows never changes. -->
+  <screenshots>
+    <screenshot type="default">
+      <caption>Handwritten notes and a drawing on graph paper</caption>
+      <image type="source" width="1084" height="711">https://raw.githubusercontent.com/majd04-ad/qink/f47e25a7a33f0d520edd0441ae68226433536c7a/docs/screenshots/notes-small.png</image>
+    </screenshot>
+  </screenshots>
   <url type="homepage">https://github.com/majd04-ad/qink</url>
   <url type="bugtracker">https://github.com/majd04-ad/qink/issues</url>
   <url type="vcs-browser">https://github.com/majd04-ad/qink</url>
