@@ -328,6 +328,12 @@ private Q_SLOTS:
     void xoppPdfBackgroundCounts();
     void largePlainXoppAsks();
     void exportStopsPastLimitWhenAsked();
+    void pictureShownOftenIsHeldOnce();
+    void removingOneShowingLeavesTheOthers();
+    void repeatedPicturesDoNotStopTheImport();
+    void picturesPixelsAreCountedOnce();
+    void endlessXoppStops();
+    void cutOffXoppIsRefused();
     void pictureLifterKeepsEachOnce();
     void pictureLifterTakesAnyChunks_data();
     void pictureLifterTakesAnyChunks();
@@ -1664,18 +1670,18 @@ void TestXopp::threadedImportCancels()
     QInkDoc::ReadThreads::setPieceBytes(1);
     QInkDoc::LoadProgress progress;
     int highest = 0;
-    // Cancelled once its pages are being read (10% is the file unpacked): however fast the pieces
+    // Cancelled once its pages are being read (30% is the file unpacked): however fast the pieces
     // are read, the import does not finish.
     progress.onPercent = [&](int percent) {
         highest = std::max(highest, percent);
-        if (percent >= 10) {
+        if (percent >= 30) {
             progress.cancel();
         }
     };
     Document doc;
     XoppLosses losses;
     QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
-    QVERIFY(highest >= 10);
+    QVERIFY(highest >= 30);
     QVERIFY(highest < 100);
     QCOMPARE(doc.pages.size(), size_t(1));
     QVERIFY(losses.empty());
@@ -2327,7 +2333,10 @@ void TestXopp::largePlainXoppAsks()
     Document doc;
     XoppLosses losses;
     QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
-    QCOMPARE(asked, std::optional<SizeLimit::Size>(SizeLimit::Size{xml.size(), 0}));
+    // As soon as it is past the question's size, as a gzipped one.
+    QVERIFY(asked);
+    QVERIFY(asked->xml > 1000 && asked->xml <= xml.size());
+    QCOMPARE(asked->other, qint64(0));
     QVERIFY(progress.cancelled());
 }
 
@@ -2482,6 +2491,162 @@ void TestXopp::pictureLifterEndsInsideAPicture()
         QCOMPARE(xml.size() >= text, true);
     }
     QCOMPARE(pictures.bytes(), 0);
+}
+
+namespace
+{
+
+// Pages each showing the same picture, in a box of its own.
+QByteArray showings(const QByteArray &picture, int count)
+{
+    QByteArray pages;
+    for (int i = 0; i < count; ++i) {
+        pages += page(layer(R"(<image left="0" top="0" right="10" bottom=")" + QByteArray::number(i + 1) + R"(">)" + picture + "</image>"));
+    }
+    return xournal(pages);
+}
+
+// A picture that does not compress: random pixels.
+QByteArray noisyPicture(int side)
+{
+    QImage image(side, side, QImage::Format_RGB32);
+    std::mt19937 random(3);
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            image.setPixel(x, y, QRgb(random() | 0xff000000));
+        }
+    }
+    return pngBase64(image);
+}
+
+}
+
+// All showings of a picture are one picture in memory, read on one thread or many.
+void TestXopp::pictureShownOftenIsHeldOnce()
+{
+    QTemporaryDir dir;
+    const QByteArray picture = noisyPicture(20);
+    const QString fileName = writeFile(dir, showings(picture, 50));
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    for (const bool threads : {false, true}) {
+        QInkDoc::ReadThreads::setEnabled(threads);
+        QInkDoc::LoadProgress progress;
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+        QVERIFY(losses.empty());
+        QCOMPARE(doc.pages.size(), size_t(50));
+        const auto *first = elementAt<QInkDoc::Image>(doc, 0, 0);
+        QVERIFY(first && !first->m_image.isNull());
+        for (size_t i = 0; i < doc.pages.size(); ++i) {
+            const auto *image = elementAt<QInkDoc::Image>(doc, i, 0);
+            QVERIFY(image);
+            QCOMPARE(image->m_image.cacheKey(), first->m_image.cacheKey());
+            QCOMPARE(image->entryName(), first->entryName());
+            QCOMPARE(image->m_transform.mapRect(QRectF(image->m_image.rect())), QRectF(0, 0, 10, double(i + 1)));
+        }
+        QVERIFY(progress.measured);
+        QCOMPARE(progress.measured->pixels, qint64(20 * 20 * 4));
+        QCOMPARE(progress.measured->other, qint64(QByteArray::fromBase64(picture).size()));
+        QCOMPARE(progress.measured->xml, qint64(showings({}, 50).size()));
+    }
+}
+
+void TestXopp::removingOneShowingLeavesTheOthers()
+{
+    QTemporaryDir dir;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, showings(noisyPicture(20), 3)), losses));
+    const QImage before = elementAt<QInkDoc::Image>(doc, 1, 0)->m_image.copy();
+    doc.pages.erase(0);
+    // And saved as a .qink, the two left are there again.
+    const QString saved = dir.filePath(QStringLiteral("saved.qink"));
+    QVERIFY(doc.saveQInk(saved));
+    Document again;
+    QVERIFY(again.loadQInk(saved));
+    QCOMPARE(again.pages.size(), size_t(2));
+    for (size_t i = 0; i < 2; ++i) {
+        QCOMPARE(elementAt<QInkDoc::Image>(doc, i, 0)->m_image, before);
+        QCOMPARE(elementAt<QInkDoc::Image>(again, i, 0)->m_image, before);
+    }
+}
+
+// A document whose .xopp is large only for its repeated pictures opens: what counts is what it
+// takes, not how often the file says it.
+void TestXopp::repeatedPicturesDoNotStopTheImport()
+{
+    QTemporaryDir dir;
+    const QByteArray xml = showings(noisyPicture(100), 60);
+    QVERIFY(xml.size() > 2'000'000);
+    SizeLimit::setMachineMemoryForTests(2 * xml.size()); // the stop: half of it, a seventh of 7 x the XML
+    QInkDoc::LoadProgress progress;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, writeFile(dir, xml), losses, {}, &progress));
+    QVERIFY(!progress.stoppedForSize);
+    QCOMPARE(doc.pages.size(), size_t(60));
+}
+
+// A picture's pixels count, and count once: enough room for one and a half lets it in.
+void TestXopp::picturesPixelsAreCountedOnce()
+{
+    QTemporaryDir dir;
+    QImage plain(1000, 1000, QImage::Format_RGB32);
+    plain.fill(Qt::blue);
+    const QString fileName = writeFile(dir, showings(pngBase64(plain), 5));
+    for (const auto &[room, opens] : {std::pair(6'000'000, true), std::pair(3'900'000, false)}) {
+        SizeLimit::setMachineMemoryForTests(2 * room);
+        QInkDoc::LoadProgress progress;
+        Document doc;
+        XoppLosses losses;
+        QCOMPARE(QInkDoc::loadXopp(doc, fileName, losses, {}, &progress), opens);
+        QCOMPARE(progress.stoppedForSize, !opens);
+    }
+}
+
+// A small file that unpacks to a gigabyte, of nothing or inside a picture, stops at the limit.
+void TestXopp::endlessXoppStops()
+{
+    for (const char *start : {"<xournal>", "<xournal><page><layer><image>"}) {
+        QBuffer packed;
+        QVERIFY(packed.open(QIODevice::WriteOnly));
+        QInkDoc::GzipDevice device(packed);
+        device.write(start);
+        const QByteArray block(1 << 20, QByteArrayView(start).endsWith("<image>") ? 'A' : ' ');
+        for (int i = 0; i < 1024; ++i) {
+            QCOMPARE(device.write(block), qint64(block.size()));
+        }
+        QVERIFY(device.finish());
+        QTemporaryDir dir;
+        const QString fileName = dir.filePath(QStringLiteral("endless.xopp"));
+        QVERIFY(PdfFixtures::write(fileName, packed.data()));
+        SizeLimit::setMachineMemoryForTests(qint64(1) << 26);
+        QInkDoc::LoadProgress progress;
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+        QVERIFY(progress.stoppedForSize);
+        QVERIFY(progress.measured->unpacked() < (1 << 26));
+    }
+}
+
+// A file cut off inside a picture's text is refused, gzipped or plain, and nothing changes.
+void TestXopp::cutOffXoppIsRefused()
+{
+    QTemporaryDir dir;
+    const QByteArray xml = showings(noisyPicture(40), 3);
+    const QByteArray cut = xml.first(xml.size() * 2 / 3);
+    const QByteArray packed = QInkDoc::gzipCompress(xml);
+    for (const QByteArray &content : {cut, QInkDoc::gzipCompress(cut), packed.first(packed.size() / 2)}) {
+        const QString fileName = dir.filePath(QStringLiteral("cut.xopp"));
+        QVERIFY(PdfFixtures::write(fileName, content));
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses));
+        QCOMPARE(doc.pages.size(), size_t(1));
+        QVERIFY(losses.empty());
+    }
 }
 
 QTEST_MAIN(TestXopp)

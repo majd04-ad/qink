@@ -8,6 +8,7 @@
 #include "core/formats/sizelimit.h"
 
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QIODevice>
 #include <QString>
 
@@ -52,6 +53,11 @@ std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSi
 // As above, calling keepGoing with what is unpacked so far after each chunk; false stops it
 // (std::nullopt).
 std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize, const std::function<bool(qint64 unpacked)> &keepGoing);
+
+// Reads a device to its end in chunks and gives take what they unpack to, or, of a file not gzipped,
+// the chunks as they are. As gzipDecompress(), it stops after the first gzip stream. False if the
+// file cannot be read, is damaged or cut off, or take returns false.
+bool gunzipFile(QIODevice &file, const std::function<bool(QByteArrayView unpacked)> &take);
 
 // A file's XML: gzipped, as Xournal++ and older QInk write it, or plain. gzip lists no size to
 // trust, so what is unpacked is counted against gate as it is unpacked (other: what the document

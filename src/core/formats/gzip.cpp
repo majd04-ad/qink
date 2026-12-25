@@ -174,6 +174,48 @@ std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSi
     return decompressed;
 }
 
+bool gunzipFile(QIODevice &file, const std::function<bool(QByteArrayView unpacked)> &take)
+{
+    std::array<char, ChunkSize> packed;
+    qint64 size = file.read(packed.data(), ChunkSize);
+    if (!QByteArrayView(packed.data(), std::max<qint64>(size, 0)).startsWith("\x1f\x8b")) {
+        for (; size > 0; size = file.read(packed.data(), ChunkSize)) {
+            if (!take(QByteArrayView(packed.data(), size))) {
+                return false;
+            }
+        }
+        return size == 0;
+    }
+    z_stream stream{};
+    if (inflateInit2(&stream, GzipWindowBits) != Z_OK) {
+        return false;
+    }
+    const auto end = qScopeGuard([&stream] {
+        inflateEnd(&stream);
+    });
+    std::array<char, ChunkSize> unpacked;
+    for (; size > 0; size = file.read(packed.data(), ChunkSize)) {
+        stream.next_in = reinterpret_cast<Bytef *>(packed.data());
+        stream.avail_in = uInt(size);
+        do {
+            stream.next_out = reinterpret_cast<Bytef *>(unpacked.data());
+            stream.avail_out = uInt(unpacked.size());
+            const int result = inflate(&stream, Z_NO_FLUSH);
+            const qsizetype made = qsizetype(unpacked.size() - stream.avail_out);
+            if (result != Z_OK && result != Z_STREAM_END && result != Z_BUF_ERROR) { // Z_BUF_ERROR: it wants more of the file
+                return false;
+            }
+            if (made > 0 && !take(QByteArrayView(unpacked.data(), made))) {
+                return false;
+            }
+            if (result == Z_STREAM_END) {
+                return true;
+            }
+        } while (stream.avail_out == 0);
+    }
+    return false; // cut off, or it could not be read
+}
+
 bool writeGzipFile(const QString &fileName, const QByteArray &data)
 {
     const QByteArray compressed = gzipCompress(data);

@@ -12,6 +12,7 @@
 #include "core/formats/xmlbounds.h"
 #include "core/formats/xmlpieces.h"
 #include "core/formats/xmltext.h"
+#include "core/formats/xopppictures.h"
 #include "core/logging.h"
 #include "core/model/image.h"
 #include "core/model/stroke.h"
@@ -47,11 +48,24 @@ namespace
 // The alpha Xournal++ writes for highlighter strokes, which it draws see-through.
 constexpr int highlighterAlpha = 0x7f;
 
-// The file's XML, unpacked if it is gzipped as Xournal++ writes it, counted against gate.
-std::optional<QByteArray> readXml(const QString &fileName, SizeLimit::Gate &gate)
+// The file's XML, unpacked if it is gzipped as Xournal++ writes it, its pictures put into pictures
+// on the way. Counted against gate as it comes: gzip lists no size to trust.
+std::optional<QByteArray> readXml(const QString &fileName, LiftedPictures &pictures, SizeLimit::Gate &gate, LoadProgress *progress)
 {
-    const std::optional<QByteArray> content = readFileCounted(fileName, gate);
-    return content ? readXmlCounted(*content, gate) : std::nullopt;
+    QFile file(fileName);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return std::nullopt;
+    }
+    const qreal size = static_cast<qreal>(std::max<qint64>(file.size(), 1));
+    PictureLifter lifter(pictures);
+    const bool read = gunzipFile(file, [&](QByteArrayView chunk) {
+        lifter.add(chunk);
+        if (progress) {
+            progress->report(std::min(1.0, static_cast<qreal>(file.pos()) / size));
+        }
+        return gate.allow({lifter.xmlBytes(), lifter.pictureBytes()}) && !gate.cancelled();
+    });
+    return read ? std::optional(lifter.takeXml()) : std::nullopt;
 }
 
 // A number from the file; 0 if it is not there or cannot be used.
@@ -277,18 +291,32 @@ void readText(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
 
 // An image, or a LaTeX formula stored as a picture, filling the box given by its attributes.
 // False if its pixels are more than the user, or the machine, allows.
-bool readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, SizeLimit::Gate &gate, bool latex)
+bool readImage(QXmlStreamReader &reader, Page &page, XoppLosses &losses, LiftedPictures &pictures, SizeLimit::Gate &gate, bool latex)
 {
     const QXmlStreamAttributes attributes = reader.attributes();
     const QRectF box(QPointF(number(attributes.value(QLatin1String("left")), losses), number(attributes.value(QLatin1String("top")), losses)),
                      QPointF(number(attributes.value(QLatin1String("right")), losses), number(attributes.value(QLatin1String("bottom")), losses)));
-    const QByteArray data = QByteArray::fromBase64(reader.readElementText().toLatin1());
-    if (!gate.add({0, 0, Image::pixelBytes(data)})) {
-        return false;
-    }
-    Image image(box.topLeft());
+    const QString text = reader.readElementText();
     // A box without an area would make an image that can be neither seen nor chosen.
-    const Image::Loaded loaded = box.width() == 0 || box.height() == 0 ? Image::Loaded::No : image.loadFitted(data);
+    const bool empty = box.width() == 0 || box.height() == 0;
+    Image image(box.topLeft());
+    Image::Loaded loaded = Image::Loaded::No;
+    if (pictures.data(text)) {
+        if (!empty) {
+            const LiftedPictures::Shown *shown = pictures.shown(text, gate);
+            if (!shown) {
+                return false;
+            }
+            image = shown->image; // the same pixels for all its showings
+            loaded = shown->loaded;
+        }
+    } else { // left in the XML by PictureLifter
+        const QByteArray data = QByteArray::fromBase64(text.toLatin1());
+        if (!gate.add({0, 0, Image::pixelBytes(data)})) {
+            return false;
+        }
+        loaded = empty ? Image::Loaded::No : image.loadFitted(data);
+    }
     if (loaded == Image::Loaded::No) {
         losses.insert(latex ? XoppLoss::LatexLeftOut : XoppLoss::ImageLeftOut);
         return true;
@@ -343,7 +371,13 @@ void readBackground(QXmlStreamReader &reader, Page &page, size_t pageIndex, Xopp
 
 // Reads a page onto pages, whose first is the file's page firstPage (counted from 0); false if
 // reading is to stop.
-bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPage, XoppLosses &losses, PdfBackgrounds &pdfs, SizeLimit::Gate &gate)
+bool readPage(QXmlStreamReader &reader,
+              std::vector<Page> &pages,
+              size_t firstPage,
+              XoppLosses &losses,
+              PdfBackgrounds &pdfs,
+              LiftedPictures &pictures,
+              SizeLimit::Gate &gate)
 {
     Page page;
     if (!page.setSizeFrom(reader.attributes().value(QLatin1String("width")), reader.attributes().value(QLatin1String("height")))) {
@@ -370,7 +404,7 @@ bool readPage(QXmlStreamReader &reader, std::vector<Page> &pages, size_t firstPa
                 } else if (reader.name() == u"text") {
                     readText(reader, page, losses);
                 } else if (reader.name() == u"image" || reader.name() == u"teximage") {
-                    if (!readImage(reader, page, losses, gate, reader.name() == u"teximage")) {
+                    if (!readImage(reader, page, losses, pictures, gate, reader.name() == u"teximage")) {
                         return false;
                     }
                 } else {
@@ -404,6 +438,7 @@ struct XoppPiece {
 bool readXoppPiece(const XmlPieces::Piece &piece,
                    const QXmlStreamNamespaceDeclarations &namespaces,
                    XoppPiece &read,
+                   LiftedPictures &pictures,
                    SizeLimit::Gate &gate,
                    const std::atomic_bool &stop,
                    std::atomic<qint64> &done)
@@ -427,7 +462,7 @@ bool readXoppPiece(const XmlPieces::Piece &piece,
         const qint64 offset = std::min<qint64>(reader.characterOffset(), piece.bytes.size());
         done += offset - counted;
         counted = offset;
-        if (!readPage(reader, read.pages, 0, read.losses, read.pdfs, gate)) {
+        if (!readPage(reader, read.pages, 0, read.losses, read.pdfs, pictures, gate)) {
             return false;
         }
     }
@@ -441,8 +476,13 @@ bool readXoppPiece(const XmlPieces::Piece &piece,
 
 // The pages of xml read on threads, a piece of pages each, onto pages, losses and pdfs: true or
 // false as read, std::nullopt where the XML is to be read on one thread (small, or unusual).
-std::optional<bool>
-importOnThreads(const QByteArray &xml, std::vector<Page> &pages, XoppLosses &losses, PdfBackgrounds &pdfs, SizeLimit::Gate &gate, LoadProgress *progress)
+std::optional<bool> importOnThreads(const QByteArray &xml,
+                                    std::vector<Page> &pages,
+                                    XoppLosses &losses,
+                                    PdfBackgrounds &pdfs,
+                                    LiftedPictures &pictures,
+                                    SizeLimit::Gate &gate,
+                                    LoadProgress *progress)
 {
     if (!ReadThreads::enabled()) {
         return std::nullopt;
@@ -480,7 +520,7 @@ importOnThreads(const QByteArray &xml, std::vector<Page> &pages, XoppLosses &los
     const bool all = ReadThreads::run(
         read.size(),
         [&](size_t i, const std::atomic_bool &stop) {
-            return readXoppPiece(cut.pieces[i], namespaces, read[i], gate, stop, done);
+            return readXoppPiece(cut.pieces[i], namespaces, read[i], pictures, gate, stop, done);
         },
         [&] {
             return static_cast<qreal>(done.load()) / total;
@@ -926,12 +966,14 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &w
 
 bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, const Pdf::PasswordPrompt &prompt, LoadProgress *progress)
 {
-    // Parts of the work, for progress: unpacking the file, reading its XML, and its PDF.
+    // Parts of the work, for progress: unpacking the file and decoding its pictures' text, reading
+    // its XML, and its PDF.
     if (progress) {
-        progress->setPart(0.0, 0.10);
+        progress->setPart(0.0, 0.30);
     }
     SizeLimit::Gate gate(progress);
-    std::optional<QByteArray> xml = readXml(fileName, gate);
+    LiftedPictures pictures;
+    std::optional<QByteArray> xml = readXml(fileName, pictures, gate, progress);
     if (!xml || !XmlBounds::accepts(*xml)) {
         return false;
     }
@@ -942,11 +984,11 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
     }
     if (progress) {
         progress->report(1.0);
-        progress->setPart(0.10, 0.95);
+        progress->setPart(0.30, 0.95);
     }
     std::vector<Page> pages;
     PdfBackgrounds pdfs;
-    if (const std::optional<bool> threaded = importOnThreads(*xml, pages, found, pdfs, gate, progress)) {
+    if (const std::optional<bool> threaded = importOnThreads(*xml, pages, found, pdfs, pictures, gate, progress)) {
         if (!*threaded) {
             qCDebug(lcDocument) << "Could not import" << fileName;
             return false;
@@ -969,7 +1011,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
                         return false;
                     }
                 }
-                if (!readPage(reader, pages, 0, found, pdfs, gate)) {
+                if (!readPage(reader, pages, 0, found, pdfs, pictures, gate)) {
                     return false;
                 }
             } else {

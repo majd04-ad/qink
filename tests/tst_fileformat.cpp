@@ -314,6 +314,8 @@ private Q_SLOTS:
     void gzipDeviceWritesTheBytesItAlwaysDid();
     void gzipDeviceSaysAFailedWrite();
     void gzipDeviceTakesMoreThan4GiB();
+    void gunzipFileUnpacksInChunks();
+    void gunzipFileRefusesDamagedFiles();
     void containerRoundTrip();
     void containerLayout();
     void containerDeflatesAtNormalLevel();
@@ -1972,6 +1974,53 @@ void TestFileFormat::gzipDeviceTakesMoreThan4GiB()
     // The size gzip keeps at its end, in 32 bits.
     const QByteArray end = out.data().last(4);
     QCOMPARE(qFromLittleEndian<quint32>(end.constData()), quint32(qint64(Blocks) * block.size()));
+}
+
+void TestFileFormat::gunzipFileUnpacksInChunks()
+{
+    QByteArray data;
+    std::mt19937 random(7);
+    for (int i = 0; i < 1'000'000; ++i) {
+        data.append(char('a' + random() % 20));
+    }
+    for (const QByteArray &content :
+         {data, QInkDoc::gzipCompress(data), QByteArray(QInkDoc::gzipCompress(data) + "trailing data"), QByteArray("x"), QByteArray()}) {
+        QBuffer file;
+        file.setData(content);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray unpacked;
+        qsizetype largest = 0;
+        QVERIFY(QInkDoc::gunzipFile(file, [&](QByteArrayView chunk) {
+            unpacked.append(chunk);
+            largest = std::max(largest, chunk.size());
+            return true;
+        }));
+        QVERIFY(unpacked == (content.size() > 1 ? data : content));
+        QVERIFY(largest <= 1 << 16);
+    }
+    QBuffer file;
+    file.setData(QInkDoc::gzipCompress(data));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    int chunks = 0;
+    QVERIFY(!QInkDoc::gunzipFile(file, [&chunks](QByteArrayView) {
+        return ++chunks < 3;
+    }));
+    QCOMPARE(chunks, 3);
+}
+
+void TestFileFormat::gunzipFileRefusesDamagedFiles()
+{
+    const QByteArray packed = QInkDoc::gzipCompress(QByteArray(100'000, 'x') + "y");
+    QByteArray changed = packed;
+    changed[changed.size() - 6] = char(changed.at(changed.size() - 6) ^ 1); // in its checksum
+    for (const QByteArray &content : {packed.chopped(1), packed.first(packed.size() / 2), packed.first(5), QByteArray("\x1f\x8b"), changed}) {
+        QBuffer file;
+        file.setData(content);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!QInkDoc::gunzipFile(file, [](QByteArrayView) {
+            return true;
+        }));
+    }
 }
 
 void TestFileFormat::gzipStopsAtTheSizeLimit()
