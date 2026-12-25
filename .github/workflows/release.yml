@@ -5,6 +5,9 @@ name: Release
 # SHA256SUMS and the tag's message as notes, to be checked and published by hand. Pushes to
 # packaging/** branches build the packages without a release, to try changes to this workflow.
 #
+# Each package is uploaded as it is (archive: false), so that a build's page on GitHub offers the file
+# itself and not a zip around it.
+#
 # What builds them is pinned: actions to commits, Qt and the libraries to versions, linuxdeploy to a
 # release, checked against its SHA-256. The runner's own packages (Ubuntu's, vcpkg's, Homebrew's) are not;
 # licenses/versions.txt in each package names them.
@@ -92,8 +95,8 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: source
           path: qink-*.tar.gz
+          archive: false
           if-no-files-found: error
 
   appimage:
@@ -270,8 +273,8 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: appimage
           path: QInk-*.AppImage
+          archive: false
           if-no-files-found: error
 
   windows:
@@ -444,10 +447,14 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: windows
-          path: |
-            QInk-*.zip
-            QInk-*-setup.exe
+          path: QInk-*-setup.exe
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: QInk-*-windows-x64.zip
+          archive: false
           if-no-files-found: error
 
   macos:
@@ -620,8 +627,8 @@ jobs:
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: macos
           path: QInk-*.dmg
+          archive: false
           if-no-files-found: error
 
   release:
@@ -638,6 +645,7 @@ jobs:
         with:
           path: packages
           merge-multiple: true
+          skip-decompress: true # or the Windows zip would be unpacked
 
       - name: Checksums
         working-directory: packages
