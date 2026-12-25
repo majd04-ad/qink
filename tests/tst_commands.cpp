@@ -2254,7 +2254,7 @@ void TestCommands::viewCentredOnThePages()
     canvas.widget->setDocument(std::move(document));
     QCoreApplication::processEvents();
     QWidget *viewport = canvas.area.viewport();
-    const auto firstPageInView = [&canvas, viewport] {
+    const auto firstPageInView = [&canvas] {
         const QRectF onCanvas(canvas.widget->pageLayout().pageLeft(0), 0, canvas.page(0).pixelWidth(canvas.widget->zoom()), 10);
         return QRectF(canvas.widget->toView(onCanvas.topLeft().toPoint()), onCanvas.size());
     };
