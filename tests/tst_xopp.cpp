@@ -245,6 +245,7 @@ private Q_SLOTS:
     void threadedImportCancels();
     void threadedImportRefusesABadPage();
     void threadedImportSkipsAPageInsideAPage();
+    void longPagesAreReadWholeAndHoldNoMoreThanTheyNeed();
     void importFindsThePdfWhereNamed();
     void importFindsThePdfBeside();
     void importFindsAnAttachedPdf();
@@ -1719,6 +1720,48 @@ void TestXopp::threadedImportSkipsAPageInsideAPage()
     QCOMPARE(summaries(many), summaries(one));
     QCOMPARE(manyLosses, oneLosses);
     QCOMPARE(many.pages.at(11).pdfPage(), 2);
+}
+
+// The XML is read a few KB at a time: a stroke and a text far longer, of characters of several
+// bytes, are read whole, by threads and by one. Strokes keep no room for points they do not have:
+// a long document has millions.
+void TestXopp::longPagesAreReadWholeAndHoldNoMoreThanTheyNeed()
+{
+    QTemporaryDir dir;
+    constexpr int Points = 5000;
+    const QString words = QStringLiteral("é漢😀x").repeated(5000);
+    QByteArray widths = "2";
+    QByteArray points;
+    for (int i = 0; i < Points; ++i) {
+        widths += i > 0 ? (i % 2 ? " 1" : " 2") : "";
+        points += QByteArray::number(i % 500) + ' ' + QByteArray::number(i % 700) + ' ';
+    }
+    QByteArray pages;
+    for (int i = 0; i < 4; ++i) {
+        pages += page(layer("<stroke tool=\"pen\" color=\"#000000ff\" width=\"" + widths + "\">" + points.trimmed() + "</stroke>"
+                            + "<text font=\"Sans\" size=\"12\" x=\"1\" y=\"1\" color=\"#000000ff\">" + words.toUtf8() + "</text>"));
+    }
+    const QString fileName = writeFile(dir, xournal(pages));
+    for (const bool threads : {false, true}) {
+        QInkDoc::ReadThreads::setEnabled(threads);
+        QInkDoc::ReadThreads::setPieceBytes(1);
+        Document doc;
+        XoppLosses losses;
+        QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
+        QCOMPARE(doc.pages.size(), size_t(4));
+        for (const QInkDoc::Page &read : doc.pages) {
+            QCOMPARE(read.elements().size(), size_t(2));
+            const auto *stroke = dynamic_cast<const QInkDoc::Stroke *>(read.elements().at(0).get());
+            const auto *text = dynamic_cast<const QInkDoc::Text *>(read.elements().at(1).get());
+            QVERIFY(stroke && text);
+            QCOMPARE(stroke->points.size(), Points);
+            QCOMPARE(stroke->points.last(), QPointF((Points - 1) % 500, (Points - 1) % 700));
+            QCOMPARE(stroke->pressures.size(), Points);
+            QVERIFY2(stroke->points.capacity() <= Points + 8, qPrintable(QString::number(stroke->points.capacity())));
+            QVERIFY2(stroke->pressures.capacity() <= Points + 8, qPrintable(QString::number(stroke->pressures.capacity())));
+            QCOMPARE(text->m_text, words);
+        }
+    }
 }
 
 void TestXopp::importFindsThePdfWhereNamed()

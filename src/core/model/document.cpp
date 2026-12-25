@@ -675,8 +675,12 @@ bool readPiece(const XmlPieces::Piece &piece,
                const std::atomic_bool &stop,
                std::atomic<qint64> &done)
 {
-    const QByteArray xml = XmlPieces::document(piece, namespaces);
-    QXmlStreamReader reader(xml);
+    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all,
+    // for every piece read at once.
+    QBuffer device;
+    device.setData(XmlPieces::document(piece, namespaces));
+    device.open(QIODevice::ReadOnly);
+    QXmlStreamReader reader(&device);
     qint64 counted = 0;
     reader.readNextStartElement(); // the piece's own root
     while (reader.readNextStartElement()) {

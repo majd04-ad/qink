@@ -31,6 +31,7 @@ Points readPoints(QStringView text)
         }
         ++read.listed;
     });
+    read.points.squeeze(); // kept as long as the document: a long one has many millions
     read.sound = read.leftOut.isEmpty() && !haveX;
     return read;
 }

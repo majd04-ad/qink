@@ -245,6 +245,7 @@ void readStroke(QXmlStreamReader &reader, Page &page, XoppLosses &losses)
     // keeps pressures relative to the pen width; the last point keeps the one before it. Xournal++
     // drops pressures that do not match the points.
     if (widths.size() == read.listed && stroke.penWidth > 0) {
+        stroke.pressures.reserve(read.listed);
         for (qsizetype i = 1; i < read.listed; ++i) {
             stroke.pressures.append(widths.at(i).value_or(qQNaN()) / stroke.penWidth);
         }
@@ -407,8 +408,12 @@ bool readXoppPiece(const XmlPieces::Piece &piece,
                    const std::atomic_bool &stop,
                    std::atomic<qint64> &done)
 {
-    const QByteArray xml = XmlPieces::document(piece, namespaces);
-    QXmlStreamReader reader(xml);
+    // Through a device: given the bytes whole, the reader would first make a UTF-16 copy of them all,
+    // for every piece read at once.
+    QBuffer device;
+    device.setData(XmlPieces::document(piece, namespaces));
+    device.open(QIODevice::ReadOnly);
+    QXmlStreamReader reader(&device);
     reader.readNextStartElement();
     qint64 counted = 0;
     while (reader.readNextStartElement()) {
