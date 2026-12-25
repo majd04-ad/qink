@@ -22,7 +22,7 @@ void RulerLayer::place()
         return;
     }
     // The canvas and the layer are both in the viewport.
-    setGeometry(m_canvas->rulerRect().translated(m_canvas->pos()));
+    setGeometry(m_canvas->rulerRect().translated(m_canvas->canvasRect().topLeft()));
     raise();
     show();
     update();
@@ -31,7 +31,7 @@ void RulerLayer::place()
 void RulerLayer::paintEvent(QPaintEvent *event)
 {
     // The ruler paints in canvas coordinates.
-    const QPoint canvasOrigin = m_canvas->pos() - pos();
+    const QPoint canvasOrigin = m_canvas->canvasRect().topLeft() - pos();
     QPainter painter(this);
     painter.translate(canvasOrigin);
     m_canvas->ruler().paint(painter, m_canvas->palette(), QRectF(event->rect().translated(-canvasOrigin)));

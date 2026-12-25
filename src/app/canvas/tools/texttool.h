@@ -41,6 +41,8 @@ public:
     // Puts the text in the open editor, if there is any, on its page of a copy of the document, where
     // it will be when the editor closes.
     void putOpenTextOn(QInkDoc::Document &document) const;
+    // Puts the editor where its place on the canvas is now.
+    void placeEditor();
 
 private:
     // The word an input method is still composing, such as an on-screen keyboard's, becomes text.
@@ -54,6 +56,7 @@ private:
     ToolHost &m_host;
     QWidget *m_canvas;
     QPlainTextEdit *m_edit; // owned by the canvas, which deletes it after this tool
+    QRect m_place; // the editor's, on the canvas
     QMetaObject::Connection m_editChanged;
     QInkDoc::Text m_text;
     size_t m_pageNum = 0; // the page the text is on

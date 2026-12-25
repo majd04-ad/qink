@@ -107,6 +107,9 @@ public:
     // The canvas paints and updates its buffers by its state.
     virtual void setCurrentState(CanvasState state) = 0;
 
+    // Where on the canvas's widget a canvas position is: where a child of it is put to show there.
+    virtual QPoint toEditorPlace(QPoint canvasPos) const = 0;
+
     // Repaints the canvas, or a region of it.
     virtual void updateCanvas() = 0;
     virtual void updateCanvas(const QRect &rect) = 0;

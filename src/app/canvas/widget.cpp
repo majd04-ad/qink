@@ -241,6 +241,41 @@ const QInkDoc::Editor &Widget::editor() const
     return m_editor;
 }
 
+QPointF Widget::toView(QPointF canvasPos) const
+{
+    return canvasPos + QPointF(canvasRect().topLeft());
+}
+
+QPointF Widget::fromView(QPointF viewPos) const
+{
+    return viewPos - QPointF(canvasRect().topLeft());
+}
+
+QPointF Widget::toGlobal(QPointF canvasPos) const
+{
+    return m_viewport->mapToGlobal(toView(canvasPos));
+}
+
+QPointF Widget::fromGlobal(QPointF globalPos) const
+{
+    return fromView(m_viewport->mapFromGlobal(globalPos));
+}
+
+QRect Widget::canvasRect() const
+{
+    return geometry();
+}
+
+QPointF Widget::fromEvent(QPointF eventPos) const
+{
+    return fromView(mapToParent(eventPos));
+}
+
+QPoint Widget::toEditorPlace(QPoint canvasPos) const
+{
+    return mapFromParent(toView(canvasPos)).toPoint();
+}
+
 QScrollArea *Widget::scrollArea() const
 {
     return m_scrollArea;
@@ -404,14 +439,12 @@ void Widget::showEvent(QShowEvent *event)
 
 size_t Widget::firstVisiblePage() const
 {
-    size_t firstVisiblePageNum = pageLayout().pageAt(mapFromGlobal(m_scrollArea->mapToGlobal(QPoint(0, 0))).y());
-    return firstVisiblePageNum;
+    return pageLayout().pageAt(fromView(QPointF(0, 0)).y());
 }
 
 size_t Widget::lastVisiblePage() const
 {
-    size_t lastVisiblePageNum = pageLayout().pageAt(mapFromGlobal(m_scrollArea->mapToGlobal(QPoint(0, m_scrollArea->height()))).y());
-    return lastVisiblePageNum;
+    return pageLayout().pageAt(fromView(QPointF(0, m_viewport->height())).y());
 }
 
 QRect Widget::pageArea(size_t pageNum) const
@@ -443,9 +476,9 @@ void Widget::updateAllPageBuffers(bool force)
     }
     // Pages within a view's height above and below it are kept drawn too, for scrolling to them.
     const QInkDoc::PageLayout layout = pageLayout();
-    const int viewTop = mapFromGlobal(m_scrollArea->mapToGlobal(QPoint(0, 0))).y();
-    const int viewHeight = m_scrollArea->height();
-    const size_t firstKept = layout.pageAt(std::max(0, viewTop - viewHeight));
+    const qreal viewTop = fromView(QPointF(0, 0)).y();
+    const qreal viewHeight = m_viewport->height();
+    const size_t firstKept = layout.pageAt(std::max(0.0, viewTop - viewHeight));
     const size_t lastKept = layout.pageAt(viewTop + 2 * viewHeight);
     const size_t firstVisible = firstVisiblePage();
     const size_t lastVisible = lastVisiblePage();
@@ -949,7 +982,7 @@ void Widget::setRulerShown(bool shown)
         return;
     }
     if (shown) {
-        const QPointF middle = mapFrom(m_scrollArea->viewport(), middleOfView());
+        const QPointF middle = fromView(middleOfView());
         const QInkDoc::PageLayout layout = pageLayout();
         const size_t pageNum = layout.pageAt(middle.y());
         m_rulerPlace = RulerPlace{pageNum, layout.toPage(middle, pageNum), 0.0};
@@ -1441,7 +1474,7 @@ void Widget::tabletEvent(QTabletEvent *event)
 {
     // The pen on the text being written is the editor's, until it lifts: left unhandled, the system
     // clicks the editor there, which puts the cursor or selects text. Elsewhere its lift ends the text.
-    if (event->type() == QEvent::TabletPress && m_currentState == State::TEXTING && m_textTool.editorContains(event->position())) {
+    if (event->type() == QEvent::TabletPress && m_currentState == State::TEXTING && m_textTool.editorContains(fromEvent(event->position()))) {
         m_tabletToEditor = true;
     }
     if (m_tabletToEditor) {
@@ -1452,28 +1485,32 @@ void Widget::tabletEvent(QTabletEvent *event)
         return;
     }
     event->accept();
-    if (const auto pointerEvent = m_input.fromTablet(*event)) {
+    if (auto pointerEvent = m_input.fromTablet(*event)) {
+        pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
     }
 }
 
 void Widget::mousePressEvent(QMouseEvent *event)
 {
-    if (const auto pointerEvent = m_input.fromMouse(*event)) {
+    if (auto pointerEvent = m_input.fromMouse(*event)) {
+        pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
     }
 }
 
 void Widget::mouseMoveEvent(QMouseEvent *event)
 {
-    if (const auto pointerEvent = m_input.fromMouse(*event)) {
+    if (auto pointerEvent = m_input.fromMouse(*event)) {
+        pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
     }
 }
 
 void Widget::mouseReleaseEvent(QMouseEvent *event)
 {
-    if (const auto pointerEvent = m_input.fromMouse(*event)) {
+    if (auto pointerEvent = m_input.fromMouse(*event)) {
+        pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
     }
 }
@@ -1573,7 +1610,7 @@ void Widget::paintDesk(const QPaintEvent &event)
         return;
     }
     // Only the pages whose shadow meets the area painted: while the pen draws, a small one.
-    const QPoint canvasOrigin = mapTo(viewport, QPoint(0, 0));
+    const QPoint canvasOrigin = canvasRect().topLeft();
     const QRect onCanvas = event.rect().translated(-canvasOrigin).adjusted(0, -ShadowReach - 1, 0, ShadowReach);
     const QInkDoc::PageLayout layout = pageLayout();
     std::vector<QRectF> pageRects;
@@ -1683,7 +1720,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
     // A finger landing on the text being written is the editor's, as the pen is: the system clicks
     // it there. Qt sends the rest of that touch to no one else.
     if (touch.type() == QEvent::TouchBegin && !m_input.touching() && m_currentState == State::TEXTING && touch.points().size() == 1
-        && m_textTool.editorContains(mapFromGlobal(touch.points().at(0).globalPosition()))) {
+        && m_textTool.editorContains(fromGlobal(touch.points().at(0).globalPosition()))) {
         return false;
     }
     logTouch(touch);
@@ -1710,7 +1747,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         // A touch whose first finger lands on the ruler moves and turns it, and does nothing else.
         if (!m_input.touching()) {
             m_rulerGrab.reset();
-            if (!m_touchIgnored && m_rulerPlace && ruler().contains(mapFromGlobal(touch.points().at(0).globalPosition()))) {
+            if (!m_touchIgnored && m_rulerPlace && ruler().contains(fromGlobal(touch.points().at(0).globalPosition()))) {
                 m_rulerGrab = RulerGrab{*m_rulerPlace, {}, {}};
                 rulerTouch(touch);
             }
@@ -1745,7 +1782,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
             // The page point under the fingers as they start to pinch, and the zoom and finger
             // distance then: each move puts that point back under them, so that nothing a move
             // rounds off adds up over a pinch.
-            const QPointF canvasPos = mapFrom(viewport, viewport->mapFromGlobal(pinch->lastCentre));
+            const QPointF canvasPos = fromGlobal(pinch->lastCentre);
             const QInkDoc::PageLayout layout = pageLayout();
             const size_t pageNum = layout.pageAt(canvasPos.y());
             m_pinch = PinchStart{pageNum, layout.toPage(canvasPos, pageNum), m_zoom, pinch->lastDistance};
@@ -1825,10 +1862,10 @@ void Widget::rulerTouch(const QTouchEvent &touch)
     if (ids.size() == 1) {
         place.pagePos = start.pagePos + (fingers.value(ids[0]) - m_rulerGrab->fingers.value(ids[0])) / m_zoom;
     } else if (ids.size() == 2) {
-        const QPointF from0 = mapFromGlobal(m_rulerGrab->fingers.value(ids[0]));
-        const QPointF from1 = mapFromGlobal(m_rulerGrab->fingers.value(ids[1]));
-        const QPointF to0 = mapFromGlobal(fingers.value(ids[0]));
-        const QPointF to1 = mapFromGlobal(fingers.value(ids[1]));
+        const QPointF from0 = fromGlobal(m_rulerGrab->fingers.value(ids[0]));
+        const QPointF from1 = fromGlobal(m_rulerGrab->fingers.value(ids[1]));
+        const QPointF to0 = fromGlobal(fingers.value(ids[0]));
+        const QPointF to1 = fromGlobal(fingers.value(ids[1]));
         // How far the line between the fingers turned, clockwise on the screen: QLineF counts its
         // angles the other way round, so this is the angle from the line now to the line then.
         const qreal turn = QLineF(to0, to1).angleTo(QLineF(from0, from1));
@@ -1848,7 +1885,7 @@ void Widget::rulerTouch(const QTouchEvent &touch)
 
 void Widget::tapText(QPointF globalPos)
 {
-    const QPointF pos = mapFromGlobal(globalPos);
+    const QPointF pos = fromGlobal(globalPos);
     const auto pen = QPointingDevice::PointerType::Pen;
     handlePointer(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false, true});
     handlePointer(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false, true});
@@ -1894,11 +1931,7 @@ QPointF Widget::pagePosToGrid(QPointF pagePos) const
 
 size_t Widget::currentPage() const
 {
-    QPoint globalMousePos = parentWidget()->mapToGlobal(QPoint(0, 0)) + QPoint(parentWidget()->size().width() / 2, parentWidget()->size().height() / 2);
-    QPoint pos = this->mapFromGlobal(globalMousePos);
-    size_t pageNum = pageLayout().pageAt(pos.y());
-
-    return pageNum;
+    return pageLayout().pageAt(fromView(QPointF(m_viewport->width() / 2, m_viewport->height() / 2)).y());
 }
 
 QInkDoc::PageLayout Widget::pageLayout() const
@@ -1979,7 +2012,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     size_t pageNum = 0;
     QPointF pagePos;
     if (anchored) {
-        const QPointF canvasAnchor = mapFrom(m_scrollArea->viewport(), anchor);
+        const QPointF canvasAnchor = fromView(anchor);
         const QInkDoc::PageLayout before = pageLayout();
         pageNum = before.pageAt(canvasAnchor.y());
         pagePos = before.toPage(canvasAnchor, pageNum);
@@ -2353,7 +2386,7 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
     endGesture(); // a shortcut pressed while drawing: its end would hide what is pasted
     // Centered in the view, on the page in its middle.
     const size_t pageNum = currentPage();
-    const QPoint viewCenter = mapFromGlobal(parentWidget()->mapToGlobal(QPoint(parentWidget()->width() / 2, parentWidget()->height() / 2)));
+    const QPointF viewCenter = fromView(QPointF(m_viewport->width() / 2, m_viewport->height() / 2));
     QPointF offset = pageLayout().toPage(viewCenter, pageNum) - elements.boundingRect().center();
     if (m_snapToGrid) {
         offset = pagePosToGrid(offset);
@@ -2364,9 +2397,7 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
 
 bool Widget::isInView(QPointF canvasPos) const
 {
-    // The canvas is the view's child: mapped from it to the view (mapFrom takes a parent only).
-    const QWidget *viewport = m_scrollArea->viewport();
-    return QRectF(viewport->rect()).contains(mapTo(viewport, canvasPos));
+    return QRectF(m_viewport->rect()).contains(toView(canvasPos));
 }
 
 bool Widget::touchesDropArea(QRectF canvasRect) const
@@ -2374,7 +2405,7 @@ bool Widget::touchesDropArea(QRectF canvasRect) const
     if (!m_dropArea || !m_dropArea->isVisible()) {
         return false;
     }
-    const QRectF onScreen(mapToGlobal(canvasRect.topLeft()), canvasRect.size());
+    const QRectF onScreen(toGlobal(canvasRect.topLeft()), canvasRect.size());
     return QRectF(m_dropArea->mapToGlobal(QPointF()), m_dropArea->size()).intersects(onScreen);
 }
 
@@ -2385,8 +2416,8 @@ void Widget::setDropArea(QWidget *area)
 
 void Widget::dragSelectionOut(DragOut phase, QPointF canvasPos, QRectF seen)
 {
-    const QPoint globalPos = mapToGlobal(canvasPos).toPoint();
-    const QRect seenOnScreen = QRectF(mapToGlobal(seen.topLeft()), seen.size()).toAlignedRect();
+    const QPoint globalPos = toGlobal(canvasPos).toPoint();
+    const QRect seenOnScreen = QRectF(toGlobal(seen.topLeft()), seen.size()).toAlignedRect();
     switch (phase) {
     case DragOut::Moved:
         emit selectionDragMoved(globalPos, seenOnScreen);
@@ -2662,7 +2693,7 @@ void Widget::dropEvent(QDropEvent *event)
         endGesture();
         letGoSelection();
 
-        auto mousePos = event->position().toPoint();
+        const QPoint mousePos = fromEvent(event->position()).toPoint();
         auto pageNum = pageLayout().pageAt(mousePos.y());
         auto pagePos = pageLayout().toPage(mousePos, pageNum);
 

@@ -28,6 +28,7 @@
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/statustext.h"
+#include "canvasview.h"
 #include "core/editing/commands.h"
 #include "core/formats/recovery.h"
 #include "core/model/stroke.h"
@@ -132,9 +133,9 @@ protected:
 };
 
 // Whether the canvas shows ink, not paper, at a canvas position.
-bool showsInk(QWidget *canvas, QPointF pos)
+bool showsInk(Widget *canvas, QPointF pos)
 {
-    const QImage image = canvas->grab(QRect(pos.toPoint() - QPoint(1, 1), QSize(3, 3))).toImage();
+    const QImage image = pictureOf(*canvas, QRect(pos.toPoint() - QPoint(1, 1), QSize(3, 3)));
     for (int y = 0; y < image.height(); ++y) {
         for (int x = 0; x < image.width(); ++x) {
             if (image.pixelColor(x, y).lightness() < 128) {
@@ -197,7 +198,7 @@ QImage part(QWidget *widget, QRect rect)
 // A turn of the mouse wheel over the canvas at a canvas position, by notches (down is negative).
 void wheel(Widget *canvas, QPointF pos, int notches, Qt::KeyboardModifiers modifiers)
 {
-    QWheelEvent event(pos, canvas->mapToGlobal(pos), QPoint(), QPoint(0, 120 * notches), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+    QWheelEvent event(onWidget(*canvas, pos), canvas->toGlobal(pos), QPoint(), QPoint(0, 120 * notches), Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
     QApplication::sendEvent(canvas, &event);
 }
 
@@ -237,7 +238,7 @@ struct Window {
     QPointF middleOfView()
     {
         QWidget *viewport = scrollArea()->viewport();
-        const QPointF canvasPos = canvas->mapFrom(viewport, viewport->rect().center());
+        const QPointF canvasPos = canvas->fromView(viewport->rect().center());
         const QInkDoc::PageLayout layout = canvas->pageLayout();
         return layout.toPage(canvasPos, layout.pageAt(canvasPos.y()));
     }
@@ -262,7 +263,7 @@ struct Window {
     {
         const Qt::MouseButtons buttons = (type == QEvent::TabletRelease ? Qt::MouseButtons() : Qt::MouseButtons(button)) | held;
         const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : button;
-        QTabletEvent event(type, stylus(end), pos, canvas->mapToGlobal(pos), pressure, 0, 0, 0, 0, 0, Qt::NoModifier, changed, buttons);
+        QTabletEvent event(type, stylus(end), onWidget(*canvas, pos), canvas->toGlobal(pos), pressure, 0, 0, 0, 0, 0, Qt::NoModifier, changed, buttons);
         QApplication::sendEvent(canvas, &event);
     }
 
@@ -280,7 +281,7 @@ struct Window {
     {
         const Qt::MouseButton changed = type == QEvent::MouseMove ? Qt::NoButton : button;
         const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(button);
-        QMouseEvent event(type, pos, canvas->mapToGlobal(pos), changed, buttons, Qt::NoModifier);
+        QMouseEvent event(type, onWidget(*canvas, pos), canvas->toGlobal(pos), changed, buttons, Qt::NoModifier);
         QApplication::sendEvent(canvas, &event);
     }
 
@@ -1018,7 +1019,7 @@ void TestInput::highlighterIsEvenWhereItCrossesItself()
         return layout.toCanvas(QPointF(x, y), 0);
     };
     const auto colourAt = [&](QPointF pos) {
-        return w.canvas->grab(QRect(pos.toPoint(), QSize(1, 1))).toImage().pixelColor(0, 0);
+        return pictureOf(*w.canvas, QRect(pos.toPoint(), QSize(1, 1))).pixelColor(0, 0);
     };
     const QColor paper = colourAt(at(150, 150));
     w.tablet(QEvent::TabletPress, at(100, 100));
@@ -1056,9 +1057,9 @@ void TestInput::highlighterLooksWhileDrawnAsAfterwards()
         w.tablet(QEvent::TabletMove, scribble(i));
     }
     const QRect area = QRectF(at(40, 80), at(260, 220)).toAlignedRect();
-    const QImage whileDrawing = w.canvas->grab(area).toImage();
+    const QImage whileDrawing = pictureOf(*w.canvas, area);
     w.tablet(QEvent::TabletRelease, scribble(240), 0.0);
-    QCOMPARE(pixelsApart(w.canvas->grab(area).toImage(), whileDrawing, 2), qint64(0));
+    QCOMPARE(pixelsApart(pictureOf(*w.canvas, area), whileDrawing, 2), qint64(0));
 }
 
 void TestInput::pageRemovedWhileDrawingEndsTheStrokeFirst_data()
@@ -1130,7 +1131,7 @@ void TestInput::secondPressOfADoubleClickDraws()
     // Qt sends the second press of two quick ones as a double click only. Sent to the window, so
     // that Qt makes it one.
     Window w;
-    QTest::mouseDClick(w.window.windowHandle(), Qt::LeftButton, Qt::NoModifier, w.canvas->mapTo(&w.window, QPoint(200, 200)));
+    QTest::mouseDClick(w.window.windowHandle(), Qt::LeftButton, Qt::NoModifier, w.window.mapFromGlobal(w.canvas->toGlobal(QPoint(200, 200))).toPoint());
     QCOMPARE(w.elements().size(), size_t(2)); // a dot each
     // What follows the second press is a stroke like any other.
     w.mouse(QEvent::MouseButtonDblClick, {200, 200});
@@ -1243,7 +1244,7 @@ void TestInput::tapWithAShapeToolAddsNothing()
     w.canvas->setPenColor(Qt::black);
     w.canvas->setCurrentTool(tool);
     const QRect area(150, 150, 200, 200);
-    const QImage paper = w.canvas->grab(area).toImage();
+    const QImage paper = pictureOf(*w.canvas, area);
     w.tabletStroke({{200, 200}}, {1.0});
     w.tabletStroke({{200, 200}, {202, 201}, {201, 202}}, {1.0, 1.0, 1.0});
     w.tabletStroke({{200, 200}, {300, 300}, {201, 201}}, {1.0, 1.0, 1.0});
@@ -1251,7 +1252,7 @@ void TestInput::tapWithAShapeToolAddsNothing()
     QCOMPARE(w.elements().size(), size_t(0));
     QCOMPARE(w.canvas->editor().undoStack().count(), 0);
     QCOMPARE(w.canvas->currentState(), CanvasState::IDLE);
-    QCOMPARE(w.canvas->grab(area).toImage(), paper);
+    QCOMPARE(pictureOf(*w.canvas, area), paper);
 }
 
 void TestInput::shapeOfNoSizeAddsNothing()
@@ -1334,15 +1335,15 @@ void TestInput::highlighterLeavesNothingOfTheLastHighlight()
         return layout.toCanvas(QPointF(x, y), 0);
     };
     const QRect area = QRectF(at(80, 80), at(320, 220)).toAlignedRect();
-    const QImage paper = w.canvas->grab(area).toImage();
+    const QImage paper = pictureOf(*w.canvas, area);
     w.tabletStroke({at(100, 100), at(300, 200)}, {1.0, 1.0});
     w.canvas->undo();
     QCOMPARE(w.elements().size(), size_t(0));
-    QCOMPARE(w.canvas->grab(area).toImage(), paper);
+    QCOMPARE(pictureOf(*w.canvas, area), paper);
 
     w.tablet(QEvent::TabletPress, at(100, 300));
     w.tablet(QEvent::TabletMove, at(300, 300));
-    QCOMPARE(w.canvas->grab(area).toImage(), paper);
+    QCOMPARE(pictureOf(*w.canvas, area), paper);
     w.tablet(QEvent::TabletRelease, at(300, 300), 0.0);
 }
 
@@ -1514,7 +1515,7 @@ void TestInput::shapeLeavesNothingWhereItWas()
             outline.append(start + 150.0 * QPointF(std::cos(angle), std::sin(angle)));
         }
     }
-    const QImage image = w.canvas->grab().toImage();
+    const QImage image = pictureOfAll(*w.canvas);
     const qreal dpr = image.devicePixelRatio();
     for (const QPointF &pos : std::as_const(outline)) {
         const QRect around = QRectF((pos - QPointF(3, 3)) * dpr, QSizeF(6, 6) * dpr).toAlignedRect();
@@ -1677,8 +1678,8 @@ void TestInput::zoomShowsPagesComingIntoViewAsPaper()
     w.canvas->zoomOut();
     const QPointF onPage1 = w.canvas->pageLayout().toCanvas(QPointF(300, 20), 1);
     QWidget *viewport = w.scrollArea()->viewport();
-    QVERIFY(viewport->rect().contains(w.canvas->mapTo(viewport, onPage1.toPoint())));
-    const QImage image = w.canvas->grab(QRect(onPage1.toPoint(), QSize(1, 1))).toImage();
+    QVERIFY(viewport->rect().contains(w.canvas->toView(onPage1).toPoint()));
+    const QImage image = pictureOf(*w.canvas, QRect(onPage1.toPoint(), QSize(1, 1)));
     QCOMPARE(image.pixelColor(0, 0), w.canvas->editor().document().pages.at(1).backgroundColor());
 }
 
@@ -1742,8 +1743,7 @@ void TestInput::penRightAfterAZoomStepDrawsWhereItTouches()
     w.tablet(QEvent::TabletMove, layout.toCanvas(QPointF(200, 100), 0));
     QVERIFY(showsInk(w.canvas, layout.toCanvas(QPointF(150, 100), 0)));
     const QPointF nearRightEdge = layout.toCanvas(QPointF(590, 100), 0);
-    QCOMPARE(w.canvas->grab(QRect(nearRightEdge.toPoint(), QSize(1, 1))).toImage().pixelColor(0, 0),
-             w.canvas->editor().document().pages.at(0).backgroundColor());
+    QCOMPARE(pictureOf(*w.canvas, QRect(nearRightEdge.toPoint(), QSize(1, 1))).pixelColor(0, 0), w.canvas->editor().document().pages.at(0).backgroundColor());
     w.tablet(QEvent::TabletRelease, layout.toCanvas(QPointF(200, 100), 0), 0.0);
     QCOMPARE(w.elements().size(), size_t(1));
     QCOMPARE(w.stroke(0)->points.first(), QPointF(100, 100));
@@ -1893,13 +1893,13 @@ void TestInput::pressAndHoldOpensTheQuickMenu()
     Window w;
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     const QRect around(280, 280, 40, 40);
-    const QImage blank = part(w.canvas, around);
+    const QImage blank = pictureOf(*w.canvas, around);
     w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
     w.tablet(QEvent::TabletMove, {302, 301}, 1.0); // a hand is never quite still
     w.tablet(QEvent::TabletMove, {302, 303}, 1.0); // 3.6 from where it landed: still held
-    QVERIFY(part(w.canvas, around) != blank); // the pen draws until it is known to be held
+    QVERIFY(pictureOf(*w.canvas, around) != blank); // the pen draws until it is known to be held
     QVERIFY(holdTimeOver(w.canvas));
-    QCOMPARE(part(w.canvas, around), blank);
+    QCOMPARE(pictureOf(*w.canvas, around), blank);
     w.tablet(QEvent::TabletRelease, {302, 303}, 0.0);
 
     QCOMPARE(quickMenu.size(), 1);
@@ -2323,7 +2323,7 @@ void TestInput::holdAndLiftOpensTheQuickMenu()
     w.canvas->setCurrentTool(tool);
     const int steps = w.canvas->editor().undoStack().count();
     const QRect around(260, 295, 80, 80);
-    const QImage before = part(w.canvas, around);
+    const QImage before = pictureOf(*w.canvas, around);
     QSignalSpy quickMenu(w.canvas, &Widget::quickmenu);
     w.tablet(QEvent::TabletPress, {300, 300}, 1.0);
     w.tablet(QEvent::TabletMove, {302, 303}, 1.0);
@@ -2337,7 +2337,7 @@ void TestInput::holdAndLiftOpensTheQuickMenu()
     QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
     QCOMPARE(w.canvas->editor().undoStack().count(), steps);
     QCOMPARE(w.elements().size(), size_t(1));
-    QCOMPARE(part(w.canvas, around), before);
+    QCOMPARE(pictureOf(*w.canvas, around), before);
     QCOMPARE(w.canvas->currentTool(), tool);
     auto menu = w.window.findChild<QuickMenu *>();
     QVERIFY(menu);
@@ -2587,7 +2587,7 @@ void TestInput::polygonShowsWhileALentPenDraws()
     w.tablet(QEvent::TabletPress, {150, 280}, 1.0, pen, Qt::LeftButton, side);
     w.tablet(QEvent::TabletMove, {250, 320}, 1.0, pen, Qt::LeftButton, side); // across the polygon's edge
     QCOMPARE(w.canvas->currentState(), Widget::State::DRAWING);
-    const QImage image = w.canvas->grab().toImage();
+    const QImage image = pictureOfAll(*w.canvas);
     w.tablet(QEvent::TabletRelease, {250, 320}, 0.0, pen, side, Qt::LeftButton);
     w.tablet(QEvent::TabletRelease, {250, 320}, 0.0, pen, Qt::NoButton, side);
     const qreal scale = image.devicePixelRatio();
@@ -2978,13 +2978,12 @@ void TestInput::ctrlWheelZoomsAroundThePointer()
     const QPointF pointer(300, 200); // on the canvas
     const QInkDoc::PageLayout before = w.canvas->pageLayout();
     const QPointF pagePos = before.toPage(pointer, before.pageAt(pointer.y()));
-    QWidget *viewport = w.scrollArea()->viewport();
-    const QPointF inView = w.canvas->mapTo(viewport, pointer);
+    const QPointF inView = w.canvas->toView(pointer);
 
     wheel(w.canvas, pointer, 1, Qt::ControlModifier);
 
     QCOMPARE(w.canvas->zoom(), 1.2);
-    const QPointF under = w.canvas->mapFrom(viewport, inView);
+    const QPointF under = w.canvas->fromView(inView);
     const QInkDoc::PageLayout after = w.canvas->pageLayout();
     QVERIFY(QLineF(after.toPage(under, after.pageAt(under.y())), pagePos).length() < 1.0);
 }
@@ -2997,7 +2996,14 @@ void TestInput::ctrlWheelZoomsTheWayTheSystemScrolls()
     w.showPages(3);
     const QPointF pos(300, 200);
     const auto turn = [&](int delta, bool inverted) {
-        QWheelEvent event(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, inverted);
+        QWheelEvent event(onWidget(*w.canvas, pos),
+                          w.canvas->toGlobal(pos),
+                          QPoint(),
+                          QPoint(0, delta),
+                          Qt::NoButton,
+                          Qt::ControlModifier,
+                          Qt::NoScrollPhase,
+                          inverted);
         QApplication::sendEvent(w.canvas, &event);
     };
 
@@ -3014,12 +3020,11 @@ void TestInput::touchpadPinchZoomsAroundIt()
     const QPointF pos(300, 200); // on the canvas
     const QInkDoc::PageLayout before = w.canvas->pageLayout();
     const QPointF pagePos = before.toPage(pos, before.pageAt(pos.y()));
-    QWidget *viewport = w.scrollArea()->viewport();
-    const QPointF inView = w.canvas->mapTo(viewport, pos);
+    const QPointF inView = w.canvas->toView(pos);
     QSignalSpy settled(w.canvas, &Widget::zoomSettled);
     const QPointingDevice *touchpad = QPointingDevice::primaryPointingDevice();
     const auto gesture = [&](Qt::NativeGestureType type, qreal value) {
-        QNativeGestureEvent event(type, touchpad, 2, pos, pos, w.canvas->mapToGlobal(pos), value, QPointF());
+        QNativeGestureEvent event(type, touchpad, 2, onWidget(*w.canvas, pos), onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), value, QPointF());
         QApplication::sendEvent(w.canvas, &event);
     };
 
@@ -3030,7 +3035,7 @@ void TestInput::touchpadPinchZoomsAroundIt()
     gesture(Qt::EndNativeGesture, 0.0);
 
     QCOMPARE(settled.count(), 1); // sharp as soon as they lift
-    const QPointF under = w.canvas->mapFrom(viewport, inView);
+    const QPointF under = w.canvas->fromView(inView);
     const QInkDoc::PageLayout after = w.canvas->pageLayout();
     QVERIFY(QLineF(after.toPage(under, after.pageAt(under.y())), pagePos).length() < 1.0);
 }
@@ -3042,7 +3047,7 @@ namespace
 // canvas in it zooms and moves.
 QPointF pageAtInView(Window &w, QPointF inView)
 {
-    const QPointF canvasPos = w.canvas->mapFrom(w.scrollArea()->viewport(), inView);
+    const QPointF canvasPos = w.canvas->fromView(inView);
     const QInkDoc::PageLayout layout = w.canvas->pageLayout();
     return layout.toPage(canvasPos, layout.pageAt(canvasPos.y()));
 }
@@ -3167,7 +3172,7 @@ void TestInput::ctrlWheelBesideThePagesZooms()
     w.showPages(3);
     QWidget *viewport = w.scrollArea()->viewport();
     const QPointF beside(50, 200);
-    QVERIFY(!w.canvas->geometry().contains(beside.toPoint()));
+    QVERIFY(!w.canvas->canvasRect().contains(beside.toPoint()));
     QWheelEvent event(beside, viewport->mapToGlobal(beside), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(viewport, &event);
     QCOMPARE(w.canvas->zoom(), 1.2);
@@ -3336,8 +3341,7 @@ namespace
 QPoint showRuler(Window &w)
 {
     w.canvas->setRulerShown(true);
-    QWidget *viewport = w.scrollArea()->viewport();
-    return w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint();
+    return w.canvas->toView(w.canvas->ruler().centre).toPoint();
 }
 
 // A position turned by degrees about a centre, clockwise on the screen.
@@ -3391,7 +3395,7 @@ void TestInput::twoFingersOnTheRulerTurnIt()
     pinch(w, screen, left, right, left, turnedAbout(left, right, 44));
     QCOMPARE(w.canvas->rulerPlace()->angle, 45.0);
     // Turned about the finger that stayed: the ruler's centre went round it too.
-    const QPointF centreNow = w.canvas->mapTo(w.scrollArea()->viewport(), w.canvas->ruler().centre);
+    const QPointF centreNow = w.canvas->toView(w.canvas->ruler().centre);
     QVERIFY(QLineF(centreNow, QPointF(turnedAbout(left, centre, 45)) + QPointF(turnedAbout(left, right, 44) - turnedAbout(left, right, 45)) / 2.0).length()
             < 1.5);
     lift(w, screen, left, turnedAbout(left, right, 44));
@@ -3634,8 +3638,8 @@ void TestInput::pageRemovedWhileDraggingTheRulerKeepsItOnItsPage()
     QCOMPARE(before.pageNum, size_t(1));
     QWidget *viewport = w.scrollArea()->viewport();
     QScrollBar *bar = w.scrollArea()->verticalScrollBar();
-    bar->setValue(bar->value() + w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint().y() - viewport->height() / 2);
-    const QPoint centre = w.canvas->mapTo(viewport, w.canvas->ruler().centre).toPoint();
+    bar->setValue(bar->value() + w.canvas->toView(w.canvas->ruler().centre).toPoint().y() - viewport->height() / 2);
+    const QPoint centre = w.canvas->toView(w.canvas->ruler().centre).toPoint();
     QVERIFY(viewport->rect().contains(centre));
     QPointingDevice *screen = QTest::createTouchDevice();
 
@@ -3659,8 +3663,8 @@ void TestInput::fingerOnTheRulerOverTheDeskMovesIt()
     showRuler(w);
     w.canvas->setRulerPlace({0, QPointF(0.0, 200.0), 0.0}); // its middle on the page's left edge
     QWidget *viewport = w.scrollArea()->viewport();
-    const QPoint onDesk = w.canvas->mapTo(viewport, w.canvas->ruler().centre + QPointF(-60, 0)).toPoint();
-    QVERIFY(!w.canvas->geometry().contains(onDesk));
+    const QPoint onDesk = w.canvas->toView(w.canvas->ruler().centre + QPointF(-60, 0)).toPoint();
+    QVERIFY(!w.canvas->canvasRect().contains(onDesk));
     QPointingDevice *screen = QTest::createTouchDevice();
 
     QTest::touchEvent(viewport, screen).press(0, onDesk, viewport);
@@ -3850,12 +3854,12 @@ void TestInput::mouseOnTheRulerReachesTheCanvas()
     showRuler(w);
     const QPointF onRuler = w.canvas->ruler().centre + QPointF(-100, 0);
     QWindow *window = w.window.windowHandle();
-    const QPoint from = w.canvas->mapTo(&w.window, onRuler).toPoint();
+    const QPoint from = w.window.mapFromGlobal(w.canvas->toGlobal(onRuler)).toPoint();
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
     QTest::mouseMove(window, from + QPoint(40, 10));
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, from + QPoint(40, 10));
     QCOMPARE(w.elements().size(), size_t(1));
-    QCOMPARE(w.stroke(0)->points.first(), QPointF(w.canvas->mapFrom(&w.window, from)));
+    QCOMPARE(w.stroke(0)->points.first(), w.canvas->fromGlobal(w.window.mapToGlobal(QPointF(from))));
 }
 
 void TestInput::penOnTheRulerReachesTheCanvas()
@@ -3866,7 +3870,7 @@ void TestInput::penOnTheRulerReachesTheCanvas()
     w.showPages(1);
     showRuler(w);
     QWindow *window = w.window.windowHandle();
-    const QPoint from = w.canvas->mapTo(&w.window, w.canvas->ruler().centre + QPointF(-100, 0)).toPoint();
+    const QPoint from = w.window.mapFromGlobal(w.canvas->toGlobal(w.canvas->ruler().centre + QPointF(-100, 0))).toPoint();
     const QPoint to = from + QPoint(40, 10);
     const auto send = [&](QEvent::Type type, QPoint at, qreal pressure) {
         const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton;
@@ -3892,7 +3896,8 @@ void TestInput::penOnTheRulerReachesTheCanvas()
     QCOMPARE(w.elements().size(), size_t(1));
     // Within a pixel: at a fractional scale the window keeps the pen's position finer than a pixel.
     const QPointF first = w.stroke(0)->points.first();
-    QVERIFY2((first - QPointF(w.canvas->mapFrom(&w.window, from))).manhattanLength() < 1.0, qPrintable(QStringLiteral("%1, %2").arg(first.x()).arg(first.y())));
+    QVERIFY2((first - w.canvas->fromGlobal(w.window.mapToGlobal(QPointF(from)))).manhattanLength() < 1.0,
+             qPrintable(QStringLiteral("%1, %2").arg(first.x()).arg(first.y())));
 }
 
 void TestInput::touchIsIgnoredWhileThePenIsNear()
@@ -4052,7 +4057,7 @@ void tap(Window &w, QPointingDevice *screen, QPointF canvasPos)
 {
     w.useTestClock(); // down and up at one time, however slow the machine: a tap
     QWidget *viewport = w.scrollArea()->viewport();
-    const QPoint at = w.canvas->mapTo(viewport, canvasPos).toPoint();
+    const QPoint at = w.canvas->toView(canvasPos).toPoint();
     QTest::touchEvent(viewport, screen).press(0, at, viewport);
     QTest::touchEvent(viewport, screen).release(0, at, viewport);
 }
@@ -4482,13 +4487,18 @@ void TestInput::otherButtonsDuringAStrokeChangeNothing()
     w.mouse(QEvent::MouseButtonPress, {100, 100});
     w.mouse(QEvent::MouseMove, {150, 100});
     QMouseEvent rightPress(QEvent::MouseButtonPress,
-                           {150, 100},
-                           w.canvas->mapToGlobal(QPointF(150, 100)),
+                           onWidget(*w.canvas, {150, 100}),
+                           w.canvas->toGlobal(QPointF(150, 100)),
                            Qt::RightButton,
                            Qt::LeftButton | Qt::RightButton,
                            Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &rightPress);
-    QMouseEvent rightRelease(QEvent::MouseButtonRelease, {150, 100}, w.canvas->mapToGlobal(QPointF(150, 100)), Qt::RightButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent rightRelease(QEvent::MouseButtonRelease,
+                             onWidget(*w.canvas, {150, 100}),
+                             w.canvas->toGlobal(QPointF(150, 100)),
+                             Qt::RightButton,
+                             Qt::LeftButton,
+                             Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &rightRelease);
     w.mouse(QEvent::MouseMove, {200, 100});
     w.mouse(QEvent::MouseButtonRelease, {200, 100});
@@ -6194,7 +6204,7 @@ void TestInput::heldPageIsFramed()
 void TestInput::pageDroppedOutsideTheListStays()
 {
     PagesWindow w(4);
-    const QPointF overCanvas = w.list->mapFromGlobal(w.canvas->mapToGlobal(QPointF(300, 100)));
+    const QPointF overCanvas = w.list->mapFromGlobal(w.canvas->toGlobal(QPointF(300, 100)));
     sendTablet(w.list, QEvent::TabletPress, w.centre(3));
     sendTablet(w.list, QEvent::TabletMove, w.gap(0));
     sendTablet(w.list, QEvent::TabletMove, overCanvas);
@@ -6335,7 +6345,7 @@ struct SavedDragWindow {
     // A point of a page, in the list (where the list's pointer events are).
     QPointF onPage(QPointF pagePos, size_t pageNum) const
     {
-        return list->mapFromGlobal(canvas->mapToGlobal(canvas->pageLayout().toCanvas(pagePos, pageNum)));
+        return list->mapFromGlobal(canvas->toGlobal(canvas->pageLayout().toCanvas(pagePos, pageNum)));
     }
 
     // Drags the item with the pen to pos (in the list).
@@ -6441,7 +6451,7 @@ void TestInput::savedItemDroppedOnTheDeskLandsOnTheNearestPage()
     w.canvas->scrollDocumentToPageNum(0);
     // In the gap between the pages, nearer the second.
     const QPointF nearSecond = w.onPage(QPointF(200, -2), 1);
-    QCOMPARE(w.canvas->pageLayout().pageAt(w.canvas->mapFromGlobal(w.list->mapToGlobal(nearSecond)).y()), size_t(0)); // the gap is the first page's
+    QCOMPARE(w.canvas->pageLayout().pageAt(w.canvas->fromGlobal(w.list->mapToGlobal(nearSecond)).y()), size_t(0)); // the gap is the first page's
     w.penDragTo(nearSecond);
     QVERIFY(w.shown());
     QCOMPARE(w.canvas->editor().selection().pageNum(), size_t(1));
@@ -6510,7 +6520,7 @@ struct KeepWindow {
     // A position in a widget, on the canvas.
     QPointF canvasPos(QWidget *widget, QPointF pos) const
     {
-        return canvas->mapFromGlobal(widget->mapToGlobal(pos));
+        return canvas->fromGlobal(widget->mapToGlobal(pos));
     }
 
     // The middle of the selection, on the canvas.
@@ -6523,8 +6533,19 @@ struct KeepWindow {
     {
         const Qt::MouseButtons buttons = type == QEvent::TabletRelease ? Qt::MouseButtons() : Qt::MouseButtons(Qt::LeftButton);
         const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
-        QTabletEvent
-            event(type, stylus(QPointingDevice::PointerType::Pen), pos, canvas->mapToGlobal(pos), 1.0, 0, 0, 0, 0, 0, Qt::NoModifier, changed, buttons);
+        QTabletEvent event(type,
+                           stylus(QPointingDevice::PointerType::Pen),
+                           onWidget(*canvas, pos),
+                           canvas->toGlobal(pos),
+                           1.0,
+                           0,
+                           0,
+                           0,
+                           0,
+                           0,
+                           Qt::NoModifier,
+                           changed,
+                           buttons);
         QApplication::sendEvent(canvas, &event);
     }
 
@@ -6550,7 +6571,7 @@ struct KeepWindow {
 void TestInput::selectionOverThePanelLeavesAScrolledPage()
 {
     KeepWindow w(1, 520, 2.0, 400);
-    QCOMPARE(w.canvas->geometry().x(), -400); // scrolled across
+    QCOMPARE(w.canvas->canvasRect().x(), -400); // scrolled across
     const QPointF middle = w.grab();
     const QPointF target(w.overList().x(), middle.y()); // straight across onto the list
     for (int i = 1; i <= 10; ++i) {
@@ -6583,8 +6604,7 @@ namespace
 // Just inside the left edge of the pages' view, level with the selection, on the canvas.
 QPointF insideTheViewsEdge(const KeepWindow &w)
 {
-    QWidget *view = w.canvas->parentWidget();
-    return QPointF(w.canvas->mapFrom(view, QPoint(3, 0)).x(), w.selectionMiddle().y());
+    return QPointF(w.canvas->fromView(QPoint(3, 0)).x(), w.selectionMiddle().y());
 }
 }
 
@@ -6598,13 +6618,13 @@ void TestInput::selectionTouchingThePanelGoesToIt()
     w.tablet(QEvent::TabletPress, held);
     w.tablet(QEvent::TabletMove, held + QPointF(5, 0));
     const QPointF edge = insideTheViewsEdge(w) + QPointF(20, 0);
-    QVERIFY(w.canvas->parentWidget()->rect().contains(w.canvas->mapTo(w.canvas->parentWidget(), edge.toPoint())));
+    QVERIFY(w.canvas->parentWidget()->rect().contains(w.canvas->toView(edge).toPoint()));
     for (int i = 1; i <= 5; ++i) {
         w.tablet(QEvent::TabletMove, held + (edge - held) * (i / 5.0));
     }
     auto *picture = w.window.findChild<DragPicture *>();
     QVERIFY(picture->isVisible());
-    const QPointF seenMiddle = w.canvas->mapToGlobal(edge - QPointF(20, 0));
+    const QPointF seenMiddle = w.canvas->toGlobal(edge - QPointF(20, 0));
     QVERIFY(QLineF(QPointF(picture->mapToGlobal(picture->rect().center())), seenMiddle).length() <= 2);
     w.tablet(QEvent::TabletRelease, edge);
     QCOMPARE(w.store.snippets().size(), 1);
@@ -6632,10 +6652,9 @@ void TestInput::selectionTouchingThePanelAndBackMoves()
 void TestInput::selectionNearTheViewsEdgeMovesWithThePanelClosed()
 {
     KeepWindow w(std::nullopt, 520, 2.0, 600);
-    QCOMPARE(w.canvas->geometry().x(), -600);
+    QCOMPARE(w.canvas->canvasRect().x(), -600);
     const QPointF middle = w.grab();
-    QWidget *view = w.canvas->parentWidget();
-    const QPointF nearEdge(w.canvas->mapFrom(view, QPoint(10, 0)).x(), middle.y());
+    const QPointF nearEdge(w.canvas->fromView(QPoint(10, 0)).x(), middle.y());
     w.tablet(QEvent::TabletMove, nearEdge);
     QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
     w.tablet(QEvent::TabletRelease, nearEdge);
@@ -6647,13 +6666,12 @@ void TestInput::selectionNearTheViewsEdgeMovesWithThePanelClosed()
 void TestInput::selectionStartingAtThePanelMoves()
 {
     KeepWindow w(1, 520, 2.0, 400);
-    QWidget *view = w.canvas->parentWidget();
     QScrollBar *across = w.window.findChild<QScrollArea *>()->horizontalScrollBar();
-    across->setValue(across->value() + w.canvas->mapTo(view, w.selectionMiddle().toPoint()).x() - 20);
-    QVERIFY(w.canvas->mapTo(view, w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0).toPoint()).x() < 0);
+    across->setValue(across->value() + w.canvas->toView(w.selectionMiddle()).toPoint().x() - 20);
+    QVERIFY(w.canvas->toView(w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0)).x() < 0);
     const QPointF middle = w.grab();
     // A nudge away from the panel: still reaching under it.
-    QVERIFY(w.canvas->mapToGlobal(w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0)).x() + 15 < w.panel->mapToGlobal(QPoint(w.panel->width(), 0)).x());
+    QVERIFY(w.canvas->toGlobal(w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0)).x() + 15 < w.panel->mapToGlobal(QPoint(w.panel->width(), 0)).x());
     w.tablet(QEvent::TabletMove, middle + QPointF(10, 0));
     QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
     w.tablet(QEvent::TabletRelease, middle + QPointF(10, 0));
@@ -7285,12 +7303,12 @@ void TestInput::catchingTapWritesNoText()
     w.flickUp(screen);
     QVERIFY(w.canvas->isGliding());
 
-    tap(w, screen, w.canvas->mapFrom(w.scrollArea()->viewport(), QPoint(300, 300)));
+    tap(w, screen, w.canvas->fromView(QPoint(300, 300)));
 
     QVERIFY(!w.canvas->isGliding());
     QVERIFY(!shownEditor(w));
     // The next tap is a tap again.
-    tap(w, screen, w.canvas->mapFrom(w.scrollArea()->viewport(), QPoint(300, 300)));
+    tap(w, screen, w.canvas->fromView(QPoint(300, 300)));
     QVERIFY(shownEditor(w));
 }
 
@@ -7325,7 +7343,7 @@ void TestInput::penStopsGlideAndDraws()
     w.flickUp(screen);
     QVERIFY(w.canvas->isGliding());
 
-    const QPointF at = w.canvas->mapFrom(w.scrollArea()->viewport(), QPoint(300, 300));
+    const QPointF at = w.canvas->fromView(QPoint(300, 300));
     w.mouse(QEvent::MouseButtonPress, at);
     QVERIFY(!w.canvas->isGliding());
     const int stopped = w.verticalScrollBar()->value();
@@ -7463,10 +7481,9 @@ void TestInput::newDocumentStopsGlide()
 // milliseconds count times, and lifts where it is.
 static void handDrag(Window &w, QPoint from, QPoint step, int count, int interval = 10)
 {
-    QWidget *viewport = w.scrollArea()->viewport();
     // Where the pen is on the canvas, which moves under it.
     const auto at = [&](QPoint inView) {
-        return w.canvas->mapFrom(viewport, QPointF(inView));
+        return w.canvas->fromView(QPointF(inView));
     };
     QPoint pen = from;
     w.tablet(QEvent::TabletPress, at(pen));
@@ -7517,7 +7534,7 @@ static void touchpad(Window &w, Qt::ScrollPhase phase, QPoint pixels = QPoint())
     QVERIFY(120 % step == 0 || step % 120 == 0);
     const QPoint angle = pixels * 120 / step;
     QVERIFY(angle * step / 120 == pixels);
-    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
+    QWheelEvent event(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
     QApplication::sendEvent(w.canvas, &event);
     QVERIFY(event.isAccepted());
 }
@@ -7620,7 +7637,14 @@ void TestInput::touchpadScrollFollowsOneToOne()
 static void notch(Window &w, bool down = true)
 {
     const QPointF pos(300, 200);
-    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, down ? -120 : 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QWheelEvent event(onWidget(*w.canvas, pos),
+                      w.canvas->toGlobal(pos),
+                      QPoint(),
+                      QPoint(0, down ? -120 : 120),
+                      Qt::NoButton,
+                      Qt::NoModifier,
+                      Qt::NoScrollPhase,
+                      false);
     QApplication::sendEvent(w.canvas, &event);
     QVERIFY(event.isAccepted());
 }
@@ -7689,11 +7713,12 @@ void TestInput::fineWheelLeftToTheScrollArea()
     Window w;
     w.showPages(3);
     const QPointF pos(300, 200);
-    QWheelEvent fine(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QWheelEvent fine(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &fine);
     QVERIFY(!fine.isAccepted());
     // A notch with Shift: the scroll area's, which moves a page.
-    QWheelEvent shifted(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+    QWheelEvent
+        shifted(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &shifted);
     QVERIFY(!shifted.isAccepted());
     QCOMPARE(w.canvas->zoom(), 1.0);
@@ -7710,7 +7735,8 @@ void TestInput::wheelNotchWithPixelsIsANotch()
     bar->setValue(500);
     const int step = notchStep(w);
     const QPointF pos(300, 200);
-    QWheelEvent event(pos, w.canvas->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QWheelEvent
+        event(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), QPoint(0, -15), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &event);
     QVERIFY(event.isAccepted());
     w.now += 50;
@@ -7833,7 +7859,7 @@ void TestInput::touchpadMovesAsTheScrollAreaDid()
     bar->setValue(500);
     const QPointF pos(300, 200);
     const auto send = [&](Qt::ScrollPhase phase, QPoint pixels, QPoint angle) {
-        QWheelEvent event(pos, w.canvas->mapToGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
+        QWheelEvent event(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
         QApplication::sendEvent(w.canvas, &event);
     };
     send(Qt::ScrollBegin, QPoint(), QPoint());
@@ -7864,11 +7890,11 @@ void TestInput::fineWheelStaysFine()
     w.showPages(3);
     w.useTestClock();
     const QPointF pos(300, 200);
-    QWheelEvent fine(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QWheelEvent fine(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), QPoint(), QPoint(0, -40), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &fine);
     QVERIFY(!fine.isAccepted());
     w.now += 500;
-    QWheelEvent whole(pos, w.canvas->mapToGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QWheelEvent whole(onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(w.canvas, &whole);
     QVERIFY(!whole.isAccepted());
     // Long after, it may be another wheel: its notches are the canvas's again.

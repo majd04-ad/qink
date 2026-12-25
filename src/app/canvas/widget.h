@@ -83,6 +83,16 @@ public:
     const QInkDoc::Editor &editor() const;
     QScrollArea *scrollArea() const;
 
+    // Two kinds of position: canvas positions, counted from the top left of the document's area,
+    // which the tools, the layout of the pages and the ruler use; and positions in the view, the
+    // scroll area's viewport. These alone convert between them, and with the screen's.
+    QPointF toView(QPointF canvasPos) const;
+    QPointF fromView(QPointF viewPos) const;
+    QPointF toGlobal(QPointF canvasPos) const;
+    QPointF fromGlobal(QPointF globalPos) const;
+    // Where the document's area lies in the view, most of it outside if the document is long.
+    QRect canvasRect() const;
+
     // Shows what another canvas shows: a copy of its document (without a name), its selection,
     // zoom, page buffers and state. For a cloned window.
     void cloneFrom(const Widget &other);
@@ -417,6 +427,7 @@ private:
     ToolOverlay &overlay() override;
     void updateCanvas() override;
     void updateCanvas(const QRect &rect) override;
+    QPoint toEditorPlace(QPoint canvasPos) const override;
     void renderDirtyPages() override;
     void scrollBy(QPoint delta) override;
     void scrollGestureStarted() override;
@@ -426,6 +437,8 @@ private:
     void gestureEnded() override;
     void setInputEnabled(bool enabled) override;
     bool isInView(QPointF canvasPos) const override;
+    // The canvas position of an event sent to this widget.
+    QPointF fromEvent(QPointF eventPos) const;
     bool touchesDropArea(QRectF canvasRect) const override;
     void dragSelectionOut(DragOut phase, QPointF canvasPos, QRectF seen) override;
 

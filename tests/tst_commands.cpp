@@ -25,6 +25,7 @@
 #include "app/ui/passwordprompt.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/recoverydialog.h"
+#include "canvasview.h"
 #include "core/editing/commands.h"
 #include "core/formats/clipboardformat.h"
 #include "core/formats/container.h"
@@ -199,7 +200,7 @@ struct Canvas {
     {
         const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
         const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
-        QMouseEvent event(type, pos, widget->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+        QMouseEvent event(type, onWidget(*widget, pos), widget->toGlobal(pos), button, buttons, Qt::NoModifier);
         QApplication::sendEvent(widget, &event);
     }
 
@@ -262,7 +263,7 @@ struct Window {
     {
         const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
         const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
-        QMouseEvent event(type, pos, widget->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+        QMouseEvent event(type, onWidget(*widget, pos), widget->toGlobal(pos), button, buttons, Qt::NoModifier);
         QApplication::sendEvent(widget, &event);
     }
 
@@ -509,6 +510,8 @@ private Q_SLOTS:
     void pageChangedOutOfViewIsDrawnWhenItComesIntoView();
     void eraserThatErasesNothingIsNoUndoStep();
     void eraserReachesAsFarAsItsCursor_data();
+    void positionsInTheViewAndOnTheCanvas_data();
+    void positionsInTheViewAndOnTheCanvas();
     void longDocumentZoomsNoFurtherThanItsLastPageShows();
     void pagesAddedAtTheLargestZoomCanBeReached();
     void shiftPressedDuringADragIsSeen();
@@ -1057,7 +1060,7 @@ void TestCommands::narrowerPageIsCentred()
     canvas.widget->updateAllPageBuffers(true);
 
     const auto paintedOnlyOnThePage = [&canvas] {
-        const QImage image = canvas.widget->grab().toImage();
+        const QImage image = pictureOfAll(*canvas.widget);
         const auto at = [&image](qreal x) {
             return image.pixelColor((QPointF(x, 300) * image.devicePixelRatio()).toPoint()); // the image has device pixels
         };
@@ -1065,12 +1068,12 @@ void TestCommands::narrowerPageIsCentred()
     };
     QVERIFY(paintedOnlyOnThePage());
 
-    QTest::mousePress(canvas.widget, Qt::LeftButton, {}, QPoint(200, 100));
-    QTest::mouseMove(canvas.widget, QPoint(225, 100));
-    QTest::mouseMove(canvas.widget, QPoint(250, 100));
+    QTest::mousePress(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(200, 100)).toPoint());
+    QTest::mouseMove(canvas.widget, onWidget(*canvas.widget, QPoint(225, 100)).toPoint());
+    QTest::mouseMove(canvas.widget, onWidget(*canvas.widget, QPoint(250, 100)).toPoint());
     QCOMPARE(canvas.widget->currentState(), State::DRAWING);
     QVERIFY(paintedOnlyOnThePage());
-    QTest::mouseRelease(canvas.widget, Qt::LeftButton, {}, QPoint(250, 100));
+    QTest::mouseRelease(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(250, 100)).toPoint());
 
     QCOMPARE(canvas.page(0).elements().size(), size_t(1));
     const QRectF drawn = canvas.page(0).elements().at(0)->boundingRect();
@@ -1103,16 +1106,16 @@ void TestCommands::removedPageIsReplacedInView()
     canvas.widget->pageRemove();
     QCOMPARE(canvas.document().pages.size(), size_t(1));
     QCOMPARE(canvas.page(0).backgroundColor(), QInkDoc::yellow);
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     QCOMPARE(image.pixelColor(300, 300), QInkDoc::yellow);
 
     // The same when undoing an added page brings the next page into view.
     canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 0));
     canvas.page(0).setBackgroundColor(QInkDoc::white);
     canvas.widget->updateAllPageBuffers(true); // as after scrolling: the hidden yellow page loses its buffer
-    QCOMPARE(canvas.widget->grab().toImage().pixelColor(300, 300), QInkDoc::white);
+    QCOMPARE(pictureOfAll(*canvas.widget).pixelColor(300, 300), QInkDoc::white);
     canvas.stack().undo();
-    QCOMPARE(canvas.widget->grab().toImage().pixelColor(300, 300), QInkDoc::yellow);
+    QCOMPARE(pictureOfAll(*canvas.widget).pixelColor(300, 300), QInkDoc::yellow);
 }
 
 void TestCommands::undoingPageChangesResizesCanvas()
@@ -1121,23 +1124,23 @@ void TestCommands::undoingPageChangesResizesCanvas()
     // buttons do, so there is no empty space below the last page and no page is cut off.
     Canvas canvas{QString()};
     canvas.widget->zoomTo(1.0);
-    const int onePage = canvas.widget->height();
+    const int onePage = canvas.widget->canvasRect().height();
 
     canvas.widget->pageAddEnd();
-    const int twoPages = canvas.widget->height();
+    const int twoPages = canvas.widget->canvasRect().height();
     QVERIFY(twoPages > onePage);
 
     canvas.widget->undo();
-    QCOMPARE(canvas.widget->height(), onePage);
+    QCOMPARE(canvas.widget->canvasRect().height(), onePage);
     canvas.widget->redo();
-    QCOMPARE(canvas.widget->height(), twoPages);
+    QCOMPARE(canvas.widget->canvasRect().height(), twoPages);
 
     canvas.widget->pageRemove();
-    QCOMPARE(canvas.widget->height(), onePage);
+    QCOMPARE(canvas.widget->canvasRect().height(), onePage);
     canvas.widget->undo();
-    QCOMPARE(canvas.widget->height(), twoPages);
+    QCOMPARE(canvas.widget->canvasRect().height(), twoPages);
     canvas.widget->redo();
-    QCOMPARE(canvas.widget->height(), onePage);
+    QCOMPARE(canvas.widget->canvasRect().height(), onePage);
 }
 
 void TestCommands::pageChangesKeepCanvasInPlace()
@@ -1149,17 +1152,18 @@ void TestCommands::pageChangesKeepCanvasInPlace()
     canvas.widget->zoomTo(1.0); // pages are 595 wide, narrower than the 800 wide view
     canvas.widget->pageAddEnd();
     canvas.area.verticalScrollBar()->setValue(300);
-    const int centered = canvas.widget->x();
+    const int centered = canvas.widget->canvasRect().x();
     QVERIFY(centered > 0);
 
     const auto check = [&](const char *step) {
-        QVERIFY2(canvas.widget->x() == centered,
-                 qPrintable(QStringLiteral("%1: x is %2, not %3").arg(QLatin1String(step)).arg(canvas.widget->x()).arg(centered)));
+        QVERIFY2(canvas.widget->canvasRect().x() == centered,
+                 qPrintable(QStringLiteral("%1: x is %2, not %3").arg(QLatin1String(step)).arg(canvas.widget->canvasRect().x()).arg(centered)));
         QVERIFY2(canvas.area.verticalScrollBar()->value() == 300, step);
-        QVERIFY2(
-            canvas.widget->y() == -300,
-            qPrintable(
-                QStringLiteral("%1: y is %2, scrolled to %3").arg(QLatin1String(step)).arg(canvas.widget->y()).arg(canvas.area.verticalScrollBar()->value())));
+        QVERIFY2(canvas.widget->canvasRect().y() == -300,
+                 qPrintable(QStringLiteral("%1: y is %2, scrolled to %3")
+                                .arg(QLatin1String(step))
+                                .arg(canvas.widget->canvasRect().y())
+                                .arg(canvas.area.verticalScrollBar()->value())));
     };
     canvas.widget->pageAddEnd();
     check("add");
@@ -1348,7 +1352,7 @@ void TestCommands::longDocumentZoomsNoFurtherThanItsLastPageShows()
     QCOMPARE(canvas.widget->statusText(), QString());
     canvas.widget->zoomTo(8.0);
     QVERIFY(canvas.widget->zoom() > 5.7);
-    QCOMPARE(canvas.widget->height(), canvas.widget->pageLayout().canvasSize().height()); // not cut
+    QCOMPARE(canvas.widget->canvasRect().height(), canvas.widget->pageLayout().canvasSize().height()); // not cut
     QVERIFY(canvas.widget->statusText().contains(QStringLiteral("too long")));
     canvas.widget->pageLast();
     QCOMPARE(canvas.widget->currentPage(), size_t(199));
@@ -1383,7 +1387,7 @@ void TestCommands::pagesAddedAtTheLargestZoomCanBeReached()
                                                           QInkDoc::PageBackground()));
     }
     QVERIFY(canvas.widget->zoom() < before);
-    QCOMPARE(canvas.widget->height(), canvas.widget->pageLayout().canvasSize().height());
+    QCOMPARE(canvas.widget->canvasRect().height(), canvas.widget->pageLayout().canvasSize().height());
     canvas.widget->pageLast();
     QCOMPARE(canvas.widget->currentPage(), size_t(124));
 }
@@ -1578,18 +1582,18 @@ void TestCommands::changePageSettings()
 {
     Canvas canvas;
     const QByteArray before = snapshot(canvas.document());
-    const QRect geometry = canvas.widget->geometry();
+    const QRect geometry = canvas.widget->canvasRect();
 
     canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(842, 595), QInkDoc::lightblue, canvas.page(0).background()));
     QCOMPARE(canvas.page().width(), 842.0);
     QCOMPARE(canvas.page().height(), 595.0);
     QCOMPARE(canvas.page().backgroundColor(), QInkDoc::lightblue);
-    QCOMPARE(canvas.widget->geometry().size(), canvas.widget->getWidgetGeometry().size());
-    QVERIFY(canvas.widget->geometry() != geometry);
+    QCOMPARE(canvas.widget->canvasRect().size(), canvas.widget->getWidgetGeometry().size());
+    QVERIFY(canvas.widget->canvasRect() != geometry);
 
     canvas.stack().undo();
     QCOMPARE(snapshot(canvas.document()), before);
-    QCOMPARE(canvas.widget->geometry(), geometry);
+    QCOMPARE(canvas.widget->canvasRect(), geometry);
 }
 
 // The page size fields take sizes from 1 point to 14400 points (200 inches, the largest page a PDF
@@ -1798,15 +1802,15 @@ void TestCommands::pageSettingsKeepCanvasInPlace()
     canvas.widget->zoomTo(1.0); // pages are 595 wide, narrower than the 800 wide view
     canvas.widget->pageAddEnd();
     canvas.area.verticalScrollBar()->setValue(300);
-    const QPoint centered = canvas.widget->pos();
+    const QPoint centered = canvas.widget->canvasRect().topLeft();
     QVERIFY(centered.x() > 0);
 
     canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(), 0, QSizeF(595, 842), QInkDoc::lightblue, canvas.page(0).background()));
     QCOMPARE(canvas.page(0).backgroundColor(), QInkDoc::lightblue);
-    QCOMPARE(canvas.widget->pos(), centered);
+    QCOMPARE(canvas.widget->canvasRect().topLeft(), centered);
     QCOMPARE(canvas.area.verticalScrollBar()->value(), 300);
     canvas.stack().undo();
-    QCOMPARE(canvas.widget->pos(), centered);
+    QCOMPARE(canvas.widget->canvasRect().topLeft(), centered);
     QCOMPARE(canvas.area.verticalScrollBar()->value(), 300);
 }
 
@@ -1904,6 +1908,49 @@ QRgb pixelAt(const QImage &image, QPointF inView)
 
 }
 
+void TestCommands::positionsInTheViewAndOnTheCanvas_data()
+{
+    QTest::addColumn<qreal>("width");
+    QTest::addColumn<qreal>("zoom");
+    QTest::newRow("narrower than the view") << 300.0 << 1.0;
+    QTest::newRow("narrower, zoomed in") << 300.0 << 2.0;
+    QTest::newRow("wider than the view") << 1500.0 << 1.0;
+    QTest::newRow("wider, zoomed in") << 1500.0 << 2.0;
+}
+
+// A canvas position converted to the view is where the view shows it, and back again the same.
+void TestCommands::positionsInTheViewAndOnTheCanvas()
+{
+    QFETCH(qreal, width);
+    QFETCH(qreal, zoom);
+    Canvas canvas{QString()};
+    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
+    canvas.widget->editor().setPageSettings(0, QSizeF(width, 2000), QInkDoc::yellow, QInkDoc::PageBackground());
+    QInkDoc::Stroke dot;
+    dot.points = QPolygonF({QPointF(140, 400), QPointF(160, 400)});
+    dot.pressures = {1.0, 1.0};
+    dot.penWidth = 20;
+    dot.color = QInkDoc::black;
+    canvas.page(0).appendElement(dot.clone());
+    canvas.widget->zoomTo(zoom);
+    canvas.area.horizontalScrollBar()->setValue(37);
+    canvas.area.verticalScrollBar()->setValue(301);
+    canvas.widget->updateAllPageBuffers(true);
+
+    const QPointF onCanvas = canvas.widget->pageLayout().toCanvas(QPointF(150, 400), 0);
+    const QPointF inView = canvas.widget->toView(onCanvas);
+    QCOMPARE(canvas.widget->fromView(inView), onCanvas);
+    QCOMPARE(canvas.widget->fromGlobal(canvas.widget->toGlobal(onCanvas)), onCanvas);
+    QCOMPARE(canvas.widget->toGlobal(onCanvas), canvas.area.viewport()->mapToGlobal(inView));
+    QCOMPARE(QPointF(canvas.widget->canvasRect().topLeft()), canvas.widget->toView(QPointF(0, 0)));
+    QCOMPARE(canvas.widget->canvasRect().size(), canvas.widget->pageLayout().canvasSize());
+
+    QVERIFY(canvas.area.viewport()->rect().contains(inView.toPoint()));
+    const QImage view = viewImage(canvas);
+    QCOMPARE(QColor(pixelAt(view, inView)).lightness(), 0);
+    QCOMPARE(QColor(pixelAt(view, inView + QPointF(0, 15) * zoom)), QInkDoc::yellow);
+}
+
 void TestCommands::pagesLieOnADeskWithAShadow_data()
 {
     // Breeze's window colours: the desk is darker than a light one, lighter than a dark one.
@@ -1928,7 +1975,7 @@ void TestCommands::pagesLieOnADeskWithAShadow()
     canvas.widget->zoomTo(0.5); // A4 pages 298 wide, 421 high, in an 800 wide view
     const QImage image = viewImage(canvas);
     const auto inView = [&canvas](QPointF onCanvas) {
-        return QPointF(canvas.widget->mapTo(canvas.area.viewport(), onCanvas.toPoint()));
+        return canvas.widget->toView(onCanvas.toPoint());
     };
     const auto darkness = [](QRgb rgb) {
         return 255 * 3 - qRed(rgb) - qGreen(rgb) - qBlue(rgb);
@@ -1964,7 +2011,7 @@ void TestCommands::theDeskIsNotPaintedUnderPages()
         viewport->render(&image, QPoint(), QRegion(), QWidget::RenderFlags());
         return image;
     };
-    const QPoint page = canvas.widget->mapTo(viewport, QPoint(0, 0));
+    const QPoint page = canvas.widget->canvasRect().topLeft();
     QImage desk = deskAlone();
     QCOMPARE(desk.pixel(page + QPoint(150, 200)), untouched);
     QCOMPARE(desk.pixel(page + QPoint(3, 3)), untouched);
@@ -2047,7 +2094,7 @@ void TestCommands::viewCentredOnThePages()
     QWidget *viewport = canvas.area.viewport();
     const auto firstPageInView = [&canvas, viewport] {
         const QRectF onCanvas(canvas.widget->pageLayout().pageLeft(0), 0, canvas.page(0).pixelWidth(canvas.widget->zoom()), 10);
-        return QRectF(canvas.widget->mapTo(viewport, onCanvas.topLeft().toPoint()), onCanvas.size());
+        return QRectF(canvas.widget->toView(onCanvas.topLeft().toPoint()), onCanvas.size());
     };
     const auto centred = [&] {
         const QRectF page = firstPageInView();
@@ -2087,15 +2134,14 @@ void TestCommands::rulerShowsOverTheDeskBesideThePage()
     canvas.area.setAlignment(Qt::AlignHCenter);
     canvas.widget->zoomTo(0.5); // a page 298 pixels wide, in a view 800 wide
     QCoreApplication::processEvents();
-    QVERIFY(canvas.widget->x() > 150);
+    QVERIFY(canvas.widget->canvasRect().x() > 150);
     canvas.widget->setRulerShown(true);
     canvas.widget->setRulerPlace({0, QPointF(0.0, 200.0), 0.0}); // its middle on the page's left edge
-    QWidget *viewport = canvas.area.viewport();
     // Its left half, 105 mm long and 25 mm across at half size, all on the desk.
     const qreal mm = 0.5 * 72.0 / 25.4;
-    const QPointF middle = canvas.widget->mapTo(viewport, canvas.widget->ruler().centre);
+    const QPointF middle = canvas.widget->toView(canvas.widget->ruler().centre);
     const QRectF onDesk(middle + QPointF(-100.0 * mm, -12.5 * mm), middle + QPointF(-5.0 * mm, 12.5 * mm));
-    QVERIFY(!onDesk.intersects(canvas.widget->geometry()));
+    QVERIFY(!onDesk.intersects(canvas.widget->canvasRect()));
 
     const QImage shown = viewImage(canvas);
     canvas.widget->setRulerShown(false);
@@ -2149,7 +2195,7 @@ QWidget *rulerLayer(Canvas &canvas)
 bool rulerShowsWhereItLies(Canvas &canvas)
 {
     const QWidget *layer = rulerLayer(canvas);
-    const QRect expected = canvas.widget->rulerRect().translated(canvas.widget->pos());
+    const QRect expected = canvas.widget->rulerRect().translated(canvas.widget->canvasRect().topLeft());
     if (!layer || !layer->isVisible() || layer->geometry() != expected) {
         qWarning() << "layer" << (layer ? layer->geometry() : QRect()) << "ruler" << expected;
         return false;
@@ -2350,7 +2396,7 @@ void TestCommands::textEditorShowsTextColors()
     canvas.page().setBackgroundColor(QColor(255, 250, 220));
     canvas.widget->setPenColor(QInkDoc::red);
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(120, 120)).toPoint());
 
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit);
@@ -2721,14 +2767,14 @@ void TestCommands::polygonShowsBetweenTaps()
     PolygonCanvas canvas;
     canvas.tap({100, 300});
     canvas.tap({300, 300});
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     const qreal scale = image.devicePixelRatio();
     const QColor page = canvas.page(0).backgroundColor();
     QVERIFY(image.pixelColor((QPointF(200, 300) * scale).toPoint()) != page); // the first edge
     QCOMPARE(image.pixelColor((QPointF(200, 320) * scale).toPoint()), page); // beside it
     canvas.widget->setCurrentTool(Widget::Tool::PEN);
     // Ended, it is a stroke on the page, shown as the others are.
-    QVERIFY(canvas.widget->grab().toImage().pixelColor((QPointF(200, 300) * scale).toPoint()) != page);
+    QVERIFY(pictureOfAll(*canvas.widget).pixelColor((QPointF(200, 300) * scale).toPoint()) != page);
 }
 
 void TestCommands::polygonOnAnotherPageStartsAgain()
@@ -2820,7 +2866,7 @@ void TestCommands::otherPagesStayVisibleWhileDrawing()
     canvas.pen(QEvent::MouseMove, {100, 830});
     canvas.pen(QEvent::MouseMove, {100, 900});
     QCOMPARE(canvas.widget->currentState(), State::DRAWING);
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {100, 900});
 
     const qreal scale = image.devicePixelRatio(); // the image has device pixels
@@ -3107,8 +3153,8 @@ void TestCommands::savingEndsTextEditing()
     const QPointF onText = widget->pageLayout().toCanvas(widget->editor().document().pages[0].elements().at(0)->boundingRect().center(), 0);
     for (QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
         QMouseEvent event(type,
-                          onText,
-                          widget->mapToGlobal(onText),
+                          onWidget(*widget, onText),
+                          widget->toGlobal(onText),
                           Qt::LeftButton,
                           type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
                           Qt::NoModifier);
@@ -3399,10 +3445,10 @@ void TestCommands::dropWaitsForTextEditing()
     picture.fill(Qt::red);
     QMimeData mimeData;
     mimeData.setImageData(picture);
-    const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+    const auto enter = dragEnter(onWidget(*canvas.widget, QPointF(300, 300)), &mimeData);
     QApplication::sendEvent(canvas.widget, enter.get());
     QVERIFY(!enter->isAccepted());
-    QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+    QDropEvent drop(onWidget(*canvas.widget, QPointF(300, 300)), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(canvas.widget, &drop);
     QCOMPARE(canvas.widget->currentState(), State::TEXTING);
     QVERIFY(!canvas.widget->editor().isSelectionShown());
@@ -3429,9 +3475,9 @@ void TestCommands::droppedPhotoLiesUpright()
         canvas.widget->zoomTo(1.0);
         QMimeData mimeData;
         mimeData.setUrls({QUrl::fromLocalFile(file)});
-        const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+        const auto enter = dragEnter(onWidget(*canvas.widget, QPointF(300, 300)), &mimeData);
         QApplication::sendEvent(canvas.widget, enter.get());
-        QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QDropEvent drop(onWidget(*canvas.widget, QPointF(300, 300)), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(canvas.widget, &drop);
         return canvas.widget->editor().selection().boundingRect();
     };
@@ -3459,9 +3505,9 @@ void TestCommands::dropOfNoPictureChangesNothing()
 
     QMimeData mimeData;
     mimeData.setUrls({QUrl::fromLocalFile(name)});
-    QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+    QDropEvent drop(onWidget(*w.widget, QPointF(300, 300)), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
     drop.ignore();
-    const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+    const auto enter = dragEnter(onWidget(*w.widget, QPointF(300, 300)), &mimeData);
     QApplication::sendEvent(w.widget, enter.get()); // a drop goes to where the drag is
     QString told;
     const auto answering = answerModals({[&told](QWidget *modal) {
@@ -3501,9 +3547,9 @@ void TestCommands::tooLargePictureIsMadeSmallerAndSaysSo()
         } else {
             QMimeData mimeData;
             mimeData.setUrls({QUrl::fromLocalFile(name)});
-            const auto enter = dragEnter(QPointF(300, 300), &mimeData);
+            const auto enter = dragEnter(onWidget(*w.widget, QPointF(300, 300)), &mimeData);
             QApplication::sendEvent(w.widget, enter.get());
-            QDropEvent drop(QPointF(300, 300), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+            QDropEvent drop(onWidget(*w.widget, QPointF(300, 300)), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(w.widget, &drop);
         }
         QTRY_VERIFY(!told.isEmpty());
@@ -3671,7 +3717,7 @@ void TestCommands::shapePreviewFollowsThePen()
     canvas.pen(QEvent::MouseMove, {300, 400});
     canvas.pen(QEvent::MouseMove, {500, 400});
     QCOMPARE(canvas.widget->currentState(), State::SHAPING);
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {500, 400});
 
     const qreal scale = image.devicePixelRatio(); // the image has device pixels
@@ -3692,7 +3738,7 @@ void TestCommands::filledShapePreviewLeavesNoFillBehind()
     canvas.pen(QEvent::MouseMove, {300, 450});
     canvas.pen(QEvent::MouseMove, {500, 600});
     canvas.pen(QEvent::MouseMove, {200, 400});
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {200, 400});
 
     const qreal scale = image.devicePixelRatio();
@@ -3724,7 +3770,7 @@ void TestCommands::drawingIsSmoothWhileItIsDrawn()
     canvas.pen(QEvent::MouseButtonPress, {100, 300});
     canvas.pen(QEvent::MouseMove, {200, 340});
     canvas.pen(QEvent::MouseMove, {300, 380});
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {300, 380});
 
     const qreal scale = image.devicePixelRatio();
@@ -3750,9 +3796,10 @@ void TestCommands::pagesFillTheirPlace()
     Canvas canvas{QString()};
     canvas.twoPages();
     canvas.page(0).setBackgroundColor(QInkDoc::yellow);
+    canvas.area.verticalScrollBar()->setValue(275); // from above y 300 to below the page's end
     canvas.widget->updateAllPageBuffers(true);
 
-    const QImage image = canvas.widget->grab().toImage();
+    const QImage image = pictureOfAll(*canvas.widget);
     const qreal scale = image.devicePixelRatio();
     QCOMPARE(image.pixelColor((QPointF(593, 300) * scale).toPoint()), QInkDoc::yellow); // right edge
     QCOMPARE(image.pixelColor((QPointF(300, 840) * scale).toPoint()), QInkDoc::yellow); // bottom edge
@@ -3785,7 +3832,7 @@ void TestCommands::quickMenuIsPopupAtPen()
     QVERIFY(canvas);
 
     const QPoint pen(300, 350); // far enough from the screen's edges for the whole menu
-    QTest::mousePress(canvas, Qt::RightButton, {}, pen);
+    QTest::mousePress(canvas, Qt::RightButton, {}, onWidget(*canvas, pen).toPoint());
     auto menu = window.findChild<QuickMenu *>();
     QVERIFY(menu);
     QVERIFY(menu->isVisible());
@@ -3795,7 +3842,7 @@ void TestCommands::quickMenuIsPopupAtPen()
     // height has its center on a half pixel.
     auto penButton = menu->findChild<QToolButton *>(QStringLiteral("penButton"));
     QVERIFY(penButton);
-    const QPointF offset = QPointF(penButton->mapToGlobal(QPoint(0, 0))) + QRectF(penButton->rect()).center() - QPointF(canvas->mapToGlobal(pen));
+    const QPointF offset = QPointF(penButton->mapToGlobal(QPoint(0, 0))) + QRectF(penButton->rect()).center() - QPointF(canvas->toGlobal(pen).toPoint());
     QVERIFY2(qAbs(offset.x()) <= 0.5 && qAbs(offset.y()) <= 0.5, qPrintable(QStringLiteral("Pen button is %1,%2 off the pen").arg(offset.x()).arg(offset.y())));
     QVERIFY(!canvas->inputEnabled());
 
@@ -3829,7 +3876,7 @@ void TestCommands::quickMenuIsWholeOnTheScreen()
     auto *canvas = window.findChild<Widget *>();
     // A press there needs no canvas under it: the menu is asked for at the point.
     const QPoint corner(right ? screen.right() - 5 : screen.left() + 5, bottom ? screen.bottom() - 5 : screen.top() + 5);
-    emit canvas->quickmenu(canvas->mapFromGlobal(corner));
+    emit canvas->quickmenu(canvas->fromGlobal(corner));
     auto *menu = window.findChild<QuickMenu *>();
     QVERIFY(menu && menu->isVisible());
     const QRect shown = menu->frameGeometry();
@@ -4412,7 +4459,7 @@ void TestCommands::titleMarkFollowsTextBeingTyped()
     Window w;
     QVERIFY(!w.window.isWindowModified());
     w.window.setTool(Widget::Tool::TEXT);
-    QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(w.widget, Qt::LeftButton, {}, onWidget(*w.widget, QPoint(120, 120)).toPoint());
     auto *edit = w.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
     QTest::keyClicks(edit, QStringLiteral("notes"));
@@ -4747,7 +4794,7 @@ void TestCommands::thumbnailsDrawnOnlyInSightAndWhenIdle()
     // A change while the pen is down on the canvas waits for it to lift.
     w.canvas->setCurrentTool(Widget::Tool::PEN);
     const QPointF onPage(100, 100);
-    QMouseEvent press(QEvent::MouseButtonPress, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent press(QEvent::MouseButtonPress, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &press);
     QVERIFY(w.canvas->gestureUnderway());
     QInkDoc::Stroke stroke;
@@ -4758,7 +4805,7 @@ void TestCommands::thumbnailsDrawnOnlyInSightAndWhenIdle()
     QVERIFY(!w.list->isThumbnailCurrent(0));
     QTest::qWait(PageList::RefreshDelay * 2);
     QVERIFY(!w.list->isThumbnailCurrent(0));
-    QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &release);
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
 }
@@ -4818,7 +4865,7 @@ void TestCommands::thumbnailsWaitWhileWritingText()
     w.canvas->scrollDocumentToPageNum(0);
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
     w.canvas->setCurrentTool(Widget::Tool::TEXT);
-    QTest::mouseClick(w.canvas, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(w.canvas, Qt::LeftButton, {}, onWidget(*w.canvas, QPoint(120, 120)).toPoint());
     QCOMPARE(w.canvas->currentState(), Widget::State::TEXTING);
     w.canvas->editor().undoStack().push(strokeOn(w.canvas, 0));
     QTest::qWait(PageList::RefreshDelay * 2);
@@ -4836,11 +4883,11 @@ void TestCommands::changeWhileBusyStartsNoTimer()
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
     w.canvas->setCurrentTool(Widget::Tool::PEN);
     const QPointF onPage(100, 100);
-    QMouseEvent press(QEvent::MouseButtonPress, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent press(QEvent::MouseButtonPress, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &press);
     w.canvas->editor().undoStack().push(strokeOn(w.canvas, 0));
     QVERIFY(!w.list->refreshScheduled());
-    QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &release);
     QVERIFY(w.list->refreshScheduled());
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
@@ -4901,7 +4948,7 @@ void TestCommands::thumbnailsWaitForAStrokeBegunBeforeTheyWereDue()
     const auto pen = [&w](QEvent::Type type, QPointF pos) {
         const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
         const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
-        QMouseEvent event(type, pos, w.canvas->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+        QMouseEvent event(type, onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), button, buttons, Qt::NoModifier);
         QApplication::sendEvent(w.canvas, &event);
     };
     pen(QEvent::MouseButtonPress, {100, 100});
@@ -5171,13 +5218,13 @@ void TestCommands::savedThumbnailsWaitWhileTheCanvasIsBusy()
     SavedWindow w;
     w.canvas->setCurrentTool(Widget::Tool::PEN);
     const QPointF onPage(100, 100);
-    QMouseEvent press(QEvent::MouseButtonPress, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QMouseEvent press(QEvent::MouseButtonPress, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &press);
     QVERIFY(w.canvas->busy());
     const QString id = *w.store.add(savedStroke(Qt::red));
     QTest::qWait(100);
     QVERIFY(!w.list->isThumbnailDrawn(id));
-    QMouseEvent release(QEvent::MouseButtonRelease, onPage, w.canvas->mapToGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &release);
     QTRY_VERIFY(w.list->isThumbnailDrawn(id));
 }
@@ -5188,7 +5235,7 @@ void TestCommands::savedItemDroppedWhileWritingTextLands()
     w.canvas->zoomTo(1.0);
     w.canvas->scrollDocumentToPageNum(0);
     w.canvas->setCurrentTool(Widget::Tool::TEXT);
-    QTest::mouseClick(w.canvas, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(w.canvas, Qt::LeftButton, {}, onWidget(*w.canvas, QPoint(120, 120)).toPoint());
     QCOMPARE(w.canvas->currentState(), Widget::State::TEXTING);
     w.canvas->pasteSelectionAt(savedStroke(Qt::red), QPointF(300, 300));
     QVERIFY(w.canvas->editor().isSelectionShown());
@@ -5312,7 +5359,7 @@ void TestCommands::snapshotHasTextBeingTyped()
 {
     Canvas canvas{QString()};
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(120, 120)).toPoint());
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
     QTest::keyClicks(edit, QStringLiteral("hi"));
@@ -5338,7 +5385,7 @@ void TestCommands::snapshotOfExistingTextBeingEdited()
     canvas.page().appendElement(strokeAt(300, 300)); // drawn after it: over it in a copy too
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
     const QPointF onText = canvas.widget->pageLayout().toCanvas(canvas.page().elements().at(0)->boundingRect().center(), 0);
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onText.toPoint());
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, onText).toPoint());
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
     QCOMPARE(canvas.page().elements().size(), size_t(1)); // off the page while it is edited
@@ -5420,7 +5467,7 @@ void TestCommands::typingIsProtected()
     const QString folder = emptyRecoveryFolder();
     Window w;
     w.window.setTool(Widget::Tool::TEXT);
-    QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(w.widget, Qt::LeftButton, {}, onWidget(*w.widget, QPoint(120, 120)).toPoint());
     auto edit = w.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
     QTest::keyClicks(edit, QStringLiteral("hi"));
@@ -5922,7 +5969,7 @@ void TestCommands::typingAcrossIdleIsProtected()
     const QString folder = emptyRecoveryFolder();
     Window w;
     w.window.setTool(Widget::Tool::TEXT);
-    QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(w.widget, Qt::LeftButton, {}, onWidget(*w.widget, QPoint(120, 120)).toPoint());
     auto edit = w.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
     QTest::keyClicks(edit, QStringLiteral("ab"));
@@ -5952,7 +5999,7 @@ void TestCommands::pastedControlCharactersDoNotStopSaving()
     QGuiApplication::clipboard()->setText(QStringLiteral("first line\vsecond\x01 line"));
     if (intoTheTextBox) {
         w.window.setTool(Widget::Tool::TEXT);
-        QTest::mouseClick(w.widget, Qt::LeftButton, {}, QPoint(120, 120));
+        QTest::mouseClick(w.widget, Qt::LeftButton, {}, onWidget(*w.widget, QPoint(120, 120)).toPoint());
         auto edit = w.widget->findChild<QPlainTextEdit *>();
         QVERIFY(edit && edit->isVisible());
         edit->paste();
@@ -7472,6 +7519,8 @@ void TestCommands::pageTooLargeForItsPictureIsWrittenOn()
     canvas.widget->editor().setPageSettings(0, QSizeF(14400, 1200), Qt::white, QInkDoc::PageBackground());
     canvas.widget->setMaxZoom(10.0);
     canvas.widget->zoomTo(3.0);
+    canvas.area.horizontalScrollBar()->setValue(0); // the page's corner in view
+    canvas.area.verticalScrollBar()->setValue(0);
     canvas.widget->setCurrentTool(Widget::Tool::PEN);
     canvas.widget->setPenColor(Qt::black);
     canvas.widget->setPenWidth(4.0);
@@ -7485,7 +7534,7 @@ void TestCommands::pageTooLargeForItsPictureIsWrittenOn()
     QVERIFY(renderer.pictureZoom(0) < 0.9 * canvas.widget->zoom());
 
     const auto inkAt = [&](QPoint at) {
-        const QImage image = canvas.widget->grab(QRect(at - QPoint(10, 10), QSize(21, 21))).toImage();
+        const QImage image = pictureOf(*canvas.widget, QRect(at - QPoint(10, 10), QSize(21, 21)));
         return image.pixelColor(image.width() / 2, image.height() / 2).lightness() < 100;
     };
     canvas.pen(QEvent::MouseButtonPress, QPointF(100, 300));
@@ -7494,9 +7543,9 @@ void TestCommands::pageTooLargeForItsPictureIsWrittenOn()
     QVERIFY(!inkAt(QPoint(300, 330)));
     // The small areas repainted around the pen fit what is beside them: no seams.
     const QRect large(250, 280, 100, 40);
-    const QImage whole = canvas.widget->grab(large).toImage();
+    const QImage whole = pictureOf(*canvas.widget, large);
     for (int y = 290; y < 310; ++y) {
-        const QImage small = canvas.widget->grab(QRect(290, y, 21, 5)).toImage();
+        const QImage small = pictureOf(*canvas.widget, QRect(290, y, 21, 5));
         QCOMPARE(small, whole.copy(QRect(QPoint(290, y) - large.topLeft(), QSize(21, 5))));
     }
     canvas.pen(QEvent::MouseButtonRelease, QPointF(500, 300));
@@ -7599,18 +7648,18 @@ void TestCommands::wordStillComposedGoesOnThePage()
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit);
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(200, 200));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(200, 200)).toPoint());
     QTest::keyClicks(edit, QStringLiteral("hello !"));
     QTest::keyClick(edit, Qt::Key_Left);
     QInputMethodEvent compose(QStringLiteral("world"), {});
     QApplication::sendEvent(edit, &compose);
     QCOMPARE(edit->toPlainText(), QStringLiteral("hello !")); // not in the text yet
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(500, 500));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(500, 500)).toPoint());
     QCOMPARE(canvas.page().elements().size(), size_t(1));
     QCOMPARE(dynamic_cast<const QInkDoc::Text *>(canvas.page().elements().at(0).get())->m_text, QStringLiteral("hello world!"));
 
     // The only word, ended by another tool. Nothing of the first text comes along.
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(200, 400));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(200, 400)).toPoint());
     QApplication::sendEvent(edit, &compose);
     canvas.widget->setCurrentTool(Widget::Tool::PEN);
     QCOMPARE(canvas.page().elements().size(), size_t(2));
@@ -7632,7 +7681,7 @@ void TestCommands::blankTextIsNotAdded()
     QFETCH(QString, typed);
     Canvas canvas{QString()};
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(200, 200));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(200, 200)).toPoint());
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit && edit->isVisible());
     edit->insertPlainText(typed);
@@ -7658,7 +7707,7 @@ void TestCommands::textEditedToBlankIsRemoved()
     const auto open = [&] {
         canvas.widget->setCurrentTool(Widget::Tool::TEXT);
         const QPointF onText = canvas.widget->pageLayout().toCanvas(canvas.page().elements().at(0)->boundingRect().center(), 0);
-        QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onText.toPoint());
+        QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, onText).toPoint());
     };
     open();
     QCOMPARE(edit->toPlainText(), QStringLiteral("Hello"));
@@ -7802,7 +7851,7 @@ void TestCommands::textEditorMatchesThePage()
     font.setPointSizeF(24);
     canvas.widget->setPenFont(font);
     canvas.widget->setCurrentTool(Widget::Tool::TEXT);
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(120, 120));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(120, 120)).toPoint());
 
     auto edit = canvas.widget->findChild<QPlainTextEdit *>();
     QVERIFY(edit);
@@ -7815,7 +7864,7 @@ void TestCommands::textEditorMatchesThePage()
 
     // The editor's top is where the text's top will be on the page: half the text's size above the pen.
     QTest::keyClicks(edit, QStringLiteral("Hi"));
-    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, QPoint(300, 400));
+    QTest::mouseClick(canvas.widget, Qt::LeftButton, {}, onWidget(*canvas.widget, QPoint(300, 400)).toPoint());
     QCOMPARE(canvas.page().elements().size(), size_t(1));
     auto text = dynamic_cast<const QInkDoc::Text *>(canvas.page().elements().at(0).get());
     QVERIFY(text);

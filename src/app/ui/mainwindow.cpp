@@ -1984,7 +1984,7 @@ void MainWindow::quickmenu(QPointF pos)
     quickMenu->ensurePolished();
     quickMenu->layout()->activate();
     // Its contents, not its frame (popups have none, but a platform could add one).
-    const QPoint pen = m_mainWidget->mapToGlobal(pos.toPoint());
+    const QPoint pen = m_mainWidget->toGlobal(pos.toPoint()).toPoint();
     QRect menu(pen - quickMenu->anchor(), quickMenu->size());
     // Whole on the screen: a Wayland compositor sees to that itself, and only it knows where the
     // window is; elsewhere a popup shows where it is put.
@@ -2816,7 +2816,7 @@ void MainWindow::savedDropped(const QString &id, QPoint globalPos)
     const Snippet *snippet = m_store.find(id);
     QWidget *view = m_scrollArea->viewport();
     if (snippet && view->rect().contains(view->mapFromGlobal(globalPos))) {
-        m_mainWidget->pasteSelectionAt(snippet->elements, m_mainWidget->mapFromGlobal(QPointF(globalPos)));
+        m_mainWidget->pasteSelectionAt(snippet->elements, m_mainWidget->fromGlobal(QPointF(globalPos)));
     }
 }
 

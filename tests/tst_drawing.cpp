@@ -10,6 +10,7 @@
 #include "app/canvas/widget.h"
 #include "app/panels/pagelist.h"
 #include "app/panels/sidepanel.h"
+#include "canvasview.h"
 #include "core/editing/commands.h"
 #include "core/editing/editor.h"
 #include "core/model/document.h"
@@ -455,12 +456,12 @@ struct Canvas {
     {
         const Qt::MouseButton changed = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
         const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(Qt::LeftButton);
-        QMouseEvent event(type, pos, widget->mapToGlobal(pos), changed, buttons, Qt::NoModifier);
+        QMouseEvent event(type, onWidget(*widget, pos), widget->toGlobal(pos), changed, buttons, Qt::NoModifier);
         QApplication::sendEvent(widget, &event);
     }
     QPointF middleOfView() const
     {
-        return widget->mapFrom(area.viewport(), QPointF(area.viewport()->rect().center()));
+        return widget->fromView(QPointF(area.viewport()->rect().center()));
     }
     void scrollTo(size_t pageNum, int below = 0)
     {
@@ -1951,7 +1952,7 @@ void TestDrawing::inkStaysPutWhileDrawing()
     // An odd way from the window's corner: between two pixels at 125 %, 150 % and 175 %.
     canvas.area.horizontalScrollBar()->setValue(57);
     canvas.area.verticalScrollBar()->setValue(87);
-    const QPoint corner = canvas.widget->mapTo(&canvas.area, QPoint(0, 0));
+    const QPoint corner = canvas.area.viewport()->mapToParent(canvas.widget->canvasRect().topLeft());
     canvas.area.horizontalScrollBar()->setValue(57 + (corner.x() % 2 == 0 ? 1 : 0));
     canvas.area.verticalScrollBar()->setValue(87 + (corner.y() % 2 == 0 ? 1 : 0));
     canvas.widget->updateAllPageBuffers();
@@ -2028,7 +2029,8 @@ void TestDrawing::penRepaintsAllItPaints()
                                      3);
     const auto tablet = [&](QEvent::Type type, QPointF pos) {
         const Qt::MouseButton changed = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
-        QTabletEvent event(type, &pen, pos, canvas.widget->mapToGlobal(pos), pressure, 0, 0, 0, 0, 0, Qt::NoModifier, changed, Qt::LeftButton);
+        QTabletEvent
+            event(type, &pen, onWidget(*canvas.widget, pos), canvas.widget->toGlobal(pos), pressure, 0, 0, 0, 0, 0, Qt::NoModifier, changed, Qt::LeftButton);
         QApplication::sendEvent(canvas.widget, &event);
     };
     // At zoom 1 the page's right edge is within reach.

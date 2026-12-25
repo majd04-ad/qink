@@ -43,10 +43,11 @@ TextTool::TextTool(ToolHost &host, QWidget *canvas)
         // The editor grows with its text.
         QFontMetrics fm(m_edit->font());
         QRectF textRect = fm.boundingRect(QRect(), Qt::AlignLeft, m_edit->toPlainText());
-        QRectF geometry = m_edit->geometry();
-        geometry.setWidth(textRect.width() + 5 * m_host.zoom());
-        geometry.setHeight(textRect.height() + 5 * m_host.zoom());
-        m_edit->setGeometry(geometry.toRect());
+        QRectF place = m_place;
+        place.setWidth(textRect.width() + 5 * m_host.zoom());
+        place.setHeight(textRect.height() + 5 * m_host.zoom());
+        m_place = place.toRect();
+        placeEditor();
         m_text.m_text = QInkDoc::XmlText::cleaned(m_edit->toPlainText());
         m_host.editedTextChanged();
     });
@@ -101,6 +102,12 @@ void TextTool::release(const ToolEvent &event)
     startNew(event.pos);
 }
 
+void TextTool::placeEditor()
+{
+    m_edit->setGeometry(QRect(m_host.toEditorPlace(m_place.topLeft()), m_place.size()));
+    m_place.setSize(m_edit->size()); // no smaller than its style lets it be
+}
+
 void TextTool::startNew(QPointF mousePos)
 {
     m_host.setInputEnabled(false);
@@ -122,7 +129,8 @@ void TextTool::startNew(QPointF mousePos)
     m_text.m_font = style.font;
 
     QFont font = editorFont(style.font);
-    m_edit->setGeometry(static_cast<int>(mousePos.x()), static_cast<int>(mousePos.y() - style.font.pointSizeF() * zoom / 2.0), 100, 100);
+    m_place = QRect(static_cast<int>(mousePos.x()), static_cast<int>(mousePos.y() - style.font.pointSizeF() * zoom / 2.0), 100, 100);
+    placeEditor();
     qCDebug(lcUi) << "Text editor font" << font << "word spacing" << font.wordSpacing() << "letter spacing" << font.letterSpacing();
     m_edit->setFont(font);
     styleEditor(pageNum);
@@ -220,7 +228,7 @@ bool TextTool::hasUnsavedText() const
 
 bool TextTool::editorContains(QPointF canvasPos) const
 {
-    return m_edit->isVisible() && QRectF(m_edit->geometry()).contains(canvasPos);
+    return m_edit->isVisible() && QRectF(m_place).contains(canvasPos);
 }
 
 void TextTool::startEditing(QPointF mousePos, size_t index)
@@ -245,7 +253,8 @@ void TextTool::startEditing(QPointF mousePos, size_t index)
 
     mousePos = m_host.pageLayout().toCanvas(QPointF(m_text.m_transform.m31(), m_text.m_transform.m32()), pageNum);
 
-    m_edit->setGeometry(static_cast<int>(mousePos.x()), static_cast<int>(mousePos.y()), 100, 100);
+    m_place = QRect(static_cast<int>(mousePos.x()), static_cast<int>(mousePos.y()), 100, 100);
+    placeEditor();
     m_edit->setFont(editorFont(m_text.m_font));
     styleEditor(pageNum);
     m_edit->setPlainText(m_text.m_text);
