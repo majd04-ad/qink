@@ -1,7 +1,8 @@
 # 41. Exports on a thread, faster
 
 - Status: Accepted; how a file is written in place changed with
-  [ADR 0049](0049-writing-in-place.md)
+  [ADR 0049](0049-writing-in-place.md), and a `.xopp` is written as it is
+  made since [ADR 0051](0051-files-written-as-they-are-made.md)
 - Date: 2026-12-16
 
 ## Context

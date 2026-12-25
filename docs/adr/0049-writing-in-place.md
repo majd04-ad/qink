@@ -1,6 +1,7 @@
 # 49. Writing a file in place without losing it
 
-- Status: Accepted
+- Status: Accepted; the new content of a save lies in a file of the recovery
+  folder first since [ADR 0051](0051-files-written-as-they-are-made.md)
 - Date: 2026-12-24
 
 ## Context

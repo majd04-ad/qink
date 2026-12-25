@@ -47,6 +47,7 @@
 #include <QTest>
 #include <QThread>
 #include <QThreadPool>
+#include <QtEndian>
 
 #include <poppler-qt6.h>
 #include <qpdf/Buffer.hh>
@@ -305,7 +306,10 @@ private Q_SLOTS:
     void gzipKeepsEmptyDataEmpty();
     void gzipRejectsInvalidData();
     void gzipStopsAtTheSizeLimit();
-    void gzipCompressReportsAndStops();
+    void gzipDeviceWritesWhatGzipCompressDoes_data();
+    void gzipDeviceWritesWhatGzipCompressDoes();
+    void gzipDeviceSaysAFailedWrite();
+    void gzipDeviceTakesMoreThan4GiB();
     void containerRoundTrip();
     void containerLayout();
     void containerDeflatesAtNormalLevel();
@@ -1767,29 +1771,107 @@ void TestFileFormat::gzipKeepsEmptyDataEmpty()
 
 // Compressing reports how far it has come, rising, and stops when told to; it writes the same
 // bytes as compressing at once.
-void TestFileFormat::gzipCompressReportsAndStops()
+namespace
 {
+
+// A device whose writes fail as a failed allocation does, or as a full disk, past a number of bytes.
+class FailingDevice : public QBuffer
+{
+public:
+    FailingDevice(qint64 room, bool throws)
+        : m_room(room)
+        , m_throws(throws)
+    {
+        open(QIODevice::WriteOnly);
+    }
+
+protected:
+    qint64 writeData(const char *data, qint64 size) override
+    {
+        if (pos() + size <= m_room) {
+            return QBuffer::writeData(data, size);
+        }
+        if (m_throws) {
+            throw std::bad_alloc();
+        }
+        return -1;
+    }
+
+private:
+    qint64 m_room;
+    bool m_throws;
+};
+
+}
+
+void TestFileFormat::gzipDeviceWritesWhatGzipCompressDoes_data()
+{
+    QTest::addColumn<int>("size");
+    for (const int size : {1, 32'767, 32'768, 32'769, 1'000'000}) {
+        QTest::addRow("%d", size) << size;
+    }
+}
+
+// Whatever the pieces it is given, the same bytes come out: exported files stay as they were.
+void TestFileFormat::gzipDeviceWritesWhatGzipCompressDoes()
+{
+    QFETCH(int, size);
     QByteArray data;
     std::mt19937 random(7);
-    for (int i = 0; i < 3'000'000; ++i) {
+    for (int i = 0; i < size; ++i) {
         data.append(char('a' + random() % 20));
     }
-    QList<qreal> done;
-    const QByteArray compressed = QInkDoc::gzipCompress(data, [&done](qreal fraction) {
-        done.append(fraction);
-        return true;
-    });
-    QCOMPARE(compressed, QInkDoc::gzipCompress(data));
-    QVERIFY(done.size() >= 2);
-    for (qsizetype i = 1; i < done.size(); ++i) {
-        QVERIFY(done.at(i) > done.at(i - 1));
+    QBuffer out;
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    QInkDoc::GzipDevice device(out);
+    for (qsizetype taken = 0; taken < data.size();) {
+        const QByteArray piece = data.mid(taken, qsizetype(random() % 50'000 + 1));
+        QCOMPARE(device.write(piece), qint64(piece.size()));
+        taken += piece.size();
+        QCOMPARE(device.bytesIn(), qint64(taken));
     }
-    QVERIFY(done.last() <= 1.0);
-    int calls = 0;
-    QVERIFY(QInkDoc::gzipCompress(data, [&calls](qreal) {
-                return ++calls < 2;
-            }).isEmpty());
-    QCOMPARE(calls, 2);
+    QVERIFY(device.finish());
+    QCOMPARE(device.bytesIn(), qint64(size));
+    QVERIFY(out.data() == QInkDoc::gzipCompress(data));
+    QVERIFY(QInkDoc::gzipDecompress(out.data()) == data);
+}
+
+// Once a write has failed, all after it do, and so does the end.
+void TestFileFormat::gzipDeviceSaysAFailedWrite()
+{
+    FailingDevice full(50'000, false);
+    QInkDoc::GzipDevice device(full);
+    std::mt19937 random(7);
+    bool failed = false;
+    for (int i = 0; i < 100; ++i) {
+        QByteArray piece;
+        for (int byte = 0; byte < 10'000; ++byte) {
+            piece.append(char(random() % 256));
+        }
+        const bool written = device.write(piece) == piece.size();
+        QVERIFY(!failed || !written);
+        failed = failed || !written;
+    }
+    QVERIFY(failed);
+    QVERIFY(!device.finish());
+}
+
+// zlib counts what it is given in one piece in 32 bits: a .xopp of more used to fail.
+void TestFileFormat::gzipDeviceTakesMoreThan4GiB()
+{
+    QBuffer out;
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    QInkDoc::GzipDevice device(out);
+    const QByteArray block(1024 * 1024, '\0');
+    constexpr int Blocks = 4100;
+    for (int i = 0; i < Blocks; ++i) {
+        QCOMPARE(device.write(block), qint64(block.size()));
+    }
+    QVERIFY(device.finish());
+    QCOMPARE(device.bytesIn(), qint64(Blocks) * block.size());
+    // The size gzip keeps at its end, in 32 bits.
+    const QByteArray end = out.data().last(4);
+    QCOMPARE(qFromLittleEndian<quint32>(end.constData()), quint32(qint64(Blocks) * block.size()));
 }
 
 void TestFileFormat::gzipStopsAtTheSizeLimit()
@@ -2131,34 +2213,6 @@ std::vector<QInkDoc::Container::Entry> entriesInPieces(std::function<std::option
             {QStringLiteral("document.xml"), {}, true, std::move(next)},
             {QStringLiteral("images/a.png"), QByteArray(5000, 'p'), false}};
 }
-
-// A device whose writes fail as a failed allocation does, or as a full disk, past a number of bytes.
-class FailingDevice : public QBuffer
-{
-public:
-    FailingDevice(qint64 room, bool throws)
-        : m_room(room)
-        , m_throws(throws)
-    {
-        open(QIODevice::WriteOnly);
-    }
-
-protected:
-    qint64 writeData(const char *data, qint64 size) override
-    {
-        if (pos() + size <= m_room) {
-            return QBuffer::writeData(data, size);
-        }
-        if (m_throws) {
-            throw std::bad_alloc();
-        }
-        return -1;
-    }
-
-private:
-    qint64 m_room;
-    bool m_throws;
-};
 
 }
 

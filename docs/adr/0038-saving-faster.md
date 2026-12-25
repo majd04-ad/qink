@@ -1,6 +1,7 @@
 # 38. Saving faster
 
-- Status: Accepted
+- Status: Accepted; the XML and the archive are no longer held whole since
+  [ADR 0051](0051-files-written-as-they-are-made.md)
 - Date: 2026-12-15
 
 ## Context

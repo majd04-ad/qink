@@ -17,6 +17,7 @@
 #include "core/model/text.h"
 #include "version.h"
 
+#include "failedwrites.h"
 #include "pagesummary.h"
 #include "pdffixtures.h"
 
@@ -258,6 +259,7 @@ private Q_SLOTS:
     void exportWritesThePdfBeside();
     void failedExportLeavesThePdfBesideAsItWas();
     void exportCancelledAfterThePdfBesideLeavesNoFile();
+    void exportWithoutRoomLeavesTheFiles();
     void secondPdfExportsAsPictures();
     void importReadsEveryPaper_data();
     void importReadsEveryPaper();
@@ -2067,6 +2069,37 @@ void TestXopp::exportCancelledAfterThePdfBesideLeavesNoFile()
     QVERIFY(kept.open(QIODevice::ReadOnly));
     QCOMPARE(kept.readAll(), QByteArray("the PDF exported before"));
     QVERIFY(!QFileInfo::exists(xopp));
+}
+
+// A disk that fills up while the .xopp is written: the .xopp and the PDF beside it stay as they were.
+void TestXopp::exportWithoutRoomLeavesTheFiles()
+{
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QTemporaryDir dir;
+    writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+    Document doc = documentOn({{openPdf(dir.filePath(QStringLiteral("lecture.pdf"))), 0}});
+    const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
+    const QString beside = xopp + QStringLiteral(".bg.pdf");
+    QVERIFY(PdfFixtures::write(xopp, QByteArray("the export before")));
+    QVERIFY(PdfFixtures::write(beside, QByteArray("the PDF exported before")));
+    XoppLosses losses;
+    bool saved = true;
+    {
+        const FileSizeLimit limit(100);
+        QVERIFY(limit.isSet());
+        saved = QInkDoc::saveXopp(doc, xopp, losses);
+    }
+    QVERIFY(!saved);
+    const auto contentOf = [](const QString &fileName) {
+        QFile file(fileName);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("not readable");
+    };
+    QCOMPARE(contentOf(xopp), QByteArray("the export before"));
+    QCOMPARE(contentOf(beside), QByteArray("the PDF exported before"));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden).size(), 3);
+#endif
 }
 
 // Xournal++ shows one PDF a document: pages of any other go out as pictures under their notes.

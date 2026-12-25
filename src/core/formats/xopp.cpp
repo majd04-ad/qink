@@ -1006,7 +1006,13 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
 
 bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, LoadProgress *progress)
 {
-    QByteArray xml;
+    // Compressed and written beside the file as it is made: pictures repeated in full may make it
+    // many gigabytes.
+    SafeFile file(fileName);
+    if (!file.open()) {
+        return false;
+    }
+    GzipDevice xml(file.device());
     QXmlStreamWriter writer(&xml);
     writer.writeStartDocument(QStringLiteral("1.0"), false);
     writer.writeStartElement(QStringLiteral("xournal"));
@@ -1037,9 +1043,9 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             }
         }
     }
-    // Most of the work: the pages' XML, then compressing it. A cancel stops it, nothing written.
+    // Most of the work: the pages' XML, compressed as it is made. A cancel stops it, nothing written.
     if (progress) {
-        progress->setPart(0.0, 0.8);
+        progress->setPart(0.0, 0.97);
     }
     size_t pageNum = 0;
     for (const Page &page : document.pages) {
@@ -1114,25 +1120,14 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     }
     // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF.
     if (progress) {
-        progress->measured = SizeLimit::Size{xml.size(), attached ? attached->data.size() : 0, written.pixels, document.objectBytes()};
+        progress->measured = SizeLimit::Size{xml.bytesIn(), attached ? attached->data.size() : 0, written.pixels, document.objectBytes()};
         if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop) {
             progress->stoppedForSize = true;
             return false;
         }
     }
-    // Compressed before any file is touched: the longest part after the XML, and cancelled, it
-    // leaves the files as they were.
-    if (progress) {
-        progress->setPart(0.8, 0.97);
-    }
-    const QByteArray compressed = gzipCompress(xml, [progress](qreal done) {
-        if (!progress) {
-            return true;
-        }
-        progress->report(done);
-        return !progress->cancelled();
-    });
-    if (compressed.isEmpty() || (progress && progress->cancelled())) {
+    // Whole before any file is touched: failed or cancelled, it leaves the files as they were.
+    if (!xml.finish() || (progress && progress->cancelled())) {
         return false;
     }
     if (progress) {
@@ -1167,7 +1162,7 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
             return false;
         }
     }
-    if (!writeFileSafely(fileName, compressed)) {
+    if (!file.commit()) {
         putBack();
         return false;
     }

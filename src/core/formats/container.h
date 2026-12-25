@@ -22,7 +22,7 @@
 class QIODevice;
 struct zip;
 
-// ZIP archives in memory, as .qink files are since docversion 6 (ADR 0031): built from named
+// ZIP archives, as .qink files are since docversion 6 (ADR 0031): built from named
 // entries, and read entry by entry with limits, so that a crafted file cannot fill the memory.
 namespace QInkDoc::Container
 {

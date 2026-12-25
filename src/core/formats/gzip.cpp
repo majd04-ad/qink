@@ -5,6 +5,7 @@
 #include "core/formats/gzip.h"
 #include "core/formats/safewrite.h"
 
+#include <QBuffer>
 #include <QFile>
 #include <QScopeGuard>
 
@@ -38,53 +39,92 @@ bool fitsInZlib(const QByteArray &data)
 
 }
 
-QByteArray gzipCompress(const QByteArray &data)
+struct GzipDevice::State {
+    z_stream stream{};
+    bool sound = false;
+    QByteArray chunk; // not yet compressed
+    QIODevice *out = nullptr;
+    qint64 in = 0;
+};
+
+GzipDevice::GzipDevice(QIODevice &out)
+    : m_state(std::make_unique<State>())
 {
-    return gzipCompress(data, {});
+    m_state->out = &out;
+    m_state->sound = deflateInit2(&m_state->stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GzipWindowBits, DefaultMemLevel, Z_DEFAULT_STRATEGY) == Z_OK;
+    m_state->chunk.reserve(ChunkSize);
+    open(QIODevice::WriteOnly | QIODevice::Unbuffered);
 }
 
-QByteArray gzipCompress(const QByteArray &data, const std::function<bool(qreal done)> &keepGoing)
+GzipDevice::~GzipDevice()
 {
-    if (data.isEmpty() || !fitsInZlib(data)) {
-        return {};
-    }
+    deflateEnd(&m_state->stream);
+}
 
-    z_stream stream{};
-    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GzipWindowBits, DefaultMemLevel, Z_DEFAULT_STRATEGY) != Z_OK) {
-        return {};
-    }
-    const auto end = qScopeGuard([&stream] {
-        deflateEnd(&stream);
-    });
+qint64 GzipDevice::bytesIn() const
+{
+    return m_state->in + m_state->chunk.size(); // those not yet compressed too
+}
 
+qint64 GzipDevice::readData(char *, qint64)
+{
+    return -1;
+}
+
+qint64 GzipDevice::writeData(const char *data, qint64 size)
+{
+    if (!m_state->sound) {
+        return -1;
+    }
     // zlib's output depends on how the input is split up. Feeding it ChunkSize bytes at a time,
     // as MrWriter always has, keeps saved files byte-identical to those of earlier versions.
-    QByteArray compressed;
-    std::array<char, ChunkSize> chunk;
-    stream.next_in = zlibInput(data);
-    qsizetype remaining = data.size();
-    int result = Z_OK;
-    // keepGoing is told every this many bytes taken in.
-    constexpr qsizetype TellEvery = 1 << 20;
-    qsizetype told = 0;
-    while (result == Z_OK) {
-        if (stream.avail_in == 0 && remaining > 0) {
-            const qsizetype taken = data.size() - remaining;
-            if (keepGoing && taken - told >= TellEvery) {
-                told = taken;
-                if (!keepGoing(qreal(taken) / qreal(data.size()))) {
-                    return {};
-                }
-            }
-            stream.avail_in = uInt(std::min<qsizetype>(remaining, ChunkSize));
-            remaining -= stream.avail_in;
+    for (qint64 taken = 0; taken < size;) {
+        const qint64 some = std::min<qint64>(size - taken, ChunkSize - m_state->chunk.size());
+        m_state->chunk.append(data + taken, some);
+        taken += some;
+        if (m_state->chunk.size() == ChunkSize && !deflateChunk(false)) {
+            return -1;
         }
-        stream.next_out = reinterpret_cast<Bytef *>(chunk.data());
-        stream.avail_out = uInt(chunk.size());
-        result = deflate(&stream, remaining == 0 ? Z_FINISH : Z_NO_FLUSH);
-        compressed.append(chunk.data(), qsizetype(chunk.size() - stream.avail_out));
     }
-    return result == Z_STREAM_END ? compressed : QByteArray();
+    return size;
+}
+
+bool GzipDevice::deflateChunk(bool last)
+{
+    State &s = *m_state;
+    s.stream.next_in = zlibInput(s.chunk);
+    s.stream.avail_in = uInt(s.chunk.size());
+    s.in += s.chunk.size();
+    std::array<char, ChunkSize> made;
+    int result = Z_OK;
+    do {
+        s.stream.next_out = reinterpret_cast<Bytef *>(made.data());
+        s.stream.avail_out = uInt(made.size());
+        result = s.sound ? deflate(&s.stream, last ? Z_FINISH : Z_NO_FLUSH) : Z_STREAM_ERROR;
+        const qint64 size = qint64(made.size() - s.stream.avail_out);
+        if (size > 0 && s.out->write(made.data(), size) != size) {
+            result = Z_ERRNO;
+        }
+    } while (result == Z_OK && (last || s.stream.avail_in > 0));
+    s.chunk.resize(0); // it keeps its memory
+    s.sound = result == (last ? Z_STREAM_END : Z_OK);
+    return s.sound;
+}
+
+bool GzipDevice::finish()
+{
+    return deflateChunk(true);
+}
+
+QByteArray gzipCompress(const QByteArray &data)
+{
+    if (data.isEmpty()) {
+        return {};
+    }
+    QBuffer compressed;
+    compressed.open(QIODevice::WriteOnly);
+    GzipDevice device(compressed);
+    return device.write(data) == data.size() && device.finish() ? compressed.data() : QByteArray();
 }
 
 std::optional<QByteArray> gzipDecompress(const QByteArray &data, qsizetype maxSize)

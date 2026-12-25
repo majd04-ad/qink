@@ -37,7 +37,8 @@ A `.qink` file is a ZIP archive ([ADR 0031](adr/0031-zip-container.md)):
 - Entries are **stored or deflated**, never encrypted, and their names are UTF-8. An entry packed
   otherwise is not read, whatever the ZIP library at hand could do.
 - An archive has at most **100,000 entries**.
-- An entry unpacks to no more than the size the archive lists for it.
+- An entry unpacks to no more than the size the archive lists for it. The size may be in a ZIP64
+  field, as QInk writes that of `document.xml`, however small it is.
 - QInk names a picture or a PDF by the SHA-256 of its bytes, in lower case hex:
   `images/<hash>.png`, `images/<hash>.jpg`, `pdfs/<hash>.pdf`. The same bytes are one entry, however
   often they are used. A reader does not need the names to be hashes, but they lie in these two
