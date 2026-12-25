@@ -7154,6 +7154,9 @@ void TestCommands::saveInTheCloseQuestionWaits()
     Window w;
     QVERIFY(w.window.loadFile(fileName));
     w.draw(100);
+    // The writer's thread reads the opened file once, for its checksum: Windows deletes no file that
+    // is being read.
+    w.window.autosave().writer().finish();
     // A folder where the file was: nothing can be written over it.
     QVERIFY(QFile::remove(fileName));
     QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("kept.qink")));
