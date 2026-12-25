@@ -29,17 +29,20 @@ goes to the disk.**
 - Where no file can be made beside it, the device lies in the recovery folder,
   and `commit()` writes over the file as ADR 0049 describes. It is not in the
   system's temporary folder, which is memory on many systems; that one is used
-  only if the recovery folder cannot be made. `Recovery::prune` deletes what a
-  crash leaves there.
+  only if the recovery folder cannot be made. While the
+  file is written over, that one is whole and has a name (`in-place.qink.` and
+  six letters): a crash just then leaves it there, beside the recovery copy.
+  `Recovery::prune` deletes it a week later.
 - `Container::write` has libzip ask for an entry's bytes piece by piece
   (`Entry::next`) and write the archive to the device. libzip is C: an
   exception thrown meanwhile is kept, and thrown on once libzip has returned.
 - `GzipDevice` compresses what is written to it and passes it on. The files are
   byte for byte what they were.
 
-How large a document is (ADR 0036) is known once its last page is made: the
-question comes with the XML on the disk, in the file that is not yet the
-document, and before its pictures and PDFs.
+How large a document is (ADR 0036) is looked at as each page is made. It only
+grows, so the question whether to save one this machine could not open comes as
+soon as it is past the limit, and says how much memory it needs at least.
+Saved anyway, it is made again from the start.
 
 ## Consequences
 
@@ -50,9 +53,14 @@ document, and before its pictures and PDFs.
   last moment. A crash meanwhile can leave it there, named as the document with
   six letters after it. QInk does not delete it: outside its own folders it
   does not judge which files are its own.
-- A save in place needs room on the disk of the recovery folder, and a disk
-  full there is noticed before the document is touched. The old content is
+- A save in place needs room for the document twice on the disk of the recovery
+  folder: for the file being made and for the recovery copy. Without room for
+  the first, the save fails with the document untouched, even if the document's
+  own disk has room; the log says which folder was full. Without room for the
+  second, the first is what a crash leaves. The old content is
   still held in memory while it is written over.
+- Pictures pasted since the last save are encoded before anything is written,
+  as they are named by their bytes. A Cancel is heeded between pages there too.
 - `document.xml` has no known size when its entry is begun, so the archive may
   give its sizes in ZIP64 fields. QInk has always read those, as have the
   usual ZIP programs.

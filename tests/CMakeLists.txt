@@ -52,7 +52,7 @@ add_library(qink_pdffixtures STATIC pdffixtures.cpp pdffixtures.h)
 target_link_libraries(qink_pdffixtures PUBLIC Qt6::Core Qt6::Gui PRIVATE qpdf::libqpdf)
 qink_target_defaults(qink_pdffixtures)
 
-qink_add_test(tst_fileformat QInkCore libzip::zip qink_pdffixtures PkgConfig::POPPLER_QT6 qpdf::libqpdf) # libzip to look into the archives it writes, poppler and qpdf into the PDFs
+qink_add_test(tst_fileformat QInkCore libzip::zip qink_pdffixtures PkgConfig::POPPLER_QT6 qpdf::libqpdf ZLIB::ZLIB) # libzip to look into the archives it writes, poppler and qpdf into the PDFs, zlib to compare gzip with
 qink_add_test(tst_qinkformat QInkCore libzip::zip)
 qink_add_test(tst_pictures QInkCore)
 qink_add_test(tst_damagedfiles QInkCore)

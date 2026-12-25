@@ -33,6 +33,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <random>
 
 using QInkDoc::Document;
 using QInkDoc::Stroke;
@@ -260,6 +261,8 @@ private Q_SLOTS:
     void failedExportLeavesThePdfBesideAsItWas();
     void exportCancelledAfterThePdfBesideLeavesNoFile();
     void exportWithoutRoomLeavesTheFiles();
+    void exportWithoutRoomStopsAtOnce();
+    void exportThatCannotReplaceTheFilePutsThePdfBack();
     void secondPdfExportsAsPictures();
     void importReadsEveryPaper_data();
     void importReadsEveryPaper();
@@ -2020,7 +2023,7 @@ void TestXopp::failedExportLeavesThePdfBesideAsItWas()
     const QInkDoc::PdfRef pdf = openPdf(dir.filePath(QStringLiteral("lecture.pdf")));
     Document doc = documentOn({{pdf, 0}});
     const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
-    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("out.xopp"))); // a folder: the .xopp cannot be written
+    QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("out.xopp"))); // a folder: refused before anything is written
     const QString beside = xopp + QStringLiteral(".bg.pdf");
     XoppLosses losses;
     QVERIFY(!QInkDoc::saveXopp(doc, xopp, losses));
@@ -2100,6 +2103,72 @@ void TestXopp::exportWithoutRoomLeavesTheFiles()
     QCOMPARE(contentOf(beside), QByteArray("the PDF exported before"));
     QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden).size(), 3);
 #endif
+}
+
+// Nor does it go on through all the pages first.
+void TestXopp::exportWithoutRoomStopsAtOnce()
+{
+#ifdef Q_OS_WIN
+    QSKIP("needs a limit on the size of files, which Windows does not have");
+#else
+    QTemporaryDir dir;
+    Document doc;
+    doc.pages.clear();
+    std::mt19937 random(1);
+    for (int i = 0; i < 100; ++i) {
+        QInkDoc::Page page;
+        Stroke stroke;
+        for (int point = 0; point < 2000; ++point) {
+            stroke.points.append(QPointF(double(random() % 100'000) / 100, double(random() % 100'000) / 100));
+            stroke.pressures.append(1.0);
+        }
+        page.appendElement(stroke.clone());
+        doc.pages.push_back(std::move(page));
+    }
+    QInkDoc::LoadProgress progress;
+    int highest = 0;
+    progress.onPercent = [&highest](int percent) {
+        highest = std::max(highest, percent);
+    };
+    XoppLosses losses;
+    const FileSizeLimit limit(50'000);
+    QVERIFY(limit.isSet());
+    QVERIFY(!QInkDoc::saveXopp(doc, dir.filePath(QStringLiteral("out.xopp")), losses, &progress));
+    QVERIFY2(highest < 50, qPrintable(QString::number(highest)));
+#endif
+}
+
+// The .xopp is whole and its PDF written, and then the file cannot be replaced: the PDF there before
+// is put back, or the new one taken away.
+void TestXopp::exportThatCannotReplaceTheFilePutsThePdfBack()
+{
+    for (const QByteArray &before : {QByteArray(), QByteArray("the PDF exported before")}) {
+        QTemporaryDir dir;
+        writePdf(dir.filePath(QStringLiteral("lecture.pdf")));
+        Document doc = documentOn({{openPdf(dir.filePath(QStringLiteral("lecture.pdf"))), 0}});
+        const QString xopp = dir.filePath(QStringLiteral("out.xopp"));
+        const QString beside = xopp + QStringLiteral(".bg.pdf");
+        if (!before.isEmpty()) {
+            QVERIFY(PdfFixtures::write(beside, before));
+        }
+        const auto contentOf = [](const QString &fileName) {
+            QFile file(fileName);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        QInkDoc::LoadProgress progress;
+        bool blocked = false;
+        progress.onPercent = [&](int) {
+            if (!blocked && contentOf(beside) != before) {
+                // A folder with something in it, which no file replaces.
+                blocked = QDir().mkpath(xopp + QStringLiteral("/inside"));
+            }
+        };
+        XoppLosses losses;
+        QVERIFY(!QInkDoc::saveXopp(doc, xopp, losses, &progress));
+        QVERIFY(blocked);
+        QCOMPARE(QFileInfo::exists(beside), !before.isEmpty());
+        QCOMPARE(contentOf(beside), before);
+    }
 }
 
 // Xournal++ shows one PDF a document: pages of any other go out as pictures under their notes.
@@ -2271,7 +2340,8 @@ void TestXopp::exportStopsPastLimitWhenAsked()
     QVERIFY(progress.measured);
     QVERIFY(!QFile::exists(fileName));
     QVERIFY(QInkDoc::saveXopp(document, fileName, losses));
-    QCOMPARE(progress.measured->xml, decompressedFile(fileName).size());
+    QVERIFY(progress.measured->xml > 0);
+    QVERIFY(progress.measured->xml <= decompressedFile(fileName).size()); // stopped as soon as it was past the limit
 }
 
 QTEST_MAIN(TestXopp)

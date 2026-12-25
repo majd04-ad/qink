@@ -998,9 +998,13 @@ private:
 
 }
 
-bool Document::entries(PictureEntries &pictures, PdfEntries &pdfs, qint64 &pixels) const
+bool Document::entries(PictureEntries &pictures, PdfEntries &pdfs, qint64 &pixels, LoadProgress *progress) const
 {
+    size_t at = 0;
     for (const Page &page : pages) {
+        if (reportAndCheck(progress, static_cast<qreal>(at++) / static_cast<qreal>(pages.size()))) {
+            return false;
+        }
         if (page.hasPdf()) {
             pdfs.try_emplace(page.pdf()->entryName, page.pdf());
         }
@@ -1028,7 +1032,10 @@ bool Document::writeQInkFile(QIODevice &out, PdfStorage storage, PdfEntries *bes
     PictureEntries pictures;
     PdfEntries pdfs;
     qint64 pixels = 0;
-    if (!entries(pictures, pdfs, pixels)) {
+    if (progress) {
+        progress->setPart(0.0, 0.05);
+    }
+    if (!entries(pictures, pdfs, pixels, progress)) {
         return false;
     }
     // Pictures and PDFs only named, as opening will measure them (SizeLimit): PDFs beside it too.
@@ -1040,20 +1047,23 @@ bool Document::writeQInkFile(QIODevice &out, PdfStorage storage, PdfEntries *bes
         size.other += pdf->data.size();
     }
     if (progress) {
-        progress->setPart(0.0, 0.9);
+        progress->setPart(0.05, 0.9);
     }
     // Made as the archive is written, and compressed a page at a time: whole, the XML of a long
     // document takes hundreds of megabytes.
     XmlMaker xml(*this, true, progress);
     const auto next = [&]() -> std::optional<QByteArray> {
         std::optional<QByteArray> piece = xml.next();
-        if (piece && !piece->isEmpty() && xml.ended() && progress) {
-            progress->setPart(0.9, 1.0);
+        if (piece && progress) {
+            // It only grows: once it is too large, the rest need not be made to say so.
             size.xml = xml.size();
             progress->measured = size;
             if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(size) == SizeLimit::Verdict::Stop) {
                 progress->stoppedForSize = true;
                 return std::nullopt;
+            }
+            if (xml.ended()) {
+                progress->setPart(0.9, 1.0);
             }
         }
         return piece;
@@ -1076,13 +1086,6 @@ bool Document::writeQInkFile(QIODevice &out, PdfStorage storage, PdfEntries *bes
         }
     }
     return Container::write(out, entries, progress);
-}
-
-std::optional<QByteArray> Document::qinkFileData(PdfStorage storage, PdfEntries *beside, LoadProgress *progress) const
-{
-    QBuffer file;
-    file.open(QIODevice::WriteOnly);
-    return writeQInkFile(file, storage, beside, progress) ? std::optional(file.data()) : std::nullopt;
 }
 
 bool Document::saveQInk(QString fileName)

@@ -30,6 +30,7 @@
 #include "failedwrites.h"
 #include "pagesummary.h"
 #include "pdffixtures.h"
+#include "qinkfiledata.h"
 #include "version.h"
 
 #include <QBuffer>
@@ -56,6 +57,7 @@
 #include <qpdf/QPDFPageDocumentHelper.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <zip.h>
+#include <zlib.h>
 
 #include <atomic>
 #include <clocale>
@@ -259,6 +261,8 @@ private Q_SLOTS:
     void qinkWriteStops();
     void savingHoldsOnePageOfXml();
     void cancelledSaveLeavesNoFile();
+    void saveIsCancelledBetweenPictures();
+    void tooLargeSaveStopsAtOnce();
     void containerBuildReportsProgressAndStops();
     void archiveOfPiecesReadsBack();
     void archiveStopsWhenAPieceFails();
@@ -306,8 +310,8 @@ private Q_SLOTS:
     void gzipKeepsEmptyDataEmpty();
     void gzipRejectsInvalidData();
     void gzipStopsAtTheSizeLimit();
-    void gzipDeviceWritesWhatGzipCompressDoes_data();
-    void gzipDeviceWritesWhatGzipCompressDoes();
+    void gzipDeviceWritesTheBytesItAlwaysDid_data();
+    void gzipDeviceWritesTheBytesItAlwaysDid();
     void gzipDeviceSaysAFailedWrite();
     void gzipDeviceTakesMoreThan4GiB();
     void containerRoundTrip();
@@ -905,7 +909,7 @@ void TestFileFormat::qinkWriteReportsProgress()
     progress.onPercent = [&percents](int percent) {
         percents.append(percent);
     };
-    const std::optional<QByteArray> data = doc.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress);
+    const std::optional<QByteArray> data = qinkFileData(doc, QInkDoc::PdfStorage::Inside, nullptr, &progress);
     QVERIFY(data);
     QVERIFY2(percents.size() >= 10, qPrintable(QString::number(percents.size())));
     for (qsizetype i = 1; i < percents.size(); ++i) {
@@ -913,7 +917,7 @@ void TestFileFormat::qinkWriteReportsProgress()
     }
     QCOMPARE(percents.last(), 100);
     // The same file as without progress, but for the time each entry carries, in steps of 2 s.
-    const std::optional<QByteArray> plain = doc.qinkFileData();
+    const std::optional<QByteArray> plain = qinkFileData(doc);
     QVERIFY(plain);
     const auto reported = QInkDoc::Container::Reader::open(*data);
     const auto unreported = QInkDoc::Container::Reader::open(*plain);
@@ -990,6 +994,68 @@ void TestFileFormat::cancelledSaveLeavesNoFile()
     QCOMPARE(QDir(dir.path()).entryList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden), QStringList{QStringLiteral("notes.qink")});
 }
 
+// Pasted pictures are encoded by the first save, which may take long: a Cancel is heeded between
+// the pages they are on.
+void TestFileFormat::saveIsCancelledBetweenPictures()
+{
+    Document doc;
+    doc.pages.clear();
+    for (int i = 0; i < 20; ++i) {
+        QInkDoc::Image image(QPointF(0, 0));
+        image.m_image = QImage(50 + i, 50, QImage::Format_RGB32);
+        image.m_image.fill(Qt::red);
+        QInkDoc::Page page;
+        page.appendElement(image.clone());
+        doc.pages.push_back(std::move(page));
+    }
+    QInkDoc::LoadProgress progress;
+    QList<int> percents;
+    progress.onPercent = [&](int percent) {
+        percents.append(percent);
+        if (percent >= 3) {
+            progress.cancel();
+        }
+    };
+    QBuffer file;
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(!doc.writeQInkFile(file, QInkDoc::PdfStorage::Inside, nullptr, &progress));
+    QVERIFY(progress.cancelled());
+    QVERIFY(percents.last() < 10);
+    QCOMPARE(file.size(), qint64(0)); // nothing is written yet
+}
+
+// A document this machine would not open is known to be one before all its XML is made: the
+// question does not wait for the rest.
+void TestFileFormat::tooLargeSaveStopsAtOnce()
+{
+    QTemporaryDir folder;
+    Document doc;
+    QVERIFY(doc.loadQInk(fiftyPages(folder)));
+    QBuffer file;
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QInkDoc::LoadProgress whole;
+    QVERIFY(doc.writeQInkFile(file, QInkDoc::PdfStorage::Inside, nullptr, &whole));
+    QVERIFY(whole.measured);
+    QInkDoc::SizeLimit::setMachineMemoryForTests(whole.measured->needed()); // the stop: half of it
+    const auto restore = qScopeGuard([] {
+        QInkDoc::SizeLimit::setMachineMemoryForTests(0);
+    });
+    QInkDoc::LoadProgress progress;
+    progress.stopIfTooLargeToOpen = true;
+    int highest = 0;
+    progress.onPercent = [&highest](int percent) {
+        highest = std::max(highest, percent);
+    };
+    QBuffer again;
+    QVERIFY(again.open(QIODevice::WriteOnly));
+    QVERIFY(!doc.writeQInkFile(again, QInkDoc::PdfStorage::Inside, nullptr, &progress));
+    QVERIFY(progress.stoppedForSize);
+    QVERIFY(progress.measured);
+    QCOMPARE(QInkDoc::SizeLimit::verdict(*progress.measured), QInkDoc::SizeLimit::Verdict::Stop);
+    QVERIFY(progress.measured->xml < whole.measured->xml);
+    QVERIFY2(highest < 70, qPrintable(QString::number(highest)));
+}
+
 // Stopped while it is turned into a file, a document gives none.
 void TestFileFormat::qinkWriteStops()
 {
@@ -1006,7 +1072,7 @@ void TestFileFormat::qinkWriteStops()
             progress.cancel();
         }
     };
-    QVERIFY(!doc.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &progress));
+    QVERIFY(!qinkFileData(doc, QInkDoc::PdfStorage::Inside, nullptr, &progress));
     QVERIFY(progress.cancelled());
     QVERIFY2(last < 50, qPrintable(QString::number(last))); // stopped soon after
 }
@@ -1417,9 +1483,14 @@ void TestFileFormat::safeFileInPlaceWhereNoneCanBeMade()
         QVERIFY(made.isEmpty() || (made.size() == 1 && made.first().startsWith(QStringLiteral("in-place.qink."))));
         QCOMPARE(file.device().write("new and longer"), qint64(14));
         QCOMPARE(contentOf(locked.file()), QByteArray("old"));
-        QVERIFY(file.commit([&told](QInkDoc::InPlace what) {
+        QByteArray atHand;
+        QVERIFY(file.commit([&](QInkDoc::InPlace what) {
             told.append(what);
+            const QStringList there = filesIn(recovery);
+            atHand = there.size() == 1 ? contentOf(recovery + QLatin1Char('/') + there.first()) : QByteArray("none");
         }));
+        // While the file is written over, a crash leaves the whole of the new one here.
+        QCOMPARE(atHand, QByteArray("new and longer"));
     }
     QCOMPARE(told, QList<QInkDoc::InPlace>{QInkDoc::InPlace::Begins});
     QCOMPARE(began, 1);
@@ -1769,8 +1840,6 @@ void TestFileFormat::gzipKeepsEmptyDataEmpty()
     QCOMPARE(QInkDoc::gzipDecompress(QByteArray()), std::optional<QByteArray>(QByteArray()));
 }
 
-// Compressing reports how far it has come, rising, and stops when told to; it writes the same
-// bytes as compressing at once.
 namespace
 {
 
@@ -1804,16 +1873,46 @@ private:
 
 }
 
-void TestFileFormat::gzipDeviceWritesWhatGzipCompressDoes_data()
+namespace
+{
+
+// As MrWriter and QInk always compressed: zlib's usual level, given 32 KiB at a time, on which the
+// bytes that come out depend.
+QByteArray gzippedAsAlways(const QByteArray &data)
+{
+    z_stream stream{};
+    if (deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+        return {};
+    }
+    QByteArray in = data;
+    QByteArray out(qsizetype(deflateBound(&stream, uLong(data.size()))) + 100'000, '\0');
+    stream.next_out = reinterpret_cast<Bytef *>(out.data());
+    stream.avail_out = uInt(out.size());
+    int result = Z_OK;
+    for (qsizetype taken = 0; taken < in.size() && result == Z_OK;) {
+        const qsizetype size = std::min<qsizetype>(32 * 1024, in.size() - taken);
+        stream.next_in = reinterpret_cast<Bytef *>(in.data() + taken);
+        stream.avail_in = uInt(size);
+        taken += size;
+        result = deflate(&stream, taken == in.size() ? Z_FINISH : Z_NO_FLUSH);
+    }
+    out.resize(out.size() - qsizetype(stream.avail_out));
+    deflateEnd(&stream);
+    return result == Z_STREAM_END ? out : QByteArray();
+}
+
+}
+
+void TestFileFormat::gzipDeviceWritesTheBytesItAlwaysDid_data()
 {
     QTest::addColumn<int>("size");
-    for (const int size : {1, 32'767, 32'768, 32'769, 1'000'000}) {
+    for (const int size : {1, 32'767, 32'768, 32'769, 65'536, 1'000'000}) {
         QTest::addRow("%d", size) << size;
     }
 }
 
 // Whatever the pieces it is given, the same bytes come out: exported files stay as they were.
-void TestFileFormat::gzipDeviceWritesWhatGzipCompressDoes()
+void TestFileFormat::gzipDeviceWritesTheBytesItAlwaysDid()
 {
     QFETCH(int, size);
     QByteArray data;
@@ -1832,7 +1931,8 @@ void TestFileFormat::gzipDeviceWritesWhatGzipCompressDoes()
     }
     QVERIFY(device.finish());
     QCOMPARE(device.bytesIn(), qint64(size));
-    QVERIFY(out.data() == QInkDoc::gzipCompress(data));
+    QVERIFY(out.data() == gzippedAsAlways(data));
+    QVERIFY(QInkDoc::gzipCompress(data) == out.data());
     QVERIFY(QInkDoc::gzipDecompress(out.data()) == data);
 }
 
@@ -2202,7 +2302,6 @@ quint16 littleEndian16(const QByteArray &data, qsizetype at)
 
 }
 
-// What is put into an archive comes out of it as it was.
 namespace
 {
 
@@ -2274,6 +2373,7 @@ void TestFileFormat::archiveSaysAFailedWrite()
                                        })));
 }
 
+// What is put into an archive comes out of it as it was.
 void TestFileFormat::containerRoundTrip()
 {
     const std::vector<Entry> entries = sampleEntries();
@@ -3114,7 +3214,7 @@ void TestFileFormat::fileDataMatchesSavedFile()
     doc.pages.edit(0).appendElement(pasted.clone());
     doc.setDocumentChanged(true);
 
-    const std::optional<QByteArray> data = doc.qinkFileData();
+    const std::optional<QByteArray> data = qinkFileData(doc);
     QVERIFY(data);
     // Building the file changes nothing about the document.
     QVERIFY(doc.documentChanged());
@@ -3421,7 +3521,7 @@ void TestFileFormat::besidePdfMustMatchItsName()
     Document doc;
     doc.pages.edit(0) = pageOn(opened, 0);
     QInkDoc::PdfEntries beside;
-    const std::optional<QByteArray> archive = doc.qinkFileData(QInkDoc::PdfStorage::Beside, &beside);
+    const std::optional<QByteArray> archive = qinkFileData(doc, QInkDoc::PdfStorage::Beside, &beside);
     QVERIFY(archive);
     QCOMPARE(beside.size(), size_t(1));
     QCOMPARE(beside.begin()->first, opened.source->entryName);
@@ -4213,7 +4313,7 @@ QString writtenQink(const QTemporaryDir &dir, qint64 *xmlSize = nullptr)
         doc.pages.edit(0).appendElement(std::make_unique<Stroke>(stroke));
     }
     const QString fileName = dir.filePath(QStringLiteral("large.qink"));
-    const std::optional<QByteArray> archive = doc.qinkFileData();
+    const std::optional<QByteArray> archive = qinkFileData(doc);
     if (archive) {
         QFile file(fileName);
         if (file.open(QIODevice::WriteOnly)) {
@@ -4323,7 +4423,7 @@ void TestFileFormat::besidePdfsCount()
     Document doc;
     doc.pages.edit(0) = pageOn(opened, 0);
     QInkDoc::PdfEntries beside;
-    const std::optional<QByteArray> archive = doc.qinkFileData(QInkDoc::PdfStorage::Beside, &beside);
+    const std::optional<QByteArray> archive = qinkFileData(doc, QInkDoc::PdfStorage::Beside, &beside);
     QVERIFY(archive);
     const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
     writeFile(fileName, *archive);

@@ -136,7 +136,15 @@ bool SafeFile::commit(const InPlaceTold &told)
     if (m_beside) {
         return m_beside->commit(); // false too if a write before failed
     }
-    return m_elsewhere->flush() && m_elsewhere->error() == QFileDevice::NoError && replaceInPlace(m_fileName, *m_elsewhere, nullptr, told);
+    if (!m_elsewhere->flush() || m_elsewhere->error() != QFileDevice::NoError) {
+        qCWarning(lcDocument) << "No room to make" << m_fileName << "in" << QFileInfo(m_elsewhere->fileName()).path() << "before it is written over";
+        return false;
+    }
+    // Asked for, the file has a name, which Linux gives it only then: a crash while the other is
+    // written over leaves all of the new one here.
+    const QString made = m_elsewhere->fileName();
+    qCDebug(lcDocument) << "Writing over" << m_fileName << "from" << made;
+    return replaceInPlace(m_fileName, *m_elsewhere, nullptr, told);
 }
 
 bool canReplaceInPlace(const QString &fileName)

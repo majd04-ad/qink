@@ -206,8 +206,14 @@ bool write(QIODevice &out, const std::vector<Entry> &entries, LoadProgress *prog
             zip,
             0.01,
             [](zip_t *, double fraction, void *state) {
-                if (auto *archiving = static_cast<Writing *>(state); archiving->making == 0) {
+                auto *archiving = static_cast<Writing *>(state);
+                if (archiving->making > 0 || archiving->thrown) {
+                    return;
+                }
+                try {
                     archiving->progress->report(fraction);
+                } catch (...) {
+                    archiving->thrown = std::current_exception();
                 }
             },
             nullptr,

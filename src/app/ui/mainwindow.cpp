@@ -307,7 +307,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         MessageBox box(
             QMessageBox::Warning,
             tr("Save Very Large Document"),
-            tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
+            tr("%1 will need at least %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
                 .arg(QFileInfo(fileName).fileName(), locale.formattedDataSize(size.needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
             QMessageBox::Save | QMessageBox::Cancel,
             this);
@@ -1736,7 +1736,7 @@ bool MainWindow::exportXournalppTo(const QString &fileName)
         const QLocale locale;
         MessageBox box(QMessageBox::Warning,
                        tr("Export Very Large Document"),
-                       tr("%1 will need about %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
+                       tr("%1 will need at least %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
                            .arg(name, locale.formattedDataSize(tooLarge->needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
                        QMessageBox::Save | QMessageBox::Cancel,
                        this);

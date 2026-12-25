@@ -80,13 +80,10 @@ public:
     // Saves it as a ZIP container: mimetype, document.xml, each picture once in images/ and each
     // PDF a page shows once in pdfs/, as it came.
     bool saveQInk(QString fileName);
-    // The bytes saveQInk writes, or std::nullopt; the document stays as it is. With Beside, the
-    // PDFs are left out and put in beside (if given), for the caller to write beside the file.
-    // Reported through progress, if given; std::nullopt once it is cancelled.
-    std::optional<QByteArray> qinkFileData(PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr, LoadProgress *progress = nullptr) const;
-
-    // The same, written to a device that can seek as it is made, so that little of it is in memory at
-    // once; false if it failed or was cancelled, with part of it written.
+    // Writes what saveQInk does to a device that can seek, as it is made, so that little of it is in
+    // memory at once; the document stays as it is. With Beside, the PDFs are left out and put in
+    // beside (if given), for the caller to write beside the file. Reported through progress, if
+    // given. False if it failed, was cancelled or stopped for its size, with part of it written.
     bool writeQInkFile(QIODevice &out, PdfStorage storage = PdfStorage::Inside, PdfEntries *beside = nullptr, LoadProgress *progress = nullptr) const;
 
     // The XML of a QInk document whole, as on the clipboard: pictures are written in it (base64), and
@@ -132,8 +129,8 @@ public:
 
 private:
     // The pictures and PDFs of the pages, each once, and what the pictures' pixels take; false if a
-    // picture cannot be encoded.
-    bool entries(PictureEntries &pictures, PdfEntries &pdfs, qint64 &pixels) const;
+    // picture cannot be encoded, or it was cancelled: the first save encodes the pictures pasted.
+    bool entries(PictureEntries &pictures, PdfEntries &pdfs, qint64 &pixels, LoadProgress *progress) const;
     bool m_documentChanged = false;
     bool m_fromNewerVersion = false;
     bool m_needsNewerVersion = false;

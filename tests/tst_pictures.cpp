@@ -15,6 +15,7 @@
 #include "core/model/document.h"
 #include "core/model/image.h"
 #include "photofixture.h"
+#include "qinkfiledata.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -492,7 +493,7 @@ void TestPictures::pixelsAreCounted()
     if (xopp) {
         QVERIFY(QInkDoc::saveXopp(document, fileName, losses, &writing));
     } else {
-        const std::optional<QByteArray> data = document.qinkFileData(QInkDoc::PdfStorage::Inside, nullptr, &writing);
+        const std::optional<QByteArray> data = qinkFileData(document, QInkDoc::PdfStorage::Inside, nullptr, &writing);
         QVERIFY(data);
         QVERIFY(writeFile(fileName, *data));
     }

@@ -1047,8 +1047,22 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     if (progress) {
         progress->setPart(0.0, 0.97);
     }
+    // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF. It only
+    // grows: once it is too large, the rest need not be made to say so.
+    const qint64 objects = document.objectBytes();
+    const auto tooLarge = [&] {
+        if (!progress) {
+            return false;
+        }
+        progress->measured = SizeLimit::Size{xml.bytesIn(), attached ? attached->data.size() : 0, written.pixels, objects};
+        progress->stoppedForSize = progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop;
+        return progress->stoppedForSize;
+    };
     size_t pageNum = 0;
     for (const Page &page : document.pages) {
+        if (writer.hasError() || tooLarge()) { // an error: no room on the disk for what is made so far
+            return false;
+        }
         if (progress) {
             progress->report(static_cast<qreal>(pageNum++) / static_cast<qreal>(document.pages.size()));
             if (progress->cancelled()) {
@@ -1118,13 +1132,8 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
     if (written.leftOut) {
         found.insert(XoppLoss::ImageLeftOut);
     }
-    // Measured as importing it will measure it: the whole XML, pictures in it, and its PDF.
-    if (progress) {
-        progress->measured = SizeLimit::Size{xml.bytesIn(), attached ? attached->data.size() : 0, written.pixels, document.objectBytes()};
-        if (progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop) {
-            progress->stoppedForSize = true;
-            return false;
-        }
+    if (tooLarge()) {
+        return false;
     }
     // Whole before any file is touched: failed or cancelled, it leaves the files as they were.
     if (!xml.finish() || (progress && progress->cancelled())) {

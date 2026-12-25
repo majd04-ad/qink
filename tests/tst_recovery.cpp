@@ -177,6 +177,7 @@ class TestRecovery : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase();
     void copyNameHasTimeNameAndRandomPart();
     void writtenCopyOpensAsTheSnapshot();
     void infoRoundTrips();
@@ -231,7 +232,17 @@ private slots:
     void cleanup();
     void saveStopsPastLimitUnlessConfirmed();
     void copiesNeverStopForSize();
+
+private:
+    QTemporaryDir m_recovery;
 };
+
+// A save in place makes its file in the recovery folder: never the real one, however this is run.
+void TestRecovery::initTestCase()
+{
+    QVERIFY(m_recovery.isValid());
+    Recovery::setDefaultFolder(m_recovery.path());
+}
 
 void TestRecovery::copyNameHasTimeNameAndRandomPart()
 {
