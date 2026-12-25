@@ -2418,6 +2418,7 @@ void MainWindow::cloneWindow()
 
     window->show();
 
+    window->m_mainWidget->zoomTo(m_mainWidget->zoom()); // a window shown first fits the page's width
     window->m_mainWidget->setGeometry(window->m_mainWidget->getWidgetGeometry());
     window->m_scrollArea->updateGeometry();
     window->m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value());
