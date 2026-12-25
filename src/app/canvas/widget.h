@@ -93,7 +93,7 @@ public:
     QPointF toGlobal(QPointF canvasPos) const;
     QPointF fromGlobal(QPointF globalPos) const;
     // Where the document's area lies in the view, most of it outside if the document is long.
-    QRect canvasRect() const;
+    QRect canvasRect() const override;
     // The canvas laid out anew for the document and zoom as they are: as large as its pages, the
     // scroll bars with it, scrolled as far as before.
     void layOut();
@@ -168,7 +168,6 @@ public:
     void updateAllPageBuffers(bool force = false);
     // Where the pages lie on the canvas at the current zoom.
     QInkDoc::PageLayout pageLayout() const override;
-    // The canvas's geometry in its scroll area: at the top left, the size of the page layout.
     size_t currentPage() const;
 
     void setCurrentState(State newState) override;
@@ -394,12 +393,12 @@ private:
     // Zooms or moves the view for touch, the wheel with Ctrl or a touchpad pinch, from the canvas or
     // its viewport. False for an event that is not the view's, such as the wheel without Ctrl.
     bool viewEvent(QEvent *event);
-    // Paints the desk the pages lie on, on the viewport under the canvas: the theme's window colour
-    // set apart from it, darker in a light theme and lighter in a dark one, and each page's shadow.
     // Zooms so that the page fills the view's width, the view on the pages' middle.
     void fitWidthOf(size_t pageNum);
     // Scrolls sideways to the middle of the canvas, where every page's middle lies.
     void centreSideways();
+    // Paints the desk the pages lie on, where they do not hide it: the theme's window colour set
+    // apart from it, darker in a light theme and lighter in a dark one, and each page's shadow.
     void paintDesk(QPainter &painter, const QRegion &region) const;
     // Places the canvas in the view as large as it is now, and sets the scroll bars for it.
     void placeInView();

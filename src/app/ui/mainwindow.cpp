@@ -181,6 +181,18 @@ public:
         const QSize page = canvas ? canvas->canvasRect().size() : QSize();
         return (page + QSize(frame, frame)).boundedTo(QSize(36 * letter, 24 * letter));
     }
+
+protected:
+    // Left goes left. In a window that reads from the right, Qt turns the keys around with the
+    // scroll bar, but the canvas's goes from left to right in every window.
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (isRightToLeft() && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+            horizontalScrollBar()->triggerAction(event->key() == Qt::Key_Left ? QAbstractSlider::SliderSingleStepSub : QAbstractSlider::SliderSingleStepAdd);
+            return;
+        }
+        QAbstractScrollArea::keyPressEvent(event);
+    }
 };
 
 }

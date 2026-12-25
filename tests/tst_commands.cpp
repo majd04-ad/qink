@@ -517,8 +517,11 @@ private Q_SLOTS:
     void strokeGoesOnWhereThePenIsAsTheViewScrolls();
     void resizedAtTheEndStaysAtTheEnd();
     void scrollBarsComeAndGoAtOnce();
+    void clonedWindowShowsTheSamePlace_data();
     void clonedWindowShowsTheSamePlace();
     void textEditorFollowsTheScroll();
+    void textEditorEndsWhereTheCanvasDoes();
+    void arrowKeysScrollTheirWayInARightToLeftWindow();
     void longDocumentZoomsNoFurtherThanItsLastPageShows();
     void pagesAddedAtTheLargestZoomCanBeReached();
     void farDownALongDocument();
@@ -1068,7 +1071,7 @@ void TestCommands::narrowerPageIsCentred()
     canvas.widget->updateAllPageBuffers(true);
 
     const auto paintedOnlyOnThePage = [&canvas] {
-        const QImage image = pictureOfAll(*canvas.widget);
+        const CanvasPicture image = pictureOfAll(*canvas.widget);
         const auto at = [&image](qreal x) {
             return image.pixelColor((QPointF(x, 300) * image.devicePixelRatio()).toPoint()); // the image has device pixels
         };
@@ -1114,7 +1117,7 @@ void TestCommands::removedPageIsReplacedInView()
     canvas.widget->pageRemove();
     QCOMPARE(canvas.document().pages.size(), size_t(1));
     QCOMPARE(canvas.page(0).backgroundColor(), QInkDoc::yellow);
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     QCOMPARE(image.pixelColor(300, 300), QInkDoc::yellow);
 
     // The same when undoing an added page brings the next page into view.
@@ -2062,14 +2065,25 @@ void TestCommands::scrollBarsComeAndGoAtOnce()
     QVERIFY(cameAndWent);
 }
 
+void TestCommands::clonedWindowShowsTheSamePlace_data()
+{
+    QTest::addColumn<qreal>("zoom");
+    QTest::newRow("fitting the width, as a document opens") << 0.0;
+    QTest::newRow("50 %") << 0.5;
+    QTest::newRow("200 %") << 2.0;
+}
+
 void TestCommands::clonedWindowShowsTheSamePlace()
 {
+    QFETCH(qreal, zoom);
     Window w(60000, 60000);
     w.draw(100);
     for (int i = 0; i < 3; ++i) {
         w.widget->pageAddEnd();
     }
-    w.widget->zoomTo(2.0);
+    if (zoom > 0.0) {
+        w.widget->zoomTo(zoom);
+    }
     auto *area = qobject_cast<QAbstractScrollArea *>(w.window.centralWidget());
     QVERIFY(area);
     area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum() / 3);
@@ -2083,7 +2097,8 @@ void TestCommands::clonedWindowShowsTheSamePlace()
     QCOMPARE(clone->size(), w.window.size());
     auto *itsArea = qobject_cast<QAbstractScrollArea *>(clone->centralWidget());
     auto *itsCanvas = clone->findChild<Widget *>();
-    QCOMPARE(itsCanvas->zoom(), 2.0);
+    QCOMPARE(itsCanvas->zoom(), w.widget->zoom());
+    QCOMPARE(itsArea->verticalScrollBar()->maximum(), area->verticalScrollBar()->maximum());
     QCOMPARE(itsArea->verticalScrollBar()->value(), area->verticalScrollBar()->value());
     QCOMPARE(itsArea->horizontalScrollBar()->value(), area->horizontalScrollBar()->value());
     QCOMPARE(itsCanvas->canvasRect(), w.widget->canvasRect());
@@ -2118,6 +2133,48 @@ void TestCommands::textEditorFollowsTheScroll()
     QVERIFY(text);
     QCOMPARE(text->m_transform.dx(), 200.0);
     QCOMPARE(text->m_transform.dy(), 300.0 - text->m_font.pointSizeF() / 2.0);
+}
+
+// A text wider than the room left on the page shows and takes the pen on the canvas only, not on the
+// desk beside it.
+void TestCommands::textEditorEndsWhereTheCanvasDoes()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    const QPointF nearTheEdge(canvas.widget->canvasRect().width() - 20, 300);
+    canvas.pen(QEvent::MouseButtonPress, nearTheEdge);
+    canvas.pen(QEvent::MouseButtonRelease, nearTheEdge);
+    auto *edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    edit->setPlainText(QStringLiteral("A text that goes on past the page"));
+    const QRect lies = canvas.widget->canvasRect();
+    const QPoint onThePage(lies.right() - 5, edit->geometry().center().y());
+    const QPoint onTheDesk(lies.right() + 15, onThePage.y());
+    QVERIFY(edit->geometry().contains(onTheDesk));
+    QCOMPARE(canvas.widget->childAt(onTheDesk), nullptr);
+    QVERIFY(canvas.widget->childAt(onThePage));
+    canvas.area.verticalScrollBar()->setValue(30);
+    QCOMPARE(canvas.widget->childAt(onTheDesk - QPoint(0, 30)), nullptr);
+    QVERIFY(canvas.widget->childAt(onThePage - QPoint(0, 30)));
+}
+
+// Left goes left, whichever way the window's language reads.
+void TestCommands::arrowKeysScrollTheirWayInARightToLeftWindow()
+{
+    Window w(60000, 60000);
+    w.window.setLayoutDirection(Qt::RightToLeft);
+    w.widget->zoomTo(4.0);
+    auto *area = w.widget->scrollArea();
+    area->horizontalScrollBar()->setValue(300);
+    QTest::keyClick(area, Qt::Key_Left);
+    QCOMPARE(area->horizontalScrollBar()->value(), 280);
+    QTest::keyClick(area, Qt::Key_Right);
+    QTest::keyClick(area, Qt::Key_Right);
+    QCOMPARE(area->horizontalScrollBar()->value(), 320);
+    w.window.setLayoutDirection(Qt::LeftToRight);
+    QTest::keyClick(area, Qt::Key_Left);
+    QCOMPARE(area->horizontalScrollBar()->value(), 300);
 }
 
 void TestCommands::pagesLieOnADeskWithAShadow_data()
@@ -2984,7 +3041,7 @@ void TestCommands::polygonShowsBetweenTaps()
     PolygonCanvas canvas;
     canvas.tap({100, 300});
     canvas.tap({300, 300});
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     const qreal scale = image.devicePixelRatio();
     const QColor page = canvas.page(0).backgroundColor();
     QVERIFY(image.pixelColor((QPointF(200, 300) * scale).toPoint()) != page); // the first edge
@@ -3083,7 +3140,7 @@ void TestCommands::otherPagesStayVisibleWhileDrawing()
     canvas.pen(QEvent::MouseMove, {100, 830});
     canvas.pen(QEvent::MouseMove, {100, 900});
     QCOMPARE(canvas.widget->currentState(), State::DRAWING);
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {100, 900});
 
     const qreal scale = image.devicePixelRatio(); // the image has device pixels
@@ -3934,7 +3991,7 @@ void TestCommands::shapePreviewFollowsThePen()
     canvas.pen(QEvent::MouseMove, {300, 400});
     canvas.pen(QEvent::MouseMove, {500, 400});
     QCOMPARE(canvas.widget->currentState(), State::SHAPING);
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {500, 400});
 
     const qreal scale = image.devicePixelRatio(); // the image has device pixels
@@ -3955,7 +4012,7 @@ void TestCommands::filledShapePreviewLeavesNoFillBehind()
     canvas.pen(QEvent::MouseMove, {300, 450});
     canvas.pen(QEvent::MouseMove, {500, 600});
     canvas.pen(QEvent::MouseMove, {200, 400});
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {200, 400});
 
     const qreal scale = image.devicePixelRatio();
@@ -3987,7 +4044,7 @@ void TestCommands::drawingIsSmoothWhileItIsDrawn()
     canvas.pen(QEvent::MouseButtonPress, {100, 300});
     canvas.pen(QEvent::MouseMove, {200, 340});
     canvas.pen(QEvent::MouseMove, {300, 380});
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     canvas.pen(QEvent::MouseButtonRelease, {300, 380});
 
     const qreal scale = image.devicePixelRatio();
@@ -4016,7 +4073,7 @@ void TestCommands::pagesFillTheirPlace()
     canvas.area.verticalScrollBar()->setValue(275); // from above y 300 to below the page's end
     canvas.widget->updateAllPageBuffers(true);
 
-    const QImage image = pictureOfAll(*canvas.widget);
+    const CanvasPicture image = pictureOfAll(*canvas.widget);
     const qreal scale = image.devicePixelRatio();
     QCOMPARE(image.pixelColor((QPointF(593, 300) * scale).toPoint()), QInkDoc::yellow); // right edge
     QCOMPARE(image.pixelColor((QPointF(300, 840) * scale).toPoint()), QInkDoc::yellow); // bottom edge

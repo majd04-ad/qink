@@ -677,6 +677,7 @@ private slots:
     void pressBesideThePagesDoesNothing_data();
     void pressBesideThePagesDoesNothing();
     void strokeGoesOnBesideThePages();
+    void hoveringKeepsTheCursor();
     void ctrlWheelBesideThePagesZooms();
     void touchpadPinchBesideThePagesZooms();
     void pinchBesideThePagesZooms();
@@ -1518,7 +1519,7 @@ void TestInput::shapeLeavesNothingWhereItWas()
             outline.append(start + 150.0 * QPointF(std::cos(angle), std::sin(angle)));
         }
     }
-    const QImage image = pictureOfAll(*w.canvas);
+    const CanvasPicture image = pictureOfAll(*w.canvas);
     const qreal dpr = image.devicePixelRatio();
     for (const QPointF &pos : std::as_const(outline)) {
         const QRect around = QRectF((pos - QPointF(3, 3)) * dpr, QSizeF(6, 6) * dpr).toAlignedRect();
@@ -2590,7 +2591,7 @@ void TestInput::polygonShowsWhileALentPenDraws()
     w.tablet(QEvent::TabletPress, {150, 280}, 1.0, pen, Qt::LeftButton, side);
     w.tablet(QEvent::TabletMove, {250, 320}, 1.0, pen, Qt::LeftButton, side); // across the polygon's edge
     QCOMPARE(w.canvas->currentState(), Widget::State::DRAWING);
-    const QImage image = pictureOfAll(*w.canvas);
+    const CanvasPicture image = pictureOfAll(*w.canvas);
     w.tablet(QEvent::TabletRelease, {250, 320}, 0.0, pen, side, Qt::LeftButton);
     w.tablet(QEvent::TabletRelease, {250, 320}, 0.0, pen, Qt::NoButton, side);
     const qreal scale = image.devicePixelRatio();
@@ -3235,6 +3236,45 @@ void TestInput::pressBesideThePagesDoesNothing()
     // Over the page the pointer is the tool's, and it works.
     mouse(QEvent::MouseMove, onPage, Qt::NoButton);
     QCOMPARE(w.canvas->cursor().shape() == Qt::ArrowCursor, false);
+}
+
+// The pen in the air moves often: the cursor, a picture for the system to take, is set only as it
+// comes onto the pages or leaves them.
+void TestInput::hoveringKeepsTheCursor()
+{
+    class CursorChanges : public QObject
+    {
+    public:
+        int count = 0;
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            count += event->type() == QEvent::CursorChange;
+            return QObject::eventFilter(watched, event);
+        }
+    };
+    Window w;
+    w.showPages(1);
+    w.canvas->setCurrentTool(Tool::PEN);
+    const auto hover = [&](QPointF pos) {
+        QMouseEvent event(QEvent::MouseMove, onWidget(*w.canvas, pos), w.canvas->toGlobal(pos), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(w.canvas, &event);
+    };
+    hover({100, 100});
+    CursorChanges changes;
+    w.canvas->installEventFilter(&changes);
+    for (int i = 0; i < 20; ++i) {
+        hover({100.0 + i, 100});
+    }
+    QCOMPARE(changes.count, 0);
+    hover({-30, 100});
+    hover({-32, 100});
+    QCOMPARE(changes.count, 1);
+    QCOMPARE(w.canvas->cursor().shape(), Qt::ArrowCursor);
+    hover({100, 100});
+    QCOMPARE(changes.count, 2);
+    QVERIFY(w.canvas->cursor().shape() != Qt::ArrowCursor);
 }
 
 // A stroke begun on a page goes on past the pages' edge and back, as the pen does not leave it.

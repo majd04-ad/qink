@@ -305,6 +305,7 @@ void Widget::cloneFrom(const Widget &other)
     // At the zoom above. The state follows: SELECTED or IDLE, not what the other canvas is in the
     // middle of, such as writing text.
     m_editor.setSelectionShown(other.m_editor.isSelectionShown());
+    layOut(); // the zoom is set already: nothing that zooms would
 }
 
 const std::vector<QPixmap> &Widget::pageBuffers() const
@@ -923,7 +924,7 @@ void Widget::paintEvent(QPaintEvent *event)
         return;
     }
     painter.translate(canvas.topLeft());
-    painter.setClipRect(QRect(QPoint(0, 0), canvas.size()));
+    painter.setClipRect((canvas & rect()).translated(-canvas.topLeft())); // not all of it: scaled, its height may be past an int
     const std::vector<QPixmap> &buffers = m_renderer.buffers();
 
     const qreal dpr = devicePixelRatio();
@@ -1510,7 +1511,10 @@ bool Widget::besideThePages(const QSinglePointEvent &event, bool &beside)
     // Where the pointer went down decides until all its buttons are up, wherever it moves.
     if ((event.buttons() & ~event.button()) == Qt::NoButton && !event.isEndEvent()) {
         beside = !canvasRect().contains(event.position().toPoint());
-        showCursor(beside);
+        // Not at every move of a pen in the air: each time the system takes the cursor's picture.
+        if (beside != m_cursorBeside) {
+            showCursor(beside);
+        }
     }
     return beside;
 }
@@ -1590,7 +1594,7 @@ bool Widget::event(QEvent *p_event)
         stopGlide();
         break;
     case QEvent::PaletteChange: // in the new colours
-        placeRulerLayer(); // not yet while the scroll area takes the canvas: there is none
+        placeRulerLayer();
         break;
     case QEvent::DevicePixelRatioChange: // moved to a screen of another scale: drawn for it
         updateAllPageBuffers();

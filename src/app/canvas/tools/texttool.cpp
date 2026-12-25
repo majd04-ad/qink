@@ -106,6 +106,13 @@ void TextTool::placeEditor()
 {
     m_edit->setGeometry(QRect(m_host.toEditorPlace(m_place.topLeft()), m_place.size()));
     m_place.setSize(m_edit->size()); // no smaller than its style lets it be
+    // It ends where the canvas does, though its widget goes on over the desk.
+    const QRect canvas = m_host.canvasRect();
+    if (canvas.contains(m_edit->geometry())) {
+        m_edit->clearMask();
+    } else {
+        m_edit->setMask(canvas.translated(-m_edit->pos()));
+    }
 }
 
 void TextTool::startNew(QPointF mousePos)

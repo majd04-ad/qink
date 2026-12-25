@@ -109,6 +109,8 @@ public:
 
     // Where on the canvas's widget a canvas position is: where a child of it is put to show there.
     virtual QPoint toEditorPlace(QPoint canvasPos) const = 0;
+    // Where the canvas lies on that widget, which is as large as the view.
+    virtual QRect canvasRect() const = 0;
 
     // Repaints the canvas, or a region of it.
     virtual void updateCanvas() = 0;
