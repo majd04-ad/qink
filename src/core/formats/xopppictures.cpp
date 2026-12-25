@@ -47,6 +47,11 @@ bool endsName(char c)
 
 }
 
+LiftedPictures::LiftedPictures(const QByteArray &mark)
+    : m_mark(mark)
+{
+}
+
 QByteArray LiftedPictures::add(const QByteArray &data)
 {
     auto known = m_known.constFind(data);
@@ -55,7 +60,7 @@ QByteArray LiftedPictures::add(const QByteArray &data)
         m_pictures.emplace_back().data = data;
         m_bytes += data.size();
     }
-    return '#' + QByteArray::number(qulonglong(known.value()));
+    return m_mark + QByteArray::number(qulonglong(known.value()));
 }
 
 qint64 LiftedPictures::bytes() const
@@ -63,15 +68,20 @@ qint64 LiftedPictures::bytes() const
     return m_bytes;
 }
 
-std::optional<size_t> LiftedPictures::indexOf(QStringView token)
+qint64 LiftedPictures::count() const
 {
-    if (!token.startsWith(u'#') || token.size() < 2 || !std::ranges::all_of(token.sliced(1), [](QChar c) {
+    return qint64(m_pictures.size());
+}
+
+std::optional<size_t> LiftedPictures::indexOf(QStringView token) const
+{
+    if (!token.startsWith(QLatin1StringView(m_mark)) || token.size() == m_mark.size() || !std::ranges::all_of(token.sliced(m_mark.size()), [](QChar c) {
             return c >= u'0' && c <= u'9';
         })) {
         return std::nullopt;
     }
     bool isNumber = false;
-    const qulonglong index = token.sliced(1).toULongLong(&isNumber);
+    const qulonglong index = token.sliced(m_mark.size()).toULongLong(&isNumber);
     return isNumber ? std::optional(size_t(index)) : std::nullopt;
 }
 
@@ -90,11 +100,12 @@ const LiftedPictures::Shown *LiftedPictures::shown(QStringView token, SizeLimit:
     Picture &picture = m_pictures[*index];
     std::call_once(picture.once, [&picture, &gate] {
         if (gate.add({0, 0, Image::pixelBytes(picture.data)})) {
-            picture.shown.loaded = picture.shown.image.loadFitted(picture.data);
-            picture.allowed = true;
+            auto shown = std::make_unique<Shown>();
+            shown->loaded = shown->image.loadFitted(picture.data);
+            picture.shown = std::move(shown);
         }
     });
-    return picture.allowed ? &picture.shown : nullptr;
+    return picture.shown.get();
 }
 
 PictureLifter::PictureLifter(LiftedPictures &pictures)
@@ -262,6 +273,15 @@ qint64 PictureLifter::xmlBytes() const
 qint64 PictureLifter::pictureBytes() const
 {
     return m_pictures.bytes() + m_picture.size();
+}
+
+qsizetype pieceBytesWithoutPictures(qsizetype pieceBytes, qint64 xmlBytes, qint64 pictureBytes)
+{
+    if (pictureBytes <= 0) {
+        return pieceBytes;
+    }
+    const qreal share = static_cast<qreal>(xmlBytes) / static_cast<qreal>(xmlBytes + pictureBytes);
+    return std::max<qsizetype>(1, qRound64(static_cast<qreal>(pieceBytes) * share));
 }
 
 }

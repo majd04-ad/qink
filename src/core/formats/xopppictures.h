@@ -12,6 +12,7 @@
 #include <QStringView>
 
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -24,13 +25,16 @@ class Gate;
 }
 
 // The pictures of a .xopp, which holds each as text again wherever it is shown: here once each, and
-// named by a token ("#12") in the XML instead (PictureLifter).
+// named by a token in the XML instead (PictureLifter).
 class LiftedPictures
 {
 public:
+    // Tokens are mark and a number. A file must not know the mark, or it could name pictures by it.
+    explicit LiftedPictures(const QByteArray &mark);
     // The token standing for a picture, added if there is none with the same bytes.
     QByteArray add(const QByteArray &data);
     qint64 bytes() const; // of all pictures, each once
+    qint64 count() const;
 
     // What add() gave a token for; std::nullopt for any other text.
     std::optional<QByteArray> data(QStringView token) const;
@@ -48,11 +52,11 @@ private:
     struct Picture {
         QByteArray data;
         std::once_flag once;
-        bool allowed = false;
-        Shown shown;
+        std::unique_ptr<const Shown> shown; // once asked for, if gate allowed it
     };
-    static std::optional<size_t> indexOf(QStringView token);
+    std::optional<size_t> indexOf(QStringView token) const;
 
+    QByteArray m_mark;
     std::deque<Picture> m_pictures; // which never moves them
     QHash<QByteArray, size_t> m_known; // by their bytes, compared whole
     qint64 m_bytes = 0;
@@ -60,7 +64,7 @@ private:
 
 // Takes a .xopp's XML in chunks of any size and gives it back with the text of each <image> and
 // <teximage> put into pictures, a token in its place, so that the text is never held whole.
-// Text that is not plain base64 (with a reference or a tag in it) stays in the XML as it is, and
+// Text with a reference or a tag in it stays in the XML, its letters of base64 as they were, and
 // from the first comment, CDATA or processing instruction on nothing is lifted, as a tag may then
 // be no tag. Readers take such pictures from the XML.
 class PictureLifter
@@ -98,6 +102,10 @@ private:
     quint32 m_bits = 0; // of the picture's text, not yet a whole byte
     int m_bitCount = 0;
 };
+
+// The size of the pieces XML of xmlBytes is cut into, for the work of each to be that of pieceBytes
+// with their share of the pictures taken out of it.
+qsizetype pieceBytesWithoutPictures(qsizetype pieceBytes, qint64 xmlBytes, qint64 pictureBytes);
 
 }
 

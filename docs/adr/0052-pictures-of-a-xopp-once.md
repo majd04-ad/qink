@@ -23,8 +23,11 @@ again:
 - `gunzipFile` reads and unpacks the file in chunks, of any size in all.
 - `PictureLifter` (`src/core/formats/xopppictures`) takes the chunks. It follows
   the XML just far enough to know a tag from an attribute's value, decodes the
-  text of `<image>` and `<teximage>` as it comes, and leaves a token (`#12`)
-  in its place. The XML that remains is read as before, on threads.
+  text of `<image>` and `<teximage>` as it comes, and leaves a token in
+  its place: a number after a mark made up for each import, so that no file can
+  name a picture by it. The XML that remains is read as before, on threads, cut
+  into pieces as if the pictures were in it: decoding them is most of the work
+  of a file of photos.
 - `LiftedPictures` keeps each picture once, found again by comparing its bytes
   whole. The first showing read decodes it; all showings share those pixels,
   as copies of a picture do.
@@ -35,7 +38,8 @@ CDATA section or processing instruction on, nothing is lifted. Such pictures are
 read as before.
 
 **The size counts what is kept:** the XML without its pictures, each picture's
-file once and its pixels once. Export measures the same way, so it warns of a
+file once and its pixels once, and 400 bytes for keeping it, as for an element,
+so that a file of millions of tiny pictures counts for what it takes. Export measures the same way, so it warns of a
 `.xopp` only where importing it would be refused.
 
 ## Consequences
@@ -51,6 +55,11 @@ file once and its pixels once. Export measures the same way, so it warns of a
   pictures' text is decoded in it.
 - A plain (not gzipped) `.xopp` past the question's size is asked about while it
   is read, as a gzipped one, with the size found so far.
+
+- A picture's text is no longer checked as XML: invalid UTF-8 or a `]]>` in it
+  used to refuse the whole file, and is now passed over like anything else that
+  is not base64. So is a control character in it, which used to be named among
+  what the import left out.
 
 ## Set aside
 

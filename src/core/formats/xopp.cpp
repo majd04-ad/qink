@@ -27,6 +27,7 @@
 #include <QHash>
 #include <QImage>
 #include <QPainter>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSet>
 #include <QXmlStreamReader>
@@ -65,7 +66,7 @@ std::optional<QByteArray> readXml(const QString &fileName, LiftedPictures &pictu
         if (progress) {
             progress->report(std::min(1.0, static_cast<qreal>(file.pos()) / size));
         }
-        return gate.allow({lifter.xmlBytes(), lifter.pictureBytes()}) && !gate.cancelled();
+        return gate.allow({lifter.xmlBytes(), lifter.pictureBytes(), 0, SizeLimit::ObjectBytes * pictures.count()}) && !gate.cancelled();
     });
     return read ? std::optional(lifter.takeXml()) : std::nullopt;
 }
@@ -489,7 +490,7 @@ std::optional<bool> importOnThreads(const QByteArray &xml,
     if (!ReadThreads::enabled()) {
         return std::nullopt;
     }
-    const XmlPieces::Cut cut = XmlPieces::cut(xml, "page", ReadThreads::pieceBytes());
+    const XmlPieces::Cut cut = XmlPieces::cut(xml, "page", pieceBytesWithoutPictures(ReadThreads::pieceBytes(), xml.size(), pictures.bytes()));
     if (cut.pieces.size() < 2) {
         return std::nullopt;
     }
@@ -838,6 +839,7 @@ void writeText(QXmlStreamWriter &writer, const Text &text, XoppLosses &losses)
 struct Png {
     QByteArray base64; // empty if it could not be made
     qint64 bytes = 0; // the file it stands for
+    qint64 pixels = 0; // read again
     QByteArray hash; // of that file
 };
 
@@ -847,7 +849,7 @@ Png pngOf(const QImage &image)
     QBuffer buffer(&png);
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
-    return {png.toBase64(), png.size(), QCryptographicHash::hash(png, QCryptographicHash::Sha256)};
+    return {png.toBase64(), png.size(), Image::pixelBytes(png), QCryptographicHash::hash(png, QCryptographicHash::Sha256)};
 }
 
 bool isUpright(const QTransform &transform)
@@ -967,8 +969,7 @@ void writeImage(QXmlStreamWriter &writer, const Image &image, WrittenPictures &w
     if (!written.counted.contains(png.hash)) {
         written.counted.insert(png.hash);
         written.bytes += png.bytes;
-        const QSize shown = isUpright(image.m_transform) ? image.m_image.size() : drawingOf(image).size;
-        written.pixels += qint64(shown.width()) * shown.height() * image.m_image.depth() / 8;
+        written.pixels += png.pixels;
     }
 
     writer.writeStartElement(QStringLiteral("image"));
@@ -990,7 +991,7 @@ bool loadXopp(Document &document, const QString &fileName, XoppLosses &losses, c
         progress->setPart(0.0, 0.30);
     }
     SizeLimit::Gate gate(progress);
-    LiftedPictures pictures;
+    LiftedPictures pictures('#' + QByteArray::number(QRandomGenerator::system()->generate64(), 16) + ':');
     std::optional<QByteArray> xml = readXml(fileName, pictures, gate, progress);
     if (!xml || !XmlBounds::accepts(*xml)) {
         return false;
@@ -1114,7 +1115,10 @@ bool saveXopp(Document &document, const QString &fileName, XoppLosses &losses, L
         if (!progress) {
             return false;
         }
-        progress->measured = SizeLimit::Size{xml.bytesIn() - written.base64, written.bytes + (attached ? attached->data.size() : 0), written.pixels, objects};
+        progress->measured = SizeLimit::Size{xml.bytesIn() - written.base64,
+                                             written.bytes + (attached ? attached->data.size() : 0),
+                                             written.pixels,
+                                             objects + SizeLimit::ObjectBytes * written.counted.size()};
         progress->stoppedForSize = progress->stopIfTooLargeToOpen && SizeLimit::verdict(*progress->measured) == SizeLimit::Verdict::Stop;
         return progress->stoppedForSize;
     };

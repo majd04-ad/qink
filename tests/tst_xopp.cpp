@@ -35,6 +35,7 @@
 #include <functional>
 #include <memory>
 #include <random>
+#include <tuple>
 
 using QInkDoc::Document;
 using QInkDoc::Stroke;
@@ -128,6 +129,11 @@ QByteArray pngBase64(const QImage &image)
     buffer.open(QIODevice::WriteOnly);
     image.save(&buffer, "PNG");
     return png.toBase64();
+}
+
+QByteArray imageOf(const QByteArray &text)
+{
+    return R"(<image left="0" top="0" right="10" bottom="10">)" + text + "</image>";
 }
 
 QImage twoColorImage()
@@ -333,6 +339,10 @@ private Q_SLOTS:
     void repeatedPicturesDoNotStopTheImport();
     void picturesPixelsAreCountedOnce();
     void exportMeasuresAsImportDoes();
+    void tinyPicturesCountAsObjects();
+    void picturesAreReadOnThreads();
+    void tokensOfAFileAreNoPictures_data();
+    void tokensOfAFileAreNoPictures();
     void endlessXoppStops();
     void cutOffXoppIsRefused();
     void pictureLifterKeepsEachOnce();
@@ -2375,11 +2385,6 @@ QByteArray lifted(const QByteArray &xml, QInkDoc::LiftedPictures &pictures, qsiz
     return lifter.takeXml();
 }
 
-QByteArray imageOf(const QByteArray &text)
-{
-    return R"(<image left="0" top="0" right="10" bottom="10">)" + text + "</image>";
-}
-
 }
 
 // A .xopp writes a picture again each time it is shown: taken out of the XML, it is there once.
@@ -2388,7 +2393,7 @@ void TestXopp::pictureLifterKeepsEachOnce()
     const QByteArray a = pngBase64(twoColorImage());
     const QByteArray b = QByteArray("another picture").toBase64();
     const QByteArray formula = R"(<teximage text="x>y" left="0" top="0" right="1" bottom="1">)";
-    QInkDoc::LiftedPictures pictures;
+    QInkDoc::LiftedPictures pictures("#");
     QInkDoc::PictureLifter lifter(pictures);
     const QByteArray xml = xournal(page(layer(imageOf(a) + imageOf(b) + formula + a + "</teximage>")));
     lifter.add(xml);
@@ -2426,7 +2431,7 @@ void TestXopp::pictureLifterTakesAnyChunks()
     for (const QByteArray &text : texts) {
         images += imageOf(text) + "<image/><image left='>' />";
     }
-    QInkDoc::LiftedPictures pictures;
+    QInkDoc::LiftedPictures pictures("#");
     QCOMPARE(lifted(xournal(page(layer(images))), pictures, chunk), xournal(page(layer([] {
                  QByteArray expected;
                  for (const char *token : {"#0", "#0", "#1", "#2", "#3", ""}) {
@@ -2461,13 +2466,14 @@ void TestXopp::pictureLifterPassesOn_data()
     QTest::newRow("a line break in the tag") << xournal("<image\n left='0'>QUJDRA==</image >") << xournal("<image\n left='0'>#0</image >");
 }
 
-// What is no plain picture, or may not be one, stays in the XML as it came, for the reader.
+// What is no plain picture, or may not be one, stays in the XML for the reader, its letters as they
+// were.
 void TestXopp::pictureLifterPassesOn()
 {
     QFETCH(QByteArray, xml);
     QFETCH(QByteArray, expected);
     for (const qsizetype chunk : {1, 5, 1 << 16}) {
-        QInkDoc::LiftedPictures pictures;
+        QInkDoc::LiftedPictures pictures("#");
         QCOMPARE(lifted(xml, pictures, chunk), expected);
     }
 }
@@ -2475,7 +2481,7 @@ void TestXopp::pictureLifterPassesOn()
 // Not base64: whatever its letters give is kept, as Qt decodes it, and is no picture later.
 void TestXopp::pictureLifterBrokenBase64()
 {
-    QInkDoc::LiftedPictures pictures;
+    QInkDoc::LiftedPictures pictures("#");
     QCOMPARE(lifted(xournal(imageOf("%% no base64 \xc3\xa4 !")), pictures), xournal(imageOf("#0")));
     QCOMPARE(pictures.data(u"#0"), std::optional(QByteArray::fromBase64("%% no base64 \xc3\xa4 !")));
 }
@@ -2483,7 +2489,7 @@ void TestXopp::pictureLifterBrokenBase64()
 // A file cut off inside a picture: what there is comes out, without an end, and no picture.
 void TestXopp::pictureLifterEndsInsideAPicture()
 {
-    QInkDoc::LiftedPictures pictures;
+    QInkDoc::LiftedPictures pictures("#");
     const QByteArray whole = xournal(imageOf("QUJDRA=="));
     const qsizetype text = whole.indexOf("QUJD");
     for (qsizetype end = text; end <= text + 9; ++end) {
@@ -2596,7 +2602,10 @@ void TestXopp::picturesPixelsAreCountedOnce()
     QImage plain(1000, 1000, QImage::Format_RGB32);
     plain.fill(Qt::blue);
     const QString fileName = writeFile(dir, showings(pngBase64(plain), 5));
-    for (const auto &[room, opens] : {std::pair(6'000'000, true), std::pair(3'900'000, false)}) {
+    QInkDoc::ReadThreads::setPieceBytes(1);
+    for (const auto &[room, opens, threads] :
+         {std::tuple(6'000'000, true, false), std::tuple(6'000'000, true, true), std::tuple(3'900'000, false, false), std::tuple(3'900'000, false, true)}) {
+        QInkDoc::ReadThreads::setEnabled(threads);
         SizeLimit::setMachineMemoryForTests(2 * room);
         QInkDoc::LoadProgress progress;
         Document doc;
@@ -2626,6 +2635,15 @@ void TestXopp::exportMeasuresAsImportDoes()
         doc.pages.push_back(std::move(page));
     }
     doc.pages.edit(0).appendElement(same.clone());
+    // Of other depths, which a turned one's drawing does not have.
+    for (const QImage::Format format : {QImage::Format_Grayscale8, QImage::Format_Mono, QImage::Format_RGB888, QImage::Format_RGBA64}) {
+        QInkDoc::Image other(QPointF(0, 0));
+        other.m_image = QImage(101, 50, format);
+        other.m_image.fill(1);
+        doc.pages.edit(1).appendElement(other.clone());
+        other.m_transform.rotate(30);
+        doc.pages.edit(1).appendElement(other.clone());
+    }
     const QString fileName = dir.filePath(QStringLiteral("out.xopp"));
     QInkDoc::LoadProgress writing;
     XoppLosses losses;
@@ -2638,6 +2656,59 @@ void TestXopp::exportMeasuresAsImportDoes()
     QCOMPARE(writing.measured->other, reading.measured->other);
     QCOMPARE(writing.measured->pixels, reading.measured->pixels);
     QCOMPARE(writing.measured->objects, reading.measured->objects);
+}
+
+// Each picture kept takes memory of its own, however few bytes it has: a file of nothing but tiny
+// ones counts for that.
+void TestXopp::tinyPicturesCountAsObjects()
+{
+    QTemporaryDir dir;
+    QByteArray images;
+    constexpr int Count = 5000;
+    for (int i = 0; i < Count; ++i) {
+        images += "<image>" + QByteArray::number(i).toBase64() + "</image>";
+    }
+    const QString fileName = writeFile(dir, xournal(images)); // on no page: nothing else counts them
+    SizeLimit::setMachineMemoryForTests(2 * SizeLimit::ObjectBytes * Count / 2);
+    QInkDoc::LoadProgress progress;
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(!QInkDoc::loadXopp(doc, fileName, losses, {}, &progress));
+    QVERIFY(progress.stoppedForSize);
+}
+
+// Decoding pictures is most of the work of a file of photos, whose XML without them is small: it is
+// cut into pieces for the threads as if they were in it.
+void TestXopp::picturesAreReadOnThreads()
+{
+    constexpr qsizetype Piece = 4'000'000;
+    QCOMPARE(QInkDoc::pieceBytesWithoutPictures(Piece, 50'000'000, 0), Piece);
+    QCOMPARE(QInkDoc::pieceBytesWithoutPictures(Piece, 10'000, 39'990'000), qsizetype(1000)); // ten pieces of 4 MB
+    QCOMPARE(QInkDoc::pieceBytesWithoutPictures(Piece, 100, 40'000'000'000), qsizetype(1));
+    QCOMPARE(QInkDoc::pieceBytesWithoutPictures(1, 1000, 0), qsizetype(1));
+    QCOMPARE(QInkDoc::pieceBytesWithoutPictures(Piece, 0, 0), Piece);
+}
+
+void TestXopp::tokensOfAFileAreNoPictures_data()
+{
+    QTest::addColumn<QByteArray>("image");
+    QTest::newRow("a reference") << QByteArray("&#35;0</image>");
+    QTest::newRow("CDATA") << QByteArray("<![CDATA[#0]]></image>");
+    QTest::newRow("after a comment") << QByteArray("#0</image><!-- -->");
+}
+
+// A file cannot name one of its pictures as QInk does while it reads them.
+void TestXopp::tokensOfAFileAreNoPictures()
+{
+    QFETCH(QByteArray, image);
+    QTemporaryDir dir;
+    const QByteArray box = R"(<image left="0" top="0" right="10" bottom="10">)";
+    const QString fileName = writeFile(dir, xournal(page(layer(imageOf(pngBase64(twoColorImage())) + "<!-- -->" + box + image))));
+    Document doc;
+    XoppLosses losses;
+    QVERIFY(QInkDoc::loadXopp(doc, fileName, losses));
+    QCOMPARE(doc.pages[0].elements().size(), size_t(1));
+    QCOMPARE(losses, XoppLosses({XoppLoss::ImageLeftOut}));
 }
 
 // A small file that unpacks to a gigabyte, of nothing or inside a picture, stops at the limit.
