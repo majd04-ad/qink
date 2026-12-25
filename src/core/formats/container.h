@@ -14,10 +14,12 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
+class QIODevice;
 struct zip;
 
 // ZIP archives in memory, as .qink files are since docversion 6 (ADR 0031): built from named
@@ -40,6 +42,9 @@ struct Entry {
     QByteArray data;
     // Deflated; otherwise stored as it is, as for pictures, which are compressed already.
     bool compressed = false;
+    // Instead of data: called for its next bytes as the archive is written, until it returns none;
+    // std::nullopt stops the writing.
+    std::function<std::optional<QByteArray>()> next = {};
 };
 
 // A ZIP archive of the entries, in their order; std::nullopt if libzip fails or they are more than
@@ -47,6 +52,8 @@ struct Entry {
 // and content sit at fixed offsets (30 and 30 + its name's length). Compressing is reported through
 // progress, if given, and stops (std::nullopt) once it is cancelled.
 std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress *progress = nullptr);
+// The same, written to a device that can seek as it is made; false if a write failed too.
+bool write(QIODevice &out, const std::vector<Entry> &entries, LoadProgress *progress = nullptr);
 
 // True if data starts with a ZIP local file header, "PK\x03\x04".
 bool isZip(QByteArrayView data);

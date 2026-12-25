@@ -4,6 +4,7 @@
 #include "core/formats/container.h"
 #include "core/logging.h"
 
+#include <QBuffer>
 #include <QScopeGuard>
 
 #include <zip.h>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <exception>
 #include <limits>
 
 namespace QInkDoc::Container
@@ -21,29 +23,125 @@ namespace
 
 constexpr qsizetype ChunkSize = 64 * 1024;
 
-// The bytes a source holds, or std::nullopt.
-std::optional<QByteArray> sourceBytes(zip_source_t *source)
+// What one archive's writing shares. libzip is C: an exception must not pass through it, so it is
+// kept here, and thrown on once libzip has returned.
+struct Writing {
+    QIODevice *out;
+    std::exception_ptr thrown;
+    LoadProgress *progress = nullptr;
+    qsizetype making = 0; // entries still being made, which report how far they are themselves
+};
+
+struct EntrySource {
+    const Entry *entry;
+    Writing *writing;
+    QByteArray piece = {};
+    qsizetype at = 0;
+    bool ended = false;
+    zip_error_t error{};
+};
+
+zip_int64_t readPieces(void *state, void *data, zip_uint64_t length, zip_source_cmd_t command)
 {
-    if (zip_source_open(source) < 0) {
-        return std::nullopt;
+    auto *source = static_cast<EntrySource *>(state);
+    switch (command) {
+    case ZIP_SOURCE_OPEN:
+    case ZIP_SOURCE_CLOSE:
+        return 0;
+    case ZIP_SOURCE_READ:
+        if (source->at == source->piece.size() && !source->ended) {
+            std::optional<QByteArray> next;
+            try {
+                next = source->entry->next();
+            } catch (...) {
+                source->writing->thrown = std::current_exception();
+            }
+            if (!next) {
+                zip_error_set(&source->error, ZIP_ER_CANCELLED, 0);
+                return -1;
+            }
+            if (next->isEmpty()) {
+                source->ended = true;
+                --source->writing->making;
+            }
+            source->piece = std::move(*next);
+            source->at = 0;
+        }
+        {
+            const auto some = std::min<zip_uint64_t>(length, zip_uint64_t(source->piece.size() - source->at));
+            std::copy_n(source->piece.constData() + source->at, some, static_cast<char *>(data));
+            source->at += qsizetype(some);
+            return zip_int64_t(some);
+        }
+    case ZIP_SOURCE_STAT: // its size is not known yet: libzip counts it, and fills it in afterwards
+        zip_stat_init(static_cast<zip_stat_t *>(data));
+        return sizeof(zip_stat_t);
+    case ZIP_SOURCE_ERROR:
+        return zip_error_to_data(&source->error, data, length);
+    case ZIP_SOURCE_FREE:
+        zip_error_fini(&source->error);
+        delete source;
+        return 0;
+    case ZIP_SOURCE_SUPPORTS:
+        return zip_source_make_command_bitmap(ZIP_SOURCE_OPEN, ZIP_SOURCE_READ, ZIP_SOURCE_CLOSE, ZIP_SOURCE_STAT, ZIP_SOURCE_ERROR, ZIP_SOURCE_FREE, -1);
+    default:
+        return -1;
     }
-    const auto close = qScopeGuard([source] {
-        zip_source_close(source);
-    });
-    QByteArray bytes;
-    zip_stat_t stat;
-    if (zip_source_stat(source, &stat) == 0 && (stat.valid & ZIP_STAT_SIZE) && stat.size <= zip_uint64_t(MaxDecompressedSize)) {
-        bytes.reserve(qsizetype(stat.size));
+}
+
+zip_source_t *sourceOf(zip_t *zip, const Entry &entry, Writing &writing)
+{
+    if (!entry.next) {
+        return zip_source_buffer(zip, entry.data.constData(), zip_uint64_t(entry.data.size()), 0);
     }
-    std::array<char, ChunkSize> chunk;
-    zip_int64_t got = 0;
-    while ((got = zip_source_read(source, chunk.data(), chunk.size())) > 0) {
-        bytes.append(chunk.data(), qsizetype(got));
+    auto state = std::make_unique<EntrySource>(EntrySource{&entry, &writing});
+    zip_error_init(&state->error);
+    zip_source_t *source = zip_source_function(zip, readPieces, state.get());
+    if (source) {
+        state.release(); // the source's: freed with it
     }
-    if (got < 0) {
-        return std::nullopt;
+    return source;
+}
+
+// The archive as libzip writes it, to a device. libzip asks for a source that could be read as
+// well; a new archive (ZIP_TRUNCATE) is never read.
+zip_int64_t writeArchive(void *state, void *data, zip_uint64_t length, zip_source_cmd_t command)
+{
+    auto *writing = static_cast<Writing *>(state);
+    switch (command) {
+    case ZIP_SOURCE_OPEN:
+    case ZIP_SOURCE_CLOSE:
+    case ZIP_SOURCE_BEGIN_WRITE:
+    case ZIP_SOURCE_COMMIT_WRITE:
+    case ZIP_SOURCE_ROLLBACK_WRITE:
+    case ZIP_SOURCE_FREE:
+        return 0;
+    case ZIP_SOURCE_WRITE:
+        try {
+            return writing->out->write(static_cast<const char *>(data), qint64(length));
+        } catch (...) {
+            writing->thrown = std::current_exception();
+            return -1;
+        }
+    case ZIP_SOURCE_TELL_WRITE:
+        return writing->out->pos();
+    case ZIP_SOURCE_SEEK_WRITE: {
+        const zip_int64_t to = zip_source_seek_compute_offset(zip_uint64_t(writing->out->pos()), zip_uint64_t(writing->out->size()), data, length, nullptr);
+        return to >= 0 && writing->out->seek(to) ? 0 : -1;
     }
-    return bytes;
+    case ZIP_SOURCE_STAT:
+        zip_stat_init(static_cast<zip_stat_t *>(data));
+        return sizeof(zip_stat_t);
+    case ZIP_SOURCE_ERROR: {
+        zip_error_t error;
+        zip_error_init_with_code(&error, ZIP_ER_WRITE);
+        return zip_error_to_data(&error, data, length);
+    }
+    case ZIP_SOURCE_SUPPORTS:
+        return ZIP_SOURCE_SUPPORTS_WRITABLE;
+    default:
+        return -1;
+    }
 }
 
 }
@@ -55,33 +153,40 @@ bool isKnown(QStringView name)
 
 std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress *progress)
 {
+    QBuffer archive;
+    archive.open(QIODevice::WriteOnly);
+    return write(archive, entries, progress) ? std::optional(archive.data()) : std::nullopt;
+}
+
+bool write(QIODevice &out, const std::vector<Entry> &entries, LoadProgress *progress)
+{
     if (qsizetype(entries.size()) > MaxEntries) {
         qCWarning(lcDocument) << "A ZIP archive of more than" << MaxEntries << "entries is not written: it could not be read";
-        return std::nullopt;
+        return false;
     }
+    Writing writing{&out, nullptr, progress, std::ranges::count_if(entries, [](const Entry &entry) {
+                        return bool(entry.next);
+                    })};
     zip_error_t error;
     zip_error_init(&error);
-    zip_source_t *archive = zip_source_buffer_create(nullptr, 0, 0, &error);
-    zip_t *zip = archive ? zip_open_from_source(archive, ZIP_TRUNCATE, &error) : nullptr;
+    zip_source_t *archive = zip_source_function_create(writeArchive, &writing, &error);
+    zip_t *zip = archive ? zip_open_from_source(archive, ZIP_CREATE | ZIP_TRUNCATE, &error) : nullptr;
     if (!zip) {
         qCWarning(lcDocument) << "Could not make a ZIP archive:" << zip_error_strerror(&error);
         if (archive) {
             zip_source_free(archive);
         }
         zip_error_fini(&error);
-        return std::nullopt;
+        return false;
     }
     zip_error_fini(&error);
-    // Kept past zip_close, which would free it, to read what was written.
-    zip_source_keep(archive);
-
     // zlib's normal level: libzip's default (0) is its slowest, 9, three times as slow on large
     // documents for files 1% smaller.
     constexpr zip_uint32_t DeflateLevel = 6;
     bool added = true;
     for (const Entry &entry : entries) {
         // The entry's bytes are read at zip_close: entries outlives it.
-        zip_source_t *source = zip_source_buffer(zip, entry.data.constData(), zip_uint64_t(entry.data.size()), 0);
+        zip_source_t *source = sourceOf(zip, entry, writing);
         const zip_int64_t index = source ? zip_file_add(zip, entry.name.toUtf8().constData(), source, ZIP_FL_ENC_UTF_8) : -1;
         if (index < 0) {
             if (source) {
@@ -101,10 +206,12 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress 
             zip,
             0.01,
             [](zip_t *, double fraction, void *state) {
-                static_cast<LoadProgress *>(state)->report(fraction);
+                if (auto *archiving = static_cast<Writing *>(state); archiving->making == 0) {
+                    archiving->progress->report(fraction);
+                }
             },
             nullptr,
-            progress);
+            &writing);
         zip_register_cancel_callback_with_state(
             zip,
             [](zip_t *, void *state) {
@@ -114,17 +221,16 @@ std::optional<QByteArray> build(const std::vector<Entry> &entries, LoadProgress 
             progress);
     }
     if (!added || zip_close(zip) < 0) {
-        if (!progress || !progress->cancelled()) {
+        if (!writing.thrown && (!progress || (!progress->cancelled() && !progress->stoppedForSize))) {
             qCWarning(lcDocument) << "Could not write a ZIP archive:" << zip_strerror(zip);
         }
         zip_discard(zip);
-        zip_source_free(archive);
-        return std::nullopt;
+        if (writing.thrown) {
+            std::rethrow_exception(writing.thrown);
+        }
+        return false;
     }
-    const auto freeArchive = qScopeGuard([archive] { // also where there is no memory for its bytes
-        zip_source_free(archive);
-    });
-    return sourceBytes(archive);
+    return true;
 }
 
 bool isZip(QByteArrayView data)

@@ -257,6 +257,10 @@ private Q_SLOTS:
     void qinkWriteReportsProgress();
     void qinkWriteStops();
     void containerBuildReportsProgressAndStops();
+    void archiveOfPiecesReadsBack();
+    void archiveStopsWhenAPieceFails();
+    void archivePassesAnExceptionOn();
+    void archiveSaysAFailedWrite();
     void xojWithControlCharactersIsRead();
     void xojReadStops();
     void malformedFilesAreRefused_data();
@@ -2051,6 +2055,105 @@ quint16 littleEndian16(const QByteArray &data, qsizetype at)
 }
 
 // What is put into an archive comes out of it as it was.
+namespace
+{
+
+// An archive as QInk writes them, its XML made in pieces.
+std::vector<QInkDoc::Container::Entry> entriesInPieces(std::function<std::optional<QByteArray>()> next)
+{
+    return {{QStringLiteral("mimetype"), QByteArray(QInkDoc::Container::MimeType), false},
+            {QStringLiteral("document.xml"), {}, true, std::move(next)},
+            {QStringLiteral("images/a.png"), QByteArray(5000, 'p'), false}};
+}
+
+// A device whose writes fail as a failed allocation does, or as a full disk, past a number of bytes.
+class FailingDevice : public QBuffer
+{
+public:
+    FailingDevice(qint64 room, bool throws)
+        : m_room(room)
+        , m_throws(throws)
+    {
+        open(QIODevice::WriteOnly);
+    }
+
+protected:
+    qint64 writeData(const char *data, qint64 size) override
+    {
+        if (pos() + size <= m_room) {
+            return QBuffer::writeData(data, size);
+        }
+        if (m_throws) {
+            throw std::bad_alloc();
+        }
+        return -1;
+    }
+
+private:
+    qint64 m_room;
+    bool m_throws;
+};
+
+}
+
+// An entry can be made as the archive is written, in pieces of any size.
+void TestFileFormat::archiveOfPiecesReadsBack()
+{
+    QByteArray whole(200 * 1024, 'x');
+    for (qsizetype i = 0; i < whole.size(); i += 7) {
+        whole[i] = char('0' + i / 7 % 10);
+    }
+    const QList<QByteArray> pieces{whole.first(10), whole.sliced(10, 150'000), whole.sliced(150'010)};
+    int made = 0;
+    QBuffer file;
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(QInkDoc::Container::write(file, entriesInPieces([&]() -> std::optional<QByteArray> {
+                                          return made < pieces.size() ? pieces.at(made++) : QByteArray();
+                                      })));
+    QCOMPARE(made, 3);
+    QCOMPARE(file.data().mid(30, 8), QByteArray("mimetype"));
+    QCOMPARE(file.data().mid(38, qsizetype(sizeof(QInkDoc::Container::MimeType)) - 1), QByteArray(QInkDoc::Container::MimeType));
+    const auto reader = QInkDoc::Container::Reader::open(file.data());
+    QVERIFY(reader);
+    QCOMPARE(reader->names(), QStringList({QStringLiteral("mimetype"), QStringLiteral("document.xml"), QStringLiteral("images/a.png")}));
+    QVERIFY(reader->read(QStringLiteral("document.xml")) == whole);
+    QCOMPARE(reader->read(QStringLiteral("images/a.png")), QByteArray(5000, 'p'));
+}
+
+void TestFileFormat::archiveStopsWhenAPieceFails()
+{
+    int made = 0;
+    QBuffer file;
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(!QInkDoc::Container::write(file, entriesInPieces([&made]() -> std::optional<QByteArray> {
+                                           return ++made < 3 ? std::optional(QByteArray(1000, 'x')) : std::nullopt;
+                                       })));
+    QCOMPARE(made, 3); // not asked again
+}
+
+// libzip is C: an exception thrown while it writes comes out of the call, not through libzip.
+void TestFileFormat::archivePassesAnExceptionOn()
+{
+    QBuffer file;
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY_THROWS_EXCEPTION(std::bad_alloc, QInkDoc::Container::write(file, entriesInPieces([]() -> std::optional<QByteArray> {
+                                                                           throw std::bad_alloc();
+                                                                       })));
+    FailingDevice noMemory(4000, true);
+    QVERIFY_THROWS_EXCEPTION(std::bad_alloc, QInkDoc::Container::write(noMemory, entriesInPieces([] {
+                                                                           return std::optional(QByteArray());
+                                                                       })));
+}
+
+void TestFileFormat::archiveSaysAFailedWrite()
+{
+    FailingDevice full(4000, false);
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("Could not write a ZIP archive")));
+    QVERIFY(!QInkDoc::Container::write(full, entriesInPieces([] {
+                                           return std::optional(QByteArray());
+                                       })));
+}
+
 void TestFileFormat::containerRoundTrip()
 {
     const std::vector<Entry> entries = sampleEntries();
