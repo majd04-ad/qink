@@ -163,11 +163,33 @@ namespace
 
 }
 
+namespace
+{
+
+// The view of the canvas. A window never shown before opens as large as this asks for: as its page,
+// up to the size QScrollArea asks for at most.
+class CanvasArea : public QAbstractScrollArea
+{
+public:
+    using QAbstractScrollArea::QAbstractScrollArea;
+
+    QSize sizeHint() const override
+    {
+        const int letter = fontMetrics().height();
+        const int frame = 2 * frameWidth();
+        const auto *canvas = viewport()->findChild<Widget *>(Qt::FindDirectChildrenOnly);
+        const QSize page = canvas ? canvas->canvasRect().size() : QSize();
+        return (page + QSize(frame, frame)).boundedTo(QSize(36 * letter, 24 * letter));
+    }
+};
+
+}
+
 MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     : QMainWindow(parent)
     , m_store(store)
 {
-    m_scrollArea = new QScrollArea(this);
+    m_scrollArea = new CanvasArea(this);
     m_mainWidget = new Widget(m_scrollArea);
     // A PDF pasted from another document asks for its password as the window does.
     m_mainWidget->setPasswordPrompt([this](const QString &pdfName, bool retry) {
@@ -237,7 +259,6 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
-    m_scrollArea->setAlignment(Qt::AlignHCenter);
 
     loadMyGeometry();
     setCentralWidget(m_scrollArea);
@@ -2419,8 +2440,6 @@ void MainWindow::cloneWindow()
     window->show();
 
     window->m_mainWidget->zoomTo(m_mainWidget->zoom()); // a window shown first fits the page's width
-    window->m_mainWidget->setGeometry(window->m_mainWidget->getWidgetGeometry());
-    window->m_scrollArea->updateGeometry();
     window->m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value());
     window->m_scrollArea->horizontalScrollBar()->setValue(m_scrollArea->horizontalScrollBar()->value());
 

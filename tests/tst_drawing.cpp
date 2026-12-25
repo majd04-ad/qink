@@ -414,7 +414,7 @@ QInkDoc::Page densePage(int strokes, quint64 seed, QColor paper = Qt::white)
 
 // A canvas as the window shows it, on a document of pages.
 struct Canvas {
-    QScrollArea area;
+    QAbstractScrollArea area;
     Widget *widget;
 
     explicit Canvas(QInkDoc::Document document)
@@ -583,6 +583,7 @@ private slots:
     void dashedPenLooksAsItWillWhileItDraws();
     void penIsNotSlowerInALongDocument();
     void inkStaysPutWhileDrawing();
+    void smallRepaintsAtAPagesEdgeMeetTheWhole();
     void inkStaysPutAsTheViewScrolls();
     void penRepaintsAllItPaints_data();
     void penRepaintsAllItPaints();
@@ -1744,8 +1745,10 @@ void TestDrawing::penMovedOntoAFarPageHoldsItsResults()
     canvas.widget->setCurrentTool(Tool::PEN);
     canvas.widget->setPenColor(Qt::red);
     const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
-    const QPointF beside = layout.toCanvas({-10, 50}, 0);
-    canvas.mouse(QEvent::MouseButtonPress, beside);
+    // Put down between two pages, it draws nothing until it reaches one.
+    const QPointF between = layout.toCanvas({100, 100}, 0) + QPointF(0, QInkDoc::PageLayout::PageGap / 2.0);
+    canvas.mouse(QEvent::MouseButtonPress, between);
+    canvas.mouse(QEvent::MouseMove, between - QPointF(110, 0)); // out beside the pages, meeting none
     canvas.mouse(QEvent::MouseMove, layout.toCanvas({-10, 50}, 3));
     for (int x = 20; x <= 300; x += 10) {
         canvas.mouse(QEvent::MouseMove, layout.toCanvas({qreal(x), 50}, 3));
@@ -1978,6 +1981,32 @@ void TestDrawing::inkStaysPutWhileDrawing()
     QCOMPARE(screenApart(during, before, 48, duringWhole, before), 0);
     QCOMPARE(screenApart(during, duringWhole, 0), 0);
     canvas.mouse(QEvent::MouseButtonRelease, at(60));
+}
+
+// A small part painted by itself, across a page's edge with its shadow and the desk beside it, is
+// what painting the whole view shows there: nothing jumps by a pixel and no seam stays.
+void TestDrawing::smallRepaintsAtAPagesEdgeMeetTheWhole()
+{
+    Canvas canvas(documentOf(3, 40));
+    canvas.widget->zoomTo(0.7);
+    QTRY_VERIFY(canvas.visibleSharp());
+    const QInkDoc::PageLayout layout = canvas.widget->pageLayout();
+    const qreal width = canvas.widget->editor().document().pages.at(0).width();
+    const qreal height = canvas.widget->editor().document().pages.at(0).height();
+    for (const int scrolled : {331, 332, 333}) {
+        canvas.area.verticalScrollBar()->setValue(scrolled);
+        canvas.widget->update();
+        const QImage whole = onScreen(canvas);
+        for (const QPointF corner : {layout.toCanvas({0, height}, 0), layout.toCanvas({width, height}, 0), layout.toCanvas({width, 0}, 1)}) {
+            const QPoint at = canvas.widget->toView(corner).toPoint();
+            QVERIFY(canvas.widget->rect().contains(at));
+            for (int step = -12; step <= 12; step += 3) {
+                canvas.widget->update(QRect(at + QPoint(step, step / 2), QSize(7, 5)));
+                QCoreApplication::processEvents();
+            }
+        }
+        QCOMPARE(screenApart(onScreen(canvas), whole, 0), 0);
+    }
 }
 
 void TestDrawing::inkStaysPutAsTheViewScrolls()

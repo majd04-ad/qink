@@ -7,12 +7,12 @@
 #define MIN_ZOOM 0.1
 #define MAX_ZOOM 10.0
 
+#include <QAbstractScrollArea>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QPainter>
 #include <QPointer>
-#include <QScrollArea>
 #include <QTabletEvent>
 #include <QTimer>
 #include <QVector>
@@ -44,6 +44,7 @@
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 #include "core/model/text.h"
+#include "core/view/canvasplace.h"
 #include "core/view/pagelayout.h"
 
 class RulerLayer;
@@ -74,14 +75,15 @@ public:
     # PUBLIC FUNCTIONS
     ##############################################################################*/
 public:
-    // Makes the canvas and puts it into the scroll area, which shows it from then on.
-    explicit Widget(QScrollArea *scrollArea);
+    // Makes the canvas and puts it into the scroll area: it fills its viewport, and the scroll bars
+    // say which part of the document it shows.
+    explicit Widget(QAbstractScrollArea *scrollArea);
     ~Widget() override;
 
     // The document, the selection and their undo history.
     QInkDoc::Editor &editor() override;
     const QInkDoc::Editor &editor() const;
-    QScrollArea *scrollArea() const;
+    QAbstractScrollArea *scrollArea() const;
 
     // Two kinds of position: canvas positions, counted from the top left of the document's area,
     // which the tools, the layout of the pages and the ruler use; and positions in the view, the
@@ -92,6 +94,17 @@ public:
     QPointF fromGlobal(QPointF globalPos) const;
     // Where the document's area lies in the view, most of it outside if the document is long.
     QRect canvasRect() const;
+    // The canvas laid out anew for the document and zoom as they are: as large as its pages, the
+    // scroll bars with it, scrolled as far as before.
+    void layOut();
+
+    // The desk the pages lie on, in a region of the view: the part of it no page hides, and the
+    // pages whose shadows may reach the region.
+    struct Desk {
+        QRegion bare;
+        std::vector<QRectF> pages;
+    };
+    Desk deskIn(const QRegion &region) const;
 
     // Shows what another canvas shows: a copy of its document (without a name), its selection,
     // zoom, page buffers and state. For a cloned window.
@@ -156,7 +169,6 @@ public:
     // Where the pages lie on the canvas at the current zoom.
     QInkDoc::PageLayout pageLayout() const override;
     // The canvas's geometry in its scroll area: at the top left, the size of the page layout.
-    QRect getWidgetGeometry() const;
     size_t currentPage() const;
 
     void setCurrentState(State newState) override;
@@ -388,10 +400,21 @@ private:
     void fitWidthOf(size_t pageNum);
     // Scrolls sideways to the middle of the canvas, where every page's middle lies.
     void centreSideways();
-    void paintDesk(const QPaintEvent &event);
-    // Repaints the desk around the canvas where it was and is: the pages' shadows reach past it.
-    void repaintShadowRing();
-    QRect m_placed; // where the canvas was when repaintShadowRing last ran
+    void paintDesk(QPainter &painter, const QRegion &region) const;
+    // Places the canvas in the view as large as it is now, and sets the scroll bars for it.
+    void placeInView();
+    // The view shows another part of the canvas.
+    void scrolled();
+    QInkDoc::CanvasPlace m_place;
+    int m_placed = 0; // how often placeInView() ran
+    // Whether an event of the pen or the mouse is none of the tools', as the pointer hovers beside
+    // the pages or went down there; beside keeps that for the pen and for the mouse.
+    bool besideThePages(const QSinglePointEvent &event, bool &beside);
+    bool m_penBeside = false;
+    bool m_mouseBeside = false;
+    // The pointer of the tool in use, or beside the pages the arrow.
+    void showCursor(bool beside);
+    bool m_cursorBeside = false;
     // How far a page's shadow reaches, in logical pixels: within the gap between pages.
     static constexpr int ShadowReach = 5;
     // One finger moves the view, two zoom and move it, none while the pen is near or down.
@@ -519,10 +542,12 @@ private:
     // Moves or turns the ruler by the fingers of a touch that is the ruler's.
     void rulerTouch(const QTouchEvent &touch);
 
-    QScrollArea *m_scrollArea;
-    // Its viewport, whose events the canvas filters: known without asking the scroll area, which
-    // is half gone when the last of them come.
+    QAbstractScrollArea *m_scrollArea;
+    // Its viewport, whose events the canvas filters, and its bars, which say where the view is:
+    // known without asking the scroll area, which is half gone when the last events come.
     QWidget *m_viewport;
+    QScrollBar *m_horizontalBar;
+    QScrollBar *m_verticalBar;
     QPointer<QWidget> m_dropArea; // where a selection dragged leaves the page
 
     qreal m_zoom;

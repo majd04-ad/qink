@@ -147,7 +147,7 @@ QByteArray snapshot(const QInkDoc::Document &document)
 // A Widget wired up like MainWindow does it, showing a sample document (or an
 // empty one for an empty file name), opened the way File > Open does it.
 struct Canvas {
-    QScrollArea area;
+    QAbstractScrollArea area;
     Widget *widget;
 
     explicit Canvas(const QString &file = QStringLiteral("MrWriter.moj"))
@@ -512,6 +512,12 @@ private Q_SLOTS:
     void eraserReachesAsFarAsItsCursor_data();
     void positionsInTheViewAndOnTheCanvas_data();
     void positionsInTheViewAndOnTheCanvas();
+    void canvasIsAsLargeAsTheView();
+    void strokeGoesOnWhereThePenIsAsTheViewScrolls();
+    void resizedAtTheEndStaysAtTheEnd();
+    void scrollBarsComeAndGoAtOnce();
+    void clonedWindowShowsTheSamePlace();
+    void textEditorFollowsTheScroll();
     void longDocumentZoomsNoFurtherThanItsLastPageShows();
     void pagesAddedAtTheLargestZoomCanBeReached();
     void shiftPressedDuringADragIsSeen();
@@ -1148,7 +1154,6 @@ void TestCommands::pageChangesKeepCanvasInPlace()
     // Adding or removing a page, and undoing or redoing that, keeps the pages centered in the view
     // (MainWindow centers them horizontally) and keeps the view where it was scrolled to.
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter);
     canvas.widget->zoomTo(1.0); // pages are 595 wide, narrower than the 800 wide view
     canvas.widget->pageAddEnd();
     canvas.area.verticalScrollBar()->setValue(300);
@@ -1588,7 +1593,7 @@ void TestCommands::changePageSettings()
     QCOMPARE(canvas.page().width(), 842.0);
     QCOMPARE(canvas.page().height(), 595.0);
     QCOMPARE(canvas.page().backgroundColor(), QInkDoc::lightblue);
-    QCOMPARE(canvas.widget->canvasRect().size(), canvas.widget->getWidgetGeometry().size());
+    QCOMPARE(canvas.widget->canvasRect().size(), canvas.widget->pageLayout().canvasSize());
     QVERIFY(canvas.widget->canvasRect() != geometry);
 
     canvas.stack().undo();
@@ -1798,7 +1803,6 @@ void TestCommands::pageSettingsKeepCanvasInPlace()
     // Changing only a page's background color, and undoing that, keeps the pages centered in the
     // view and the view where it was scrolled to.
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter);
     canvas.widget->zoomTo(1.0); // pages are 595 wide, narrower than the 800 wide view
     canvas.widget->pageAddEnd();
     canvas.area.verticalScrollBar()->setValue(300);
@@ -1828,9 +1832,9 @@ QAction *actionNamed(const MainWindow &window, QStringView text)
 }
 
 // The middle of the canvas's view, on the canvas.
-QPointF viewMiddle(const Widget &widget, const QScrollArea &area)
+QPointF viewMiddle(const Widget &widget, const QAbstractScrollArea &area)
 {
-    return widget.mapFrom(area.viewport(), QRectF(area.viewport()->rect()).center());
+    return widget.fromView(QRectF(area.viewport()->rect()).center());
 }
 
 }
@@ -1924,7 +1928,6 @@ void TestCommands::positionsInTheViewAndOnTheCanvas()
     QFETCH(qreal, width);
     QFETCH(qreal, zoom);
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
     canvas.widget->editor().setPageSettings(0, QSizeF(width, 2000), QInkDoc::yellow, QInkDoc::PageBackground());
     QInkDoc::Stroke dot;
     dot.points = QPolygonF({QPointF(140, 400), QPointF(160, 400)});
@@ -1951,6 +1954,169 @@ void TestCommands::positionsInTheViewAndOnTheCanvas()
     QCOMPARE(QColor(pixelAt(view, inView + QPointF(0, 15) * zoom)), QInkDoc::yellow);
 }
 
+// However long the document, the canvas is a widget as large as the view.
+void TestCommands::canvasIsAsLargeAsTheView()
+{
+    Canvas canvas{QString()};
+    const QWidget *viewport = canvas.area.viewport();
+    for (int i = 0; i < 30; ++i) {
+        canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
+    }
+    canvas.widget->zoomTo(3.0);
+    QCOMPARE(canvas.widget->geometry(), viewport->rect());
+    canvas.area.resize(700, 900);
+    QCoreApplication::processEvents();
+    QCOMPARE(canvas.widget->geometry(), viewport->rect());
+    canvas.widget->zoomTo(0.1);
+    canvas.area.verticalScrollBar()->setValue(50);
+    QCoreApplication::processEvents();
+    QCOMPARE(canvas.widget->geometry(), viewport->rect());
+}
+
+// The wheel or a finger moves the view while the pen is down: the stroke goes on where the pen is on
+// the page now, without the pen having moved on the screen.
+void TestCommands::strokeGoesOnWhereThePenIsAsTheViewScrolls()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.pen(QEvent::MouseButtonPress, {100, 100});
+    canvas.pen(QEvent::MouseMove, {150, 110});
+    const QPointF pen = canvas.widget->toView({150, 110});
+    canvas.area.verticalScrollBar()->setValue(120);
+    canvas.pen(QEvent::MouseMove, canvas.widget->fromView(pen));
+    canvas.pen(QEvent::MouseButtonRelease, canvas.widget->fromView(pen));
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    QCOMPARE(canvas.stroke(0, 0)->points.first(), QPointF(100, 100));
+    QCOMPARE(canvas.stroke(0, 0)->points.last(), QPointF(150, 230));
+}
+
+// Scrolled to the document's end, a view made higher or lower shows its end still, with nothing
+// below it.
+void TestCommands::resizedAtTheEndStaysAtTheEnd()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    QScrollBar *bar = canvas.area.verticalScrollBar();
+    const auto atTheEnd = [&] {
+        QCoreApplication::processEvents();
+        return bar->value() == bar->maximum() && canvas.widget->canvasRect().bottom() == canvas.area.viewport()->rect().bottom()
+            && canvas.widget->currentPage() == 1;
+    };
+    bar->setValue(bar->maximum());
+    QVERIFY(atTheEnd());
+    canvas.area.resize(800, 800);
+    QVERIFY(atTheEnd());
+    canvas.area.resize(800, 500);
+    bar->setValue(bar->maximum());
+    QVERIFY(atTheEnd());
+}
+
+namespace
+{
+
+// Counts how often a widget comes and goes.
+class ShownCounter : public QObject
+{
+public:
+    int changes = 0;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        changes += event->type() == QEvent::Show || event->type() == QEvent::Hide ? 1 : 0;
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+}
+
+// Zooming across the size at which the document fits the view: each scroll bar comes or goes once,
+// not back and forth, as one takes the room the other axis needs.
+void TestCommands::scrollBarsComeAndGoAtOnce()
+{
+    Canvas canvas{QString()};
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas.area));
+    canvas.widget->editor().setPageSettings(0, QSizeF(800, 600), Qt::white, QInkDoc::PageBackground()); // the view's shape
+    ShownCounter vertical;
+    ShownCounter horizontal;
+    canvas.area.verticalScrollBar()->installEventFilter(&vertical);
+    canvas.area.horizontalScrollBar()->installEventFilter(&horizontal);
+    bool cameAndWent = false;
+    for (int i = 0; i <= 120; ++i) {
+        const qreal zoom = 0.97 + 0.001 * (i <= 60 ? i : 120 - i);
+        vertical.changes = 0;
+        horizontal.changes = 0;
+        canvas.widget->zoomTo(zoom);
+        QCoreApplication::processEvents();
+        QVERIFY2(vertical.changes <= 1 && horizontal.changes <= 1, qPrintable(QString::number(zoom)));
+        cameAndWent |= vertical.changes == 1;
+        const QSize size = canvas.widget->pageLayout().canvasSize();
+        const QSize view = canvas.area.viewport()->size();
+        QCOMPARE(canvas.area.verticalScrollBar()->isVisible(), size.height() > view.height());
+        QCOMPARE(canvas.area.horizontalScrollBar()->isVisible(), size.width() > view.width());
+        QCOMPARE(canvas.area.verticalScrollBar()->maximum(), std::max(0, size.height() - view.height()));
+    }
+    QVERIFY(cameAndWent);
+}
+
+void TestCommands::clonedWindowShowsTheSamePlace()
+{
+    Window w(60000, 60000);
+    w.draw(100);
+    for (int i = 0; i < 3; ++i) {
+        w.widget->pageAddEnd();
+    }
+    w.widget->zoomTo(2.0);
+    auto *area = qobject_cast<QAbstractScrollArea *>(w.window.centralWidget());
+    QVERIFY(area);
+    area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum() / 3);
+    area->horizontalScrollBar()->setValue(area->horizontalScrollBar()->maximum() / 2);
+    const QList<QWidget *> before = QApplication::topLevelWidgets();
+    QVERIFY(QMetaObject::invokeMethod(&w.window, "cloneWindow"));
+    const QList<MainWindow *> clones = otherWindows(before);
+    QCOMPARE(clones.size(), 1);
+    const std::unique_ptr<MainWindow> clone(clones.first());
+    QVERIFY(QTest::qWaitForWindowExposed(clone.get()));
+    QCOMPARE(clone->size(), w.window.size());
+    auto *itsArea = qobject_cast<QAbstractScrollArea *>(clone->centralWidget());
+    auto *itsCanvas = clone->findChild<Widget *>();
+    QCOMPARE(itsCanvas->zoom(), 2.0);
+    QCOMPARE(itsArea->verticalScrollBar()->value(), area->verticalScrollBar()->value());
+    QCOMPARE(itsArea->horizontalScrollBar()->value(), area->horizontalScrollBar()->value());
+    QCOMPARE(itsCanvas->canvasRect(), w.widget->canvasRect());
+}
+
+// The editor of a text lies on its page: it moves with it as the view scrolls, out of it too, and
+// the text goes where it was begun.
+void TestCommands::textEditorFollowsTheScroll()
+{
+    Canvas canvas{QString()};
+    canvas.twoPages();
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    canvas.pen(QEvent::MouseButtonPress, {200, 300});
+    canvas.pen(QEvent::MouseButtonRelease, {200, 300});
+    auto *edit = canvas.widget->findChild<QPlainTextEdit *>();
+    QVERIFY(edit && edit->isVisible());
+    const auto inView = [&] {
+        return edit->mapTo(canvas.area.viewport(), QPoint(0, 0));
+    };
+    const QPoint before = inView();
+    canvas.area.verticalScrollBar()->setValue(100);
+    QCOMPARE(inView(), before - QPoint(0, 100));
+    edit->setPlainText(QStringLiteral("Hello, a longer text"));
+    QCOMPARE(inView(), before - QPoint(0, 100));
+    canvas.area.verticalScrollBar()->setValue(700);
+    QCOMPARE(inView(), before - QPoint(0, 700));
+    canvas.area.verticalScrollBar()->setValue(0);
+    QCOMPARE(inView(), before);
+    canvas.widget->finishEditing();
+    QCOMPARE(canvas.page(0).elements().size(), size_t(1));
+    const auto *text = dynamic_cast<const QInkDoc::Text *>(canvas.page(0).elements().at(0).get());
+    QVERIFY(text);
+    QCOMPARE(text->m_transform.dx(), 200.0);
+    QCOMPARE(text->m_transform.dy(), 300.0 - text->m_font.pointSizeF() / 2.0);
+}
+
 void TestCommands::pagesLieOnADeskWithAShadow_data()
 {
     // Breeze's window colours: the desk is darker than a light one, lighter than a dark one.
@@ -1970,7 +2136,6 @@ void TestCommands::pagesLieOnADeskWithAShadow()
     QPalette palette = canvas.area.palette();
     palette.setColor(QPalette::Window, window);
     canvas.area.setPalette(palette);
-    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
     canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
     canvas.widget->zoomTo(0.5); // A4 pages 298 wide, 421 high, in an 800 wide view
     const QImage image = viewImage(canvas);
@@ -1995,39 +2160,35 @@ void TestCommands::pagesLieOnADeskWithAShadow()
 }
 
 // Every frame of a scroll repaints the view: the desk and its shadows are not painted where a page
-// covers them, nor the window's background where the desk does. See-through paper, which older files
-// may hold, shows the desk.
+// covers them, nor the window's background under the canvas, which paints all of the view.
+// See-through paper, which older files may hold, shows the desk.
 void TestCommands::theDeskIsNotPaintedUnderPages()
 {
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
-    QWidget *viewport = canvas.area.viewport();
-    QVERIFY(viewport->testAttribute(Qt::WA_OpaquePaintEvent));
+    QVERIFY(canvas.widget->testAttribute(Qt::WA_OpaquePaintEvent));
+    QVERIFY(canvas.area.viewport()->testAttribute(Qt::WA_OpaquePaintEvent));
     canvas.widget->zoomTo(0.5); // an A4 page 298 wide, 421 high, in an 800 wide view
-    const QRgb untouched = qRgb(255, 0, 255);
-    const auto deskAlone = [&] { // without the canvas on it
-        QImage image(viewport->size(), QImage::Format_RGB32);
-        image.fill(untouched);
-        viewport->render(&image, QPoint(), QRegion(), QWidget::RenderFlags());
-        return image;
-    };
+    const QRect view = canvas.area.viewport()->rect();
     const QPoint page = canvas.widget->canvasRect().topLeft();
-    QImage desk = deskAlone();
-    QCOMPARE(desk.pixel(page + QPoint(150, 200)), untouched);
-    QCOMPARE(desk.pixel(page + QPoint(3, 3)), untouched);
+    const auto deskAt = [&](QPoint inView) {
+        return canvas.widget->deskIn(view).bare.contains(inView);
+    };
+    QVERIFY(!deskAt(page + QPoint(150, 200)));
+    QVERIFY(!deskAt(page + QPoint(3, 3)));
     // Up to the page's edges and just within them, which may lie between pixels at other scales.
-    QVERIFY(desk.pixel(page + QPoint(-1, 200)) != untouched);
-    QVERIFY(desk.pixel(page + QPoint(0, 200)) != untouched);
-    QVERIFY(desk.pixel(page + QPoint(297, 200)) != untouched);
-    QVERIFY(desk.pixel(QPoint(10, 100)) != untouched);
+    QVERIFY(deskAt(page + QPoint(-1, 200)));
+    QVERIFY(deskAt(page + QPoint(0, 200)));
+    QVERIFY(deskAt(page + QPoint(297, 200)));
+    QVERIFY(deskAt(QPoint(10, 100)));
+    // Under the pen, in the middle of a page, there is none to paint.
+    QVERIFY(canvas.widget->deskIn(QRect(page + QPoint(100, 100), QSize(30, 30))).bare.isEmpty());
 
     canvas.stack().push(new ChangePageSettingsCommand(&canvas.widget->editor(),
                                                       0,
                                                       QSizeF(595, 842),
                                                       QColor(255, 255, 255, 128),
                                                       canvas.widget->editor().document().pages[0].background()));
-    desk = deskAlone();
-    QVERIFY(desk.pixel(page + QPoint(150, 200)) != untouched);
+    QVERIFY(deskAt(page + QPoint(150, 200)));
 }
 
 // What the view shows once a page shrinks or moves is what a full repaint would show: its old
@@ -2035,7 +2196,6 @@ void TestCommands::theDeskIsNotPaintedUnderPages()
 void TestCommands::shadowsLeaveNothingBehind()
 {
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
     canvas.area.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn); // the view keeps its size
     canvas.area.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), 1));
@@ -2077,7 +2237,6 @@ void TestCommands::shadowsLeaveNothingBehind()
 void TestCommands::viewCentredOnThePages()
 {
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter); // as in the window
     QInkDoc::Document document;
     document.pages.edit(0).setWidth(842);
     document.pages.edit(0).setHeight(1191);
@@ -2131,7 +2290,6 @@ void TestCommands::rulerIsPaintedOverThePage()
 void TestCommands::rulerShowsOverTheDeskBesideThePage()
 {
     Canvas canvas{QString()};
-    canvas.area.setAlignment(Qt::AlignHCenter);
     canvas.widget->zoomTo(0.5); // a page 298 pixels wide, in a view 800 wide
     QCoreApplication::processEvents();
     QVERIFY(canvas.widget->canvasRect().x() > 150);
@@ -2227,7 +2385,6 @@ void TestCommands::rulerShowsWhereItLiesAfterTheViewChanges()
 {
     Canvas canvas{QString()};
     canvas.twoPages();
-    canvas.area.setAlignment(Qt::AlignHCenter);
     canvas.widget->setRulerShown(true);
     canvas.widget->setRulerPlace({1, QPointF(300.0, 100.0), 20.0});
     QVERIFY(rulerShowsWhereItLies(canvas));
@@ -2253,7 +2410,6 @@ void TestCommands::rulerIsPlacedOncePerZoomStep()
 {
     Canvas canvas{QString()};
     canvas.twoPages();
-    canvas.area.setAlignment(Qt::AlignHCenter);
     canvas.area.verticalScrollBar()->setValue(300);
     canvas.widget->setRulerShown(true);
     QWidget *layer = rulerLayer(canvas);
@@ -2273,7 +2429,7 @@ void TestCommands::rulerGoesWithTheCanvas()
     Canvas canvas{QString()};
     canvas.widget->setRulerShown(true);
     QWidget *viewport = canvas.area.viewport();
-    delete canvas.area.takeWidget();
+    delete canvas.widget;
     QVERIFY(viewport->findChildren<QWidget *>(Qt::FindDirectChildrenOnly).isEmpty());
     viewport->grab(); // nothing left to paint a ruler of a canvas gone
 }
@@ -3920,7 +4076,8 @@ void TestCommands::windowClosesWithQuickMenuOpen()
     auto window = new MainWindow;
     window->show();
     QVERIFY(QTest::qWaitForWindowExposed(window));
-    QTest::mousePress(window->findChild<Widget *>(), Qt::RightButton, {}, QPoint(200, 150));
+    auto *canvas = window->findChild<Widget *>();
+    QTest::mousePress(canvas, Qt::RightButton, {}, onWidget(*canvas, QPoint(200, 150)).toPoint());
     QVERIFY(window->findChild<QuickMenu *>());
     delete window;
 }
@@ -3929,7 +4086,6 @@ void TestCommands::windowClosesWithQuickMenuOpen()
 void TestCommands::widgetLivesInItsScrollArea()
 {
     Canvas canvas;
-    QCOMPARE(canvas.area.widget(), canvas.widget);
     QCOMPARE(canvas.widget->parentWidget(), canvas.area.viewport());
     QCOMPARE(canvas.widget->scrollArea(), &canvas.area);
 }
@@ -4847,7 +5003,7 @@ void TestCommands::thumbnailsWaitWhileFingersPanTheCanvas()
     w.canvas->zoomTo(1.0);
     w.canvas->scrollDocumentToPageNum(0);
     QTRY_VERIFY(w.list->isThumbnailCurrent(0));
-    QWidget *view = w.window.findChild<QScrollArea *>()->viewport();
+    QWidget *view = w.canvas->scrollArea()->viewport();
     QPointingDevice *screen = QTest::createTouchDevice();
     touchView(view, screen, QEvent::TouchBegin, QPointF(300, 300));
     touchView(view, screen, QEvent::TouchUpdate, QPointF(300, 290));
@@ -7860,7 +8016,7 @@ void TestCommands::textEditorMatchesThePage()
     expected.setPixelSize(static_cast<int>(24 * zoom));
     QCOMPARE(QFontMetricsF(edit->font(), edit).height(), QFontMetricsF(expected, edit).height());
 
-    const int editTop = edit->y();
+    const QPointF editPos = canvas.widget->fromView(edit->pos()); // on the canvas
 
     // The editor's top is where the text's top will be on the page: half the text's size above the pen.
     QTest::keyClicks(edit, QStringLiteral("Hi"));
@@ -7871,7 +8027,7 @@ void TestCommands::textEditorMatchesThePage()
     QCOMPARE(text->m_text, QStringLiteral("Hi"));
     const QPointF topLeft(text->m_transform.dx(), text->m_transform.dy());
     QCOMPARE(topLeft, QPointF(120, 120) / zoom - QPointF(0, 12));
-    QCOMPARE(editTop, qRound(canvas.widget->pageLayout().toCanvas(topLeft, 0).y()));
+    QCOMPARE(qRound(editPos.y()), qRound(canvas.widget->pageLayout().toCanvas(topLeft, 0).y()));
 }
 
 namespace

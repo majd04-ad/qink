@@ -12,6 +12,7 @@
 #include "core/logging.h"
 #include "core/model/image.h"
 
+#include <QAbstractScrollArea>
 #include <QApplication>
 #include <QBitmap>
 #include <QClipboard>
@@ -27,7 +28,6 @@
 #include <QPixmap>
 #include <QScopeGuard>
 #include <QScopedValueRollback>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
 #include <QTouchEvent>
@@ -58,10 +58,12 @@ void deleteSharedClipboard()
 
 }
 
-Widget::Widget(QScrollArea *scrollArea)
+Widget::Widget(QAbstractScrollArea *scrollArea)
     : m_renderer(m_editor.document())
     , m_scrollArea(scrollArea)
     , m_viewport(scrollArea->viewport())
+    , m_horizontalBar(scrollArea->horizontalScrollBar())
+    , m_verticalBar(scrollArea->verticalScrollBar())
 {
     m_currentState = State::IDLE;
     m_renderer.setPdfPictures(&m_pdfQueue);
@@ -81,7 +83,7 @@ Widget::Widget(QScrollArea *scrollArea)
     connect(&m_drawQueue, &PageDrawQueue::drawn, this, [this](PageDrawResult &result) {
         const size_t pageNum = result.request.pageNum;
         if (m_renderer.take(std::move(result))) {
-            update(pageArea(pageNum));
+            updateCanvas(pageArea(pageNum));
             if (pageNum == currentPage() && !drawingOnPages()) {
                 readyOverlay(); // of the picture's size
             }
@@ -93,7 +95,7 @@ Widget::Widget(QScrollArea *scrollArea)
             if (!drawingOnPages()) {
                 m_pdfQueue.releaseHeld();
                 for (const size_t pageNum : m_renderer.releaseHeld()) {
-                    update(pageArea(pageNum));
+                    updateCanvas(pageArea(pageNum));
                 }
             }
         });
@@ -168,6 +170,7 @@ Widget::Widget(QScrollArea *scrollArea)
 
     m_currentTool = Tool::PEN;
     setCursor(QCursor(penCursorBitmap));
+    setMouseTracking(true); // the pointer is the arrow beside the pages
 
     m_editor.document() = QInkDoc::Document();
 
@@ -178,8 +181,6 @@ Widget::Widget(QScrollArea *scrollArea)
 
     m_snapToGrid = false;
     m_gridWidth = 14.1732;
-
-    setGeometry(getWidgetGeometry());
 
     m_updateDirtyTimer = new QTimer(this);
     connect(m_updateDirtyTimer, &QTimer::timeout, this, &Widget::updateAllDirtyBuffers);
@@ -205,23 +206,28 @@ Widget::Widget(QScrollArea *scrollArea)
     m_elapsed.start();
     connect(PenProximity::watch(), &PenProximity::entered, this, &Widget::stopGlide);
     // The scroll area scrolling meanwhile, by the keys, the wheel or the scroll bars, also stops one.
-    for (QScrollBar *bar : {m_scrollArea->horizontalScrollBar(), m_scrollArea->verticalScrollBar()}) {
+    for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
         connect(bar, &QScrollBar::sliderPressed, this, &Widget::stopGlide);
         connect(bar, &QScrollBar::actionTriggered, this, &Widget::stopGlide);
+        connect(bar, &QScrollBar::valueChanged, this, &Widget::scrolled);
+        bar->setSingleStep(20); // as far as a QScrollArea goes
     }
+    // Its values count from the canvas's left, whichever way the language reads.
+    m_horizontalBar->setLayoutDirection(Qt::LeftToRight);
 
-    m_scrollArea->setWidget(this);
-    // The scroll area makes it fill its background, which would hide the desk between the pages.
-    setAutoFillBackground(false);
+    // It covers the view, and paints all of it: Qt need not paint anything under it first.
+    setParent(m_viewport);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    show(); // once the scroll area is
+    layOut();
     // Touch, and the wheel and touchpad beside the pages, reach the canvas through its viewport,
     // which is as large as the view: fingers in the margins move and zoom the pages too, and two
     // fingers with one on a page and one beside it are one pinch. Qt's pan gesture of the scroll
     // area would move the view a second time.
-    m_scrollArea->viewport()->installEventFilter(this);
-    m_scrollArea->viewport()->setAttribute(Qt::WA_AcceptTouchEvents);
-    m_scrollArea->viewport()->ungrabGesture(Qt::PanGesture);
-    // paintDesk covers it all with the canvas: Qt need not paint the window's background first.
-    m_scrollArea->viewport()->setAttribute(Qt::WA_OpaquePaintEvent);
+    m_viewport->installEventFilter(this);
+    m_viewport->setAttribute(Qt::WA_AcceptTouchEvents);
+    m_viewport->ungrabGesture(Qt::PanGesture);
+    m_viewport->setAttribute(Qt::WA_OpaquePaintEvent); // the canvas covers it
     // Over the canvas, made after it so that it lies on top.
     m_rulerLayer = new RulerLayer(this);
 }
@@ -263,20 +269,21 @@ QPointF Widget::fromGlobal(QPointF globalPos) const
 
 QRect Widget::canvasRect() const
 {
-    return geometry();
+    const QPoint scroll(m_horizontalBar->value(), m_verticalBar->value());
+    return QRect(m_place.origin(scroll), m_place.canvas);
 }
 
 QPointF Widget::fromEvent(QPointF eventPos) const
 {
-    return fromView(mapToParent(eventPos));
+    return fromView(eventPos); // the widget lies where the view does
 }
 
 QPoint Widget::toEditorPlace(QPoint canvasPos) const
 {
-    return mapFromParent(toView(canvasPos)).toPoint();
+    return canvasPos + canvasRect().topLeft();
 }
 
-QScrollArea *Widget::scrollArea() const
+QAbstractScrollArea *Widget::scrollArea() const
 {
     return m_scrollArea;
 }
@@ -615,7 +622,7 @@ void Widget::setPenCursor(Cursor cursor)
     QPixmap pixmap(image);
     pixmap.setMask(pixmap.mask());
     m_penCursor = QCursor(pixmap, -1, -1);
-    setCursor(toolCursor(currentTool()));
+    showCursor(m_cursorBeside);
     emit penChanged();
 }
 
@@ -626,7 +633,7 @@ void Widget::updateCanvas()
 
 void Widget::updateCanvas(const QRect &rect)
 {
-    update(rect);
+    update(rect.translated(canvasRect().topLeft()) & this->rect());
 }
 
 void Widget::renderDirtyPages()
@@ -647,12 +654,10 @@ void Widget::renderDirtyPages()
 
 void Widget::scrollBy(QPoint delta)
 {
-    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
-    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
-    const QPoint from(horizontal->value(), vertical->value());
-    horizontal->setValue(from.x() + delta.x());
-    vertical->setValue(from.y() + delta.y());
-    const QPoint moved = QPoint(horizontal->value(), vertical->value()) - from;
+    const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
+    m_horizontalBar->setValue(from.x() + delta.x());
+    m_verticalBar->setValue(from.y() + delta.y());
+    const QPoint moved = QPoint(m_horizontalBar->value(), m_verticalBar->value()) - from;
     if (m_scrollGesture && !moved.isNull()) {
         m_glide.moved(now(), moved);
     }
@@ -701,14 +706,14 @@ void Widget::wheelNotch(const QWheelEvent &wheel)
     const qint64 ms = now();
     m_glide.stop();
     // Each notch a step of the system's wheel lines, as the scroll area moves, times how quick it is.
-    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
-    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
     const qreal lines = m_wheelAcceleration.notch(ms) * QApplication::wheelScrollLines();
     const QPointF notches = QPointF(wheel.angleDelta()) / 120.0;
-    const QPointF at(horizontal->value(), vertical->value());
+    const QPointF at(m_horizontalBar->value(), m_verticalBar->value());
     // Notches during a move add to where it goes.
-    QPointF to = (m_wheelMove ? m_wheelMove->to : at) - QPointF(notches.x() * lines * horizontal->singleStep(), notches.y() * lines * vertical->singleStep());
-    to = QPointF(std::clamp<qreal>(to.x(), horizontal->minimum(), horizontal->maximum()), std::clamp<qreal>(to.y(), vertical->minimum(), vertical->maximum()));
+    QPointF to =
+        (m_wheelMove ? m_wheelMove->to : at) - QPointF(notches.x() * lines * m_horizontalBar->singleStep(), notches.y() * lines * m_verticalBar->singleStep());
+    to = QPointF(std::clamp<qreal>(to.x(), m_horizontalBar->minimum(), m_horizontalBar->maximum()),
+                 std::clamp<qreal>(to.y(), m_verticalBar->minimum(), m_verticalBar->maximum()));
     m_wheelMove = WheelMove{at, to, ms};
     m_frameClock->start();
 }
@@ -759,24 +764,22 @@ void Widget::touchpadScroll(const QWheelEvent &wheel)
 
 QPoint Widget::scrollByWheel(const QWheelEvent &wheel)
 {
-    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
-    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
     // As far as the scroll area moved the view: a turn in eighths of a degree, a notch's worth (120)
     // the system's wheel lines; the pixels only where a system sends no turn.
     QPointF delta = wheel.pixelDelta();
     const QPoint angle = wheel.angleDelta();
     if (!angle.isNull()) {
         const int lines = QApplication::wheelScrollLines();
-        delta = QPointF(angle.x() / 120.0 * lines * horizontal->singleStep(), angle.y() / 120.0 * lines * vertical->singleStep());
+        delta = QPointF(angle.x() / 120.0 * lines * m_horizontalBar->singleStep(), angle.y() / 120.0 * lines * m_verticalBar->singleStep());
     }
     // By whole pixels, the rest kept for the next event.
     delta += m_wheelRemainder;
     const QPoint whole = delta.toPoint();
     m_wheelRemainder = delta - QPointF(whole);
-    const QPoint from(horizontal->value(), vertical->value());
-    horizontal->setValue(from.x() - whole.x());
-    vertical->setValue(from.y() - whole.y());
-    return QPoint(horizontal->value(), vertical->value()) - from;
+    const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
+    m_horizontalBar->setValue(from.x() - whole.x());
+    m_verticalBar->setValue(from.y() - whole.y());
+    return QPoint(m_horizontalBar->value(), m_verticalBar->value()) - from;
 }
 
 void Widget::frameTick()
@@ -784,18 +787,16 @@ void Widget::frameTick()
     const qint64 ms = now();
     if (m_glide.isRunning()) {
         // By whole pixels, as the scroll bars move; the rest goes with the next frame.
-        QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
-        QScrollBar *vertical = m_scrollArea->verticalScrollBar();
         const QPoint move = m_glide.offsetAt(ms).toPoint() - m_glideApplied;
         m_glideApplied += move;
-        const QPoint from(horizontal->value(), vertical->value());
-        horizontal->setValue(from.x() + move.x());
-        vertical->setValue(from.y() + move.y());
+        const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
+        m_horizontalBar->setValue(from.x() + move.x());
+        m_verticalBar->setValue(from.y() + move.y());
         // An axis that could not move as far has reached the document's end.
-        if (horizontal->value() - from.x() != move.x()) {
+        if (m_horizontalBar->value() - from.x() != move.x()) {
             m_glide.stopAxis(Qt::Horizontal, ms);
         }
-        if (vertical->value() - from.y() != move.y()) {
+        if (m_verticalBar->value() - from.y() != move.y()) {
             m_glide.stopAxis(Qt::Vertical, ms);
         }
         if (m_glide.finishedAt(ms)) {
@@ -806,8 +807,8 @@ void Widget::frameTick()
         // Easing out: quick at first, slowing down as it arrives.
         const qreal done = std::clamp((ms - m_wheelMove->ms) / m_wheelAcceleration.tuning().animationMs, 0.0, 1.0);
         const QPointF at = m_wheelMove->from + (m_wheelMove->to - m_wheelMove->from) * (1 - std::pow(1 - done, 3));
-        m_scrollArea->horizontalScrollBar()->setValue(qRound(at.x()));
-        m_scrollArea->verticalScrollBar()->setValue(qRound(at.y()));
+        m_horizontalBar->setValue(qRound(at.x()));
+        m_verticalBar->setValue(qRound(at.y()));
         if (done >= 1) {
             m_wheelMove.reset();
         }
@@ -901,11 +902,6 @@ void Widget::setInputEnabled(bool enabled)
     }
 }
 
-QRect Widget::getWidgetGeometry() const
-{
-    return QRect(QPoint(0, 0), pageLayout().canvasSize());
-}
-
 // The point nearest to pos on a whole pixel of what is painted on. At a display scale such as 125 %
 // a page's place falls between pixels, and Qt rounds a picture copied there one way or another,
 // depending on the area repainted: small repaints showed what was there a pixel off.
@@ -919,6 +915,15 @@ static QPointF onDevicePixel(const QPainter &painter, QPointF pos)
 void Widget::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
+    paintDesk(painter, event->region());
+    // The rest in canvas positions, and on the canvas alone.
+    const QRect canvas = canvasRect();
+    const QRect area = (event->rect() & canvas).translated(-canvas.topLeft());
+    if (area.isEmpty()) {
+        return;
+    }
+    painter.translate(canvas.topLeft());
+    painter.setClipRect(QRect(QPoint(0, 0), canvas.size()));
     const std::vector<QPixmap> &buffers = m_renderer.buffers();
 
     const qreal dpr = devicePixelRatio();
@@ -934,8 +939,7 @@ void Widget::paintEvent(QPaintEvent *event)
         // at a page's edge may reach: a long document has thousands. The selection's page always,
         // as a selection may reach past it.
         constexpr qreal Gap = QInkDoc::PageLayout::PageGap;
-        if ((pageTop + pageHeight + Gap < event->rect().top() || pageTop - Gap > event->rect().bottom() + 1)
-            && !(selectionShown && i == m_editor.selection().pageNum())) {
+        if ((pageTop + pageHeight + Gap < area.top() || pageTop - Gap > area.bottom() + 1) && !(selectionShown && i == m_editor.selection().pageNum())) {
             pageTop += pageHeight + QInkDoc::PageLayout::PageGap;
             continue;
         }
@@ -1453,10 +1457,16 @@ QCursor Widget::toolCursor(Tool tool) const
     return m_penCursor;
 }
 
+void Widget::showCursor(bool beside)
+{
+    m_cursorBeside = beside;
+    setCursor(beside ? QCursor(Qt::ArrowCursor) : toolCursor(currentTool()));
+}
+
 void Widget::lendTool(Tool tool)
 {
     m_lentTool = tool;
-    setCursor(toolCursor(tool));
+    showCursor(m_cursorBeside);
     emit toolChanged();
 }
 
@@ -1465,7 +1475,7 @@ void Widget::stopLendingTool()
     // While a side button held in the air lends the tool, it stays lent.
     if (m_lentTool && m_lendingButton == Qt::NoButton) {
         m_lentTool.reset();
-        setCursor(toolCursor(m_currentTool));
+        showCursor(m_cursorBeside);
         emit toolChanged();
     }
 }
@@ -1484,6 +1494,10 @@ void Widget::tabletEvent(QTabletEvent *event)
         event->ignore();
         return;
     }
+    if (besideThePages(*event, m_penBeside)) {
+        event->ignore();
+        return;
+    }
     event->accept();
     if (auto pointerEvent = m_input.fromTablet(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
@@ -1491,8 +1505,22 @@ void Widget::tabletEvent(QTabletEvent *event)
     }
 }
 
+bool Widget::besideThePages(const QSinglePointEvent &event, bool &beside)
+{
+    // Where the pointer went down decides until all its buttons are up, wherever it moves.
+    if ((event.buttons() & ~event.button()) == Qt::NoButton && !event.isEndEvent()) {
+        beside = !canvasRect().contains(event.position().toPoint());
+        showCursor(beside);
+    }
+    return beside;
+}
+
 void Widget::mousePressEvent(QMouseEvent *event)
 {
+    if (besideThePages(*event, m_mouseBeside)) {
+        event->ignore();
+        return;
+    }
     if (auto pointerEvent = m_input.fromMouse(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
@@ -1501,6 +1529,10 @@ void Widget::mousePressEvent(QMouseEvent *event)
 
 void Widget::mouseMoveEvent(QMouseEvent *event)
 {
+    if (besideThePages(*event, m_mouseBeside) || event->buttons() == Qt::NoButton) {
+        event->ignore();
+        return;
+    }
     if (auto pointerEvent = m_input.fromMouse(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
@@ -1509,6 +1541,10 @@ void Widget::mouseMoveEvent(QMouseEvent *event)
 
 void Widget::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (besideThePages(*event, m_mouseBeside)) {
+        event->ignore();
+        return;
+    }
     if (auto pointerEvent = m_input.fromMouse(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
         handlePointer(*pointerEvent);
@@ -1544,11 +1580,6 @@ bool Widget::event(QEvent *p_event)
         return true;
     }
     switch (p_event->type()) {
-    case QEvent::Move: // scrolled
-    case QEvent::Resize: // zoomed, or pages added or removed
-        repaintShadowRing();
-        placeRulerLayer();
-        break;
     case QEvent::Hide: // no release may come any more: what is drawn is kept as it is
         stopGlide();
         penLeft();
@@ -1573,8 +1604,10 @@ bool Widget::event(QEvent *p_event)
 bool Widget::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_viewport && event->type() == QEvent::Paint) {
-        paintDesk(*static_cast<QPaintEvent *>(event));
-        return true;
+        return true; // the canvas paints all of the view
+    }
+    if (watched == m_viewport && event->type() == QEvent::Resize) {
+        placeInView();
     }
     if (watched == m_viewport && viewEvent(event)) {
         return true;
@@ -1582,67 +1615,54 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
     return QWidget::eventFilter(watched, event);
 }
 
-void Widget::repaintShadowRing()
+Widget::Desk Widget::deskIn(const QRegion &region) const
 {
-    // Qt repaints what the canvas covered and covers, not the shadows paintDesk draws around it.
-    // Where it was is kept here: Qt moves and resizes it at once, then tells of each, so neither
-    // event knows the whole of the old place.
-    QRegion ring;
-    for (const QRect &canvas : {m_placed, geometry()}) {
-        ring += QRegion(canvas.adjusted(-ShadowReach, -ShadowReach, ShadowReach, ShadowReach + 1)) - QRegion(canvas);
-    }
-    m_placed = geometry();
-    if (QWidget *desk = parentWidget()) {
-        desk->update(ring);
-    }
-}
-
-void Widget::paintDesk(const QPaintEvent &event)
-{
-    QWidget *viewport = m_scrollArea->viewport();
-    QPainter painter(viewport);
-    const QColor window = viewport->palette().color(QPalette::Window);
-    const QColor desk = window.lightness() >= 128 ? window.darker(112) : window.lighter(130);
-
+    Desk desk{region, {}};
     const QInkDoc::PageList &pages = m_editor.document().pages;
     if (pages.empty()) {
-        painter.fillRect(event.rect(), desk);
-        return;
+        return desk;
     }
     // Only the pages whose shadow meets the area painted: while the pen draws, a small one.
     const QPoint canvasOrigin = canvasRect().topLeft();
-    const QRect onCanvas = event.rect().translated(-canvasOrigin).adjusted(0, -ShadowReach - 1, 0, ShadowReach);
+    const QRect onCanvas = region.boundingRect().translated(-canvasOrigin).adjusted(0, -ShadowReach - 1, 0, ShadowReach);
     const QInkDoc::PageLayout layout = pageLayout();
-    std::vector<QRectF> pageRects;
     // Not under the pages, which hide it: that took most of the time of each frame of a scroll. Up
     // to a little within their edges, as at a fractional scale a page may end short of them. Paper
     // that is see-through shows the desk.
     constexpr qreal Within = 2.0;
-    QRegion bare = event.region();
     size_t pageNum = layout.pageAt(onCanvas.top());
     for (qreal top = layout.pageTop(pageNum); pageNum < pages.size() && top <= onCanvas.bottom(); ++pageNum) {
         const QInkDoc::Page &page = pages[pageNum];
         const QRectF pageRect = QRectF(layout.pageLeft(pageNum), top, page.pixelWidth(m_zoom), page.pixelHeight(m_zoom)).translated(canvasOrigin);
-        pageRects.push_back(pageRect);
+        desk.pages.push_back(pageRect);
         if (page.backgroundColor().alpha() == 255) {
-            bare -= pageRect.adjusted(Within, Within, -Within, -Within).toRect();
+            desk.bare -= pageRect.adjusted(Within, Within, -Within, -Within).toRect();
         }
         top += page.pixelHeight(m_zoom) + QInkDoc::PageLayout::PageGap;
     }
-    if (bare.isEmpty()) {
+    return desk;
+}
+
+void Widget::paintDesk(QPainter &painter, const QRegion &region) const
+{
+    const Desk desk = deskIn(region);
+    if (desk.bare.isEmpty()) {
         return;
     }
-    painter.setClipRegion(bare);
-    painter.fillRect(event.rect(), desk);
+    const QColor window = palette().color(QPalette::Window);
+    painter.save();
+    painter.setClipRegion(desk.bare);
+    painter.fillRect(region.boundingRect(), window.lightness() >= 128 ? window.darker(112) : window.lighter(130));
     painter.setPen(Qt::NoPen);
     // Rings growing from the page, a pixel lower than it, each darkening the desk a little more
     // nearer the page.
     painter.setBrush(QColor(0, 0, 0, 16));
-    for (const QRectF &pageRect : pageRects) {
+    for (const QRectF &pageRect : desk.pages) {
         for (int reach = 1; reach <= ShadowReach; ++reach) {
             painter.drawRoundedRect(pageRect.adjusted(-reach, -reach + 1, reach, reach + 1), reach, reach);
         }
     }
+    painter.restore();
 }
 
 bool Widget::viewEvent(QEvent *event)
@@ -1771,13 +1791,11 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         }
         return true;
     }
-    QScrollBar *horizontal = m_scrollArea->horizontalScrollBar();
-    QScrollBar *vertical = m_scrollArea->verticalScrollBar();
     const auto pinch = m_touchIgnored ? std::nullopt : m_input.touchPinch(touch);
     if (pinch) {
         // Two fingers zoom around the point between them, which moves the page with them. In the
         // viewport, which stays where it is while the canvas zooms.
-        QWidget *viewport = m_scrollArea->viewport();
+        QWidget *viewport = m_viewport;
         if (!m_pinch) {
             // The page point under the fingers as they start to pinch, and the zoom and finger
             // distance then: each move puts that point back under them, so that nothing a move
@@ -1792,8 +1810,8 @@ bool Widget::touchEvent(const QTouchEvent &touch)
             setZoom(m_pinch->zoom * pinch->distance / m_pinch->distance, centre, true);
         }
         const QPointF canvasPos = pageLayout().toCanvas(m_pinch->pagePos, m_pinch->pageNum);
-        horizontal->setValue(qRound(canvasPos.x() - centre.x()));
-        vertical->setValue(qRound(canvasPos.y() - centre.y()));
+        m_horizontalBar->setValue(qRound(canvasPos.x() - centre.x()));
+        m_verticalBar->setValue(qRound(canvasPos.y() - centre.y()));
         if (m_pinch->distance <= 0.0) {
             m_pinch.reset(); // fingers that started as one: the pinch starts at their next move
         }
@@ -1805,10 +1823,10 @@ bool Widget::touchEvent(const QTouchEvent &touch)
             const QPointF move = *delta + m_scrollRemainder;
             const QPoint whole = move.toPoint();
             m_scrollRemainder = move - QPointF(whole);
-            const QPoint from(horizontal->value(), vertical->value());
-            horizontal->setValue(from.x() - whole.x());
-            vertical->setValue(from.y() - whole.y());
-            const QPoint moved = QPoint(horizontal->value(), vertical->value()) - from;
+            const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
+            m_horizontalBar->setValue(from.x() - whole.x());
+            m_verticalBar->setValue(from.y() - whole.y());
+            const QPoint moved = QPoint(m_horizontalBar->value(), m_verticalBar->value()) - from;
             if (!moved.isNull()) {
                 m_glide.moved(now(), moved);
             }
@@ -1902,7 +1920,7 @@ void Widget::letGoSelection()
         m_editor.releaseSelection();
         if (pageNum < m_editor.document().pages.size()) {
             m_renderer.paintAppended(pageNum, revision);
-            update(pageArea(pageNum));
+            updateCanvas(pageArea(pageNum));
         }
         updateAllDirtyBuffers();
         setCurrentState(State::IDLE);
@@ -1948,10 +1966,7 @@ void Widget::newFile()
     m_editor.setDocument(QInkDoc::Document());
     m_renderer.clear();
     updateAllPageBuffers();
-    QRect widgetGeometry = getWidgetGeometry();
-    resize(widgetGeometry.width(), widgetGeometry.height());
-
-    update();
+    layOut();
 }
 
 void Widget::fitCanvas()
@@ -1960,7 +1975,39 @@ void Widget::fitCanvas()
     if (pageLayout().largestZoom(QWIDGETSIZE_MAX) < m_zoom && m_zoom > MIN_ZOOM) {
         zoomTo(m_zoom); // as large as there is room for
     }
-    resize(getWidgetGeometry().size()); // the scroll area places it
+    layOut();
+}
+
+void Widget::layOut()
+{
+    m_place.canvas = pageLayout().canvasSize();
+    placeInView();
+}
+
+void Widget::placeInView()
+{
+    m_place.view = QInkDoc::CanvasPlace::viewFor(m_place.canvas, m_viewport->size(), m_scrollArea->maximumViewportSize());
+    setGeometry(m_viewport->rect());
+    // A scroll bar that comes or goes resizes the view, which places the canvas anew: what was to
+    // be set here is out of date then.
+    const int placed = ++m_placed;
+    const QPoint maximum = m_place.scrollMaximum();
+    const QSize page = m_place.view;
+    for (const auto &[bar, to, step] : {std::tuple(m_horizontalBar, maximum.x(), page.width()), std::tuple(m_verticalBar, maximum.y(), page.height())}) {
+        bar->setPageStep(step);
+        bar->setRange(0, to);
+        if (placed != m_placed) {
+            return;
+        }
+    }
+    scrolled();
+}
+
+void Widget::scrolled()
+{
+    placeRulerLayer();
+    m_textTool.placeEditor();
+    update();
 }
 
 void Widget::zoomIn()
@@ -1980,7 +2027,7 @@ void Widget::zoomTo(qreal newZoom)
 
 QPointF Widget::middleOfView() const
 {
-    return QRectF(m_scrollArea->viewport()->rect()).center();
+    return QRectF(m_viewport->rect()).center();
 }
 
 void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
@@ -2030,13 +2077,13 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
         // The canvas resizes and the view scrolls: the ruler is placed once, after both, at the
         // new zoom even when the canvas keeps its size.
         const QScopedValueRollback holdRuler(m_rulerLayerHeld, true);
-        resize(getWidgetGeometry().size()); // the scroll area places it
+        layOut();
         emit zoomChanged();
 
         if (anchored) {
             const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
-            m_scrollArea->horizontalScrollBar()->setValue(qRound(moved.x() - anchor.x()));
-            m_scrollArea->verticalScrollBar()->setValue(qRound(moved.y() - anchor.y()));
+            m_horizontalBar->setValue(qRound(moved.x() - anchor.x()));
+            m_verticalBar->setValue(qRound(moved.y() - anchor.y()));
         }
     }
     placeRulerLayer();
@@ -2094,8 +2141,7 @@ void Widget::zoomFitHeight()
 void Widget::centreSideways()
 {
     // Every page is centred on the canvas, so the view's middle is every page's middle.
-    QScrollBar *sideways = m_scrollArea->horizontalScrollBar();
-    sideways->setValue((sideways->minimum() + sideways->maximum()) / 2);
+    m_horizontalBar->setValue((m_horizontalBar->minimum() + m_horizontalBar->maximum()) / 2);
 }
 
 void Widget::toggleSnapToGrid()
@@ -2276,7 +2322,7 @@ void Widget::scrollDocumentToPageNum(size_t pageNum)
         return; // page doesn't exist
     }
     stopGlide(); // it would go on from there
-    m_scrollArea->verticalScrollBar()->setValue(static_cast<int>(pageLayout().pageTop(pageNum)));
+    m_verticalBar->setValue(static_cast<int>(pageLayout().pageTop(pageNum)));
 }
 
 void Widget::setCurrentTool(Tool p_tool)
@@ -2294,7 +2340,7 @@ void Widget::setCurrentTool(Tool p_tool)
     }
     m_currentTool = p_tool;
     readyOverlay();
-    setCursor(toolCursor(currentTool()));
+    showCursor(m_cursorBeside);
     emit toolChanged();
 }
 
@@ -2635,7 +2681,8 @@ void Widget::dragEnterEvent(QDragEnterEvent *event)
 
 void Widget::dragMoveEvent(QDragMoveEvent *event)
 {
-    Q_UNUSED(event)
+    // Beside the pages nothing can be dropped.
+    event->setAccepted(canvasRect().contains(event->position().toPoint()));
 }
 
 void Widget::dragLeaveEvent(QDragLeaveEvent *event)

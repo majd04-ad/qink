@@ -216,9 +216,9 @@ struct Window {
         canvas->setCurrentTool(Tool::PEN);
     }
 
-    QScrollArea *scrollArea()
+    QAbstractScrollArea *scrollArea()
     {
-        return window.findChild<QScrollArea *>();
+        return canvas->scrollArea();
     }
 
     // A document of blank pages in place of the window's one.
@@ -674,6 +674,9 @@ private slots:
     void pinchThenOneFingerScrolls();
     void pinchStopsAtTheZoomLimits();
     void pinchSurvivesAThirdFinger();
+    void pressBesideThePagesDoesNothing_data();
+    void pressBesideThePagesDoesNothing();
+    void strokeGoesOnBesideThePages();
     void ctrlWheelBesideThePagesZooms();
     void touchpadPinchBesideThePagesZooms();
     void pinchBesideThePagesZooms();
@@ -1573,11 +1576,11 @@ void TestInput::shapeRepaintsOnlyWhatChangesAsItIsDragged()
     PaintRecorder recorder(w.canvas);
     w.tablet(QEvent::TabletMove, {200, 200});
     QCoreApplication::processEvents();
-    QVERIFY(recorder.painted.contains(QPoint(400, 300))); // the outline it had
-    QVERIFY(recorder.painted.contains(QPoint(200, 150))); // the one it has
-    QVERIFY(!recorder.painted.contains(QPoint(450, 550)));
-    QVERIFY(!recorder.painted.contains(QPoint(150, 150))); // inside the outline it has
-    QVERIFY(!recorder.painted.contains(QPoint(300, 300))); // inside the one it had
+    QVERIFY(recorder.painted.contains(onWidget(*w.canvas, QPoint(400, 300)).toPoint())); // the outline it had
+    QVERIFY(recorder.painted.contains(onWidget(*w.canvas, QPoint(200, 150)).toPoint())); // the one it has
+    QVERIFY(!recorder.painted.contains(onWidget(*w.canvas, QPoint(450, 550)).toPoint()));
+    QVERIFY(!recorder.painted.contains(onWidget(*w.canvas, QPoint(150, 150)).toPoint())); // inside the outline it has
+    QVERIFY(!recorder.painted.contains(onWidget(*w.canvas, QPoint(300, 300)).toPoint())); // inside the one it had
     QVERIFY(!showsInk(w.canvas, {400, 300}));
     QVERIFY(showsInk(w.canvas, {200, 150}));
     w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
@@ -1632,7 +1635,7 @@ void TestInput::penRepaintsAsItMoves()
     w.tablet(QEvent::TabletMove, {150, 120});
     QCoreApplication::processEvents();
 
-    QVERIFY(recorder.painted.contains(QPoint(125, 110)));
+    QVERIFY(recorder.painted.contains(onWidget(*w.canvas, QPoint(125, 110)).toPoint()));
     w.tablet(QEvent::TabletRelease, {150, 120}, 0.0);
 }
 
@@ -2963,9 +2966,9 @@ void TestInput::twoFingersScroll()
     // Touches at the left of the canvas, which is on the test screen (400 pixels wide at 200%).
     QPointingDevice *screen = QTest::createTouchDevice();
 
-    QTest::touchEvent(w.canvas, screen).press(0, QPoint(100, 700), w.canvas).press(1, QPoint(150, 700), w.canvas);
-    QTest::touchEvent(w.canvas, screen).move(0, QPoint(100, 600), w.canvas).move(1, QPoint(150, 600), w.canvas);
-    QTest::touchEvent(w.canvas, screen).release(0, QPoint(100, 600), w.canvas).release(1, QPoint(150, 600), w.canvas);
+    QTest::touchEvent(w.canvas, screen).press(0, QPoint(100, 200), w.canvas).press(1, QPoint(150, 200), w.canvas);
+    QTest::touchEvent(w.canvas, screen).move(0, QPoint(100, 100), w.canvas).move(1, QPoint(150, 100), w.canvas);
+    QTest::touchEvent(w.canvas, screen).release(0, QPoint(100, 100), w.canvas).release(1, QPoint(150, 100), w.canvas);
 
     QVERIFY(w.elements().empty());
     QVERIFY(qAbs(w.verticalScrollBar()->value() - 600) <= 1); // as far as the fingers, once
@@ -3165,6 +3168,90 @@ void TestInput::pinchSurvivesAThirdFinger()
 
 // At zoom 1 the page (595 wide) lies in the middle of the viewport (984 wide): x below 190 is the
 // grey margin beside it, where the events go to the viewport, not to the canvas.
+
+void TestInput::pressBesideThePagesDoesNothing_data()
+{
+    QTest::addColumn<Tool>("tool");
+    QTest::newRow("pen") << Tool::PEN;
+    QTest::newRow("highlighter") << Tool::HIGHLIGHTER;
+    QTest::newRow("rectangle") << Tool::RECT;
+    QTest::newRow("polygon") << Tool::POLYGON;
+    QTest::newRow("text") << Tool::TEXT;
+    QTest::newRow("eraser") << Tool::ERASER;
+    QTest::newRow("lasso") << Tool::SELECT;
+    QTest::newRow("hand") << Tool::HAND;
+}
+
+// The desk beside the pages is no paper: a press there does nothing, though it moves onto a page,
+// and the pointer there is the arrow.
+void TestInput::pressBesideThePagesDoesNothing()
+{
+    QFETCH(Tool, tool);
+    Window w;
+    w.showPages(3);
+    w.verticalScrollBar()->setValue(200);
+    w.canvas->setCurrentTool(tool);
+    QWidget *viewport = w.scrollArea()->viewport();
+    const QPoint beside(50, 200);
+    const QPoint onPage(400, 260);
+    QVERIFY(!w.canvas->canvasRect().contains(beside));
+    QVERIFY(w.canvas->canvasRect().contains(onPage));
+    const int steps = w.canvas->editor().undoStack().count();
+    QWidget *under = viewport->childAt(beside) ? viewport->childAt(beside) : viewport;
+
+    const auto tablet = [&](QEvent::Type type, QPoint inView, Qt::MouseButtons buttons) {
+        const QPointF pos = under->mapFrom(viewport, inView);
+        const Qt::MouseButton button = type == QEvent::TabletMove ? Qt::NoButton : Qt::LeftButton;
+        QTabletEvent
+            event(type, stylus(QPointingDevice::PointerType::Pen), pos, viewport->mapToGlobal(QPointF(inView)), 1.0, 0, 0, 0, 0, 0, {}, button, buttons);
+        QApplication::sendEvent(under, &event);
+    };
+    const auto mouse = [&](QEvent::Type type, QPoint inView, Qt::MouseButtons buttons) {
+        const QPointF pos = under->mapFrom(viewport, inView);
+        const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, pos, viewport->mapToGlobal(QPointF(inView)), button, buttons, {});
+        QApplication::sendEvent(under, &event);
+    };
+    const auto nothingHappened = [&] {
+        return w.canvas->currentState() == Widget::State::IDLE && !w.canvas->gestureUnderWay() && w.verticalScrollBar()->value() == 200 && w.elements().empty()
+            && w.elements(1).empty() && w.canvas->editor().undoStack().count() == steps;
+    };
+    // The pen in the air comes as the mouse: Qt keeps its moves from widgets that do not track it.
+    mouse(QEvent::MouseMove, beside, Qt::NoButton);
+    QCOMPARE(under->cursor().shape(), Qt::ArrowCursor);
+    tablet(QEvent::TabletPress, beside, Qt::LeftButton);
+    QVERIFY(nothingHappened());
+    tablet(QEvent::TabletMove, onPage, Qt::LeftButton);
+    QVERIFY(nothingHappened());
+    tablet(QEvent::TabletRelease, onPage, Qt::NoButton);
+    QVERIFY(nothingHappened());
+
+    mouse(QEvent::MouseButtonPress, beside, Qt::LeftButton);
+    mouse(QEvent::MouseMove, onPage, Qt::LeftButton);
+    QVERIFY(nothingHappened());
+    mouse(QEvent::MouseButtonRelease, onPage, Qt::NoButton);
+    QVERIFY(nothingHappened());
+
+    // Over the page the pointer is the tool's, and it works.
+    mouse(QEvent::MouseMove, onPage, Qt::NoButton);
+    QCOMPARE(w.canvas->cursor().shape() == Qt::ArrowCursor, false);
+}
+
+// A stroke begun on a page goes on past the pages' edge and back, as the pen does not leave it.
+void TestInput::strokeGoesOnBesideThePages()
+{
+    Window w;
+    w.showPages(1);
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {40, 110});
+    w.tablet(QEvent::TabletMove, {-60, 120});
+    QVERIFY(w.canvas->gestureUnderWay());
+    w.tablet(QEvent::TabletMove, {-60, 160});
+    w.tablet(QEvent::TabletRelease, {-60, 160}, 0.0);
+    QVERIFY(!w.canvas->gestureUnderWay());
+    QCOMPARE(w.elements().size(), size_t(1));
+    QVERIFY(w.stroke(0)->boundingRect().left() < 5.0);
+}
 
 void TestInput::ctrlWheelBesideThePagesZooms()
 {
@@ -4080,7 +4167,7 @@ void TestInput::fingerTapOpensTextWithTheTextTool()
 
     QPlainTextEdit *edit = shownEditor(w);
     QVERIFY(edit);
-    QVERIFY(qAbs(edit->x() - 200) <= 1);
+    QVERIFY(qAbs(w.canvas->fromView(edit->pos()).x() - 200) <= 1);
 }
 
 void TestInput::fingerTapOnTextOpensIt()
@@ -5186,7 +5273,7 @@ void TestInput::statusBarKeepsUp()
     const qreal realSize = RealSize::zoomFor(w.window.screen());
     w.canvas->zoomTo(0.2 * realSize);
     QTRY_VERIFY(page->text().endsWith(QStringLiteral(" 20%")));
-    QCOMPARE(w.window.findChild<QScrollArea *>()->verticalScrollBar()->maximum(), 0);
+    QCOMPARE(w.canvas->scrollArea()->verticalScrollBar()->maximum(), 0);
     const int before = qRound(w.canvas->zoom() / realSize * 100);
     w.canvas->zoomIn();
     const int after = qRound(w.canvas->zoom() / realSize * 100);
@@ -5197,8 +5284,8 @@ void TestInput::statusBarKeepsUp()
     w.action(QStringLiteral("Add Page"))->trigger();
     w.canvas->zoomTo(0.25);
     w.window.resize(1000, 400);
-    QTRY_VERIFY(w.window.findChild<QScrollArea *>()->verticalScrollBar()->maximum() > 0);
-    w.window.findChild<QScrollArea *>()->verticalScrollBar()->setValue(0);
+    QTRY_VERIFY(w.canvas->scrollArea()->verticalScrollBar()->maximum() > 0);
+    w.canvas->scrollArea()->verticalScrollBar()->setValue(0);
     QTRY_VERIFY2(page->text().startsWith(QStringLiteral("Page 1 / 2")), qPrintable(page->text()));
     w.window.resize(1000, 1100);
     QTRY_VERIFY2(page->text().startsWith(QStringLiteral("Page 2 / 2")), qPrintable(page->text()));
@@ -6498,7 +6585,7 @@ struct KeepWindow {
         canvas->zoomTo(zoom);
         canvas->scrollDocumentToPageNum(0);
         if (across > 0) {
-            window.findChild<QScrollArea *>()->horizontalScrollBar()->setValue(across);
+            canvas->scrollArea()->horizontalScrollBar()->setValue(across);
         }
         canvas->setCurrentTool(Widget::Tool::PEN);
         const QPointF from = canvasPos(viewport(), viewport()->rect().center()) - QPointF(50, 0);
@@ -6514,7 +6601,7 @@ struct KeepWindow {
 
     QWidget *viewport() const
     {
-        return window.findChild<QScrollArea *>()->viewport();
+        return canvas->scrollArea()->viewport();
     }
 
     // A position in a widget, on the canvas.
@@ -6666,7 +6753,7 @@ void TestInput::selectionNearTheViewsEdgeMovesWithThePanelClosed()
 void TestInput::selectionStartingAtThePanelMoves()
 {
     KeepWindow w(1, 520, 2.0, 400);
-    QScrollBar *across = w.window.findChild<QScrollArea *>()->horizontalScrollBar();
+    QScrollBar *across = w.canvas->scrollArea()->horizontalScrollBar();
     across->setValue(across->value() + w.canvas->toView(w.selectionMiddle()).toPoint().x() - 20);
     QVERIFY(w.canvas->toView(w.canvas->pageLayout().toCanvas(w.box.topLeft(), 0)).x() < 0);
     const QPointF middle = w.grab();
@@ -7190,7 +7277,7 @@ void TestInput::scrollingReadsNoSettings()
     w.canvas->zoomTo(RealSize::zoomFor(screen));
     QTRY_VERIFY2(page->text().endsWith(QStringLiteral(" · 100%")), qPrintable(page->text()));
     AppSettings().setValue(QStringLiteral("realSizeCalibration/") + RealSize::screenKey(screen), 2.0);
-    auto bar = w.window.findChild<QScrollArea *>()->verticalScrollBar();
+    auto bar = w.canvas->scrollArea()->verticalScrollBar();
     QVERIFY(bar->maximum() > 0);
     bar->setValue(bar->maximum());
     QTRY_VERIFY2(page->text().startsWith(QStringLiteral("Page 2 / 2")), qPrintable(page->text()));
@@ -8181,7 +8268,7 @@ void TestInput::resizedOrRotatedSelectionMeetsItsPage()
 
     // Near the top, turned upright.
     const QPointF middle = w.canvas->editor().selection().boundingRect().center();
-    const QList<QPointF> toTheTop{middle, middle - QPointF(0, 100), middle - QPointF(0, 260)};
+    const QList<QPointF> toTheTop{middle, middle - QPointF(0, 100), middle - QPointF(0, 230)};
     w.tabletStroke(toTheTop, {1, 1, 1});
     w.canvas->rotateSelection(90);
     QVERIFY(selectionMeetsItsPage(w.canvas));
@@ -8193,6 +8280,7 @@ void TestInput::resizedOrRotatedSelectionMeetsItsPage()
     box = w.canvas->editor().selection().boundingRect();
     QVERIFY(box.width() > 300);
     const QPointF handle(box.center().x(), box.top() - 30);
+    QVERIFY(handle.y() > 0); // on the canvas, or the pen would not meet it
     w.tabletStroke({handle, box.center() + QPointF(-100, -100), box.center() + QPointF(-150, 0)}, {1, 1, 1});
     QVERIFY(w.canvas->editor().selection().boundingRect().height() > 300);
     QVERIFY(selectionMeetsItsPage(w.canvas));

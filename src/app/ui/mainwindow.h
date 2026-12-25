@@ -245,7 +245,7 @@ private:
     // widgets
     Widget *m_mainWidget;
     QPointer<QDialog> m_helpDialog; // the manual, while it is open
-    QScrollArea *m_scrollArea;
+    QAbstractScrollArea *m_scrollArea;
     SidePanel *m_sidePanel;
     PageList *m_pageList;
     SnippetStore &m_store;
