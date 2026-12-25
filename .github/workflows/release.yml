@@ -1,7 +1,7 @@
 name: Release
 
-# Builds QInk's packages: the source tarball, a Linux AppImage, a Windows zip and a macOS disk
-# image. A version tag (v0.1.0, v0.1.0-beta.1) also puts them in a draft GitHub release, with
+# Builds QInk's packages: the source tarball, a Linux AppImage, a Windows installer and zip, and a
+# macOS disk image. A version tag (v0.1.0, v0.1.0-beta.1) also puts them in a draft GitHub release, with
 # SHA256SUMS and the tag's message as notes, to be checked and published by hand. Pushes to
 # packaging/** branches build the packages without a release, to try changes to this workflow.
 #
@@ -432,10 +432,22 @@ jobs:
       - name: Zip
         run: Compress-Archive -Path dist/QInk -DestinationPath "QInk-$env:VERSION-windows-x64.zip"
 
+      # The same folder as an installer (ADR 0054), with the Inno Setup of the runner.
+      - name: Installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+          & $iscc /Qp "/DVersion=$env:VERSION" "/DNumber=$($env:VERSION -replace '-.*$', '')" "/DFolder=$((Resolve-Path dist/QInk).Path)" "/O$PWD" artwork/windows/QInk.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup exited with $LASTEXITCODE" }
+
+      - name: Install, update and uninstall
+        run: .github/scripts/check-installer.ps1 "$PWD/QInk-$env:VERSION-setup.exe"
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: windows
-          path: QInk-*.zip
+          path: |
+            QInk-*.zip
+            QInk-*-setup.exe
           if-no-files-found: error
 
   macos:

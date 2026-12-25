@@ -2,7 +2,7 @@
 
 - Status: Accepted; the systems the packages run on changed with ADR 0034
   (Ubuntu 24.04, macOS 15 on Apple silicon), CI builds with Qt 6.8 only since
-  ADR 0017
+  ADR 0017, Windows has an installer beside the zip since ADR 0054
 - Date: 2026-12-05
 
 ## Context

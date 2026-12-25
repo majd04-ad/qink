@@ -7,7 +7,7 @@ LICENSE. Its source code is at https://github.com/majd04-ad/qink, and beside the
 release as qink-<version>.tar.gz.
 
 QInk uses the works of others below. The packages of QInk's releases (the Linux AppImage, the
-Windows zip and the macOS app) carry copies of them; elsewhere QInk uses the copies your system
+Windows installer and zip, and the macOS app) carry copies of them; elsewhere QInk uses the copies your system
 has, except for the icons, which are always part of QInk.
 
 Qt 6.8

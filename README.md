@@ -52,7 +52,8 @@ Get QInk from the [Releases page](https://github.com/majd04-ad/qink/releases).
 | System | File | To start it |
 |:--|:--|:--|
 | **Linux**, x86-64, as recent as Ubuntu 24.04 or newer | `QInk-<version>-x86_64.AppImage` | `chmod +x QInk-*.AppImage`, then run it |
-| **Windows** 10 or newer, 64-bit | `QInk-<version>-windows-x64.zip` | Unpack it, then run `QInk.exe` in the `QInk` folder |
+| **Windows** 10 (1809) or newer, 64-bit | `QInk-<version>-setup.exe` | Run it, then start QInk from the Start menu |
+| **Windows**, without installing | `QInk-<version>-windows-x64.zip` | Unpack it, then run `QInk.exe` in the `QInk` folder |
 | **macOS** 15 or newer, Apple silicon | `QInk-<version>-macOS.dmg` | Open it, then drag QInk to Applications |
 
 **QInk is not signed yet, so Windows and macOS warn you the first time:**
