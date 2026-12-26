@@ -710,8 +710,9 @@ your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves
 everything as it is. Opening a file that is already open in a QInk
 window brings that window to the front.</p>
 <p>Every later version of QInk opens the files this version saves. The
-other way round, QInk 0.4 opens them with a warning and shows their text
-in its default font, and QInk 0.3 and older cannot open them.</p>
+other way round, QInk 0.5 opens them as they are, QInk 0.4 opens them
+with a warning and shows their text in its default font, and QInk 0.3
+and older cannot open them.</p>
 <p>A file saved by a newer version of QInk opens if this version can
 show it, and QInk tells you that parts of it may be missing. Such a file
 is not saved over, as the parts this version does not know would be
@@ -857,6 +858,9 @@ style="text-align: left;"><code>%LOCALAPPDATA%\QInk\QInk.conf</code></td>
 <p>Each kept drawing is a <code>.qink</code> file of its own. Copy the
 folder to keep them safe or to take them to another computer; QInk shows
 what is put there at once.</p>
+<p>Uninstalling QInk on Windows leaves all of these and your documents
+where they are; a newer QInk installed over an older one uses them
+too.</p>
 <p><strong>Very large documents</strong></p>
 <p>A document that unpacks to more than 1 GB asks before it opens: it
 may need several GB of memory. <strong>Yes</strong> opens it,

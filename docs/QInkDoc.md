@@ -185,7 +185,7 @@ A page may be up to 5 m (200 inches) long and wide. If a file has something in i
 
 <b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front.
 
-Every later version of QInk opens the files this version saves. The other way round, QInk 0.4 opens them with a warning and shows their text in its default font, and QInk 0.3 and older cannot open them.
+Every later version of QInk opens the files this version saves. The other way round, QInk 0.5 opens them as they are, QInk 0.4 opens them with a warning and shows their text in its default font, and QInk 0.3 and older cannot open them.
 
 A file saved by a newer version of QInk opens if this version can show it, and QInk tells you that parts of it may be missing. Such a file is not saved over, as the parts this version does not know would be lost: <b>Save</b> asks for another name.
 
@@ -230,6 +230,8 @@ The copies are in QInk's data folder, in `recovery`: `~/.local/share/QInk/recove
 | Settings | `~/.config/QInk/QInk.conf` | `~/Library/Preferences/QInk/QInk.conf` | `%LOCALAPPDATA%\QInk\QInk.conf` |
 
 Each kept drawing is a `.qink` file of its own. Copy the folder to keep them safe or to take them to another computer; QInk shows what is put there at once.
+
+Uninstalling QInk on Windows leaves all of these and your documents where they are; a newer QInk installed over an older one uses them too.
 
 **Very large documents**
 

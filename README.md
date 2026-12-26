@@ -13,8 +13,6 @@ fingers work too. Take notes in a lecture, write on a PDF, or teach on a screen 
 
 <p align="center"><img src="docs/screenshots/notes.png" alt="QInk's window with a handwritten page about projectile motion: formulas on the left, a colored drawing of the flight on the right"></p>
 
-> **QInk is beta software:** expect bugs, and keep backups of your documents.
-
 [Download](#download) · [User manual](docs/QInkDoc.md) · [Report a bug](https://github.com/majd04-ad/qink/issues) · [Build it yourself](#build)
 
 ## What it does
