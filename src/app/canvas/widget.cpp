@@ -2221,7 +2221,7 @@ void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvas
 void Widget::pasteImage()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();
-    if (mimeData->hasImage()) {
+    if (mimeData && mimeData->hasImage()) {
         const QImage image = qvariant_cast<QImage>(mimeData->imageData());
         if (image.isNull()) {
             emit pictureUnreadable(QString());
@@ -2237,6 +2237,9 @@ void Widget::pasteImage()
 void Widget::pasteText()
 {
     const QMimeData *mimeData = QApplication::clipboard()->mimeData();
+    if (!mimeData) {
+        return;
+    }
     // Nothing, if the text holds only characters a document cannot.
     if (const QString text = QInkDoc::XmlText::cleaned(mimeData->text()); !text.isEmpty()) {
         pasteSelection(QInkDoc::Editor::textSelection(text));

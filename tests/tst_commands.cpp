@@ -625,6 +625,7 @@ private Q_SLOTS:
     void cancelInTheSaveQuestionKeepsEverything();
     void copiesAreWrittenSecondsAfterAChange();
     void windowGoneUnclosedKeepsItsWork();
+    void pasteWithNothingOnTheClipboard();
     void dialogItsAnswerLeavesOpenIsClosed();
     void discardKeepsTheCopyInDiscarded();
     void discardKeepsARestoredCopyNotYetReplaced();
@@ -5904,6 +5905,18 @@ void TestCommands::windowGoneUnclosedKeepsItsWork()
         QVERIFY(recoveryCopies(folder).isEmpty());
     }
     QCOMPARE(elementsInCopy(folder), size_t(1));
+}
+
+// The system may have no clipboard data at all, not just empty data.
+void TestCommands::pasteWithNothingOnTheClipboard()
+{
+    QGuiApplication::clipboard()->clear();
+    QVERIFY(!QGuiApplication::clipboard()->mimeData());
+    Window w;
+    w.widget->pasteImage();
+    w.widget->pasteText();
+    QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
+    QCOMPARE(w.widget->currentState(), Widget::State::IDLE);
 }
 
 // A window as the user has it writes a copy 3 seconds after a change, and at least every 45: the
