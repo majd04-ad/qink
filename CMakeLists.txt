@@ -279,6 +279,8 @@ add_library(QInkApp STATIC
     src/app/canvas/realsize.h
     src/app/canvas/ruler.cpp
     src/app/canvas/ruler.h
+    src/app/canvas/rulercontroller.cpp
+    src/app/canvas/rulercontroller.h
     src/app/canvas/rulerlayer.cpp
     src/app/canvas/rulerlayer.h
     src/app/canvas/viewscroller.cpp

@@ -10,7 +10,6 @@
 #include <QAbstractScrollArea>
 #include <QCursor>
 #include <QElapsedTimer>
-#include <QHash>
 #include <QPainter>
 #include <QPointer>
 #include <QTabletEvent>
@@ -26,6 +25,7 @@
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
 #include "app/canvas/ruler.h"
+#include "app/canvas/rulercontroller.h"
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/erasertool.h"
 #include "app/canvas/tools/handtool.h"
@@ -46,8 +46,6 @@
 #include "core/view/canvasplace.h"
 #include "core/view/pagelayout.h"
 
-class RulerLayer;
-
 class Widget : public QWidget, private ToolHost
 {
     Q_OBJECT
@@ -62,13 +60,7 @@ public:
         PENCIL,
         DOT
     };
-    // Where the ruler lies: on a page, its centre over a page point, turned by an angle (degrees,
-    // clockwise on the screen).
-    struct RulerPlace {
-        size_t pageNum = 0;
-        QPointF pagePos;
-        qreal angle = 0.0;
-    };
+    using RulerPlace = RulerController::Place;
 
     /*##############################################################################
     # PUBLIC FUNCTIONS
@@ -494,44 +486,7 @@ private:
 
     QInkDoc::Selection &m_clipboard = clipboard();
 
-    // Pages inserted or removed: the ruler stays on the page it lies on, or the last one.
-    void rulerPageInserted(size_t pageNum);
-    void rulerPageRemoved(size_t pageNum);
-    void rulerPageMoved(size_t from, size_t to);
-    std::optional<RulerPlace> m_rulerPlace;
-    // Where the ruler shows, over the view; made with the canvas.
-    // A child of the viewport, beside the canvas: deleted with the canvas, which it paints from,
-    // and gone if the viewport deleted it first.
-    QPointer<RulerLayer> m_rulerLayer;
-    // While a zoom step resizes the canvas and scrolls the view, the ruler waits to be placed
-    // once, after both.
-    bool m_rulerLayerHeld = false;
-    // Places the ruler's layer over where the ruler lies now, unless it is held.
-    void placeRulerLayer();
-    // A touch whose first finger landed on the ruler, which is the ruler's whole touch: where the
-    // ruler lay and where its fingers were on the screen, by id, since the fingers on it last
-    // changed. Each move is measured from there, so that nothing a move rounds off adds up.
-    struct RulerGrab {
-        RulerPlace start;
-        QHash<int, QPointF> fingers;
-        // Where each finger was last seen moving: a finger that keeps still need not come with its
-        // position.
-        QHash<int, QPointF> latest;
-    };
-    std::optional<RulerGrab> m_rulerGrab;
-    // How near the ruler's long edge the pen must go down to draw along it, in logical pixels.
-    static constexpr qreal RulerSnapDistance = 12.0;
-    // The edge the stroke under way draws along, on the ruler's page, which zooms with it: set
-    // when the pen or highlighter goes down near one, until it lifts.
-    struct RulerEdge {
-        size_t pageNum;
-        QLineF line; // in page units
-    };
-    std::optional<RulerEdge> m_rulerEdge;
-    // The event with its position put onto that edge, if there is one.
-    ToolEvent onRulerEdge(const ToolEvent &event) const;
-    // Moves or turns the ruler by the fingers of a touch that is the ruler's.
-    void rulerTouch(const QTouchEvent &touch);
+    RulerController m_ruler{*this};
 
     QAbstractScrollArea *m_scrollArea;
     // Its viewport, whose events the canvas filters, and its bars, which say where the view is:
