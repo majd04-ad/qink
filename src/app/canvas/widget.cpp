@@ -2753,29 +2753,22 @@ void Widget::dropEvent(QDropEvent *event)
 
         const QPoint mousePos = fromEvent(event->position()).toPoint();
         auto pageNum = pageLayout().pageAt(mousePos.y());
-        auto pagePos = pageLayout().toPage(mousePos, pageNum);
-
-        QInkDoc::Image image = *dropped;
-        image.m_transform *= QTransform::fromTranslate(pagePos.x(), pagePos.y());
+        const QPointF pagePos = pageLayout().toPage(mousePos, pageNum);
 
         // add image as selection
         QInkDoc::Selection tmpSelection;
-        tmpSelection.appendElement(image.clone());
+        tmpSelection.appendElement(dropped->clone());
         tmpSelection.setPageNum(pageNum);
 
-        // center the selection
-        const QSizeF size = image.boundingRect().size(); // upright, as it is shown
-        pagePos -= QPointF(size.width(), size.height()) / 2.0;
-
+        // At half its size, with its middle where it was dropped.
+        constexpr qreal Scale = 0.5;
+        const QSizeF size = dropped->boundingRect().size() * Scale; // upright, as it is shown
+        QPointF topLeft = pagePos - QPointF(size.width(), size.height()) / 2.0;
         if (m_snapToGrid) {
-            pagePos = pagePosToGrid(pagePos);
+            topLeft = pagePosToGrid(topLeft);
         }
 
-        QTransform myTrans;
-        myTrans.scale(0.5, 0.5);
-        myTrans = myTrans.translate(pagePos.x(), pagePos.y());
-
-        tmpSelection.transform(myTrans, tmpSelection.pageNum());
+        tmpSelection.transform(QTransform::fromScale(Scale, Scale) * QTransform::fromTranslate(topLeft.x(), topLeft.y()), pageNum);
         const QInkDoc::Page &page = m_editor.document().pages.at(pageNum);
         const QPointF back = tmpSelection.offsetOntoPage(QSizeF(page.width(), page.height()));
         tmpSelection.transform(QTransform::fromTranslate(back.x(), back.y()), pageNum);
@@ -2791,7 +2784,7 @@ void Widget::dropEvent(QDropEvent *event)
 
         event->acceptProposedAction();
         if (madeSmallerFrom) {
-            emit pictureMadeSmaller(*madeSmallerFrom, image.m_image.size());
+            emit pictureMadeSmaller(*madeSmallerFrom, dropped->m_image.size());
         }
     }
 }

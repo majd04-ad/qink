@@ -709,6 +709,7 @@ private Q_SLOTS:
     void backgroundOpenShowsProgressLongEnoughToRead();
     void backgroundOpenStaysHiddenAfterCancel();
     void droppedPhotoLiesUpright();
+    void droppedPictureSnapsToTheGrid();
     void dropOfNoPictureChangesNothing();
     void tooLargePictureIsMadeSmallerAndSaysSo();
     void cloneOfWindowWritingText();
@@ -3788,6 +3789,39 @@ void TestCommands::droppedPhotoLiesUpright()
 
 // A file that is no picture, whatever it is called, changes nothing: what was selected stays so,
 // there is no undo step, and the user is told which file it was.
+void TestCommands::droppedPictureSnapsToTheGrid()
+{
+    // Its corner lies on the grid, on the point nearest to where it lies without snapping: with its
+    // middle where it was dropped.
+    const auto dropped = [](bool snap) {
+        Canvas canvas{QString()};
+        canvas.widget->zoomTo(1.0);
+        if (snap) {
+            canvas.widget->toggleSnapToGrid();
+        }
+        QImage picture(80, 40, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QMimeData mimeData;
+        mimeData.setImageData(picture);
+        const auto enter = dragEnter(onWidget(*canvas.widget, QPointF(303, 208)), &mimeData);
+        QApplication::sendEvent(canvas.widget, enter.get());
+        QDropEvent drop(onWidget(*canvas.widget, QPointF(303, 208)), Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas.widget, &drop);
+        const QInkDoc::Selection &selection = canvas.widget->editor().selection();
+        return selection.empty() ? QRectF() : selection.elements().front()->boundingRect();
+    };
+    const QRectF free = dropped(false);
+    const QRectF snapped = dropped(true);
+    QCOMPARE(free.size(), QSizeF(40, 20));
+    QCOMPARE(snapped.size(), free.size());
+    QVERIFY(QLineF(free.center(), QPointF(303, 208)).length() < 1.0);
+
+    constexpr qreal Grid = 5.0 * 72.0 / 25.4;
+    const QPointF nearest(std::round(free.left() / Grid) * Grid, std::round(free.top() / Grid) * Grid);
+    QVERIFY2(QLineF(snapped.topLeft(), nearest).length() < 0.01,
+             qPrintable(QStringLiteral("%1, %2 grid cells").arg(snapped.left() / Grid).arg(snapped.top() / Grid)));
+}
+
 void TestCommands::dropOfNoPictureChangesNothing()
 {
     QTemporaryDir folder;
