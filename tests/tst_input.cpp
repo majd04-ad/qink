@@ -747,6 +747,8 @@ private slots:
     void choosingAToolFinishesTheText();
     void choosingAToolEndsAStrokeWhoseReleaseWasLost();
     void pressAfterALostReleaseStartsANewStroke();
+    void gesturesTellWhatHappensInOrder_data();
+    void gesturesTellWhatHappensInOrder();
     void penActionsSetThePen();
     void penActionsChangeTheSelection();
     void shortcutsWorkWithoutMenuBarAndToolBars();
@@ -4865,6 +4867,102 @@ void TestInput::pressAfterALostReleaseStartsANewStroke()
     QCOMPARE(w.stroke(0)->points.last(), QPointF(200, 100));
     QCOMPARE(w.stroke(1)->points.first(), QPointF(100, 300));
     QCOMPARE(w.canvas->currentState(), Widget::State::IDLE);
+}
+
+void TestInput::gesturesTellWhatHappensInOrder_data()
+{
+    QTest::addColumn<QString>("gesture");
+    QTest::addColumn<QString>("told");
+    QTest::newRow("stroke") << "stroke" << "drawing pen down, idle pen up, settled pen up";
+    QTest::newRow("hold lends the eraser") << "hold lends"
+                                           << "drawing pen down, idle pen up, settled pen up, tool eraser up, finished eraser up, tool pen up, settled pen up";
+    QTest::newRow("hold opens the quick menu") << "hold menu" << "drawing pen down, idle pen up, settled pen up, menu pen up";
+    QTest::newRow("hold undoes") << "hold undo" << "drawing pen down, idle pen up, settled pen up";
+    QTest::newRow("lost release") << "lost release" << "drawing pen down, idle pen up, settled pen up, drawing pen down, idle pen up, settled pen up";
+    QTest::newRow("pen leaves while a button lends") << "pen leaves"
+                                                     << "tool line up, tool line up, shaping line down, idle line up, tool pen up, settled pen up";
+    QTest::newRow("pen leaves with a button held in the air") << "button leaves" << "tool line up, tool pen up";
+    QTest::newRow("zoom in mid-stroke") << "zoom" << "drawing pen down, zoom pen down, settled pen down, idle pen up, settled pen up";
+    QTest::newRow("tool chosen in mid-stroke") << "tool" << "drawing pen down, idle pen up, settled pen up, tool line up";
+}
+
+void TestInput::gesturesTellWhatHappensInOrder()
+{
+    // What the canvas tells during a gesture, in order, and what others see of it as they are told:
+    // the tool in use, and whether the gesture is still under way.
+    QFETCH(QString, gesture);
+    QFETCH(QString, told);
+    Window w;
+    w.tabletStroke({{100, 500}, {200, 500}}, {1.0, 1.0}); // for undo
+    const auto penAway = qScopeGuard([] {
+        Window::proximity(false);
+    });
+    QStringList seen;
+    const auto note = [&w, &seen](const QString &what) {
+        const Tool tool = w.canvas->currentTool();
+        const QString name = tool == Tool::PEN ? QStringLiteral("pen") : tool == Tool::ERASER ? QStringLiteral("eraser") : QStringLiteral("line");
+        seen << what + QLatin1Char(' ') + name + (w.canvas->gestureUnderway() ? QStringLiteral(" down") : QStringLiteral(" up"));
+    };
+    connect(w.canvas, &Widget::toolChanged, this, [&note] {
+        note(QStringLiteral("tool"));
+    });
+    connect(w.canvas, &Widget::stateChanged, this, [&note, &w] {
+        const Widget::State state = w.canvas->currentState();
+        note(state == Widget::State::IDLE ? QStringLiteral("idle") : state == Widget::State::DRAWING ? QStringLiteral("drawing") : QStringLiteral("shaping"));
+    });
+    connect(w.canvas, &Widget::settled, this, [&note] {
+        note(QStringLiteral("settled"));
+    });
+    connect(w.canvas, &Widget::gestureFinished, this, [&note] {
+        note(QStringLiteral("finished"));
+    });
+    connect(w.canvas, &Widget::quickmenu, this, [&note] {
+        note(QStringLiteral("menu"));
+    });
+    connect(w.canvas, &Widget::zoomChanged, this, [&note] {
+        note(QStringLiteral("zoom"));
+    });
+
+    using Kind = PenButtons::Action::Kind;
+    const auto pen = QPointingDevice::PointerType::Pen;
+    const auto side = Qt::MiddleButton;
+    w.canvas->setButtonAction(PenButtons::Button::Second, {Kind::LendTool, Tool::LINE});
+    if (gesture.startsWith(QLatin1String("hold"))) {
+        w.canvas->setButtonAction(PenButtons::Button::PressAndHold,
+                                  {gesture == QLatin1String("hold lends")      ? Kind::LendTool
+                                       : gesture == QLatin1String("hold menu") ? Kind::QuickMenu
+                                                                               : Kind::Undo,
+                                   Tool::ERASER});
+    }
+    if (gesture == QLatin1String("pen leaves") || gesture == QLatin1String("button leaves")) {
+        Window::proximity(true);
+        w.tablet(QEvent::TabletPress, {300, 300}, 0.0, pen, side);
+        if (gesture == QLatin1String("pen leaves")) {
+            w.tablet(QEvent::TabletPress, {100, 100}, 1.0, pen, Qt::LeftButton, side);
+            w.tablet(QEvent::TabletMove, {200, 100}, 1.0, pen, Qt::LeftButton, side);
+        }
+        Window::proximity(false);
+        QCOMPARE(seen.join(QStringLiteral(", ")), told);
+        return;
+    }
+    w.tablet(QEvent::TabletPress, {100, 100}, 1.0);
+    if (gesture.startsWith(QLatin1String("hold"))) {
+        QVERIFY(holdTimeOver(w.canvas));
+    } else {
+        w.tablet(QEvent::TabletMove, {200, 100}, 1.0);
+        if (gesture == QLatin1String("lost release")) {
+            w.tablet(QEvent::TabletPress, {100, 300}, 1.0);
+        } else if (gesture == QLatin1String("zoom")) {
+            w.canvas->zoomTo(2.0);
+        } else if (gesture == QLatin1String("tool")) {
+            w.canvas->setCurrentTool(Tool::LINE);
+        }
+    }
+    w.tablet(QEvent::TabletRelease, {200, 100}, 0.0);
+    QCOMPARE(seen.join(QStringLiteral(", ")), told);
+    if (auto menu = w.window.findChild<QuickMenu *>()) {
+        menu->close();
+    }
 }
 
 void TestInput::penActionsSetThePen()
