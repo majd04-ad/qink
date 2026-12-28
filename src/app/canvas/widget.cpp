@@ -12,7 +12,6 @@
 
 #include <QAbstractScrollArea>
 #include <QApplication>
-#include <QBitmap>
 #include <QClipboard>
 #include <QCursor>
 #include <QFile>
@@ -103,31 +102,6 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
 
     setAcceptDrops(true);
 
-    // setup cursors
-    // The pen cursor image has an alpha channel, so unlike the 1-bit cursors below it needs no mask.
-    QPixmap penCursorBitmap = QPixmap(":/images/penCursor3.png");
-    m_penCursor = QCursor(penCursorBitmap, -1, -1);
-
-    QPixmap circleCursorBitmap = QPixmap(":/images/circleCursor.png");
-    QPixmap circleCursorMask = QPixmap(":/images/circleCursorMask.png");
-    circleCursorBitmap.setMask(QBitmap::fromPixmap(circleCursorMask));
-    m_circleCursor = QCursor(circleCursorBitmap, -1, -1);
-
-    QPixmap rulerCursorBitmap = QPixmap(":/images/rulerCursor.png");
-    QPixmap rulerCursorMask = QPixmap(":/images/rulerCursorMask.png");
-    rulerCursorBitmap.setMask(QBitmap::fromPixmap(rulerCursorMask));
-    m_rulerCursor = QCursor(rulerCursorBitmap, -1, -1);
-
-    QPixmap eraserCursorBitmap = QPixmap(":/images/eraserCursor.png");
-    QPixmap eraserCursorMask = QPixmap(":/images/eraserCursorMask.png");
-    eraserCursorBitmap.setMask(QBitmap::fromPixmap(eraserCursorMask));
-    m_eraserCursor = QCursor(eraserCursorBitmap, -1, -1);
-
-    QPixmap strokeEraserCursorBitmap = QPixmap(":/images/strokeEraserCursor.png");
-    QPixmap strokeEraserCursorMask = QPixmap(":/images/strokeEraserCursorMask.png");
-    strokeEraserCursorBitmap.setMask(QBitmap::fromPixmap(strokeEraserCursorMask));
-    m_strokeEraserCursor = QCursor(strokeEraserCursorBitmap, -1, -1);
-
     // What the undo commands change in the editor, the canvas shows.
     connect(&m_editor, &QInkDoc::Editor::pageInserted, this, [this](size_t pageNum) {
         m_ruler.pageInserted(pageNum);
@@ -175,7 +149,7 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     });
 
     m_currentTool = Tool::PEN;
-    setCursor(QCursor(penCursorBitmap));
+    setCursor(m_tools.cursor(Tool::PEN));
     setMouseTracking(true); // the pointer is the arrow beside the pages
 
     m_editor.document() = QInkDoc::Document();
@@ -527,7 +501,7 @@ ToolOverlay &Widget::overlay()
 void Widget::readyOverlay()
 {
     // The chosen tool's, not one lent for a gesture: the eraser end leaves the highlighter's ready.
-    if (canvasTool(m_currentTool)->usesOverlay()) {
+    if (m_tools.tool(m_currentTool)->usesOverlay()) {
         m_overlay.fit(m_renderer, currentPage());
     } else {
         m_overlay.drop();
@@ -621,7 +595,7 @@ void Widget::setPenCursor(Cursor cursor)
     m_penCursorChoice = cursor;
     QPixmap pixmap(image);
     pixmap.setMask(pixmap.mask());
-    m_penCursor = QCursor(pixmap, -1, -1);
+    m_tools.setPenCursor(QCursor(pixmap, -1, -1));
     showCursor(m_cursorBeside);
     emit penChanged();
 }
@@ -715,7 +689,7 @@ bool Widget::drawingOnPages() const
     }
     // The hand scrolls the pages and the erasers change the document: none paints on the pictures,
     // and what they change is shown as it is drawn.
-    return m_gestureTool != nullptr && m_gestureTool != &m_handTool && m_gestureTool != &m_eraserTool && m_gestureTool != &m_strokeEraserTool;
+    return m_gestureTool != nullptr && m_tools.paintsOnPages(m_gestureTool);
 }
 
 bool Widget::gestureUnderWay() const
@@ -734,7 +708,7 @@ bool Widget::gestureUnderWay() const
     case State::SELECTED:
         break;
     }
-    return m_eraserTool.isErasing() || m_strokeEraserTool.isErasing();
+    return m_tools.isErasing();
 }
 
 QInkDoc::Document Widget::snapshot() const
@@ -747,13 +721,13 @@ QInkDoc::Document Widget::snapshot() const
             document.pages.edit(selection.pageNum()).appendElement(std::move(shown));
         }
     }
-    m_textTool.putOpenTextOn(document);
+    m_tools.text().putOpenTextOn(document);
     return document;
 }
 
 bool Widget::hasUnsavedText() const
 {
-    return m_textTool.hasUnsavedText();
+    return m_tools.text().hasUnsavedText();
 }
 
 void Widget::setStatusText(const QString &text)
@@ -836,7 +810,7 @@ void Widget::paintEvent(QPaintEvent *event)
             m_gestureTool->paintOverPage(painter, i, rectTarget, rectSource);
         }
         // What the chosen tool keeps between gestures, such as a polygon's corners.
-        if (CanvasTool *chosen = canvasTool(m_currentTool); chosen != m_gestureTool) {
+        if (CanvasTool *chosen = m_tools.tool(m_currentTool); chosen != m_gestureTool) {
             chosen->paintOverPage(painter, i, rectTarget, rectSource);
         }
 
@@ -919,7 +893,7 @@ void Widget::handlePointer(const PointerEvent &event)
     if (!inputEnabled()) {
         // The text editor is open: lifting the pen ends editing.
         if (m_currentState == State::TEXTING && event.phase == Phase::Release) {
-            m_textTool.finish();
+            m_tools.text().finish();
         }
         return;
     }
@@ -1049,7 +1023,7 @@ void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
 
 bool Widget::isWriting() const
 {
-    return m_gestureTool == &m_penTool || m_gestureTool == &m_highlighterTool;
+    return m_tools.isWritingTool(m_gestureTool);
 }
 
 void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
@@ -1066,8 +1040,8 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
     // With any tool but the hand, the selection shown is moved, rotated or resized by the part the
     // pen goes down on, and let go when the pen goes down elsewhere.
     if (m_currentState == State::SELECTED && tool != Tool::HAND) {
-        if (m_selectionTransformTool.grabZoneAt(toolEvent.pos) != QInkDoc::Selection::GrabZone::None) {
-            m_gestureTool = &m_selectionTransformTool;
+        if (m_tools.selectionTransform().grabZoneAt(toolEvent.pos) != QInkDoc::Selection::GrabZone::None) {
+            m_gestureTool = &m_tools.selectionTransform();
             m_gestureTool->press(toolEvent);
             return;
         }
@@ -1078,7 +1052,7 @@ void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
     if (lent) {
         lendTool(*lent);
     }
-    m_gestureTool = canvasTool(tool);
+    m_gestureTool = m_tools.tool(tool);
     // The pen and the highlighter put down near an edge of the ruler draw along it; nothing else
     // does, and nothing that starts further from it.
     m_ruler.leaveEdge();
@@ -1158,89 +1132,10 @@ void Widget::pressAndHold()
     }
 }
 
-CanvasTool *Widget::canvasTool(Tool tool)
-{
-    switch (tool) {
-    case Tool::PEN:
-        return &m_penTool;
-    case Tool::HIGHLIGHTER:
-        return &m_highlighterTool;
-    case Tool::LINE:
-        return &m_lineTool;
-    case Tool::ARROW:
-        return &m_arrowTool;
-    case Tool::DOUBLE_ARROW:
-        return &m_doubleArrowTool;
-    case Tool::RECT:
-        return &m_rectTool;
-    case Tool::SQUARE:
-        return &m_squareTool;
-    case Tool::ELLIPSE:
-        return &m_ellipseTool;
-    case Tool::CIRCLE:
-        return &m_circleTool;
-    case Tool::TRIANGLE:
-        return &m_triangleTool;
-    case Tool::RIGHT_TRIANGLE:
-        return &m_rightTriangleTool;
-    case Tool::POLYGON:
-        return &m_polygonTool;
-    case Tool::AXES:
-        return &m_axesTool;
-    case Tool::TEXT:
-        return &m_textTool;
-    case Tool::ERASER:
-        return &m_eraserTool;
-    case Tool::STROKE_ERASER:
-        return &m_strokeEraserTool;
-    case Tool::SELECT:
-        return &m_selectTool;
-    case Tool::RECT_SELECT:
-        return &m_rectSelectTool;
-    case Tool::HAND:
-        return &m_handTool;
-    }
-    return &m_penTool;
-}
-
-QCursor Widget::toolCursor(Tool tool) const
-{
-    switch (tool) {
-    case Tool::PEN:
-    case Tool::HIGHLIGHTER:
-    case Tool::RECT: // todo: a rectangle cursor
-        return m_penCursor;
-    case Tool::LINE:
-    case Tool::ARROW:
-    case Tool::DOUBLE_ARROW:
-    case Tool::SQUARE:
-    case Tool::ELLIPSE:
-    case Tool::TRIANGLE:
-    case Tool::RIGHT_TRIANGLE:
-    case Tool::POLYGON:
-    case Tool::AXES:
-        return m_rulerCursor;
-    case Tool::CIRCLE:
-        return m_circleCursor;
-    case Tool::TEXT:
-        return Qt::IBeamCursor;
-    case Tool::ERASER:
-        return m_eraserCursor;
-    case Tool::STROKE_ERASER:
-        return m_strokeEraserCursor;
-    case Tool::SELECT:
-    case Tool::RECT_SELECT:
-        return Qt::CrossCursor;
-    case Tool::HAND:
-        return Qt::OpenHandCursor;
-    }
-    return m_penCursor;
-}
-
 void Widget::showCursor(bool beside)
 {
     m_cursorBeside = beside;
-    setCursor(beside ? QCursor(Qt::ArrowCursor) : toolCursor(currentTool()));
+    setCursor(beside ? QCursor(Qt::ArrowCursor) : m_tools.cursor(currentTool()));
 }
 
 void Widget::lendTool(Tool tool)
@@ -1264,7 +1159,7 @@ void Widget::tabletEvent(QTabletEvent *event)
 {
     // The pen on the text being written is the editor's, until it lifts: left unhandled, the system
     // clicks the editor there, which puts the cursor or selects text. Elsewhere its lift ends the text.
-    if (event->type() == QEvent::TabletPress && m_currentState == State::TEXTING && m_textTool.editorContains(fromEvent(event->position()))) {
+    if (event->type() == QEvent::TabletPress && m_currentState == State::TEXTING && m_tools.text().editorContains(fromEvent(event->position()))) {
         m_tabletToEditor = true;
     }
     if (m_tabletToEditor) {
@@ -1508,7 +1403,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
     // A finger landing on the text being written is the editor's, as the pen is: the system clicks
     // it there. Qt sends the rest of that touch to no one else.
     if (touch.type() == QEvent::TouchBegin && !m_input.touching() && m_currentState == State::TEXTING && touch.points().size() == 1
-        && m_textTool.editorContains(fromGlobal(touch.points().at(0).globalPosition()))) {
+        && m_tools.text().editorContains(fromGlobal(touch.points().at(0).globalPosition()))) {
         return false;
     }
     logTouch(touch);
@@ -1635,9 +1530,9 @@ void Widget::finishEditing()
     // A stroke or shape under way ends where the pen was last seen: what follows may remove or
     // move its page, or save the document, which then has it.
     endGesture();
-    canvasTool(m_currentTool)->leave();
+    m_tools.tool(m_currentTool)->leave();
     if (m_currentState == State::TEXTING) {
-        m_textTool.finish();
+        m_tools.text().finish();
     }
     letGoSelection();
 }
@@ -1709,7 +1604,7 @@ void Widget::placeInView()
 void Widget::scrolled()
 {
     m_ruler.placeLayer();
-    m_textTool.placeEditor();
+    m_tools.text().placeEditor();
     // Not the desk beside them, which looks the same: next to narrow pages that is most of the view.
     const QRect canvas = canvasRect();
     update((QRegion(withShadows(canvas)) + withShadows(std::exchange(m_shown, canvas))) & rect());
@@ -2041,9 +1936,9 @@ void Widget::setCurrentTool(Tool p_tool)
     // seen: a shortcut pressed while drawing, or a pen release the system never delivered (Qt on
     // Wayland drops tablet events it has no window for). Text being written is finished.
     endGesture();
-    canvasTool(m_currentTool)->leave();
+    m_tools.tool(m_currentTool)->leave();
     if (m_currentState == State::TEXTING) {
-        m_textTool.finish();
+        m_tools.text().finish();
     }
     if (p_tool == Tool::SELECT && m_currentState == State::SELECTED) {
         letGoSelection();
@@ -2289,7 +2184,7 @@ void Widget::undo()
     }
     // What the chosen tool keeps between gestures ends first, so that undo takes it away whole and
     // never the page it waits on: a polygon's corners.
-    canvasTool(m_currentTool)->leave();
+    m_tools.tool(m_currentTool)->leave();
     if (m_editor.undoStack().canUndo()) {
         m_editor.undoStack().undo();
         if (m_editor.isSelectionShown()) {
@@ -2304,7 +2199,7 @@ void Widget::redo()
     if (m_currentState != State::IDLE && m_currentState != State::SELECTED) {
         return;
     }
-    canvasTool(m_currentTool)->leave(); // as for undo
+    m_tools.tool(m_currentTool)->leave(); // as for undo
     if (m_editor.undoStack().canRedo()) {
         m_editor.undoStack().redo();
         if (m_editor.isSelectionShown()) {

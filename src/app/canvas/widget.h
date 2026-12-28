@@ -27,13 +27,7 @@
 #include "app/canvas/ruler.h"
 #include "app/canvas/rulercontroller.h"
 #include "app/canvas/tools/canvastool.h"
-#include "app/canvas/tools/erasertool.h"
-#include "app/canvas/tools/handtool.h"
-#include "app/canvas/tools/highlightertool.h"
-#include "app/canvas/tools/pentool.h"
-#include "app/canvas/tools/selecttool.h"
-#include "app/canvas/tools/shapetool.h"
-#include "app/canvas/tools/texttool.h"
+#include "app/canvas/tools/canvastools.h"
 #include "app/canvas/viewscroller.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
@@ -370,8 +364,6 @@ private:
     // The pen left the screen: a gesture of its still under way ends where it was last seen, as
     // the release of a button held while it left never comes.
     void penLeft();
-    CanvasTool *canvasTool(Tool tool);
-    QCursor toolCursor(Tool tool) const;
     // A pen button lends a tool: the canvas and the main window show
     // it until the gesture ends, and then the chosen tool again.
     void lendTool(Tool tool);
@@ -516,12 +508,6 @@ private:
 
     bool m_inputEnabled = true;
 
-    QCursor m_penCursor;
-    QCursor m_circleCursor;
-    QCursor m_rulerCursor;
-    QCursor m_eraserCursor;
-    QCursor m_strokeEraserCursor;
-
     State m_currentState;
 
     PointerInput m_input;
@@ -572,27 +558,8 @@ private:
     qreal m_maxWidthMultiplier = 1.25;
     bool m_pressureEnabled = true;
 
-    PenTool m_penTool{*this};
     ToolOverlay m_overlay;
-    HighlighterTool m_highlighterTool{*this};
-    HandTool m_handTool{*this};
-    EraserTool m_eraserTool{*this, EraserTool::Mode::Cut};
-    EraserTool m_strokeEraserTool{*this, EraserTool::Mode::WholeStrokes};
-    ShapeTool m_lineTool{*this, Shape::Line};
-    ShapeTool m_arrowTool{*this, Shape::Arrow};
-    ShapeTool m_doubleArrowTool{*this, Shape::DoubleArrow};
-    ShapeTool m_rectTool{*this, Shape::Rectangle};
-    ShapeTool m_squareTool{*this, Shape::Square};
-    ShapeTool m_ellipseTool{*this, Shape::Ellipse};
-    ShapeTool m_circleTool{*this, Shape::Circle};
-    ShapeTool m_triangleTool{*this, Shape::Triangle};
-    ShapeTool m_rightTriangleTool{*this, Shape::RightTriangle};
-    ShapeTool m_polygonTool{*this, Shape::Polygon};
-    ShapeTool m_axesTool{*this, Shape::Axes};
-    SelectTool m_selectTool{*this, SelectTool::Shape::Lasso};
-    SelectTool m_rectSelectTool{*this, SelectTool::Shape::Rectangle};
-    SelectionTransformTool m_selectionTransformTool{*this};
-    TextTool m_textTool{*this, this};
+    CanvasTools m_tools{*this, this}; // after the overlay they draw on
 };
 
 #endif // WIDGET_H
