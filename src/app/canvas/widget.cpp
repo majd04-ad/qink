@@ -18,7 +18,6 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
-#include <QInputDevice>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
@@ -180,6 +179,7 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     });
     connect(&m_gestures, &PenGestures::quickMenuAsked, this, &Widget::quickmenu);
     connect(&m_gestures, &PenGestures::settled, this, &Widget::settled);
+    connect(&m_touch, &TouchGestures::settled, this, &Widget::settled);
     connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
     m_elapsed.start();
     for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
@@ -834,7 +834,7 @@ void Widget::setRulerShown(bool shown)
     } else {
         // Fingers on it do nothing more until they lift, as when the pen comes near.
         if (m_ruler.isGrabbed()) {
-            m_touchIgnored = true;
+            m_touch.ignore();
         }
         m_ruler.putAway();
     }
@@ -968,21 +968,6 @@ void Widget::wheelEvent(QWheelEvent *event)
     }
 }
 
-// Logs a touch event's points: where each is, and how large and how hard, for telling a palm from a
-// finger. Only while qink.input's debug messages are on.
-static void logTouch(const QTouchEvent &event)
-{
-    if (!lcInput().isDebugEnabled()) {
-        return;
-    }
-    const bool hasArea = event.device() && event.device()->capabilities().testFlag(QInputDevice::Capability::Area);
-    qCDebug(lcInput) << "Touch" << event.type() << "from" << (event.device() ? event.device()->name() : QString()) << "reports sizes" << hasArea;
-    for (const QEventPoint &point : event.points()) {
-        qCDebug(lcInput) << "Touch point" << point.id() << point.state() << "at" << point.position() << "from" << point.lastPosition() << "size"
-                         << point.ellipseDiameters() << "pressure" << point.pressure();
-    }
-}
-
 bool Widget::event(QEvent *p_event)
 {
     // The touchpad's gestures over the pages; touch goes to the viewport (see viewEvent).
@@ -1083,7 +1068,7 @@ bool Widget::viewEvent(QEvent *event)
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd:
     case QEvent::TouchCancel:
-        if (!touchEvent(*static_cast<QTouchEvent *>(event))) {
+        if (!m_touch.handle(*static_cast<QTouchEvent *>(event), m_clock ? std::optional(static_cast<quint64>(now())) : std::nullopt)) {
             return false; // the editor's: the system clicks it
         }
         event->accept();
@@ -1128,115 +1113,6 @@ bool Widget::viewEvent(QEvent *event)
     default:
         return false;
     }
-}
-
-bool Widget::touchEvent(const QTouchEvent &touch)
-{
-    // A finger landing on the text being written is the editor's, as the pen is: the system clicks
-    // it there. Qt sends the rest of that touch to no one else.
-    if (touch.type() == QEvent::TouchBegin && !m_input.touching() && m_currentState == State::TEXTING && touch.points().size() == 1
-        && m_tools.text().editorContains(fromGlobal(touch.points().at(0).globalPosition()))) {
-        return false;
-    }
-    logTouch(touch);
-    // While the pen is near the screen or on it, touch is the hand that holds it: a touch begun then,
-    // or going on when the pen comes, does nothing until its fingers lift.
-    const bool penBusy = PenProximity::isNear() || m_input.penDown();
-    const std::optional<QPointF> tap = m_input.touchTap(touch, m_clock ? std::optional(static_cast<quint64>(now())) : std::nullopt);
-    if (touch.type() == QEvent::TouchBegin) {
-        // A finger landing beside others, which Qt can send as a begin of its own, joins their touch.
-        if (!m_input.touching()) {
-            m_pinch.reset();
-            // A finger landing during a glide catches it: the glide stops, and the touch drags on.
-            m_touchCaughtGlide = m_scroller.fingerLanded();
-            m_touchWasMulti = false;
-        }
-        if (touch.points().size() > 1) {
-            m_touchWasMulti = true;
-        }
-        m_touchIgnored = (m_input.touching() && m_touchIgnored) || penBusy;
-        // A touch whose first finger lands on the ruler moves and turns it, and does nothing else.
-        if (!m_input.touching()) {
-            m_ruler.letGo();
-            if (!m_touchIgnored) {
-                m_ruler.grab(touch);
-            }
-        }
-        m_input.touchSeen(touch);
-        return true;
-    }
-    if (penBusy) {
-        m_touchIgnored = true;
-    }
-    if (touch.points().size() > 1) {
-        m_touchWasMulti = true;
-    }
-    if (m_ruler.isGrabbed()) {
-        if (!m_touchIgnored) {
-            m_ruler.touch(touch);
-        }
-        m_input.touchSeen(touch);
-        if (touch.type() != QEvent::TouchUpdate) {
-            m_ruler.letGo();
-        }
-        return true;
-    }
-    const auto pinch = m_touchIgnored ? std::nullopt : m_input.touchPinch(touch);
-    if (pinch) {
-        // Two fingers zoom around the point between them, which moves the page with them. In the
-        // viewport, which stays where it is while the canvas zooms.
-        QWidget *viewport = m_viewport;
-        if (!m_pinch) {
-            // The page point under the fingers as they start to pinch, and the zoom and finger
-            // distance then: each move puts that point back under them, so that nothing a move
-            // rounds off adds up over a pinch.
-            const QPointF canvasPos = fromGlobal(pinch->lastCentre);
-            const QInkDoc::PageLayout layout = pageLayout();
-            const size_t pageNum = layout.pageAt(canvasPos.y());
-            m_pinch = PinchStart{pageNum, layout.toPage(canvasPos, pageNum), m_zoom, pinch->lastDistance};
-        }
-        const QPointF centre = viewport->mapFromGlobal(pinch->centre);
-        if (m_pinch->distance > 0.0) {
-            setZoom(m_pinch->zoom * pinch->distance / m_pinch->distance, centre, true);
-        }
-        const QPointF canvasPos = pageLayout().toCanvas(m_pinch->pagePos, m_pinch->pageNum);
-        m_horizontalBar->setValue(qRound(canvasPos.x() - centre.x()));
-        m_verticalBar->setValue(qRound(canvasPos.y() - centre.y()));
-        if (m_pinch->distance <= 0.0) {
-            m_pinch.reset(); // fingers that started as one: the pinch starts at their next move
-        }
-    } else {
-        // Not two fingers, or not now: a pinch that comes next starts afresh from where it is.
-        m_pinch.reset();
-        if (const auto delta = m_touchIgnored ? std::nullopt : m_input.touchScroll(touch)) {
-            m_scroller.fingerMoved(*delta);
-        }
-    }
-    m_input.touchSeen(touch);
-    // One finger lifting after a quick flick: the view glides on.
-    if (touch.type() == QEvent::TouchEnd && !m_input.touching() && !m_touchIgnored && !m_touchWasMulti) {
-        m_scroller.fingerLifted();
-    }
-    // The fingers lifted: the pages are drawn sharp at once.
-    if (touch.type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
-        settleZoom();
-    }
-    // A tap writes text with the Text tool; with the others a finger never draws.
-    if (tap && !m_touchIgnored && !m_touchCaughtGlide && m_gestures.chosenTool() == Tool::TEXT) {
-        tapText(*tap);
-    }
-    if (!m_input.touching()) {
-        emit settled();
-    }
-    return true;
-}
-
-void Widget::tapText(QPointF globalPos)
-{
-    const QPointF pos = fromGlobal(globalPos);
-    const auto pen = QPointingDevice::PointerType::Pen;
-    m_gestures.handle(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false, true});
-    m_gestures.handle(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false, true});
 }
 
 void Widget::letGoSelection()
@@ -1418,8 +1294,7 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 
         if (anchored) {
             const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
-            m_horizontalBar->setValue(qRound(moved.x() - anchor.x()));
-            m_verticalBar->setValue(qRound(moved.y() - anchor.y()));
+            scrollTo(moved, anchor);
         }
     }
     m_ruler.placeLayer();
@@ -1431,12 +1306,28 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     }
 }
 
-void Widget::prepareForGesture()
+void Widget::zoomAround(qreal newZoom, QPointF viewPos)
 {
-    // Tools draw straight onto the buffers, which must be of the canvas's zoom.
+    setZoom(newZoom, viewPos, true);
+}
+
+void Widget::scrollTo(QPointF canvasPos, QPointF viewPos)
+{
+    m_horizontalBar->setValue(qRound(canvasPos.x() - viewPos.x()));
+    m_verticalBar->setValue(qRound(canvasPos.y() - viewPos.y()));
+}
+
+void Widget::settleZoomSteps()
+{
     if (m_zoomSettleTimer.isActive()) {
         settleZoom();
     }
+}
+
+void Widget::prepareForGesture()
+{
+    // Tools draw straight onto the buffers, which must be of the canvas's zoom.
+    settleZoomSteps();
     // Tools paint on the page's picture as it is, stretched if of another zoom (paintZoom()): the
     // results for the pages they paint on wait until the gesture ends (paintingOn()).
     m_paintedPages.clear();

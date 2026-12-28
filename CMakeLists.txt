@@ -289,6 +289,8 @@ add_library(QInkApp STATIC
     src/app/canvas/rulercontroller.h
     src/app/canvas/rulerlayer.cpp
     src/app/canvas/rulerlayer.h
+    src/app/canvas/touchgestures.cpp
+    src/app/canvas/touchgestures.h
     src/app/canvas/viewscroller.cpp
     src/app/canvas/viewscroller.h
     src/app/ui/realsizedialog.cpp

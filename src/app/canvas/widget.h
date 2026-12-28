@@ -28,6 +28,7 @@
 #include "app/canvas/rulercontroller.h"
 #include "app/canvas/tools/canvastool.h"
 #include "app/canvas/tools/canvastools.h"
+#include "app/canvas/touchgestures.h"
 #include "app/canvas/viewscroller.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
@@ -190,6 +191,12 @@ public:
     qreal zoom() const override;
     qreal paintZoom(size_t pageNum) const override;
     void paintingOn(size_t pageNum) override;
+    // A zoom step around a position in the view, shown at once as zoomIn() does.
+    void zoomAround(qreal newZoom, QPointF viewPos);
+    // Draws the pages sharp now if zoom steps are still to be.
+    void settleZoomSteps();
+    // Scrolls so that a canvas position is at a position in the view, as far as the bars go.
+    void scrollTo(QPointF canvasPos, QPointF viewPos);
     void zoomFitWidth();
     void zoomFitHeight();
     // The largest zoom: MAX_ZOOM, or real size where that lies above it (on a screen of very many
@@ -388,11 +395,6 @@ private:
     static constexpr int ShadowReach = 5;
     // The canvas with the shadows around it.
     static QRect withShadows(const QRect &canvas);
-    // One finger moves the view, two zoom and move it, none while the pen is near or down.
-    // Whether the canvas took the touch: not one that begins on the text being written.
-    bool touchEvent(const QTouchEvent &touch);
-    // A finger tap, at a position on the screen, with the Text tool: as a pen's press and lift there.
-    void tapText(QPointF globalPos);
     qint64 now() const;
     void settleZoom();
     QPointF middleOfView() const;
@@ -492,22 +494,8 @@ private:
     State m_currentState;
 
     PointerInput m_input;
-    // Whether the touch under way is left alone: it began, or went on, while the pen was near or down.
-    // Set afresh when a touch begins.
-    bool m_touchIgnored = false;
-    // A two-finger pinch under way: the page point that stays under the point between the fingers,
-    // and the zoom and the distance between the fingers it started with.
-    struct PinchStart {
-        size_t pageNum;
-        QPointF pagePos;
-        qreal zoom;
-        qreal distance;
-    };
-    std::optional<PinchStart> m_pinch;
     QElapsedTimer m_elapsed;
     std::function<qint64()> m_clock;
-    bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing
-    bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
 
     // The pen went down on the text being written: until it lifts, it is the editor's.
     bool m_tabletToEditor = false;
@@ -518,6 +506,7 @@ private:
     ToolOverlay m_overlay;
     CanvasTools m_tools{*this, this}; // after the overlay they draw on
     PenGestures m_gestures{*this, m_tools, m_ruler, m_scroller, m_input}; // after all it works with
+    TouchGestures m_touch{*this, m_tools, m_ruler, m_scroller, m_input, m_gestures};
 };
 
 #endif // WIDGET_H
