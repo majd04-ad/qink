@@ -4903,23 +4903,24 @@ void TestInput::gesturesTellWhatHappensInOrder()
         const QString name = tool == Tool::PEN ? QStringLiteral("pen") : tool == Tool::ERASER ? QStringLiteral("eraser") : QStringLiteral("line");
         seen << what + QLatin1Char(' ') + name + (w.canvas->gestureUnderway() ? QStringLiteral(" down") : QStringLiteral(" up"));
     };
-    connect(w.canvas, &Widget::toolChanged, this, [&note] {
+    const QObject listening; // gone before what it notes: a failed check ends the gesture after
+    connect(w.canvas, &Widget::toolChanged, &listening, [&note] {
         note(QStringLiteral("tool"));
     });
-    connect(w.canvas, &Widget::stateChanged, this, [&note, &w] {
+    connect(w.canvas, &Widget::stateChanged, &listening, [&note, &w] {
         const Widget::State state = w.canvas->currentState();
         note(state == Widget::State::IDLE ? QStringLiteral("idle") : state == Widget::State::DRAWING ? QStringLiteral("drawing") : QStringLiteral("shaping"));
     });
-    connect(w.canvas, &Widget::settled, this, [&note] {
+    connect(w.canvas, &Widget::settled, &listening, [&note] {
         note(QStringLiteral("settled"));
     });
-    connect(w.canvas, &Widget::gestureFinished, this, [&note] {
+    connect(w.canvas, &Widget::gestureFinished, &listening, [&note] {
         note(QStringLiteral("finished"));
     });
-    connect(w.canvas, &Widget::quickmenu, this, [&note] {
+    connect(w.canvas, &Widget::quickmenu, &listening, [&note] {
         note(QStringLiteral("menu"));
     });
-    connect(w.canvas, &Widget::zoomChanged, this, [&note] {
+    connect(w.canvas, &Widget::zoomChanged, &listening, [&note] {
         note(QStringLiteral("zoom"));
     });
 
@@ -4960,6 +4961,9 @@ void TestInput::gesturesTellWhatHappensInOrder()
     }
     w.tablet(QEvent::TabletRelease, {200, 100}, 0.0);
     QCOMPARE(seen.join(QStringLiteral(", ")), told);
+    if (gesture == QLatin1String("hold undo")) {
+        QVERIFY(w.elements().empty()); // the stroke from before
+    }
     if (auto menu = w.window.findChild<QuickMenu *>()) {
         menu->close();
     }
