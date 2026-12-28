@@ -624,6 +624,7 @@ private Q_SLOTS:
     void cancelInTheSaveQuestionKeepsEverything_data();
     void cancelInTheSaveQuestionKeepsEverything();
     void copiesAreWrittenSecondsAfterAChange();
+    void windowGoneUnclosedKeepsItsWork();
     void dialogItsAnswerLeavesOpenIsClosed();
     void discardKeepsTheCopyInDiscarded();
     void discardKeepsARestoredCopyNotYetReplaced();
@@ -5889,6 +5890,19 @@ void TestCommands::cancelInTheSaveQuestionKeepsEverything()
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(1));
     QCOMPARE(w.elementsInCopy(folder), size_t(1));
     QVERIFY(QDir(folder + QStringLiteral("/discarded")).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+}
+
+// A window that goes without being closed, as when the system ends QInk, writes what is unsaved to
+// its copy on the way.
+void TestCommands::windowGoneUnclosedKeepsItsWork()
+{
+    const QString folder = emptyRecoveryFolder();
+    {
+        Window w(60000, 60000);
+        w.draw(100);
+        QVERIFY(recoveryCopies(folder).isEmpty());
+    }
+    QCOMPARE(recoveryCopies(folder).size(), 1);
 }
 
 // A window as the user has it writes a copy 3 seconds after a change, and at least every 45: the

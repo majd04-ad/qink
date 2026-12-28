@@ -267,6 +267,8 @@ add_library(QInkApp STATIC
     src/app/ui/mainwindow.cpp
     src/app/ui/mainwindow.h
     src/app/ui/pagesettingsdialog.cpp
+    src/app/ui/documentsession.cpp
+    src/app/ui/documentsession.h
     src/app/ui/passwordprompt.cpp
     src/app/ui/passwordprompt.h
     src/app/ui/plaintext.cpp

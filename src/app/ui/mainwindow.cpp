@@ -43,6 +43,7 @@
 #include "app/panels/listgesture.h"
 #include "app/penpresets.h"
 #include "app/ui/autosave.h"
+#include "app/ui/documentsession.h"
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/helpbrowser.h"
 #include "app/ui/icons.h"
@@ -66,12 +67,10 @@
 namespace
 {
 
-const QString QInkSuffix = QStringLiteral(".qink");
-
-// The only file Save writes.
+// A QInk document, the only file Save writes.
 bool isQInkFile(const QString &fileName)
 {
-    return fileName.endsWith(QInkSuffix, Qt::CaseInsensitive);
+    return fileName.endsWith(QStringLiteral(".qink"), Qt::CaseInsensitive);
 }
 
 // A document from before the rename: opened, never written.
@@ -313,46 +312,17 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         connect(toolBar, &QToolBar::visibilityChanged, this, &MainWindow::updateToolbarAction);
     }
 
-    m_autosave = new Autosave(*m_mainWidget, QInkDoc::Recovery::defaultFolder(), this);
-    // A failed copy is told in a message box the first time, and by a sign in the status bar for as
-    // long as copies fail.
-    connect(m_autosave, &Autosave::failed, this, [this](const QString &message) {
-        m_copiesFail = true;
+    // Made after the connections above, so that on a change of the canvas the window shows it first.
+    m_session = new DocumentSession(*m_mainWidget, *this);
+    connect(m_session, &DocumentSession::nameChanged, this, &MainWindow::setTitle);
+    connect(m_session, &DocumentSession::modified, this, &MainWindow::modified);
+    // A failed copy is told by a sign in the status bar for as long as copies fail.
+    connect(m_session, &DocumentSession::copyFailed, this, [this](const QString &message) {
         m_copyStatus.setToolTip(message);
         updateSavedStatus();
-        if (!m_copyFailureShown) {
-            m_copyWarning = message;
-            showCopyWarning();
-        }
     });
-    connect(m_autosave, &Autosave::written, this, [this](quint64 stamp) {
-        m_copiesFail = false;
-        m_copyWarning.clear();
-        updateSavedStatus();
-        // The window's own copy holds the restored leftover now.
-        if (m_restored && stamp >= m_restoredStamp) {
-            forgetRestored();
-        }
-    });
-    connect(m_autosave, &Autosave::saveFinished, this, &MainWindow::saveFinished);
-    m_autosave->setTooLargeQuestion([this](const QString &fileName, const QInkDoc::SizeLimit::Size &size) {
-        const QLocale locale;
-        MessageBox box(
-            QMessageBox::Warning,
-            tr("Save Very Large Document"),
-            tr("%1 will need at least %2 of memory to open; this computer has %3, so QInk will not be able to open it here. Save it anyway?")
-                .arg(QFileInfo(fileName).fileName(), locale.formattedDataSize(size.needed()), locale.formattedDataSize(QInkDoc::SizeLimit::machineMemory())),
-            QMessageBox::Save | QMessageBox::Cancel,
-            this);
-        box.setDefaultButton(QMessageBox::Save);
-        box.setObjectName(QStringLiteral("saveVeryLargeDocument"));
-        return box.exec() == QMessageBox::Save;
-    });
-    connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showSaveWarnings);
-    connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::showSaveWarnings);
-    connect(m_mainWidget, &Widget::gestureFinished, this, &MainWindow::showCopyWarning);
-    connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::showCopyWarning);
-    m_autosave->documentShown();
+    connect(m_session, &DocumentSession::copyWritten, this, &MainWindow::updateSavedStatus);
+    m_session->documentShown();
 
     updateGUI();
 }
@@ -365,14 +335,14 @@ MainWindow::~MainWindow()
 
 Autosave &MainWindow::autosave()
 {
-    return *m_autosave;
+    return m_session->autosave();
 }
 
 void MainWindow::changeEvent(QEvent *event)
 {
     // Away from the window: whatever was changed is kept now.
-    if (m_autosave && event->type() == QEvent::ActivationChange && !isActiveWindow()) {
-        m_autosave->windowLeft();
+    if (m_session && event->type() == QEvent::ActivationChange && !isActiveWindow()) {
+        m_session->autosave().windowLeft();
     }
     QMainWindow::changeEvent(event);
 }
@@ -1101,17 +1071,36 @@ void MainWindow::createToolBars()
 }
 
 // slots
+bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
+{
+    return m_session->saveAs(fileName, wait);
+}
+
+void MainWindow::waitForSaves()
+{
+    m_session->waitForSaves();
+}
+
+bool MainWindow::saveFileAs(SaveWait wait)
+{
+    return m_session->saveFileAs(wait);
+}
+
+bool MainWindow::saveFile(SaveWait wait)
+{
+    return m_session->saveFile(wait);
+}
+
 void MainWindow::newFile()
 {
     m_mainWidget->finishEditing(); // so that maybeSave() knows of the text being written
     const auto noDiscardLeft = qScopeGuard([this]() {
-        m_discardAsked = false;
+        m_session->forgetDiscard();
     });
-    if (maybeSave()) {
-        discardIfAsked();
+    if (m_session->maybeSave()) {
+        m_session->discardIfAsked();
         m_mainWidget->newFile();
-        m_fileState.reset();
-        m_autosave->documentShown();
+        m_session->documentShown();
         updateGUI();
     } else {
         // ignore
@@ -1123,9 +1112,9 @@ void MainWindow::openFile()
     m_mainWidget->finishEditing();
     // A Discard is done only once another document takes this one's place.
     const auto noDiscardLeft = qScopeGuard([this]() {
-        m_discardAsked = false;
+        m_session->forgetDiscard();
     });
-    if (!maybeSave()) {
+    if (!m_session->maybeSave()) {
         return;
     }
 
@@ -1152,186 +1141,6 @@ void MainWindow::openFile()
     if (!loadFile(fileName) && !wasCancelled()) {
         tellOpenFailed(fileName);
     }
-}
-
-QString MainWindow::askForFileName()
-{
-    const QInkDoc::Document &document = m_mainWidget->editor().document();
-    QFileInfo proposed(
-        document.fileName().isEmpty()
-            ? QDir::home().filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd'-Note-'HH-mm")) + QInkSuffix)
-            : QDir(document.path()).filePath((document.wouldLoseBySaving() ? tr("%1 copy").arg(document.docName()) : document.docName()) + QInkSuffix));
-    while (true) {
-        QFileDialog dialog(this, tr("Save"), proposed.absolutePath(), tr("QInk Files (*.qink)"));
-        dialog.setAcceptMode(QFileDialog::AcceptSave);
-        dialog.setFileMode(QFileDialog::AnyFile);
-        dialog.setDefaultSuffix(QStringLiteral("qink"));
-        dialog.selectFile(proposed.fileName());
-        if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) {
-            return {};
-        }
-        const QString chosen = dialog.selectedFiles().constFirst();
-        if (isQInkFile(chosen)) {
-            return chosen;
-        }
-        // Not every dialog adds the suffix, and none to a name that has a dot, as "Math 1.1". The
-        // dialog asked about the name without it, if about any.
-        proposed.setFile(chosen + QInkSuffix);
-        if (!proposed.exists()) {
-            return proposed.filePath();
-        }
-        const auto answer = MessageBox::warning(this,
-                                                tr("Save"),
-                                                tr("%1 already exists.\nDo you want to replace it?").arg(proposed.fileName()),
-                                                QMessageBox::Yes | QMessageBox::No,
-                                                QMessageBox::No);
-        if (answer == QMessageBox::Yes) {
-            return proposed.filePath();
-        }
-    }
-}
-
-bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
-{
-    m_mainWidget->finishEditing(); // the text being written and the selection go into the file
-    QInkDoc::Document &document = m_mainWidget->editor().document();
-    if (!m_autosave->isSaving()) {
-        m_goodFile = document.fileName();
-    }
-    // Named after the file at once, as Save will write there again; given back if it fails.
-    document.setFileName(fileName);
-    m_autosave->save(fileName);
-    setTitle();
-    if (wait == SaveWait::No) {
-        return true;
-    }
-    waitForSaves();
-    return m_lastSaveOk;
-}
-
-void MainWindow::waitForSaves()
-{
-    m_autosave->finishSaves();
-}
-
-void MainWindow::saveFinished(const QString &fileName,
-                              bool ok,
-                              bool shown,
-                              bool cancelled,
-                              const std::optional<QInkDoc::Recovery::FileState> &state,
-                              bool outOfMemory)
-{
-    m_lastSaveOk = ok;
-    if (shown && ok) {
-        m_goodFile = fileName;
-        m_fileState = state;
-        m_mainWidget->editor().document().savedAsOwn(); // the file holds what the window does
-        forgetRestored();
-    } else if (shown && !m_autosave->isSaving()) {
-        // A later save that worked named it; the last one failed or was cancelled: the name before
-        // them all.
-        m_mainWidget->editor().document().setFileName(m_goodFile);
-    }
-    if (!ok && !cancelled) {
-        m_saveWarnings << (outOfMemory ? tr("There is not enough memory to save %1. Close other documents or programs, then save again.")
-                                       : tr("Couldn't save %1."))
-                              .arg(QDir::toNativeSeparators(fileName));
-        showSaveWarnings();
-    }
-    setTitle();
-    modified();
-}
-
-void MainWindow::showSaveWarnings()
-{
-    // Not while the pen is down: the box would take the rest of the stroke.
-    if (m_saveWarnings.isEmpty() || m_mainWidget->gestureUnderWay()) {
-        return;
-    }
-    // Open, not run: the window goes on while it shows.
-    auto box = new MessageBox(QMessageBox::Warning, tr("Save"), m_saveWarnings.join(QLatin1Char('\n')), QMessageBox::Ok, this);
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    m_saveWarnings.clear();
-    box->open();
-}
-
-void MainWindow::showCopyWarning()
-{
-    // Not while the pen is down, and not over a question being answered: at the next chance then.
-    if (m_copyWarning.isEmpty() || m_mainWidget->gestureUnderWay() || QApplication::activeModalWidget()) {
-        return;
-    }
-    m_copyFailureShown = true;
-    auto box = new MessageBox(QMessageBox::Warning,
-                              tr("Unsaved Work"),
-                              tr("%1.\n\nIf QInk closes unexpectedly, changes you have not saved are lost. Save often until the status bar "
-                                 "no longer says \"No recovery copy\".")
-                                  .arg(m_copyWarning),
-                              QMessageBox::Ok,
-                              this);
-    box->setObjectName(QStringLiteral("noRecoveryCopy"));
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    m_copyWarning.clear();
-    box->open();
-}
-
-bool MainWindow::saveFileAs(SaveWait wait)
-{
-    const QString fileName = askForFileName();
-    return !fileName.isEmpty() && saveAs(fileName, wait);
-}
-
-bool MainWindow::saveFile(SaveWait wait)
-{
-    const QString fileName = m_mainWidget->editor().document().fileName();
-    // A .moj file is only read: Save asks for a .qink, as there may be another of its name.
-    if (!isQInkFile(fileName)) {
-        return saveFileAs(wait);
-    }
-    // Nor is a file saved over that holds more than the window: what this version does not know, or
-    // what is left of a damaged picture, would be gone. Once a save of its own is under way, Save goes
-    // there.
-    if (m_mainWidget->editor().document().wouldLoseBySaving() && !m_autosave->isSaving()) {
-        return saveFileAs(wait);
-    }
-    if (fileChangedOnDisk()) {
-        MessageBox box(QMessageBox::Warning,
-                       tr("File Changed"),
-                       tr("%1 has changed since it was opened or saved in this window: another window, program or computer saved it.\n"
-                          "Overwriting it loses those changes.")
-                           .arg(QDir::toNativeSeparators(fileName)),
-                       QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
-                       this);
-        box.button(QMessageBox::Yes)->setText(tr("Overwrite"));
-        box.button(QMessageBox::No)->setText(tr("Save As…"));
-        box.setDefaultButton(QMessageBox::No);
-        box.setEscapeButton(QMessageBox::Cancel);
-        const int answer = box.exec();
-        if (answer == QMessageBox::No) {
-            return saveFileAs(wait);
-        }
-        if (answer != QMessageBox::Yes) {
-            return false;
-        }
-    }
-    return saveAs(fileName, wait);
-}
-
-bool MainWindow::fileChangedOnDisk()
-{
-    // A save under way checked before it started, and its file is new.
-    if (m_autosave->isSaving()) {
-        return false;
-    }
-    const std::optional<QInkDoc::Recovery::FileState> now = QInkDoc::Recovery::fileState(m_mainWidget->editor().document().fileName());
-    if (!now || now == m_fileState) {
-        return false; // gone, there is nothing to lose
-    }
-    // Only its time is new, as after a sync tool or a copy put it back: what it holds decides.
-    if (m_fileState && now->size == m_fileState->size && m_autosave->fileHoldsWhatItDid(*m_fileState)) {
-        return false;
-    }
-    return true;
 }
 
 void MainWindow::exportPDF()
@@ -1404,9 +1213,9 @@ void MainWindow::importXournal()
 {
     m_mainWidget->finishEditing();
     const auto noDiscardLeft = qScopeGuard([this]() {
-        m_discardAsked = false;
+        m_session->forgetDiscard();
     });
-    if (!maybeSave()) {
+    if (!m_session->maybeSave()) {
         return;
     }
 
@@ -1562,7 +1371,7 @@ void MainWindow::openFiles(MainWindow *first, const QStringList &fileNames)
         if (app && app->windows().empty()) {
             return; // closed while a file was read: QInk ends
         }
-        if (!first->isVisible() || !first->isFresh()) {
+        if (!first->isVisible() || !first->m_session->isFresh()) {
             openFromSystem(fileName);
         } else if (first->loadFile(fileName)) {
             first->updateGUI();
@@ -2245,9 +2054,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     m_mainWidget->finishEditing();
-    if (std::exchange(m_askedToQuit, false) || maybeSave()) {
-        discardIfAsked();
-        m_autosave->stop();
+    if (std::exchange(m_askedToQuit, false) || m_session->maybeSave()) {
+        m_session->discardIfAsked();
+        m_session->autosave().stop();
         event->accept();
         saveMyGeometry();
         saveMyState();
@@ -2261,30 +2070,6 @@ void MainWindow::closeEvent(QCloseEvent *event)
     }
 }
 
-bool MainWindow::maybeSave()
-{
-    m_discardAsked = false;
-    // Ctrl+S just before: its outcome decides whether there is anything to ask.
-    waitForSaves();
-    if (m_mainWidget->editor().isModified()) {
-        QMessageBox::StandardButton ret;
-        const QString name = m_mainWidget->editor().document().docName();
-        ret = MessageBox::warning(this,
-                                  tr("Unsaved Changes"),
-                                  (name.isEmpty() ? tr("This document is not saved.") : tr("“%1” has changes that are not saved.").arg(name))
-                                      + QLatin1Char('\n') + tr("Do you want to save it?"),
-                                  QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (ret == QMessageBox::Save) {
-            return saveFile(SaveWait::Yes);
-        } else if (ret != QMessageBox::Discard) {
-            return false; // cancelled, or closed without an answer as the system ends QInk
-        }
-        // Done once the document goes: until then it may stay, as when opening is cancelled.
-        m_discardAsked = true;
-    }
-    return true;
-}
-
 bool MainWindow::askToQuit()
 {
     m_askedToQuit = false;
@@ -2295,35 +2080,14 @@ bool MainWindow::askToQuit()
     if (m_mainWidget->editor().isModified()) {
         bringToFront(); // it is this one that asks
     }
-    m_askedToQuit = maybeSave();
+    m_askedToQuit = m_session->maybeSave();
     return m_askedToQuit;
 }
 
 void MainWindow::stayOpen()
 {
     m_askedToQuit = false;
-    m_discardAsked = false;
-}
-
-void MainWindow::discardIfAsked()
-{
-    if (m_discardAsked) {
-        m_discardAsked = false;
-        m_autosave->discard();
-        // No copy of the window's own holds it yet: kept as any discarded copy is.
-        if (m_restored) {
-            QInkDoc::Recovery::discardLeftover(QInkDoc::Recovery::defaultFolder(), *m_restored);
-        }
-        forgetRestored();
-    }
-}
-
-void MainWindow::forgetRestored()
-{
-    if (m_restored) {
-        QInkDoc::Recovery::removeLeftover(*m_restored);
-        m_restored.reset();
-    }
+    m_session->forgetDiscard();
 }
 
 void MainWindow::updateGUI()
@@ -2385,23 +2149,13 @@ void MainWindow::updateToolStatus()
     m_toolDetailStatus.setText(StatusText::toolDetails(tool, pen, m_mainWidget->pressureEnabled()));
 }
 
-bool MainWindow::hasUnsavedWork() const
-{
-    return m_mainWidget->editor().isModified() || m_mainWidget->hasUnsavedText();
-}
-
-bool MainWindow::isFresh() const
-{
-    return m_mainWidget->editor().document().docName().isEmpty() && !hasUnsavedWork();
-}
-
 void MainWindow::updateSavedStatus()
 {
-    const bool unsaved = hasUnsavedWork();
+    const bool unsaved = m_session->hasUnsavedWork();
     setWindowModified(unsaved);
-    m_copyStatus.setVisible(m_copiesFail && unsaved);
+    m_copyStatus.setVisible(m_session->copiesFail() && unsaved);
     // Saved where it has a file; an untitled document with nothing to keep is new.
-    if (m_autosave && m_autosave->isSaving()) {
+    if (m_session->isSaving()) {
         m_savedStatus.setText(tr("Saving…"));
     } else if (unsaved) {
         m_savedStatus.setText(tr("Unsaved"));
@@ -2457,7 +2211,7 @@ void MainWindow::cloneWindow()
     window->m_mainWidget->update();
     window->updateGUI();
     window->modified(); // a copy with content is unsaved
-    window->m_autosave->documentShown();
+    window->m_session->documentShown();
 
     if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
         app->addWindow(window);
@@ -2581,15 +2335,10 @@ bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
     document.setFileName(itsOwnFile ? original : QString());
     document.setDocumentChanged(true);
     document.setFromNewerVersion(document.isFromNewerVersion() || leftover.info.fromNewerVersion);
-    discardIfAsked(); // the document before, and the copy it was restored from
-    // Removed once the window's own copy holds it, or it is saved or discarded; meanwhile claimed,
-    // so that no QInk offers it again.
-    m_restored = leftover;
-    if (!m_restored->claim) {
-        m_restored->claim = QInkDoc::Recovery::claimLeftover(leftover);
-    }
+    m_session->discardIfAsked(); // the document before, and the copy it was restored from
+    m_session->holdRestored(leftover);
     showDocument(std::move(document), {}, fileAsItWas ? original : QString(), itsOwnFile ? std::optional(now->state()) : std::nullopt);
-    m_restoredStamp = m_autosave->askedStamp();
+    m_session->restoredShown();
     return true;
 }
 
@@ -2610,7 +2359,7 @@ void MainWindow::offerRecovery(MainWindow *first)
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    bool firstFree = first->isFresh();
+    bool firstFree = first->m_session->isFresh();
     QStringList unreadable;
     for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
         if (!QFile::exists(leftover.copyPath)) {
@@ -2654,14 +2403,13 @@ void MainWindow::showDocument(QInkDoc::Document document,
                               const QString &file,
                               const std::optional<QInkDoc::Recovery::FileState> &state)
 {
-    discardIfAsked();
+    m_session->discardIfAsked();
     const bool fromNewerVersion = document.isFromNewerVersion();
     const std::vector<size_t> unreadable = document.pagesWithUnreadablePictures();
     const bool damaged = document.hasDamagedPicture();
     const bool repaired = document.wasRepaired();
     m_mainWidget->setDocument(std::move(document));
-    m_fileState = state;
-    m_autosave->documentShown(file);
+    m_session->documentShown(file, state);
     setTitle();
     modified();
     if (fromNewerVersion) {

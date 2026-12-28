@@ -24,6 +24,7 @@
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
 #include "app/ui/backgroundopen.h"
+#include "app/ui/documentsession.h"
 #include "app/ui/passwordprompt.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/recovery.h"
@@ -36,12 +37,7 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    // Whether a save returns once the file is written, or at once, the file written on the
-    // window's writer thread (ADR 0033).
-    enum class SaveWait {
-        No,
-        Yes
-    };
+    using SaveWait = DocumentSession::SaveWait;
     // How long a dragged selection rests on the Saved tab before it shows, in milliseconds.
     static constexpr int TabSwitchMilliseconds = 500;
     // How long a message such as a failure to keep a drawing shows in the status bar.
@@ -145,16 +141,10 @@ public slots:
     void snapToGrid();
     void showRuler();
 
-    // Saves the document in the file it was opened from or saved as; asks first if that changed
-    // since. Asks for a file name if it has none yet, or none ending in .qink: an opened .moj is
-    // left as it is. False: not saved (with SaveWait::No, not started).
+    // Save the window's document, as its session does.
     bool saveFile(SaveWait wait = SaveWait::No);
-    // Asks for a file name, and saves the document as it.
     bool saveFileAs(SaveWait wait = SaveWait::No);
-    // Saves the document as fileName, which it is named after from then on (given back if the
-    // save fails).
     bool saveAs(const QString &fileName, SaveWait wait = SaveWait::No);
-    // Returns once the saves under way are written, their outcome shown.
     void waitForSaves();
     // Where Export PDF offers to write: beside the document, under its name; for one never saved
     // that shows a PDF, "<PDF name> annotated.pdf" beside that PDF; else the home folder.
@@ -239,8 +229,6 @@ private slots:
     void updatePenActions();
     void updateEditActions();
 
-    bool maybeSave();
-
 private:
     // widgets
     Widget *m_mainWidget;
@@ -257,24 +245,10 @@ private:
     QPoint m_restPos; // where it rests, on the screen
     QAction *m_saveToPanelAct;
 
-    // The copy of unsaved work.
-    Autosave *m_autosave = nullptr;
-    bool m_copiesFail = false; // the last copy failed: the status bar says so while work is unsaved
-    bool m_copyFailureShown = false; // told in a message box, once a window
-    QString m_copyWarning; // to be told once the pen is up and nothing else is asked
+    // The file work of the document on the canvas.
+    DocumentSession *m_session = nullptr;
     QLabel m_copyStatus;
     bool m_askedToQuit = false; // asked already whether it may close, which it may
-    bool m_discardAsked = false; // Discard was chosen for the document about to go
-    std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
-    quint64 m_restoredStamp = 0; // the copy holding it
-    // The file the document was last opened from or saved as: given back when the saves since
-    // all fail. Taken when a save starts with none under way.
-    QString m_goodFile;
-    // The document's file as it was when last read or written here; a save finding it otherwise
-    // asks first.
-    std::optional<QInkDoc::Recovery::FileState> m_fileState;
-    bool m_lastSaveOk = false;
-    QStringList m_saveWarnings; // shown once the pen is up
     QInkDoc::Pdf::PasswordPrompt m_passwordPrompt = askPdfPassword(this);
     bool m_cancelled = false; // the last loadFile or insertPdf ended at a password not given, or a Cancel
     // While a file is read: closing the window cancels it, and closes the window after.
@@ -296,13 +270,6 @@ private:
                       const QInkDoc::XoppLosses &losses,
                       const QString &file = QString(),
                       const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt);
-    // Moves the copy to discarded/ if the user chose Discard for the document going now.
-    void discardIfAsked();
-    // Removes the leftover this window restored, once it holds nothing the window lacks.
-    void forgetRestored();
-    void saveFinished(const QString &fileName, bool ok, bool shown, bool cancelled, const std::optional<QInkDoc::Recovery::FileState> &state, bool outOfMemory);
-    void showSaveWarnings();
-    void showCopyWarning();
     void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPenCursor(Widget::Cursor cursor);
@@ -318,12 +285,6 @@ private:
     void createToolBars();
     void createMenus();
 
-    // Asks where to save, proposing the document's own name if it has one. What is given always
-    // ends in .qink: Save writes no other file.
-    QString askForFileName();
-    // Whether the document's file is no longer as this window read or wrote it: another window,
-    // program or computer changed it.
-    bool fileChangedOnDisk();
     void warnAboutNewerVersion();
     // Said when a document opens of which something had to be put right or left out.
     void warnAboutRepairs();
@@ -344,10 +305,6 @@ private:
     StatusLabel m_pageStatus{StatusLabel::Width::Widest};
     StatusLabel m_savedStatus;
     void updateToolStatus();
-    // Changes since the last save, text being typed among them.
-    bool hasUnsavedWork() const;
-    // Whether it shows a new document without anything in it.
-    bool isFresh() const;
     // In the status bar and by the title's mark.
     void updateSavedStatus();
     // Says which file could not be opened, and why as far as can be told.
