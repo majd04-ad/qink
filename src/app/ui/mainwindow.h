@@ -12,10 +12,6 @@
 #include <QTimer>
 #include <QToolButton>
 
-#include <array>
-#include <utility>
-#include <vector>
-
 #include "app/canvas/widget.h"
 #include "app/panels/dragpicture.h"
 #include "app/panels/pagelist.h"
@@ -24,6 +20,7 @@
 #include "app/panels/snippetstore.h"
 #include "app/ui/documentsession.h"
 #include "app/ui/statuslabel.h"
+#include "app/ui/windowactions.h"
 #include "core/formats/recovery.h"
 #include "core/formats/xopp.h"
 
@@ -43,6 +40,14 @@ public:
     // Shows the drawings kept in store in its side panel.
     explicit MainWindow(SnippetStore &store = SnippetStore::shared(), QWidget *parent = nullptr);
     ~MainWindow() override;
+
+    // QInk's windows, shown or not.
+    static QList<MainWindow *> all();
+
+    Widget &canvas() const;
+    // The file work of the document on the canvas.
+    DocumentSession &session();
+    WindowActions &windowActions();
 
     // What keeps a copy of the window's unsaved work.
     Autosave &autosave();
@@ -77,17 +82,7 @@ public:
 
     // The actions the quick menu has buttons for, which show their icons.
     QAction *toolAction(Widget::Tool tool) const;
-    struct QuickMenuActions {
-        QAction *undo;
-        QAction *redo;
-        QAction *cut;
-        QAction *copy;
-        QAction *paste;
-        QAction *deleteSelection;
-        QAction *snapToGrid;
-        QAction *fullscreen;
-        QAction *pressure;
-    };
+    using QuickMenuActions = WindowActions::QuickMenuActions;
     QuickMenuActions quickMenuActions() const;
 
     bool snappingToGrid();
@@ -120,7 +115,6 @@ public slots:
     void quickmenuClose();
     void fullscreen();
     void snapToGrid();
-    void showRuler();
 
     // Save the window's document, as its session does.
     bool saveFile(SaveWait wait = SaveWait::No);
@@ -132,38 +126,34 @@ public slots:
     bool exportPdfTo(const QString &fileName);
     bool exportXournalppTo(const QString &fileName);
 
-private slots:
+    // What else its actions do (WindowActions).
     void newWindow();
     void cloneWindow();
     void newFile();
     void openFile();
-
     void exit();
-
-    void zoomIn();
-    void zoomOut();
-    void zoomFitWidth();
-    void zoomFitHeight();
+    void rotate();
+    void saveToSidePanel();
     // Zooms to the paper's real size on the window's screen.
     void zoomRealSize();
     // Opens the dialog that calibrates real size for the window's screen.
     void calibrateRealSize();
+    void pageSettings();
+    void font();
+    void maximize();
+    void help();
+    void about();
+
+private slots:
     // Shows the zoom by the real size of the screen the window is now on, and follows that
     // screen's pixels per inch.
     void followScreen(QScreen *screen);
     // Works out the real size again (m_realSizeZoom) and shows the zoom by it.
     void updateRealSize();
 
-    void font();
-
     void modified();
     void quickmenu(QPointF pos);
 
-    void toolbar();
-    void statusbar();
-    void maximize();
-
-    void pageSettings();
     // Page Settings for that page.
     void pageSettingsOf(size_t pageNum);
     // The menu of a page in the side panel, at a position on the screen.
@@ -180,13 +170,8 @@ private slots:
     void endSelectionDrag();
     // Keeps the selection shown in the Saved tab; false, saying so, when it could not be written.
     bool keepSelection();
-    void saveToSidePanel();
-
-    void rotate();
 
     void updatePageActions();
-    void help();
-    void about();
 
     void saveMyState();
     void loadMyState();
@@ -214,75 +199,33 @@ private:
     bool m_selectionDragged = false;
     QTimer m_tabSwitchTimer; // runs while a dragged selection rests on the Saved tab
     QPoint m_restPos; // where it rests, on the screen
-    QAction *m_saveToPanelAct;
 
-    // The file work of the document on the canvas.
     DocumentSession *m_session = nullptr;
-    QLabel m_copyStatus;
+    WindowActions *m_actions = nullptr;
     bool m_askedToQuit = false; // asked already whether it may close, which it may
-    // Shows the pressure choice in this window and uses it for its pen.
-    void applyPenCursor(Widget::Cursor cursor);
-    void applyPressure(bool enabled);
-    // Those View > show Toolbar shows and hides, all at once; it is checked while any shows.
-    std::array<QToolBar *, 4> toolBars() const;
-    void updateToolbarAction();
-    void applyShapeFill(int fill);
-    // Shows a pen button's choice in this window and uses it for its canvas.
-    void applyButtonAction(PenButtons::Button button, const PenButtons::Action &action);
 
-    void createActions();
-    void createToolBars();
-    void createMenus();
+    // Connects the canvas's signals to what shows it in the window. The session, the list of pages
+    // and the undo and redo actions follow the canvas they are made for by themselves.
+    void connectCanvas();
 
     void showPictureUnreadable(const QString &name);
     void showPictureMadeSmaller(QSize from, QSize to);
 
     // The status bar, left to right: the canvas's hint; the tool, its colour and what changes how
-    // it draws; the page in view, its paper and the zoom; and whether the document is saved.
+    // it draws; the page in view, its paper and the zoom; and whether the document is saved, before
+    // which a sign shows while its recovery copy fails.
     QLabel m_statusStatus;
     StatusLabel m_toolStatus;
     QLabel m_colorStatus;
     QColor m_colorShown; // in m_colorStatus: made again only when it changes
     StatusLabel m_toolDetailStatus;
     StatusLabel m_pageStatus{StatusLabel::Width::Widest};
+    QLabel m_copyStatus;
     StatusLabel m_savedStatus;
     void updateToolStatus();
     // In the status bar and by the title's mark.
     void updateSavedStatus();
 
-    // actions
-    QAction *m_newWindowAct;
-    QAction *m_cloneWindowAct;
-    QAction *m_closeWindowAct;
-    QAction *m_newFileAct;
-    QAction *m_openFileAct;
-    QAction *m_saveFileAct;
-    QAction *m_saveFileAsAct;
-    QAction *m_exportPDFAct;
-    QAction *m_exitAct;
-
-    QAction *m_importXournalAct;
-    QAction *m_insertPdfAct;
-    QAction *m_exportXournalppAct;
-
-    QAction *m_undoAct;
-    QAction *m_redoAct;
-
-    QAction *m_selectAllAct;
-    QAction *m_copyAct;
-    QAction *m_pasteAct;
-    QAction *m_pasteImageAct;
-    QAction *m_pasteTextAct;
-    QAction *m_cutAct;
-    QAction *m_deleteAct;
-    QAction *m_toTheBackAct;
-
-    QAction *m_zoomInAct;
-    QAction *m_zoomOutAct;
-    QAction *m_zoomFitWidthAct;
-    QAction *m_zoomFitHeightAct;
-    QAction *m_realSizeAct;
-    QAction *m_calibrateRealSizeAct;
     // The window's screen telling of new pixels per inch (a new resolution or scale).
     QMetaObject::Connection m_screenDensity;
     // The zoom of real size on the window's screen, worked out again only when the screen, its
@@ -290,85 +233,6 @@ private:
     qreal m_realSizeZoom = 1.0;
     // Whether the window has been shown: only a new window fits the page's width.
     bool m_shownBefore = false;
-
-    QAction *m_pageFirstAct;
-    QAction *m_pageLastAct;
-    QAction *m_pageUpAct;
-    QAction *m_pageDownAct;
-
-    QAction *m_pageAddAct;
-    QAction *m_pageAddEndAct;
-    QAction *m_pageAddBeginningAct;
-    QAction *m_pageAddBeforeAct;
-    QAction *m_pageAddAfterAct;
-
-    QAction *m_pageRemoveAct;
-
-    QAction *m_pageSettingsAct;
-
-    QAction *m_fontAct;
-
-    QAction *m_rotateAct;
-
-    QAction *m_toolbarAct;
-    QAction *m_statusbarAct;
-    QAction *m_fullscreenAct;
-    QAction *m_maximizeAct;
-
-    // grid actions
-    QAction *m_snapToGridAct;
-    QAction *m_rulerAct;
-    QAction *m_sidePanelAct; // the side panel's own toggle action
-
-    // Actions that each choose a value of a setting, such as a colour. The one of the current
-    // value is checked.
-    template<typename T>
-    using Choices = std::vector<std::pair<T, QAction *>>;
-    Choices<Widget::Tool> m_toolActions;
-    Choices<QColor> m_colorActions;
-    Choices<qreal> m_widthActions;
-    QAction *m_pressureAct;
-    QList<QAction *> m_fillActions; // no, light and solid fill
-    // Adds the fills to a Shapes menu, after a separator.
-    void addFillActions(QMenu *shapes);
-    Choices<QVector<qreal>> m_patternActions;
-    Choices<Widget::Cursor> m_cursorActions;
-    // For each pen button, in the order of PenButtons::Button: a tool to lend, or another action.
-    std::array<Choices<PenButtons::Action>, 4> m_penButtonActions;
-
-    QAction *m_helpAct;
-    QAction *m_aboutAct;
-    QAction *m_aboutQtAct;
-
-    QToolBar *m_fileToolBar;
-    QToolBar *m_editToolBar;
-    QToolBar *m_viewToolBar;
-    QToolBar *m_toolsToolBar;
-
-    QToolButton *m_patternToolButton;
-    QToolButton *m_eraserToolButton;
-    // The eraser button shows the eraser in use, or else the one chosen last.
-    QAction *m_chosenEraserAct = nullptr;
-    // The line pattern the pattern button shows: the one chosen last.
-    QAction *m_chosenPatternAct = nullptr;
-    QToolButton *m_selectToolButton;
-    // The Shapes button shows the shape chosen last, which Last Shape (2) chooses again.
-    QToolButton *m_shapeToolButton;
-    QAction *m_lastShapeAct;
-    Widget::Tool m_chosenShape = Widget::Tool::LINE;
-    QToolButton *m_pageAddToolButton;
-
-    QMenu *m_fileMenu;
-    QMenu *m_editMenu;
-    QMenu *m_pageMenu;
-    QMenu *m_pageAddMenu;
-    QMenu *m_toolsMenu;
-    QMenu *m_penWidthMenu;
-    QMenu *m_patternMenu;
-    QMenu *m_viewMenu;
-    QMenu *m_helpMenu;
-    QMenu *m_penIconMenu;
-    QMenu *m_penButtonsMenu;
 };
 
 #endif // MAINWINDOW_H
