@@ -17,13 +17,13 @@
 #include <QVector>
 #include <QWidget>
 
-#include <array>
 #include <functional>
 #include <optional>
 
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
+#include "app/canvas/pengestures.h"
 #include "app/canvas/ruler.h"
 #include "app/canvas/rulercontroller.h"
 #include "app/canvas/tools/canvastool.h"
@@ -102,6 +102,11 @@ public:
     PageDrawQueue &drawQueue(); // draws the pages on worker threads
     const PageRenderer &pageRenderer() const; // the pictures of the pages
     PageRenderer &pageRenderer();
+    // Repaints all of the canvas.
+    void updateCanvas() override;
+    // Called before each gesture: the pages are drawn sharp if a zoom has not settled yet, and
+    // none is painted on so far.
+    void prepareForGesture();
     // What asks for the password of a PDF pasted from another document.
     void setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt);
 
@@ -342,30 +347,11 @@ protected:
     | PRIVATE FUNCTIONS
     ------------------------------------------------------------------------------*/
 private:
-    // What the pen, its eraser end or the mouse does on the canvas: the current tool's work.
-    void handlePointer(const PointerEvent &event);
-    // A press with no gesture going on: does what its button is mapped to, or starts a gesture.
-    void handlePress(const PointerEvent &event, const ToolEvent &toolEvent);
-    // The modifier keys held, asked of the system if ask, else at most as often as it takes to
-    // follow them during a gesture.
-    Qt::KeyboardModifiers modifiersNow(bool ask);
     // The canvas as large as its pages now are, at a smaller zoom if that is too large for a widget.
     void fitCanvas();
-    // Starts a gesture with the tool lent, or else the current tool, and presses it.
-    void startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent);
-    // Ends the gesture under way, if any, where the pen was last seen.
-    void endGesture();
-    // The pen tip was held still: the gesture is dropped, and Press and Hold's action done.
-    // The pen tip was held still for as long as a hold takes.
-    void holdTimePassed();
-    void pressAndHold();
-    bool isWriting() const; // the gesture going on is the pen's or the highlighter's
-    void noHold(); // the gesture going on is none, or none any more
-    // The pen left the screen: a gesture of its still under way ends where it was last seen, as
-    // the release of a button held while it left never comes.
+    // The pen left the screen: a gesture of its still under way ends.
     void penLeft();
-    // A pen button lends a tool: the canvas and the main window show
-    // it until the gesture ends, and then the chosen tool again.
+    // A tool lent and given back, as a pen button does: for the tests.
     void lendTool(Tool tool);
     void stopLendingTool();
 
@@ -423,7 +409,6 @@ private:
     // ToolHost
     PageRenderer &renderer() override;
     ToolOverlay &overlay() override;
-    void updateCanvas() override;
     void updateCanvas(const QRect &rect) override;
     QPoint toEditorPlace(QPoint canvasPos) const override;
     void renderDirtyPages() override;
@@ -501,10 +486,6 @@ private:
     QTimer m_zoomSettleTimer;
     static constexpr int ZoomSettleMilliseconds = 150;
     qint64 m_zoomStepAt = 0; // when the last zoom step came, by now()
-    // Press and hold: started when the pen tip lands, stopped when it moves away or lifts.
-    QTimer m_holdTimer;
-    bool m_heldStill = false; // long enough, and not moved since: lifting it is what Press and Hold does
-    QPointF m_holdPos; // where the pen tip landed
 
     bool m_inputEnabled = true;
 
@@ -524,42 +505,19 @@ private:
     };
     std::optional<PinchStart> m_pinch;
     QElapsedTimer m_elapsed;
-    Qt::KeyboardModifiers m_modifiers;
-    Qt::KeyboardModifiers m_knownModifiers; // what Qt knew of them when the system was asked
-    QElapsedTimer m_modifiersAsked;
     std::function<qint64()> m_clock;
     bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing
     bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
 
-    Tool m_currentTool;
-    std::optional<Tool> m_lentTool;
-    std::array<PenButtons::Action, 4> m_buttonActions{PenButtons::defaultAction(PenButtons::Button::EraserEnd),
-                                                      PenButtons::defaultAction(PenButtons::Button::First),
-                                                      PenButtons::defaultAction(PenButtons::Button::Second),
-                                                      PenButtons::defaultAction(PenButtons::Button::PressAndHold)};
-    // The tool the gesture going on (pen down to pen up) goes to.
-    CanvasTool *m_gestureTool = nullptr;
-    Qt::MouseButton m_gestureButton = Qt::NoButton;
-    bool m_gestureFromTablet = false;
     // The pen went down on the text being written: until it lifts, it is the editor's.
     bool m_tabletToEditor = false;
-    // The side button held with the pen in the air that lends the tool, for the tip to use until
-    // the button is let go.
-    Qt::MouseButton m_lendingButton = Qt::NoButton;
-    ToolEvent m_lastToolEvent;
-    // The same where the pen really is, before the ruler's edge took it: what a tool press and hold
-    // lends starts from.
-    ToolEvent m_lastRawToolEvent;
 
     bool m_snapToGrid;
     qreal m_gridWidth; // what snap to grid snaps to, 5 mm
 
-    qreal m_minWidthMultiplier = 0.0;
-    qreal m_maxWidthMultiplier = 1.25;
-    bool m_pressureEnabled = true;
-
     ToolOverlay m_overlay;
     CanvasTools m_tools{*this, this}; // after the overlay they draw on
+    PenGestures m_gestures{*this, m_tools, m_ruler, m_scroller, m_input}; // after all it works with
 };
 
 #endif // WIDGET_H

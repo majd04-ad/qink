@@ -202,6 +202,8 @@ add_library(QInkApp STATIC
     src/app/canvas/pagedrawqueue.h
     src/app/canvas/pdfrenderqueue.cpp
     src/app/canvas/pdfrenderqueue.h
+    src/app/canvas/pengestures.cpp
+    src/app/canvas/pengestures.h
     src/app/canvas/pagerenderer.h
     src/app/canvas/tools/canvastool.h
     src/app/canvas/tools/canvastools.cpp

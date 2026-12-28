@@ -829,7 +829,7 @@ bool TestInput::holdTimeOver(const QTimer &timer)
 
 bool TestInput::holdTimeOver(const Widget *canvas)
 {
-    return holdTimeOver(canvas->m_holdTimer);
+    return holdTimeOver(canvas->m_gestures.m_holdTimer);
 }
 
 bool TestInput::holdTimeOver(const ListGesture &gesture)
@@ -3819,7 +3819,7 @@ void TestInput::pressAndHoldLendsTheEraserWhereThePenIs()
     w.tablet(QEvent::TabletPress, pen, 0.5);
     QVERIFY(holdTimeOver(w.canvas));
     QCOMPARE(w.canvas->currentTool(), Tool::ERASER);
-    QCOMPARE(w.canvas->m_lastToolEvent.pos, pen);
+    QCOMPARE(w.canvas->m_gestures.m_lastToolEvent.pos, pen);
     w.tablet(QEvent::TabletRelease, pen, 0.0);
 }
 
@@ -3895,7 +3895,7 @@ void TestInput::otherToolsDoNotSnap()
     const QList<QPointF> path = alongTheTop(w, 6, 8);
     w.tablet(QEvent::TabletPress, path.at(0));
     w.tablet(QEvent::TabletMove, path.at(1));
-    QCOMPARE(w.canvas->m_lastToolEvent.pos, path.at(1));
+    QCOMPARE(w.canvas->m_gestures.m_lastToolEvent.pos, path.at(1));
     w.tablet(QEvent::TabletRelease, path.at(1), 0.0);
 }
 

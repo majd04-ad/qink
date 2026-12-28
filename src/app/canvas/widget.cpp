@@ -23,7 +23,6 @@
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPixmap>
-#include <QScopeGuard>
 #include <QScrollBar>
 #include <QTimer>
 #include <QTouchEvent>
@@ -148,7 +147,6 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
         updateCanvas();
     });
 
-    m_currentTool = Tool::PEN;
     setCursor(m_tools.cursor(Tool::PEN));
     setMouseTracking(true); // the pointer is the arrow beside the pages
 
@@ -176,9 +174,12 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
         }
         settleZoom();
     });
-    m_holdTimer.setSingleShot(true);
-    m_holdTimer.setInterval(600);
-    connect(&m_holdTimer, &QTimer::timeout, this, &Widget::holdTimePassed);
+    connect(&m_gestures, &PenGestures::toolChanged, this, [this] {
+        showCursor(m_cursorBeside);
+        emit toolChanged();
+    });
+    connect(&m_gestures, &PenGestures::quickMenuAsked, this, &Widget::quickmenu);
+    connect(&m_gestures, &PenGestures::settled, this, &Widget::settled);
     connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
     m_elapsed.start();
     for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
@@ -501,7 +502,7 @@ ToolOverlay &Widget::overlay()
 void Widget::readyOverlay()
 {
     // The chosen tool's, not one lent for a gesture: the eraser end leaves the highlighter's ready.
-    if (m_tools.tool(m_currentTool)->usesOverlay()) {
+    if (m_tools.tool(m_gestures.chosenTool())->usesOverlay()) {
         m_overlay.fit(m_renderer, currentPage());
     } else {
         m_overlay.drop();
@@ -510,12 +511,12 @@ void Widget::readyOverlay()
 
 void Widget::setPressureEnabled(bool enabled)
 {
-    m_pressureEnabled = enabled;
+    m_gestures.setPressureEnabled(enabled);
 }
 
 bool Widget::pressureEnabled() const
 {
-    return m_pressureEnabled;
+    return m_gestures.pressureEnabled();
 }
 
 PenStyle Widget::penStyle() const
@@ -689,7 +690,7 @@ bool Widget::drawingOnPages() const
     }
     // The hand scrolls the pages and the erasers change the document: none paints on the pictures,
     // and what they change is shown as it is drawn.
-    return m_gestureTool != nullptr && m_tools.paintsOnPages(m_gestureTool);
+    return m_gestures.isUnderway() && m_tools.paintsOnPages(m_gestures.tool());
 }
 
 bool Widget::gestureUnderWay() const
@@ -806,11 +807,11 @@ void Widget::paintEvent(QPaintEvent *event)
             painter.drawPixmap(rectTarget, buffer, rectSource);
         }
 
-        if (m_gestureTool) {
-            m_gestureTool->paintOverPage(painter, i, rectTarget, rectSource);
+        if (CanvasTool *working = m_gestures.tool()) {
+            working->paintOverPage(painter, i, rectTarget, rectSource);
         }
         // What the chosen tool keeps between gestures, such as a polygon's corners.
-        if (CanvasTool *chosen = m_tools.tool(m_currentTool); chosen != m_gestureTool) {
+        if (CanvasTool *chosen = m_tools.tool(m_gestures.chosenTool()); chosen != m_gestures.tool()) {
             chosen->paintOverPage(painter, i, rectTarget, rectSource);
         }
 
@@ -865,294 +866,25 @@ QRect Widget::rulerRect() const
     return m_ruler.rect();
 }
 
-void Widget::handlePointer(const PointerEvent &event)
-{
-    using Phase = PointerEvent::Phase;
-    const char *source = event.fromTablet ? "Tablet" : event.fromTouch ? "Touch" : "Mouse";
-    qCDebug(lcInput) << source << static_cast<int>(event.phase) << "at" << event.pos << "pressure" << event.pressure << "button" << event.button << "buttons"
-                     << event.buttons << "pointer" << event.pointerType;
-
-    // The pen, the mouse or a tap landing stops a glide: it writes where the view is. With the
-    // Hand tool it catches the glide, as a finger does (scrollGestureStarted).
-    const auto stopGlideOnPress = qScopeGuard([this, press = event.phase == Phase::Press] {
-        if (press && !m_scroller.isHandDragging()) {
-            stopGlide();
-        }
-    });
-
-    // The side button lending the tool let go, whatever goes on: the tool goes back, once the tip's
-    // gesture, if any, has ended.
-    if (event.phase == Phase::Release && event.button != Qt::NoButton && event.button == m_lendingButton) {
-        m_lendingButton = Qt::NoButton;
-        if (!m_gestureTool) {
-            stopLendingTool();
-        }
-        return;
-    }
-
-    if (!inputEnabled()) {
-        // The text editor is open: lifting the pen ends editing.
-        if (m_currentState == State::TEXTING && event.phase == Phase::Release) {
-            m_tools.text().finish();
-        }
-        return;
-    }
-
-    qreal pressure = event.pressure;
-    if (event.fromTablet) {
-        pressure = m_pressureEnabled ? m_minWidthMultiplier + pressure * (m_maxWidthMultiplier - m_minWidthMultiplier) : 1.0;
-    }
-    const ToolEvent rawEvent{event.pos, pressure, modifiersNow(event.phase != Phase::Move)};
-
-    // A gesture goes to the tool that got its press, until the button that started it is released.
-    // Other buttons pressed and released meanwhile change nothing. The button that started it
-    // pressed again means its release was lost (Qt on Wayland drops tablet events it has no window
-    // for): the gesture ends where the pen was last seen, and the press starts a new one.
-    if (m_gestureTool && event.phase == Phase::Press && event.button == m_gestureButton) {
-        endGesture();
-    }
-    // A stroke drawn along the ruler keeps to its edge; a press finds its own (startGesture).
-    const ToolEvent toolEvent = event.phase == Phase::Press ? rawEvent : m_ruler.onEdge(rawEvent);
-    m_lastToolEvent = toolEvent;
-    m_lastRawToolEvent = rawEvent;
-    if (m_gestureTool) {
-        if (event.phase == Phase::Move) {
-            // A pen tip that moves more than a hand's tremor is writing, not being held.
-            if ((m_holdTimer.isActive() || m_heldStill) && QLineF(event.pos, m_holdPos).length() > TapDistance) {
-                noHold();
-            }
-            m_gestureTool->move(toolEvent);
-        } else if (event.phase == Phase::Release && (event.button == m_gestureButton || event.buttons == Qt::NoButton)) {
-            if (m_heldStill && !m_gestureTool->hasActed()) {
-                pressAndHold();
-            } else {
-                endGesture();
-            }
-        }
-        return;
-    }
-
-    if (event.phase == Phase::Press) {
-        handlePress(event, toolEvent);
-    }
-}
-
-Qt::KeyboardModifiers Widget::modifiersNow(bool ask)
-{
-    // Tablet events do not tell them everywhere, and Qt knows only of the keys pressed in its own
-    // windows, so the system is asked. On X11 that waits for the X server's answer: not at every
-    // move of a pen, only now and then, or when a key was pressed that Qt knows of.
-    constexpr qint64 AskAgainMs = 50;
-    const Qt::KeyboardModifiers known = QGuiApplication::keyboardModifiers();
-    if (ask || known != m_knownModifiers || !m_modifiersAsked.isValid() || m_modifiersAsked.elapsed() >= AskAgainMs) {
-        m_modifiers = QGuiApplication::queryKeyboardModifiers();
-        m_knownModifiers = known;
-        m_modifiersAsked.start();
-    }
-    return m_modifiers;
-}
-
-void Widget::handlePress(const PointerEvent &event, const ToolEvent &toolEvent)
-{
-    // The eraser end and the side buttons (the mouse's right and middle buttons too) do what they
-    // are mapped to; the pen tip and the mouse's left button use the current tool.
-    std::optional<PenButtons::Button> button;
-    const bool eraserEnd = event.pointerType == QPointingDevice::PointerType::Eraser;
-    const bool sideButton = event.button == Qt::RightButton || event.button == Qt::MiddleButton;
-    const bool inTheAir = event.fromTablet && event.pressure <= 0.0;
-    if (eraserEnd && !(sideButton && inTheAir)) { // it touches the screen
-        button = PenButtons::Button::EraserEnd;
-    } else if (!eraserEnd && event.pointerType != QPointingDevice::PointerType::Pen) {
-        return;
-    } else if (event.button == Qt::RightButton) {
-        button = PenButtons::Button::First;
-    } else if (event.button == Qt::MiddleButton) {
-        button = PenButtons::Button::Second;
-    }
-    std::optional<Tool> lent;
-    // A side button held in the air lends its tool to the end that touches the screen, whichever
-    // it is. Not held any more, its release was lost.
-    const bool touches = !button || button == PenButtons::Button::EraserEnd;
-    if (touches && m_lendingButton != Qt::NoButton) {
-        if (event.buttons.testFlag(m_lendingButton)) {
-            lent = m_lentTool;
-        } else {
-            m_lendingButton = Qt::NoButton;
-            stopLendingTool();
-        }
-    }
-    if (button && !lent) {
-        const PenButtons::Action action = buttonAction(*button);
-        switch (action.kind) {
-        case PenButtons::Action::Kind::LendTool:
-            // A side button pressed with the pen in the air picks the tool, and the tip draws with
-            // it. Pressed with the tip on the screen, as some drivers report it, it draws at once.
-            if (inTheAir && *button != PenButtons::Button::EraserEnd) {
-                m_lendingButton = event.button;
-                lendTool(action.tool);
-                return;
-            }
-            lent = action.tool;
-            break;
-        case PenButtons::Action::Kind::QuickMenu:
-            disableInput();
-            emit quickmenu(event.pos);
-            return;
-        case PenButtons::Action::Kind::Undo:
-            undo();
-            return;
-        case PenButtons::Action::Kind::Nothing:
-            return;
-        }
-    }
-    m_gestureButton = event.button;
-    m_gestureFromTablet = event.fromTablet;
-    startGesture(toolEvent, lent);
-    // Press and hold is the pen tip's: not the eraser end's, the side buttons' or the mouse's. Lending
-    // a tool goes on with the gesture, so only from the writing tools; with the others the hold is
-    // over once the pen lifts, and a tool a side button lends is the button's.
-    noHold();
-    const PenButtons::Action::Kind onHold = buttonAction(PenButtons::Button::PressAndHold).kind;
-    const bool holds = isWriting() ? onHold != PenButtons::Action::Kind::Nothing
-                                   : !lent && (onHold == PenButtons::Action::Kind::QuickMenu || onHold == PenButtons::Action::Kind::Undo);
-    if (holds && event.fromTablet && !button && event.button == Qt::LeftButton) {
-        m_holdPos = event.pos;
-        m_holdTimer.start();
-    }
-}
-
-bool Widget::isWriting() const
-{
-    return m_tools.isWritingTool(m_gestureTool);
-}
-
-void Widget::startGesture(const ToolEvent &toolEvent, std::optional<Tool> lent)
-{
-    // Tools draw straight onto the buffers, which must be of the canvas's zoom.
-    if (m_zoomSettleTimer.isActive()) {
-        settleZoom();
-    }
-    const Tool tool = lent.value_or(m_currentTool);
-    // Tools paint on the page's picture as it is, stretched if of another zoom (paintZoom()): the
-    // results for the pages they paint on wait until the gesture ends (paintingOn()).
-    m_paintedPages.clear();
-
-    // With any tool but the hand, the selection shown is moved, rotated or resized by the part the
-    // pen goes down on, and let go when the pen goes down elsewhere.
-    if (m_currentState == State::SELECTED && tool != Tool::HAND) {
-        if (m_tools.selectionTransform().grabZoneAt(toolEvent.pos) != QInkDoc::Selection::GrabZone::None) {
-            m_gestureTool = &m_tools.selectionTransform();
-            m_gestureTool->press(toolEvent);
-            return;
-        }
-        letGoSelection();
-        updateCanvas();
-    }
-
-    if (lent) {
-        lendTool(*lent);
-    }
-    m_gestureTool = m_tools.tool(tool);
-    // The pen and the highlighter put down near an edge of the ruler draw along it; nothing else
-    // does, and nothing that starts further from it.
-    m_ruler.leaveEdge();
-    if (isWriting()) {
-        m_ruler.takeEdge(toolEvent.pos);
-    }
-    m_lastToolEvent = m_ruler.onEdge(toolEvent);
-    m_gestureTool->press(m_lastToolEvent);
-}
-
-void Widget::endGesture()
-{
-    noHold();
-    m_ruler.leaveEdge();
-    if (m_gestureTool) {
-        std::exchange(m_gestureTool, nullptr)->release(m_lastToolEvent);
-        stopLendingTool();
-        emit settled();
-    }
-}
-
-void Widget::penLeft()
-{
-    m_input.penLeft();
-    const bool lending = m_lendingButton != Qt::NoButton;
-    m_lendingButton = Qt::NoButton;
-    if (m_gestureTool && m_gestureFromTablet) {
-        endGesture();
-    } else if (lending && !m_gestureTool) {
-        stopLendingTool();
-    }
-}
-
-void Widget::noHold()
-{
-    m_holdTimer.stop();
-    m_heldStill = false;
-}
-
-void Widget::holdTimePassed()
-{
-    // With the writing tools a pen held still would only leave a dot: the hold is known. With the
-    // others, such as a selection being moved or a shape, a pause to aim is part of the gesture: it
-    // is a hold if the pen lifts where it is.
-    if (isWriting()) {
-        pressAndHold();
-    } else {
-        m_heldStill = true;
-    }
-}
-
-void Widget::pressAndHold()
-{
-    noHold();
-    if (!m_gestureTool) {
-        return;
-    }
-    std::exchange(m_gestureTool, nullptr)->cancel(m_lastToolEvent);
-    m_ruler.leaveEdge();
-    stopLendingTool();
-    emit settled();
-    const PenButtons::Action action = buttonAction(PenButtons::Button::PressAndHold);
-    switch (action.kind) {
-    case PenButtons::Action::Kind::LendTool:
-        // The lent tool's gesture goes on from where the pen is, until it lifts.
-        startGesture(m_lastRawToolEvent, action.tool);
-        break;
-    case PenButtons::Action::Kind::QuickMenu:
-        disableInput();
-        emit quickmenu(m_holdPos);
-        break;
-    case PenButtons::Action::Kind::Undo:
-        undo();
-        break;
-    case PenButtons::Action::Kind::Nothing:
-        break;
-    }
-}
-
 void Widget::showCursor(bool beside)
 {
     m_cursorBeside = beside;
     setCursor(beside ? QCursor(Qt::ArrowCursor) : m_tools.cursor(currentTool()));
 }
 
+void Widget::penLeft()
+{
+    m_gestures.penLeft();
+}
+
 void Widget::lendTool(Tool tool)
 {
-    m_lentTool = tool;
-    showCursor(m_cursorBeside);
-    emit toolChanged();
+    m_gestures.lendTool(tool);
 }
 
 void Widget::stopLendingTool()
 {
-    // While a side button held in the air lends the tool, it stays lent.
-    if (m_lentTool && m_lendingButton == Qt::NoButton) {
-        m_lentTool.reset();
-        showCursor(m_cursorBeside);
-        emit toolChanged();
-    }
+    m_gestures.stopLendingTool();
 }
 
 void Widget::tabletEvent(QTabletEvent *event)
@@ -1176,7 +908,7 @@ void Widget::tabletEvent(QTabletEvent *event)
     event->accept();
     if (auto pointerEvent = m_input.fromTablet(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
-        handlePointer(*pointerEvent);
+        m_gestures.handle(*pointerEvent);
     }
 }
 
@@ -1201,7 +933,7 @@ void Widget::mousePressEvent(QMouseEvent *event)
     }
     if (auto pointerEvent = m_input.fromMouse(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
-        handlePointer(*pointerEvent);
+        m_gestures.handle(*pointerEvent);
     }
 }
 
@@ -1213,7 +945,7 @@ void Widget::mouseMoveEvent(QMouseEvent *event)
     }
     if (auto pointerEvent = m_input.fromMouse(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
-        handlePointer(*pointerEvent);
+        m_gestures.handle(*pointerEvent);
     }
 }
 
@@ -1225,7 +957,7 @@ void Widget::mouseReleaseEvent(QMouseEvent *event)
     }
     if (auto pointerEvent = m_input.fromMouse(*event)) {
         pointerEvent->pos = fromEvent(pointerEvent->pos);
-        handlePointer(*pointerEvent);
+        m_gestures.handle(*pointerEvent);
     }
 }
 
@@ -1261,7 +993,7 @@ bool Widget::event(QEvent *p_event)
     case QEvent::Hide: // no release may come any more: what is drawn is kept as it is
         stopGlide();
         penLeft();
-        endGesture(); // the mouse's too
+        m_gestures.end(); // the mouse's too
         emit hidden();
         break;
     case QEvent::WindowDeactivate: // the view stays where it was left
@@ -1490,7 +1222,7 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         settleZoom();
     }
     // A tap writes text with the Text tool; with the others a finger never draws.
-    if (tap && !m_touchIgnored && !m_touchCaughtGlide && m_currentTool == Tool::TEXT) {
+    if (tap && !m_touchIgnored && !m_touchCaughtGlide && m_gestures.chosenTool() == Tool::TEXT) {
         tapText(*tap);
     }
     if (!m_input.touching()) {
@@ -1503,8 +1235,8 @@ void Widget::tapText(QPointF globalPos)
 {
     const QPointF pos = fromGlobal(globalPos);
     const auto pen = QPointingDevice::PointerType::Pen;
-    handlePointer(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false, true});
-    handlePointer(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false, true});
+    m_gestures.handle(PointerEvent{PointerEvent::Phase::Press, pos, 1.0, Qt::LeftButton, Qt::LeftButton, pen, false, true});
+    m_gestures.handle(PointerEvent{PointerEvent::Phase::Release, pos, 0.0, Qt::LeftButton, Qt::NoButton, pen, false, true});
 }
 
 void Widget::letGoSelection()
@@ -1529,8 +1261,8 @@ void Widget::finishEditing()
 {
     // A stroke or shape under way ends where the pen was last seen: what follows may remove or
     // move its page, or save the document, which then has it.
-    endGesture();
-    m_tools.tool(m_currentTool)->leave();
+    m_gestures.end();
+    m_tools.tool(m_gestures.chosenTool())->leave();
     if (m_currentState == State::TEXTING) {
         m_tools.text().finish();
     }
@@ -1652,10 +1384,9 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
         return;
     }
     // A tool at work goes on on the pictures it has (paintZoom()): the zoom is not previewed.
-    if (m_gestureTool) {
-        m_gestureTool->aboutToZoom();
+    if (m_gestures.isUnderway()) {
+        m_gestures.aboutToZoom();
         preview = false;
-        noHold(); // what the pen drew is in the document now: a hold would leave it
     }
 
     // The page position under the anchor, to put back under it. A new document has no zoom yet,
@@ -1698,6 +1429,17 @@ void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
     } else {
         settleZoom();
     }
+}
+
+void Widget::prepareForGesture()
+{
+    // Tools draw straight onto the buffers, which must be of the canvas's zoom.
+    if (m_zoomSettleTimer.isActive()) {
+        settleZoom();
+    }
+    // Tools paint on the page's picture as it is, stretched if of another zoom (paintZoom()): the
+    // results for the pages they paint on wait until the gesture ends (paintingOn()).
+    m_paintedPages.clear();
 }
 
 void Widget::settleZoom()
@@ -1837,7 +1579,7 @@ void Widget::pageRemove()
 
 bool Widget::gestureUnderway() const
 {
-    return m_gestureTool != nullptr;
+    return m_gestures.isUnderway();
 }
 
 bool Widget::busy() const
@@ -1935,15 +1677,15 @@ void Widget::setCurrentTool(Tool p_tool)
     // Choosing a tool always chooses it. A gesture still under way ends where the pen was last
     // seen: a shortcut pressed while drawing, or a pen release the system never delivered (Qt on
     // Wayland drops tablet events it has no window for). Text being written is finished.
-    endGesture();
-    m_tools.tool(m_currentTool)->leave();
+    m_gestures.end();
+    m_tools.tool(m_gestures.chosenTool())->leave();
     if (m_currentState == State::TEXTING) {
         m_tools.text().finish();
     }
     if (p_tool == Tool::SELECT && m_currentState == State::SELECTED) {
         letGoSelection();
     }
-    m_currentTool = p_tool;
+    m_gestures.chooseTool(p_tool);
     readyOverlay();
     showCursor(m_cursorBeside);
     emit toolChanged();
@@ -1951,12 +1693,12 @@ void Widget::setCurrentTool(Tool p_tool)
 
 Widget::Tool Widget::currentTool() const
 {
-    return m_lentTool.value_or(m_currentTool);
+    return m_gestures.currentTool();
 }
 
 Widget::Tool Widget::chosenTool() const
 {
-    return m_currentTool;
+    return m_gestures.chosenTool();
 }
 
 void Widget::setDocument(QInkDoc::Document newDocument)
@@ -1978,7 +1720,7 @@ void Widget::selectAll()
         return;
     }
 
-    endGesture(); // a shortcut pressed while drawing: what is drawn is selected too
+    m_gestures.end(); // a shortcut pressed while drawing: what is drawn is selected too
     letGoSelection();
 
     if (m_editor.selectAll(currentPage())) {
@@ -2034,7 +1776,7 @@ void Widget::pasteSelection(const QInkDoc::Selection &elements)
     if (elements.empty() || m_currentState == State::TEXTING) {
         return;
     }
-    endGesture(); // a shortcut pressed while drawing: its end would hide what is pasted
+    m_gestures.end(); // a shortcut pressed while drawing: its end would hide what is pasted
     // Centered in the view, on the page in its middle.
     const size_t pageNum = currentPage();
     const QPointF viewCenter = fromView(QPointF(m_viewport->width() / 2, m_viewport->height() / 2));
@@ -2091,7 +1833,7 @@ void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvas
     if (m_currentState == State::TEXTING) {
         finishEditing();
     }
-    endGesture(); // dropped with a finger while the pen draws
+    m_gestures.end(); // dropped with a finger while the pen draws
     const QInkDoc::PageLayout layout = pageLayout();
     const auto &pages = m_editor.document().pages;
     size_t pageNum = layout.pageAt(canvasPos.y());
@@ -2143,7 +1885,7 @@ void Widget::pasteText()
 
 void Widget::cut()
 {
-    endGesture();
+    m_gestures.end();
     if (!m_editor.isSelectionShown()) {
         return;
     }
@@ -2156,7 +1898,7 @@ void Widget::cut()
 
 void Widget::deleteSlot()
 {
-    endGesture();
+    m_gestures.end();
     m_editor.deleteSelection();
 }
 
@@ -2169,12 +1911,12 @@ void Widget::toTheBack()
 
 void Widget::setButtonAction(PenButtons::Button button, const PenButtons::Action &action)
 {
-    m_buttonActions.at(static_cast<size_t>(button)) = action;
+    m_gestures.setButtonAction(button, action);
 }
 
 PenButtons::Action Widget::buttonAction(PenButtons::Button button) const
 {
-    return m_buttonActions.at(static_cast<size_t>(button));
+    return m_gestures.buttonAction(button);
 }
 
 void Widget::undo()
@@ -2184,7 +1926,7 @@ void Widget::undo()
     }
     // What the chosen tool keeps between gestures ends first, so that undo takes it away whole and
     // never the page it waits on: a polygon's corners.
-    m_tools.tool(m_currentTool)->leave();
+    m_tools.tool(m_gestures.chosenTool())->leave();
     if (m_editor.undoStack().canUndo()) {
         m_editor.undoStack().undo();
         if (m_editor.isSelectionShown()) {
@@ -2199,7 +1941,7 @@ void Widget::redo()
     if (m_currentState != State::IDLE && m_currentState != State::SELECTED) {
         return;
     }
-    m_tools.tool(m_currentTool)->leave(); // as for undo
+    m_tools.tool(m_gestures.chosenTool())->leave(); // as for undo
     if (m_editor.undoStack().canRedo()) {
         m_editor.undoStack().redo();
         if (m_editor.isSelectionShown()) {
@@ -2345,7 +2087,7 @@ void Widget::dropEvent(QDropEvent *event)
             emit pictureUnreadable(urls.size() == 1 ? urls.first().fileName() : QString());
             return;
         }
-        endGesture();
+        m_gestures.end();
         letGoSelection();
 
         const QPoint mousePos = fromEvent(event->position()).toPoint();
