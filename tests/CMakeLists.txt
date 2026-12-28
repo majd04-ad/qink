@@ -21,20 +21,42 @@ function(qink_test_environment name executable environment)
   set_tests_properties(${name} PROPERTIES ENVIRONMENT "${environment}" TIMEOUT ${QINK_TEST_TIMEOUT})
 endfunction()
 
+# The programs that take longest, mostly waiting, run in this many parts side by side (runpart.cmake).
+# Not on Windows and macOS, where runs of a program wait for each other (qink_test_environment).
+set(QINK_PARTS_tst_commands 6)
+set(QINK_PARTS_tst_input 6)
+set(QINK_PARTS_tst_drawing 3)
+set(QINK_PARTS_tst_fileformat 3)
+
 # Runs a test program on the offscreen platform, so that no display is needed.
 # scale: of the display. Scaled runs get a screen large enough for the tests' windows: Qt delivers
 # no touch outside the screen, and the usual one is 800 x 800 pixels whatever the scale.
 function(qink_test_run name executable scale)
-  add_test(NAME ${name}
-    COMMAND ${executable} -o "${QINK_TEST_LOGS}/${name}.txt,txt" -o "-,txt"
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data")
   if(scale EQUAL 1)
     set(environment "QT_QPA_PLATFORM=offscreen")
   else()
     # By its name in the working directory: a Windows path has a colon, which ends the option.
     set(environment "QT_QPA_PLATFORM=offscreen:configfile=largescreen.json;QT_SCALE_FACTOR=${scale}")
   endif()
-  qink_test_environment(${name} ${executable} "${environment}")
+  set(parts 1)
+  if(DEFINED QINK_PARTS_${executable} AND NOT WIN32 AND NOT APPLE)
+    set(parts ${QINK_PARTS_${executable}})
+  endif()
+  if(parts EQUAL 1)
+    add_test(NAME ${name}
+      COMMAND ${executable} -o "${QINK_TEST_LOGS}/${name}.txt,txt" -o "-,txt"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data")
+    qink_test_environment(${name} ${executable} "${environment}")
+    return()
+  endif()
+  foreach(part RANGE 1 ${parts})
+    set(run ${name}_part${part})
+    add_test(NAME ${run}
+      COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${executable}> -DPART=${part} -DPARTS=${parts}
+        "-DLOG=${QINK_TEST_LOGS}/${run}.txt" -P "${CMAKE_CURRENT_SOURCE_DIR}/runpart.cmake"
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data")
+    qink_test_environment(${run} ${executable} "${environment}")
+  endforeach()
 endfunction()
 
 # Adds a Qt Test executable tests/<name>.cpp linked against the given libraries,
