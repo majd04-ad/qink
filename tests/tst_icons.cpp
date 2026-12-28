@@ -129,6 +129,7 @@ private slots:
     void quickMenuShowsTheWindowsIcons();
     void quickMenuColorsNeedNoWindow();
     void helpShowsTheWindowsIcons();
+    void helpSaysWhatTheManualDoes();
 };
 
 void TestIcons::initTestCase()
@@ -423,6 +424,58 @@ void TestIcons::quickMenuColorsNeedNoWindow()
 }
 
 QTEST_MAIN(TestIcons)
+namespace
+{
+
+// The words of the manual, as Markdown or as HTML, and where its pictures are, in order.
+QStringList wordsAndPictures(QString text)
+{
+    text.replace(QRegularExpression(QStringLiteral("<img src=\"([^\"]*)\"[^>]*>")), QStringLiteral(" \\1 "));
+    text.remove(QRegularExpression(QStringLiteral("\\]\\([^)]*\\)"))); // where Markdown's links go
+    text.replace(QRegularExpression(QStringLiteral("`<([^`>]*)>")), QStringLiteral(" \\1 ")); // Markdown's `<name>.pdf` is no tag
+    text.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+    for (const auto &[entity, character] :
+         {std::pair("&#x27;", "'"), std::pair("&quot;", "\""), std::pair("&lt;", "<"), std::pair("&gt;", ">"), std::pair("&amp;", "&")}) {
+        text.replace(QLatin1String(entity), QLatin1String(character));
+    }
+    QStringList words;
+    for (const QRegularExpressionMatch &word :
+         QRegularExpression(QStringLiteral("[\\w/.]*\\w"), QRegularExpression::UseUnicodePropertiesOption).globalMatch(text)) {
+        words.append(word.captured());
+    }
+    return words;
+}
+
+QString readManual(const QString &suffix)
+{
+    QFile file(QStringLiteral(QINK_TEST_DATA_DIR "/../../docs/QInkDoc.") + suffix);
+    return file.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+}
+
+// Help shows docs/QInkDoc.html, which docs/make_doc.sh makes from the manual: made again after the
+// manual changed, and with the names its links go to.
+void TestIcons::helpSaysWhatTheManualDoes()
+{
+    const QString html = readManual(QStringLiteral("html"));
+    const QStringList shown = wordsAndPictures(html.mid(html.indexOf(QStringLiteral("<body"))));
+    const QStringList written = wordsAndPictures(readManual(QStringLiteral("md")));
+    QVERIFY(written.size() > 1000);
+    for (qsizetype i = 0; i < std::min(shown.size(), written.size()); ++i) {
+        QVERIFY2(shown[i] == written[i],
+                 qPrintable(
+                     QStringLiteral("run docs/make_doc.sh: Help has \"%1\", the manual \"%2\"").arg(shown.mid(i, 8).join(u' '), written.mid(i, 8).join(u' '))));
+    }
+    QCOMPARE(shown.size(), written.size());
+    qsizetype links = 0;
+    for (const QRegularExpressionMatch &link : QRegularExpression(QStringLiteral("href=\"#([^\"]*)\"")).globalMatch(html)) {
+        QVERIFY2(html.contains(QStringLiteral(" id=\"%1\"").arg(link.captured(1))), qPrintable(link.captured(1)));
+        ++links;
+    }
+    QVERIFY(links > 0);
+}
+
 void TestIcons::helpShowsTheWindowsIcons()
 {
     // The manual's pictures of the tools and of Pressure are the icons the window shows for them,
