@@ -5900,9 +5900,10 @@ void TestCommands::windowGoneUnclosedKeepsItsWork()
     {
         Window w(60000, 60000);
         w.draw(100);
+        w.window.autosave().finish();
         QVERIFY(recoveryCopies(folder).isEmpty());
     }
-    QCOMPARE(recoveryCopies(folder).size(), 1);
+    QCOMPARE(elementsInCopy(folder), size_t(1));
 }
 
 // A window as the user has it writes a copy 3 seconds after a change, and at least every 45: the
