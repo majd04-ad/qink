@@ -9135,19 +9135,22 @@ void TestCommands::lateOldSizeKeepsThePageSharp()
     const qreal dpr = w.widget->devicePixelRatio();
     const QSize first(page.pixelWidth(2.0, dpr), page.pixelHeight(2.0, dpr));
     const QSize second(page.pixelWidth(3.0, dpr), page.pixelHeight(3.0, dpr));
+    std::atomic<bool> firstStarted = false;
     std::atomic<bool> firstDone = false;
-    w.widget->pdfQueue().setRenderFunction([first, &firstDone](const QInkDoc::PdfRef &source, int pageIndex, QSize size, const std::atomic<bool> &abort) {
-        if (size == first) {
-            QThread::msleep(400); // drawn slowly, so that it comes back last
-        }
-        QImage image = QInkDoc::Pdf::Reader(source).render(pageIndex, size, &abort);
-        if (size == first) {
-            firstDone = true;
-        }
-        return image;
-    });
+    w.widget->pdfQueue().setRenderFunction(
+        [first, &firstStarted, &firstDone](const QInkDoc::PdfRef &source, int pageIndex, QSize size, const std::atomic<bool> &abort) {
+            if (size == first) {
+                firstStarted = true;
+                QThread::msleep(400); // drawn slowly, so that it comes back last
+            }
+            QImage image = QInkDoc::Pdf::Reader(source).render(pageIndex, size, &abort);
+            if (size == first) {
+                firstDone = true;
+            }
+            return image;
+        });
     w.widget->zoomTo(2.0);
-    QTRY_COMPARE(w.widget->pdfQueue().waiting() > 0, true); // the first is being drawn
+    QTRY_VERIFY(firstStarted.load()); // only waiting, it would be dropped for the second
     w.widget->zoomTo(3.0);
     QTRY_VERIFY(firstDone.load());
     QTRY_COMPARE(w.widget->pdfQueue().waiting(), 0);
