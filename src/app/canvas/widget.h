@@ -34,10 +34,9 @@
 #include "app/canvas/tools/selecttool.h"
 #include "app/canvas/tools/shapetool.h"
 #include "app/canvas/tools/texttool.h"
-#include "app/input/glide.h"
+#include "app/canvas/viewscroller.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
-#include "app/input/wheelacceleration.h"
 #include "core/editing/editor.h"
 #include "core/formats/qinkdoc.h"
 #include "core/model/document.h"
@@ -424,16 +423,6 @@ private:
     bool touchEvent(const QTouchEvent &touch);
     // A finger tap, at a position on the screen, with the Text tool: as a pen's press and lift there.
     void tapText(QPointF globalPos);
-    // A touchpad's scroll, told by its phases: the view follows the fingers and glides on after
-    // a quick lift, unless the system glides it itself (ScrollMomentum).
-    void touchpadScroll(const QWheelEvent &wheel);
-    // Moves the view by a wheel event's pixels, or else its turn as the scroll area would; how far
-    // it moved.
-    QPoint scrollByWheel(const QWheelEvent &wheel);
-    // A whole notch of the mouse wheel: the view eases a step further, more for quick notches.
-    void wheelNotch(const QWheelEvent &wheel);
-    // Moves the view on by the time now, at each frame while it glides or eases to a notch.
-    void frameTick();
     qint64 now() const;
     void settleZoom();
     QPointF middleOfView() const;
@@ -550,6 +539,7 @@ private:
     QWidget *m_viewport;
     QScrollBar *m_horizontalBar;
     QScrollBar *m_verticalBar;
+    ViewScroller m_scroller; // after the bars it scrolls
     QPointer<QWidget> m_dropArea; // where a selection dragged leaves the page
 
     qreal m_zoom;
@@ -592,34 +582,13 @@ private:
         qreal distance;
     };
     std::optional<PinchStart> m_pinch;
-    // What one finger moved that the view could not follow yet, being less than a pixel.
-    QPointF m_scrollRemainder;
-    // After a quick flick the view glides on, slowing down, a frame at a time: where it is comes
-    // from the time since the lift, so that it covers the same distance at any frame rate.
-    Glide m_glide;
-    class FrameClock *m_frameClock;
     QElapsedTimer m_elapsed;
     Qt::KeyboardModifiers m_modifiers;
     Qt::KeyboardModifiers m_knownModifiers; // what Qt knew of them when the system was asked
     QElapsedTimer m_modifiersAsked;
     std::function<qint64()> m_clock;
-    QPoint m_glideApplied; // how far the glide has moved the view so far, in whole pixels
     bool m_touchCaughtGlide = false; // the touch under way caught a glide: it taps nothing
     bool m_touchWasMulti = false; // the touch under way has had two fingers down: it glides nowhere
-    bool m_scrollGesture = false; // the Hand tool drags the view
-    bool m_touchpadMomentum = false; // the system glides the touchpad's scroll under way itself
-    // The view easing to where wheel notches take it: from where it was at the last notch, at ms.
-    struct WheelMove {
-        QPointF from;
-        QPointF to;
-        qint64 ms;
-    };
-    std::optional<WheelMove> m_wheelMove;
-    WheelAcceleration m_wheelAcceleration;
-    QPointF m_wheelRemainder; // what a touchpad moved that the view could not follow yet
-    // When each wheel last turned by part of a notch: such a wheel's whole notches are only quick
-    // turns, the scroll area's as its parts are.
-    QHash<const QPointingDevice *, qint64> m_fineWheels;
 
     Tool m_currentTool;
     std::optional<Tool> m_lentTool;

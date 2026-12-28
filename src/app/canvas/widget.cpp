@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "app/canvas/widget.h"
-#include "app/canvas/frameclock.h"
 #include "app/canvas/rulerlayer.h"
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
@@ -64,6 +63,9 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     , m_viewport(scrollArea->viewport())
     , m_horizontalBar(scrollArea->horizontalScrollBar())
     , m_verticalBar(scrollArea->verticalScrollBar())
+    , m_scroller(this, m_horizontalBar, m_verticalBar, [this] {
+        return now();
+    })
 {
     m_currentState = State::IDLE;
     m_renderer.setPdfPictures(&m_pdfQueue);
@@ -200,15 +202,8 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     m_holdTimer.setInterval(600);
     connect(&m_holdTimer, &QTimer::timeout, this, &Widget::holdTimePassed);
     connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
-    // Any other input stops a glide: the pen coming near, about to write, and the scroll bars taken.
-    m_frameClock = new FrameClock(this);
-    connect(m_frameClock, &FrameClock::tick, this, &Widget::frameTick);
     m_elapsed.start();
-    connect(PenProximity::watch(), &PenProximity::entered, this, &Widget::stopGlide);
-    // The scroll area scrolling meanwhile, by the keys, the wheel or the scroll bars, also stops one.
     for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
-        connect(bar, &QScrollBar::sliderPressed, this, &Widget::stopGlide);
-        connect(bar, &QScrollBar::actionTriggered, this, &Widget::stopGlide);
         connect(bar, &QScrollBar::valueChanged, this, &Widget::scrolled);
         bar->setSingleStep(20); // as far as a QScrollArea goes
     }
@@ -655,29 +650,17 @@ void Widget::renderDirtyPages()
 
 void Widget::scrollBy(QPoint delta)
 {
-    const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
-    m_horizontalBar->setValue(from.x() + delta.x());
-    m_verticalBar->setValue(from.y() + delta.y());
-    const QPoint moved = QPoint(m_horizontalBar->value(), m_verticalBar->value()) - from;
-    if (m_scrollGesture && !moved.isNull()) {
-        m_glide.moved(now(), moved);
-    }
+    m_scroller.scrollBy(delta);
 }
 
 void Widget::scrollGestureStarted()
 {
-    m_scrollGesture = true;
-    m_glide.begin(now());
-    m_wheelMove.reset();
-    m_frameClock->stop();
+    m_scroller.handDragStarted();
 }
 
 void Widget::scrollGestureEnded()
 {
-    if (std::exchange(m_scrollGesture, false) && m_glide.release(now())) {
-        m_glideApplied = QPoint();
-        m_frameClock->start();
-    }
+    m_scroller.handDragEnded();
 }
 
 void Widget::setClockForTests(std::function<qint64()> clock)
@@ -692,131 +675,12 @@ qint64 Widget::now() const
 
 bool Widget::isGliding() const
 {
-    return m_glide.isRunning();
+    return m_scroller.isGliding();
 }
 
 void Widget::stopGlide()
 {
-    m_glide.stop();
-    m_wheelMove.reset();
-    m_frameClock->stop();
-}
-
-void Widget::wheelNotch(const QWheelEvent &wheel)
-{
-    const qint64 ms = now();
-    m_glide.stop();
-    // Each notch a step of the system's wheel lines, as the scroll area moves, times how quick it is.
-    const qreal lines = m_wheelAcceleration.notch(ms) * QApplication::wheelScrollLines();
-    const QPointF notches = QPointF(wheel.angleDelta()) / 120.0;
-    const QPointF at(m_horizontalBar->value(), m_verticalBar->value());
-    // Notches during a move add to where it goes.
-    QPointF to =
-        (m_wheelMove ? m_wheelMove->to : at) - QPointF(notches.x() * lines * m_horizontalBar->singleStep(), notches.y() * lines * m_verticalBar->singleStep());
-    to = QPointF(std::clamp<qreal>(to.x(), m_horizontalBar->minimum(), m_horizontalBar->maximum()),
-                 std::clamp<qreal>(to.y(), m_verticalBar->minimum(), m_verticalBar->maximum()));
-    m_wheelMove = WheelMove{at, to, ms};
-    m_frameClock->start();
-}
-
-void Widget::touchpadScroll(const QWheelEvent &wheel)
-{
-    switch (wheel.phase()) {
-    case Qt::ScrollBegin: {
-        stopGlide();
-        m_glide.begin(now());
-        m_touchpadMomentum = false;
-        m_wheelRemainder = QPointF();
-        const QPoint moved = scrollByWheel(wheel); // the system's glide can start with a move
-        if (!moved.isNull()) {
-            m_glide.moved(now(), moved);
-        }
-        break;
-    }
-    case Qt::ScrollUpdate: {
-        if (m_glide.isRunning()) { // no Begin came: this is a new scroll
-            stopGlide();
-            m_glide.begin(now());
-        }
-        const QPoint moved = scrollByWheel(wheel);
-        if (!moved.isNull()) {
-            m_glide.moved(now(), moved);
-        }
-        break;
-    }
-    case Qt::ScrollMomentum:
-        // The system's own glide, after the fingers lifted: it moves the view, not QInk's.
-        if (!m_touchpadMomentum) {
-            stopGlide();
-            m_touchpadMomentum = true;
-        }
-        scrollByWheel(wheel);
-        break;
-    case Qt::ScrollEnd:
-        if (!m_touchpadMomentum && m_glide.release(now())) {
-            m_glideApplied = QPoint();
-            m_frameClock->start();
-        }
-        break;
-    case Qt::NoScrollPhase:
-        break;
-    }
-}
-
-QPoint Widget::scrollByWheel(const QWheelEvent &wheel)
-{
-    // As far as the scroll area moved the view: a turn in eighths of a degree, a notch's worth (120)
-    // the system's wheel lines; the pixels only where a system sends no turn.
-    QPointF delta = wheel.pixelDelta();
-    const QPoint angle = wheel.angleDelta();
-    if (!angle.isNull()) {
-        const int lines = QApplication::wheelScrollLines();
-        delta = QPointF(angle.x() / 120.0 * lines * m_horizontalBar->singleStep(), angle.y() / 120.0 * lines * m_verticalBar->singleStep());
-    }
-    // By whole pixels, the rest kept for the next event.
-    delta += m_wheelRemainder;
-    const QPoint whole = delta.toPoint();
-    m_wheelRemainder = delta - QPointF(whole);
-    const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
-    m_horizontalBar->setValue(from.x() - whole.x());
-    m_verticalBar->setValue(from.y() - whole.y());
-    return QPoint(m_horizontalBar->value(), m_verticalBar->value()) - from;
-}
-
-void Widget::frameTick()
-{
-    const qint64 ms = now();
-    if (m_glide.isRunning()) {
-        // By whole pixels, as the scroll bars move; the rest goes with the next frame.
-        const QPoint move = m_glide.offsetAt(ms).toPoint() - m_glideApplied;
-        m_glideApplied += move;
-        const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
-        m_horizontalBar->setValue(from.x() + move.x());
-        m_verticalBar->setValue(from.y() + move.y());
-        // An axis that could not move as far has reached the document's end.
-        if (m_horizontalBar->value() - from.x() != move.x()) {
-            m_glide.stopAxis(Qt::Horizontal, ms);
-        }
-        if (m_verticalBar->value() - from.y() != move.y()) {
-            m_glide.stopAxis(Qt::Vertical, ms);
-        }
-        if (m_glide.finishedAt(ms)) {
-            m_glide.stop();
-        }
-    }
-    if (m_wheelMove) {
-        // Easing out: quick at first, slowing down as it arrives.
-        const qreal done = std::clamp((ms - m_wheelMove->ms) / m_wheelAcceleration.tuning().animationMs, 0.0, 1.0);
-        const QPointF at = m_wheelMove->from + (m_wheelMove->to - m_wheelMove->from) * (1 - std::pow(1 - done, 3));
-        m_horizontalBar->setValue(qRound(at.x()));
-        m_verticalBar->setValue(qRound(at.y()));
-        if (done >= 1) {
-            m_wheelMove.reset();
-        }
-    }
-    if (!m_glide.isRunning() && !m_wheelMove) {
-        m_frameClock->stop();
-    }
+    m_scroller.stop();
 }
 
 void Widget::editedTextChanged()
@@ -1107,7 +971,7 @@ void Widget::handlePointer(const PointerEvent &event)
     // The pen, the mouse or a tap landing stops a glide: it writes where the view is. With the
     // Hand tool it catches the glide, as a finger does (scrollGestureStarted).
     const auto stopGlideOnPress = qScopeGuard([this, press = event.phase == Phase::Press] {
-        if (press && !m_scrollGesture) {
+        if (press && !m_scroller.isHandDragging()) {
             stopGlide();
         }
     });
@@ -1683,26 +1547,11 @@ bool Widget::viewEvent(QEvent *event)
         event->accept();
         return true;
     case QEvent::Wheel: {
-        // With Ctrl the wheel zooms around the pointer. Without, a touchpad's scroll (it has
-        // phases) and whole notches of a mouse wheel are the canvas's, whether or not they come
-        // with pixels (on Wayland they do). The rest is the scroll area's: a wheel turning in parts
-        // of a notch, and other modifiers.
+        // With Ctrl the wheel zooms around the pointer. Without, it scrolls.
         const auto *wheel = static_cast<QWheelEvent *>(event);
         if (!wheel->modifiers().testFlag(Qt::ControlModifier)) {
-            const QPoint angle = wheel->angleDelta();
-            const bool whole = !angle.isNull() && angle.x() % 120 == 0 && angle.y() % 120 == 0;
-            const qint64 ms = now();
-            if (wheel->phase() == Qt::NoScrollPhase && !whole) {
-                m_fineWheels.insert(wheel->pointingDevice(), ms);
-            }
-            const auto fine = m_fineWheels.constFind(wheel->pointingDevice());
-            const bool fineWheel = fine != m_fineWheels.cend() && ms - *fine < 2000;
-            if (wheel->phase() != Qt::NoScrollPhase) {
-                touchpadScroll(*wheel);
-            } else if (whole && !fineWheel && wheel->modifiers() == Qt::NoModifier) {
-                wheelNotch(*wheel);
-            } else {
-                return false;
+            if (!m_scroller.wheel(*wheel)) {
+                return false; // the scroll area's
             }
             event->accept();
             return true;
@@ -1756,13 +1605,9 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         // A finger landing beside others, which Qt can send as a begin of its own, joins their touch.
         if (!m_input.touching()) {
             m_pinch.reset();
-            m_scrollRemainder = QPointF();
             // A finger landing during a glide catches it: the glide stops, and the touch drags on.
-            m_touchCaughtGlide = m_glide.isRunning();
+            m_touchCaughtGlide = m_scroller.fingerLanded();
             m_touchWasMulti = false;
-            m_glide.begin(now());
-            m_wheelMove.reset();
-            m_frameClock->stop();
         }
         if (touch.points().size() > 1) {
             m_touchWasMulti = true;
@@ -1823,24 +1668,13 @@ bool Widget::touchEvent(const QTouchEvent &touch)
         // Not two fingers, or not now: a pinch that comes next starts afresh from where it is.
         m_pinch.reset();
         if (const auto delta = m_touchIgnored ? std::nullopt : m_input.touchScroll(touch)) {
-            // The view follows the finger by whole pixels, and keeps the rest for its next move.
-            const QPointF move = *delta + m_scrollRemainder;
-            const QPoint whole = move.toPoint();
-            m_scrollRemainder = move - QPointF(whole);
-            const QPoint from(m_horizontalBar->value(), m_verticalBar->value());
-            m_horizontalBar->setValue(from.x() - whole.x());
-            m_verticalBar->setValue(from.y() - whole.y());
-            const QPoint moved = QPoint(m_horizontalBar->value(), m_verticalBar->value()) - from;
-            if (!moved.isNull()) {
-                m_glide.moved(now(), moved);
-            }
+            m_scroller.fingerMoved(*delta);
         }
     }
     m_input.touchSeen(touch);
     // One finger lifting after a quick flick: the view glides on.
-    if (touch.type() == QEvent::TouchEnd && !m_input.touching() && !m_touchIgnored && !m_touchWasMulti && m_glide.release(now())) {
-        m_glideApplied = QPoint();
-        m_frameClock->start();
+    if (touch.type() == QEvent::TouchEnd && !m_input.touching() && !m_touchIgnored && !m_touchWasMulti) {
+        m_scroller.fingerLifted();
     }
     // The fingers lifted: the pages are drawn sharp at once.
     if (touch.type() != QEvent::TouchUpdate && m_zoomSettleTimer.isActive()) {
