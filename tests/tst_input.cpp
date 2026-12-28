@@ -721,6 +721,7 @@ private slots:
     void touchStartedWhileThePenWasNearStaysIgnored();
     void fingerJoiningAnIgnoredTouchIsIgnored();
     void textToolEditsTextItTouches();
+    void textToolEditsTheTopmostText();
     void textEditorTakesKeyboardInput();
     void fingerTapOpensTextWithTheTextTool();
     void fingerTapOnTextOpensIt();
@@ -4154,6 +4155,28 @@ void TestInput::fingerJoiningAnIgnoredTouchIsIgnored()
     lift(w, screen, {300, 200}, {100, 200});
 
     QCOMPARE(w.canvas->zoom(), 1.0);
+}
+
+void TestInput::textToolEditsTheTopmostText()
+{
+    // Of texts lying over each other, the one seen on top opens; the other stays on the page.
+    Window w;
+    QInkDoc::Text text;
+    text.m_font.setPointSizeF(20);
+    text.m_transform = QTransform::fromTranslate(100, 100);
+    for (const QString &words : {QStringLiteral("Below"), QStringLiteral("Above")}) {
+        text.m_text = words;
+        w.canvas->editor().document().pages.edit(0).appendElement(text.clone());
+    }
+    w.canvas->setCurrentTool(Tool::TEXT);
+
+    w.tablet(QEvent::TabletPress, {110, 110}, 1.0);
+    w.tablet(QEvent::TabletRelease, {110, 110}, 0.0);
+    auto edit = w.canvas->findChild<QPlainTextEdit *>();
+    QVERIFY(edit);
+    QVERIFY(edit->isVisible());
+    QCOMPARE(edit->toPlainText(), QStringLiteral("Above"));
+    QCOMPARE(w.elements().size(), size_t(1));
 }
 
 void TestInput::textEditorTakesKeyboardInput()

@@ -91,13 +91,13 @@ void TextTool::release(const ToolEvent &event)
     const size_t pageNum = layout.pageAt(event.pos.y());
     const QPointF pagePos = layout.toPage(event.pos, pageNum);
 
-    size_t index = 0;
-    for (const auto &element : m_host.editor().document().pages.at(pageNum).elements()) {
-        if (dynamic_cast<const QInkDoc::Text *>(element.get()) && element->boundingRect().contains(pagePos)) {
-            startEditing(event.pos, index);
+    // The topmost first: later elements lie over earlier ones.
+    const auto &elements = m_host.editor().document().pages.at(pageNum).elements();
+    for (size_t i = elements.size(); i-- > 0;) {
+        if (dynamic_cast<const QInkDoc::Text *>(elements.at(i).get()) && elements.at(i)->boundingRect().contains(pagePos)) {
+            startEditing(event.pos, i);
             return;
         }
-        index++;
     }
     startNew(event.pos);
 }
