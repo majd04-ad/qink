@@ -529,6 +529,7 @@ private Q_SLOTS:
     void eraserReachesAsFarAsItsCursor();
     void eraserCutsAGapAsWideAsItsCursor_data();
     void eraserCutsAGapAsWideAsItsCursor();
+    void eraserKeepsTheWidthOfWhatItLeaves();
     void eraserTouchesTheInkOfAThickStroke();
     void quickEraserMissesNothingOnItsWay();
     void eraserDoesNotEraseTheWayAZoomMakes();
@@ -1501,6 +1502,31 @@ void TestCommands::eraserCutsAGapAsWideAsItsCursor()
         canvas.stack().undo();
         canvas.stack().undo();
         QVERIFY(canvas.page().elements().empty());
+    }
+}
+
+void TestCommands::eraserKeepsTheWidthOfWhatItLeaves()
+{
+    // A segment is as wide as the mean of its ends' pressures: both parts of one that is cut stay
+    // as wide as it was.
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.draw({{100, 100}, {300, 100}});
+    QInkDoc::Stroke stroke = *canvas.stroke(0, 0);
+    stroke.points = {QPointF(100, 100), QPointF(300, 100)};
+    stroke.pressures = {0.2, 1.0};
+    QInkDoc::Page &page = canvas.document().pages.edit(0);
+    page.removeElementAt(0);
+    page.appendElement(stroke.clone());
+
+    canvas.widget->setCurrentTool(Widget::Tool::ERASER);
+    canvas.draw({{200, 100}});
+    QCOMPARE(canvas.page().elements().size(), size_t(2));
+    for (size_t i = 0; i < 2; ++i) {
+        const QInkDoc::Stroke *part = canvas.stroke(0, i);
+        QCOMPARE(part->points.size(), 2);
+        QCOMPARE(part->pressures.size(), 2);
+        QCOMPARE((part->pressures.first() + part->pressures.last()) / 2.0, 0.6);
     }
 }
 

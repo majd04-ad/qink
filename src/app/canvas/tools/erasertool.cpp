@@ -152,19 +152,19 @@ void EraserTool::erase(QPointF mousePos, bool wholeStrokes)
 
                         if (intersected) {
                             {
+                                // A segment is as wide as the mean of its ends' pressures: with the
+                                // pressure of the end it lost, each part stays as wide as it was.
                                 QInkDoc::Stroke splitStrokeA = *stroke;
                                 splitStrokeA.points = splitStrokeA.points.mid(0, j + 1);
                                 splitStrokeA.points.append(iPoint);
                                 splitStrokeA.pressures = splitStrokeA.pressures.mid(0, j + 1);
-                                qreal lastPressure = splitStrokeA.pressures.last();
-                                splitStrokeA.pressures.append(lastPressure);
+                                splitStrokeA.pressures.append(stroke->pressures.at(j + 1));
 
                                 QInkDoc::Stroke splitStrokeB = *stroke;
                                 splitStrokeB.points = splitStrokeB.points.mid(j + 1);
                                 splitStrokeB.points.prepend(iPoint);
                                 splitStrokeB.pressures = splitStrokeB.pressures.mid(j + 1);
-                                qreal firstPressure = splitStrokeB.pressures.first();
-                                splitStrokeB.pressures.prepend(firstPressure);
+                                splitStrokeB.pressures.prepend(stroke->pressures.at(j));
 
                                 RemoveElementCommand *removeElementCommand = new RemoveElementCommand(&m_host.editor(), pageNum, i, false);
                                 push(removeElementCommand);
