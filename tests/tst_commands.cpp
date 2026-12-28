@@ -626,6 +626,7 @@ private Q_SLOTS:
     void copiesAreWrittenSecondsAfterAChange();
     void windowGoneUnclosedKeepsItsWork();
     void pasteWithNothingOnTheClipboard();
+    void pasteActionsTellWhatTheyPaste();
     void dialogItsAnswerLeavesOpenIsClosed();
     void discardKeepsTheCopyInDiscarded();
     void discardKeepsARestoredCopyNotYetReplaced();
@@ -5917,6 +5918,18 @@ void TestCommands::pasteWithNothingOnTheClipboard()
     w.widget->pasteText();
     QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
     QCOMPARE(w.widget->currentState(), Widget::State::IDLE);
+}
+
+void TestCommands::pasteActionsTellWhatTheyPaste()
+{
+    MainWindow window;
+    QStringList tips;
+    for (const QAction *action : window.findChildren<QAction *>()) {
+        if (action->text() == QLatin1String("Paste &Image") || action->text() == QLatin1String("Paste &Text")) {
+            tips.append(action->statusTip());
+        }
+    }
+    QCOMPARE(tips, QStringList({QStringLiteral("Paste Image"), QStringLiteral("Paste Text")}));
 }
 
 // A window as the user has it writes a copy 3 seconds after a change, and at least every 45: the

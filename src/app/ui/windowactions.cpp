@@ -260,13 +260,13 @@ void WindowActions::createEditActions()
     m_window.addAction(m_pasteAct); // add to make shortcut work if menubar is hidden
 
     m_pasteImageAct = new QAction(tr("Paste &Image"), &m_window);
-    m_pasteImageAct->setStatusTip(tr("Paste"));
+    m_pasteImageAct->setStatusTip(tr("Paste Image"));
     connect(m_pasteImageAct, &QAction::triggered, this, [this] {
         canvas().pasteImage();
     });
 
     m_pasteTextAct = new QAction(tr("Paste &Text"), &m_window);
-    m_pasteTextAct->setStatusTip(tr("Paste"));
+    m_pasteTextAct->setStatusTip(tr("Paste Text"));
     connect(m_pasteTextAct, &QAction::triggered, this, [this] {
         canvas().pasteText();
     });
