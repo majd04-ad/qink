@@ -1,6 +1,6 @@
 # 18. A switch for pen pressure
 
-- Status: Accepted
+- Status: Accepted; the pressure is worked out in `PenGestures` with ADR 0057
 - Date: 2026-12-06
 
 ## Context

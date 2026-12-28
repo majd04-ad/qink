@@ -1,6 +1,6 @@
 # 22. The on-screen keyboard, and text by a finger's tap
 
-- Status: Accepted
+- Status: Accepted; taps are in `TouchGestures` with ADR 0057
 - Date: 2026-12-07
 
 ## Context

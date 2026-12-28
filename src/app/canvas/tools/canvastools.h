@@ -18,7 +18,7 @@
 
 class QWidget;
 
-// The canvas's tools, one of each, and their cursors. Which of them is in use is the canvas's to say.
+// The canvas's tools, one of each, and their cursors. Which of them is in use is PenGestures' to say.
 class CanvasTools
 {
 public:

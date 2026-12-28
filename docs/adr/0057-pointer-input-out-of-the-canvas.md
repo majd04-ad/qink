@@ -26,7 +26,7 @@ Three classes of their own:
 
 The canvas still gets Qt's events and says whose each is: the pen's, the mouse's,
 the fingers' or the text editor's. It keeps `PointerInput`, which both gesture
-classes read, the zoom, its state and the painting. The gesture classes tell what
+classes use, the zoom, its state and the painting. The gesture classes tell what
 happened by signals, which the canvas passes on under the names it had.
 
 The canvas keeps its public functions, such as `currentTool()`, as short ones, so

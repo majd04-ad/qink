@@ -8,7 +8,6 @@
 #define MAX_ZOOM 10.0
 
 #include <QAbstractScrollArea>
-#include <QCursor>
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QPointer>

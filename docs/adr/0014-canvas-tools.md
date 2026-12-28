@@ -1,7 +1,8 @@
 # 14. Canvas tools as classes, and lent tools
 
 - Status: Accepted; the shapes grew to eleven with ADR 0023, and its Ruler is
-  the Line
+  the Line; the tools and cursors are in `CanvasTools`, and the gestures in
+  `PenGestures`, with ADR 0057
 - Date: 2026-12-05
 
 ## Context
