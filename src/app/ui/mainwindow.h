@@ -13,7 +13,6 @@
 #include <QToolButton>
 
 #include <array>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -23,9 +22,7 @@
 #include "app/panels/savedlist.h"
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
-#include "app/ui/backgroundopen.h"
 #include "app/ui/documentsession.h"
-#include "app/ui/passwordprompt.h"
 #include "app/ui/statuslabel.h"
 #include "core/formats/recovery.h"
 #include "core/formats/xopp.h"
@@ -51,12 +48,13 @@ public:
     Autosave &autosave();
 
     void setTitle();
-    // Opens a QInk document (.qink, or .moj from before the rename), or imports a Xournal (.xoj) or
-    // Xournal++ (.xopp) document, chosen by the file's extension. False if the file could not be
-    // read or has another extension.
-    // A PDF (.pdf) opens as a new document of its pages, never saved. A file with a copy of unsaved
-    // changes to it (a leftover) offers the copy first; declined, the copy goes to discarded/.
+    // Open, insert and restore into the window's document, as its session does.
     bool loadFile(const QString &fileName);
+    bool insertPdf(const QString &fileName);
+    bool restore(const QInkDoc::Recovery::Leftover &leftover);
+    bool wasCancelled() const;
+    void setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt);
+    static QString xoppLossMessage(const QInkDoc::XoppLosses &losses);
     // Opens a file the system asks QInk to open (macOS), in a window of its own, and says so if it
     // cannot; while a window reads a file, it waits for that to end.
     static void openFromSystem(const QString &fileName);
@@ -66,27 +64,10 @@ public:
     // The window showing the document of this file, if one of this QInk's does.
     static MainWindow *windowShowing(const QString &fileName);
     void bringToFront();
-    // Inserts every page of a PDF after the current page, in one undo step, and shows the first.
-    // False if it could not be read, or its password was not given.
-    bool insertPdf(const QString &fileName);
-    // True when the last loadFile or insertPdf ended because a password was not given: nothing to
-    // tell.
-    bool wasCancelled() const;
-    // What asks for PDF passwords; a dialog unless tests set another.
-    void setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt);
-
-    // Shows a leftover copy of unsaved work, unsaved: with its file if that is as it was when the
-    // copy was made, otherwise without one, so that Save asks where. The leftover is removed once
-    // the window has a copy of its own. False if it cannot be read.
-    bool restore(const QInkDoc::Recovery::Leftover &leftover);
     // Offers the leftovers at the start of QInk, after deleting what was discarded a week ago: the
     // first restored goes into first if it shows a new, empty document, the others into windows of
     // their own.
     static void offerRecovery(MainWindow *first);
-
-    // Tells what a Xournal++ import or export changed or left out, a line for each kind; empty if
-    // nothing.
-    static QString xoppLossMessage(const QInkDoc::XoppLosses &losses);
 
     Widget::Tool currentTool();
     QColor currentColor();
@@ -146,12 +127,9 @@ public slots:
     bool saveFileAs(SaveWait wait = SaveWait::No);
     bool saveAs(const QString &fileName, SaveWait wait = SaveWait::No);
     void waitForSaves();
-    // Where Export PDF offers to write: beside the document, under its name; for one never saved
-    // that shows a PDF, "<PDF name> annotated.pdf" beside that PDF; else the home folder.
+    // Export it, likewise.
     QString exportFileName() const;
-    // Exports to fileName; a failure is told in a message box. False if it failed.
     bool exportPdfTo(const QString &fileName);
-    // Exports as an .xopp to fileName, warning first if this machine could not import it.
     bool exportXournalppTo(const QString &fileName);
 
 private slots:
@@ -159,13 +137,6 @@ private slots:
     void cloneWindow();
     void newFile();
     void openFile();
-
-    void exportPDF();
-
-    void importXournal();
-    // Asks for a PDF and inserts it (insertPdf).
-    void insertPdfFile();
-    bool exportXournalpp();
 
     void exit();
 
@@ -249,28 +220,6 @@ private:
     DocumentSession *m_session = nullptr;
     QLabel m_copyStatus;
     bool m_askedToQuit = false; // asked already whether it may close, which it may
-    QInkDoc::Pdf::PasswordPrompt m_passwordPrompt = askPdfPassword(this);
-    bool m_cancelled = false; // the last loadFile or insertPdf ended at a password not given, or a Cancel
-    // While a file is read: closing the window cancels it, and closes the window after.
-    BackgroundOpen *m_opening = nullptr;
-    bool m_closeWhenRead = false;
-    // Files being read, in any window: one at a time.
-    static int s_reading;
-    static bool reading();
-    // Runs read on a thread of its own while the window stays painted, showing name if it takes a
-    // while; a Cancel there counts as one at a password (wasCancelled()). Exports run so too.
-    bool readInBackground(const QString &name, const BackgroundOpen::Read &read, BackgroundOpen::Purpose purpose = BackgroundOpen::Purpose::Open);
-    // m_passwordPrompt, noting a password not given in m_cancelled.
-    QInkDoc::Pdf::PasswordPrompt passwordPrompt();
-
-    // Shows a document just opened or imported in place of the window's own, and tells what of the
-    // file it does not show.
-    // file: the file it was read from, if any; state: what that was before it was read.
-    void showDocument(QInkDoc::Document document,
-                      const QInkDoc::XoppLosses &losses,
-                      const QString &file = QString(),
-                      const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt);
-    void tellXoppLosses(const QString &title, const QString &intro, const QInkDoc::XoppLosses &losses);
     // Shows the pressure choice in this window and uses it for its pen.
     void applyPenCursor(Widget::Cursor cursor);
     void applyPressure(bool enabled);
@@ -285,13 +234,6 @@ private:
     void createToolBars();
     void createMenus();
 
-    void warnAboutNewerVersion();
-    // Said when a document opens of which something had to be put right or left out.
-    void warnAboutRepairs();
-    // Whether a PDF has a page larger than a document's may be. Says so: no other message is to follow.
-    bool isPdfTooLarge(const QInkDoc::Pdf::OpenedFile &opened, const QString &fileName);
-    // Said when a document opens with placeholders for pictures on these pages.
-    void warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged);
     void showPictureUnreadable(const QString &name);
     void showPictureMadeSmaller(QSize from, QSize to);
 
@@ -307,8 +249,6 @@ private:
     void updateToolStatus();
     // In the status bar and by the title's mark.
     void updateSavedStatus();
-    // Says which file could not be opened, and why as far as can be told.
-    void tellOpenFailed(const QString &fileName);
 
     // actions
     QAction *m_newWindowAct;
