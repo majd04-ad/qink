@@ -663,7 +663,7 @@ void WindowActions::createColorActions()
 void WindowActions::createRotateAction()
 {
     m_rotateAct = new QAction(tr("Rotate…"), &m_window);
-    m_rotateAct->setStatusTip("Rotate Selection");
+    m_rotateAct->setStatusTip(tr("Rotate Selection"));
     m_rotateAct->setShortcut(QKeySequence(Qt::Modifier::CTRL | Qt::Key_R));
     connect(m_rotateAct, &QAction::triggered, &m_window, &MainWindow::rotate);
     m_window.addAction(m_rotateAct); // add to make shortcut work if menubar is hidden

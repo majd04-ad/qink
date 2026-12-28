@@ -88,6 +88,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QTouchEvent>
+#include <QTranslator>
 #include <QXmlStreamWriter>
 #include <algorithm>
 #include <atomic>
@@ -627,6 +628,7 @@ private Q_SLOTS:
     void windowGoneUnclosedKeepsItsWork();
     void pasteWithNothingOnTheClipboard();
     void pasteActionsTellWhatTheyPaste();
+    void statusTipsAreTranslated();
     void dialogItsAnswerLeavesOpenIsClosed();
     void discardKeepsTheCopyInDiscarded();
     void discardKeepsARestoredCopyNotYetReplaced();
@@ -5930,6 +5932,33 @@ void TestCommands::pasteActionsTellWhatTheyPaste()
         }
     }
     QCOMPARE(tips, QStringList({QStringLiteral("Paste Image"), QStringLiteral("Paste Text")}));
+}
+
+// Each status tip of the window's actions goes through the translator.
+void TestCommands::statusTipsAreTranslated()
+{
+    class Marking : public QTranslator
+    {
+    public:
+        QString translate(const char *, const char *text, const char *, int) const override
+        {
+            return QLatin1Char('~') + QString::fromUtf8(text);
+        }
+        bool isEmpty() const override
+        {
+            return false;
+        }
+    } marking;
+    QVERIFY(QCoreApplication::installTranslator(&marking));
+    MainWindow window;
+    QCoreApplication::removeTranslator(&marking);
+    QStringList untranslated;
+    for (const QAction *action : window.actions()) {
+        if (!action->statusTip().isEmpty() && !action->statusTip().startsWith(QLatin1Char('~'))) {
+            untranslated.append(action->statusTip());
+        }
+    }
+    QCOMPARE(untranslated, QStringList());
 }
 
 // A window as the user has it writes a copy 3 seconds after a change, and at least every 45: the
