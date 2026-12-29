@@ -19,6 +19,7 @@
 #include <functional>
 #include <optional>
 
+#include "app/canvas/canvasclipboard.h"
 #include "app/canvas/pagedrawqueue.h"
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
@@ -204,6 +205,8 @@ public:
 
     void toggleSnapToGrid();
     bool snappingToGrid() const override;
+    // The point of the grid nearest to a page position.
+    QPointF pagePosToGrid(QPointF pagePos) const override;
 
     // Turns the selection shown by angle degrees, counterclockwise; nothing without one.
     void rotateSelection(qreal angle);
@@ -274,8 +277,6 @@ public slots:
     void pastePage(size_t pageNum);
     // Scrolls the view to the top of the page.
     void scrollDocumentToPageNum(size_t pageNum);
-    // Puts elements on the system clipboard as QInk's elements and as a picture.
-    static void putOnSystemClipboard(const QInkDoc::Selection &elements, qreal zoom);
     // Copies elements as Copy copies a selection: Paste then pastes them, here or in any QInk.
     void copyElements(const QInkDoc::Selection &elements);
     // Pastes copies of elements centred on a canvas position, as the selection: on the page there,
@@ -425,11 +426,6 @@ private:
     // go of it otherwise.
     void readyOverlay();
 
-    // Pastes copies of elements in the middle of the view, as the selection.
-    void pasteSelection(const QInkDoc::Selection &elements);
-
-    QPointF pagePosToGrid(QPointF pagePos) const override;
-
     /*------------------------------------------------------------------------------
     | PRIVATE SLOTS
     ------------------------------------------------------------------------------*/
@@ -447,7 +443,6 @@ private:
     PdfRenderQueue m_pdfQueue;
     PageDrawQueue m_drawQueue; // after m_renderer and the document: stopped and waited for first
     std::vector<size_t> m_paintedPages; // those a tool paints on in this gesture: paintingOn()
-    QInkDoc::Pdf::PasswordPrompt m_passwordPrompt;
     // Asks for the pictures of the PDF pages in view, then of those kept beyond it, at the canvas's
     // zoom and display scale.
     void requestPdfPages(size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept);
@@ -456,8 +451,6 @@ private:
 
     PenStyle m_pen;
     Cursor m_penCursorChoice = Cursor::PENCIL;
-
-    QInkDoc::Selection &m_clipboard = clipboard();
 
     RulerController m_ruler{*this};
 
@@ -501,6 +494,7 @@ private:
     CanvasTools m_tools{*this, this}; // after the overlay they draw on
     PenGestures m_gestures{*this, m_tools, m_ruler, m_scroller, m_input}; // after all it works with
     TouchGestures m_touch{*this, m_tools, m_ruler, m_scroller, m_input, m_gestures};
+    CanvasClipboard m_clipboard{*this, m_gestures};
 };
 
 #endif // WIDGET_H

@@ -5,14 +5,11 @@
 #include "app/input/penproximity.h"
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
-#include "core/formats/clipboardformat.h"
-#include "core/formats/xmltext.h"
 #include "core/logging.h"
 #include "core/model/image.h"
 
 #include <QAbstractScrollArea>
 #include <QApplication>
-#include <QClipboard>
 #include <QCursor>
 #include <QFile>
 #include <QFileInfo>
@@ -38,19 +35,6 @@
 
 #include <QPainter>
 #include <QRectF>
-
-namespace
-{
-
-// The clipboard of all windows, deleted along with the application object.
-std::unique_ptr<QInkDoc::Selection> sharedClipboard;
-
-void deleteSharedClipboard()
-{
-    sharedClipboard.reset();
-}
-
-}
 
 Widget::Widget(QAbstractScrollArea *scrollArea)
     : m_renderer(m_editor.document())
@@ -180,6 +164,9 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     connect(&m_gestures, &PenGestures::quickMenuAsked, this, &Widget::quickmenu);
     connect(&m_gestures, &PenGestures::settled, this, &Widget::settled);
     connect(&m_touch, &TouchGestures::settled, this, &Widget::settled);
+    connect(&m_clipboard, &CanvasClipboard::changed, this, &Widget::clipboardChanged);
+    connect(&m_clipboard, &CanvasClipboard::pictureUnreadable, this, &Widget::pictureUnreadable);
+    connect(&m_clipboard, &CanvasClipboard::pictureMadeSmaller, this, &Widget::pictureMadeSmaller);
     connect(PenProximity::watch(), &PenProximity::left, &m_gestures, &PenGestures::penLeft);
     m_elapsed.start();
     for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
@@ -309,7 +296,7 @@ PageRenderer &Widget::pageRenderer()
 
 void Widget::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
 {
-    m_passwordPrompt = std::move(prompt);
+    m_clipboard.setPasswordPrompt(std::move(prompt));
 }
 
 void Widget::requestPdfPages(size_t firstVisible, size_t lastVisible, size_t firstKept, size_t lastKept)
@@ -388,12 +375,7 @@ qreal Widget::paintZoom(size_t pageNum) const
 
 QInkDoc::Selection &Widget::clipboard()
 {
-    if (!sharedClipboard) {
-        sharedClipboard = std::make_unique<QInkDoc::Selection>();
-        // Copied text holds fonts, which must not outlive the application.
-        qAddPostRoutine(deleteSharedClipboard);
-    }
-    return *sharedClipboard;
+    return CanvasClipboard::shared();
 }
 
 void Widget::enableInput()
@@ -1502,41 +1484,17 @@ void Widget::movePage(size_t from, size_t to)
 
 void Widget::copyPage(size_t pageNum)
 {
-    finishEditing();
-    if (pageNum < m_editor.document().pages.size()) {
-        QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::pageData(m_editor.document().pages.at(pageNum)));
-        // The clipboard holds a page now, not elements to paste.
-        m_clipboard = QInkDoc::Selection();
-        emit clipboardChanged();
-    }
+    m_clipboard.copyPage(pageNum);
 }
 
 void Widget::pastePage(size_t pageNum)
 {
-    finishEditing();
-    const QMimeData *copied = QGuiApplication::clipboard()->mimeData();
-    if (!copied || pageNum > m_editor.document().pages.size()) {
-        return;
-    }
-    // A PDF this document shows already is shared, and its password not asked again.
-    const auto known = [this](const QString &entryName) -> QInkDoc::PdfRef {
-        for (const QInkDoc::Page &page : m_editor.document().pages) {
-            if (page.hasPdf() && page.pdf()->entryName == entryName) {
-                return page.pdf();
-            }
-        }
-        return nullptr;
-    };
-    if (const std::optional<QInkDoc::Page> page = QInkDoc::Clipboard::page(*copied, m_passwordPrompt, known)) {
-        m_editor.undoStack().push(new InsertPageCommand(&m_editor, pageNum, *page));
-        updateCanvas();
-    }
+    m_clipboard.pastePage(pageNum);
 }
 
 bool Widget::clipboardHasPage()
 {
-    const QMimeData *data = QGuiApplication::clipboard()->mimeData();
-    return data && data->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::PageMime));
+    return CanvasClipboard::hasPage();
 }
 
 void Widget::scrollDocumentToPageNum(size_t pageNum)
@@ -1608,60 +1566,17 @@ void Widget::selectAll()
 
 void Widget::copy()
 {
-    if (m_currentState == State::SELECTED) {
-        copyElements(m_editor.selection());
-    }
-    updateCanvas();
+    m_clipboard.copy();
 }
 
 void Widget::copyElements(const QInkDoc::Selection &elements)
 {
-    m_clipboard = elements;
-    // Kept elements were never shown: other applications get them at their size.
-    const qreal zoom = m_clipboard.buffer().isNull() ? 1.0 : m_zoom;
-    m_clipboard.dropBuffer(); // drawn again when pasted
-    putOnSystemClipboard(m_clipboard, zoom);
-    emit clipboardChanged();
+    m_clipboard.copyElements(elements);
 }
 
 void Widget::paste()
 {
-    // What another QInk process copied last; this one's own copy as it was (a turned selection's
-    // box and all) while the clipboard is still its own.
-    const QClipboard *clipboard = QGuiApplication::clipboard();
-    const QMimeData *copied = clipboard->mimeData();
-    const bool ours = clipboard->ownsClipboard() && !m_clipboard.elements().empty();
-    if (!ours && copied && copied->hasFormat(QString::fromLatin1(QInkDoc::Clipboard::ElementsMime))) {
-        if (const std::optional<QInkDoc::Selection> elements = QInkDoc::Clipboard::elements(*copied)) {
-            pasteSelection(*elements);
-            return;
-        }
-    }
-    pasteSelection(m_clipboard);
-}
-
-void Widget::putOnSystemClipboard(const QInkDoc::Selection &elements, qreal zoom)
-{
-    // A picture on white for other applications, twice as fine as it is seen, beside the elements
-    // for any QInk.
-    QGuiApplication::clipboard()->setMimeData(QInkDoc::Clipboard::elementsData(elements, elements.picture(2.0 * zoom, Qt::white)));
-}
-
-void Widget::pasteSelection(const QInkDoc::Selection &elements)
-{
-    if (elements.empty() || m_currentState == State::TEXTING) {
-        return;
-    }
-    m_gestures.end(); // a shortcut pressed while drawing: its end would hide what is pasted
-    // Centered in the view, on the page in its middle.
-    const size_t pageNum = currentPage();
-    const QPointF viewCenter = fromView(QPointF(m_viewport->width() / 2, m_viewport->height() / 2));
-    QPointF offset = pageLayout().toPage(viewCenter, pageNum) - elements.boundingRect().center();
-    if (m_snapToGrid) {
-        offset = pagePosToGrid(offset);
-    }
-
-    m_editor.paste(elements, pageNum, offset);
+    m_clipboard.paste();
 }
 
 bool Widget::isInView(QPointF canvasPos) const
@@ -1702,74 +1617,22 @@ void Widget::dragSelectionOut(DragOut phase, QPointF canvasPos, QRectF seen)
 
 void Widget::pasteSelectionAt(const QInkDoc::Selection &elements, QPointF canvasPos)
 {
-    if (elements.empty()) {
-        return;
-    }
-    // The text being written is finished first, as a click beside it would.
-    if (m_currentState == State::TEXTING) {
-        finishEditing();
-    }
-    m_gestures.end(); // dropped with a finger while the pen draws
-    const QInkDoc::PageLayout layout = pageLayout();
-    const auto &pages = m_editor.document().pages;
-    size_t pageNum = layout.pageAt(canvasPos.y());
-    // The gap below a page is the page's: nearer the next page, it is the next's.
-    if (pageNum + 1 < pages.size()) {
-        const qreal bottom = layout.toCanvas(QPointF(0, pages[pageNum].height()), pageNum).y();
-        const qreal nextTop = layout.pageTop(pageNum + 1);
-        if (canvasPos.y() > bottom && nextTop - canvasPos.y() < canvasPos.y() - bottom) {
-            ++pageNum;
-        }
-    }
-    const QInkDoc::Page &page = pages[pageNum];
-    QPointF centre = layout.toPage(canvasPos, pageNum);
-    centre = QPointF(std::clamp(centre.x(), 0.0, page.width()), std::clamp(centre.y(), 0.0, page.height()));
-    QPointF offset = centre - elements.boundingRect().center();
-    if (m_snapToGrid) {
-        offset = pagePosToGrid(offset);
-    }
-    m_editor.paste(elements, pageNum, offset);
+    m_clipboard.pasteSelectionAt(elements, canvasPos);
 }
 
 void Widget::pasteImage()
 {
-    const QMimeData *mimeData = QApplication::clipboard()->mimeData();
-    if (mimeData && mimeData->hasImage()) {
-        const QImage image = qvariant_cast<QImage>(mimeData->imageData());
-        if (image.isNull()) {
-            emit pictureUnreadable(QString());
-            return;
-        }
-        pasteSelection(QInkDoc::Editor::imageSelection(image));
-        if (!QInkDoc::Image::fits(image.size())) {
-            emit pictureMadeSmaller(image.size(), QInkDoc::Image::fittedSize(image.size()));
-        }
-    }
+    m_clipboard.pasteImage();
 }
 
 void Widget::pasteText()
 {
-    const QMimeData *mimeData = QApplication::clipboard()->mimeData();
-    if (!mimeData) {
-        return;
-    }
-    // Nothing, if the text holds only characters a document cannot.
-    if (const QString text = QInkDoc::XmlText::cleaned(mimeData->text()); !text.isEmpty()) {
-        pasteSelection(QInkDoc::Editor::textSelection(text));
-    }
+    m_clipboard.pasteText();
 }
 
 void Widget::cut()
 {
-    m_gestures.end();
-    if (!m_editor.isSelectionShown()) {
-        return;
-    }
-    m_editor.cut(m_clipboard);
-    if (!m_clipboard.elements().empty()) {
-        putOnSystemClipboard(m_clipboard, m_zoom);
-    }
-    emit clipboardChanged();
+    m_clipboard.cut();
 }
 
 void Widget::deleteSlot()
