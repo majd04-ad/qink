@@ -540,7 +540,7 @@ void TestToolbars::statusBarFollowsTheCanvas()
             .arg(paper)
             .arg(qRound(w.canvas->zoom() / RealSize::zoomFor(w.window.screen()) * 100));
     };
-    // An untitled document with nothing to keep is new; saved ones say Saved (tst_commands).
+    // An untitled document with nothing to keep is new; saved ones say Saved (tst_windows).
     QCOMPARE(label("pageStatus"), page(1, 1));
     QCOMPARE(label("savedStatus"), QStringLiteral("New"));
     w.action(QStringLiteral("Add Page"))->trigger();
