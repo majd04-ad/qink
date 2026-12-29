@@ -23,8 +23,12 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTest>
+
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <tuple>
+#include <utility>
 
 using State = Widget::State;
 

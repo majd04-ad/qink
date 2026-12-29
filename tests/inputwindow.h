@@ -324,7 +324,6 @@ struct Window {
     }
 };
 
-// The checked choice in Tools › Pen Buttons › the button's menu.
 // A menu's actions, and those of its submenus.
 inline QList<QAction *> allActions(QMenu *menu)
 {

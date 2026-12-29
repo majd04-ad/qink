@@ -32,6 +32,10 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <algorithm>
+#include <tuple>
+#include <utility>
+
 using QInkDoc::Stroke;
 using Tool = Widget::Tool;
 

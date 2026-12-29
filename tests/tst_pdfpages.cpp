@@ -38,9 +38,12 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <new>
+#include <optional>
 
 class TestPdfPages : public QObject
 {

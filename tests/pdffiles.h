@@ -8,8 +8,13 @@
 
 #include "pdffixtures.h"
 
+#include <QByteArray>
+#include <QRectF>
+#include <QSizeF>
+#include <QString>
 #include <QTemporaryDir>
-#include <QTest>
+
+#include <vector>
 
 inline PdfFixtures::Spec pdfPageOf(QSizeF size)
 {

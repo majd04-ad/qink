@@ -15,14 +15,16 @@
 #include "core/formats/recovery.h"
 #include "testcanvas.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QTest>
+
 #include <algorithm>
-#include <functional>
 
 // The recovery folder of this run, emptied.
 inline QString emptyRecoveryFolder()

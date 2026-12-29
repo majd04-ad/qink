@@ -23,6 +23,9 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#include <algorithm>
+#include <cmath>
+
 using Tool = Widget::Tool;
 
 class TestGlide : public QObject

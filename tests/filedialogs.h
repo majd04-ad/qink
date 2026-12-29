@@ -9,12 +9,17 @@
 #include "app/ui/mainwindow.h"
 
 #include <QAbstractItemView>
+#include <QAction>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QLineEdit>
 #include <QProgressDialog>
+#include <QSignalBlocker>
 #include <QTest>
+
 #include <functional>
+#include <utility>
 
 // Gives an open file dialog a name and accepts it.
 inline std::function<void(QWidget *)> chooseFile(const QString &path)

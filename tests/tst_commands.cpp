@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Majd Abu Diab
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tests for the undo commands on a real canvas: each test sets up a Widget inside a scroll area,
-// the way MainWindow does, and pushes commands onto its editor's undo stack, so that what the
-// canvas shows (its state, page buffers and size) is checked too. tst_editor checks the commands
-// on an editor alone.
+// Tests for the undo commands on a real canvas, and for what makes them: the eraser, the grid, page
+// settings, copy and paste, and pictures dropped. Most set up a Widget inside a scroll area, the way
+// MainWindow does, so that what the canvas shows (its state, page buffers and size) is checked too.
+// tst_editor checks the commands on an editor alone.
 
 #include "answermodals.h"
 #include "app/canvas/widget.h"
@@ -46,7 +46,10 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
-#include <memory>
+
+#include <cmath>
+#include <tuple>
+#include <utility>
 
 using QInkDoc::Stroke;
 using State = Widget::State;

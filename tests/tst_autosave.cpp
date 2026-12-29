@@ -37,10 +37,12 @@
 #include <QTest>
 #include <QThread>
 #include <QTimer>
+
 #include <atomic>
-#include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
+#include <utility>
 
 using State = Widget::State;
 

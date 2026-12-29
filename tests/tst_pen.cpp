@@ -26,6 +26,10 @@
 #include <QTest>
 #include <QTransform>
 #include <QWindow>
+#include <QtMath>
+
+#include <cmath>
+#include <utility>
 
 #ifdef Q_OS_LINUX
 #include <unistd.h>

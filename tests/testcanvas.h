@@ -14,10 +14,12 @@
 #include "core/model/selection.h"
 #include "core/model/stroke.h"
 
+#include <QAbstractScrollArea>
 #include <QApplication>
-#include <QScrollArea>
-#include <QTest>
+#include <QMouseEvent>
+#include <QUndoStack>
 #include <QXmlStreamWriter>
+
 #include <memory>
 
 inline QString dataFile(const QString &name)

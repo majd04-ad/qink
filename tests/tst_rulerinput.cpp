@@ -20,6 +20,8 @@
 #include <QTransform>
 #include <QWindow>
 
+#include <cmath>
+
 using QInkDoc::Stroke;
 using Tool = Widget::Tool;
 

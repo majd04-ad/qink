@@ -29,6 +29,8 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#include <utility>
+
 class TestZoom : public QObject
 {
     Q_OBJECT

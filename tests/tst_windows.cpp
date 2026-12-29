@@ -53,9 +53,12 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QTranslator>
+
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <new>
+#include <optional>
 
 class TestWindows : public QObject
 {
@@ -228,8 +231,6 @@ void TestWindows::backgroundExportFinishedCountsOverCancel()
     QVERIFY(opening.cancelled());
 }
 
-// A file read slowly shows its progress, named, within the window; one read at once never does.
-
 // A password is asked over the progress dialog: shown first, so that the prompt opens above it.
 void TestWindows::backgroundOpenShowsProgressBeforeAskingAPassword()
 {
@@ -299,6 +300,7 @@ void TestWindows::backgroundOpenStaysHiddenAfterCancel()
     }
 }
 
+// A file read slowly shows its progress, named, within the window; one read at once never does.
 void TestWindows::backgroundOpenShowsProgressOnlyWhenSlow()
 {
     QWidget window;

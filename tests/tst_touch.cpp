@@ -20,6 +20,9 @@
 #include <QTest>
 #include <QTransform>
 
+#include <optional>
+#include <utility>
+
 using Tool = Widget::Tool;
 
 class TestTouch : public QObject

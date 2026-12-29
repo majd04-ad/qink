@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Majd Abu Diab
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tests for what is dragged: pages and saved items in the side panel's lists, and selections on the
-// canvas and onto the panel.
+// Tests for the pen, the mouse and fingers in the side panel's lists: taps, holds, their menus, and
+// pages and saved items dragged; and for selections dragged on the canvas and onto the panel.
 
 #include "answermodals.h"
 #include "app/appsettings.h"
@@ -36,7 +36,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolBar>
-#include <memory>
+
+#include <algorithm>
+#include <functional>
+#include <optional>
 
 using QInkDoc::Stroke;
 using Tool = Widget::Tool;
@@ -56,7 +59,6 @@ private Q_SLOTS:
     void listGestureFingerHoldWithoutMoveIsMenu();
     void listGestureCancelDoesNothing();
     void panelListReadsPenMouseAndFinger();
-    void sidePanelRememberedWithTheWindow();
     void penDragsAPageToANewPlace();
     void pageHeldWhileThePagesChangeIsLetGo();
     void mouseDragsAPage();
@@ -362,34 +364,6 @@ void TestDragging::panelListIgnoresEraserAndFingersNearThePen()
     sendFinger(&list, screen, QEvent::TouchUpdate, {70, 150});
     sendFinger(&list, screen, QEvent::TouchEnd, {70, 150});
     QCOMPARE(list.events, QStringList());
-}
-
-void TestDragging::sidePanelRememberedWithTheWindow()
-{
-    const auto forget = [] {
-        AppSettings().remove(QStringLiteral("MainWindow/windowState"));
-        AppSettings().remove(QStringLiteral("MainWindow/sidePanelTab"));
-    };
-    forget();
-    auto forgetAfter = qScopeGuard(forget);
-    {
-        MainWindow window;
-        window.show();
-        QVERIFY(QTest::qWaitForWindowExposed(&window));
-        auto *panel = window.findChild<SidePanel *>();
-        window.addDockWidget(Qt::RightDockWidgetArea, panel);
-        panel->show();
-        panel->tabs()->setCurrentIndex(1);
-        QTRY_VERIFY(panel->isVisible());
-        window.close();
-    }
-    MainWindow window;
-    window.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&window));
-    auto *panel = window.findChild<SidePanel *>();
-    QTRY_VERIFY(panel->isVisible());
-    QCOMPARE(window.dockWidgetArea(panel), Qt::RightDockWidgetArea);
-    QCOMPARE(panel->tabs()->currentIndex(), 1); // Saved
 }
 
 namespace

@@ -25,6 +25,8 @@
 #include <QTest>
 #include <QToolButton>
 
+#include <utility>
+
 using QInkDoc::Stroke;
 using Tool = Widget::Tool;
 
@@ -827,6 +829,7 @@ void TestPenButtons::holdOnASelectionThenDragMovesIt()
 namespace
 {
 
+// The checked choice in Tools › Pen Buttons › the button's menu.
 QString penButtonChoice(MainWindow &window, const QString &button)
 {
     auto menu = window.findChild<QMenu *>(QStringLiteral("penButtonsMenu"));

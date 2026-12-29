@@ -39,9 +39,11 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
-#include <atomic>
+
 #include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace SizeLimit = QInkDoc::SizeLimit;
 
