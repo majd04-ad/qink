@@ -70,7 +70,7 @@ private:
     QPointF m_last;
     QTimer m_holdTimer;
 
-    friend class TestInput; // which waits for the hold's timer
+    friend struct TestAccess; // tests wait for the hold's timer
 };
 
 #endif // LISTGESTURE_H

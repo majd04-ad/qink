@@ -180,7 +180,7 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     connect(&m_gestures, &PenGestures::quickMenuAsked, this, &Widget::quickmenu);
     connect(&m_gestures, &PenGestures::settled, this, &Widget::settled);
     connect(&m_touch, &TouchGestures::settled, this, &Widget::settled);
-    connect(PenProximity::watch(), &PenProximity::left, this, &Widget::penLeft);
+    connect(PenProximity::watch(), &PenProximity::left, &m_gestures, &PenGestures::penLeft);
     m_elapsed.start();
     for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
         connect(bar, &QScrollBar::valueChanged, this, &Widget::scrolled);
@@ -872,21 +872,6 @@ void Widget::showCursor(bool beside)
     setCursor(beside ? QCursor(Qt::ArrowCursor) : m_tools.cursor(currentTool()));
 }
 
-void Widget::penLeft()
-{
-    m_gestures.penLeft();
-}
-
-void Widget::lendTool(Tool tool)
-{
-    m_gestures.lendTool(tool);
-}
-
-void Widget::stopLendingTool()
-{
-    m_gestures.stopLendingTool();
-}
-
 void Widget::tabletEvent(QTabletEvent *event)
 {
     // The pen on the text being written is the editor's, until it lifts: left unhandled, the system
@@ -977,7 +962,7 @@ bool Widget::event(QEvent *p_event)
     switch (p_event->type()) {
     case QEvent::Hide: // no release may come any more: what is drawn is kept as it is
         stopGlide();
-        penLeft();
+        m_gestures.penLeft();
         m_gestures.end(); // the mouse's too
         emit hidden();
         break;

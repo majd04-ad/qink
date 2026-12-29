@@ -74,7 +74,7 @@ signals:
     void settled();
 
 private:
-    friend class TestInput; // which waits for the hold timer, and checks where the tool was last
+    friend struct TestAccess; // tests wait for the hold timer, and check where the tool was last
 
     // A press with no gesture going on: does what its button is mapped to, or starts a gesture.
     void handlePress(const PointerEvent &event, const ToolEvent &toolEvent);

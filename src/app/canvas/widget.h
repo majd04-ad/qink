@@ -355,11 +355,6 @@ protected:
 private:
     // The canvas as large as its pages now are, at a smaller zoom if that is too large for a widget.
     void fitCanvas();
-    // The pen left the screen: a gesture of its still under way ends.
-    void penLeft();
-    // A tool lent and given back, as a pen button does: for the tests.
-    void lendTool(Tool tool);
-    void stopLendingTool();
 
     // Zooms so that the page position under anchor, a position in the scroll area's view, stays
     // under it. A preview shows the pages already drawn, stretched, until settleZoom() draws them
@@ -445,7 +440,7 @@ private slots:
     | PRIVATE MEMBERS
     ------------------------------------------------------------------------------*/
 private:
-    friend class TestInput; // which checks that the overlay is ready, and what memory it takes
+    friend struct TestAccess; // tests check that the overlay is ready, and what memory it takes
 
     QInkDoc::Editor m_editor;
     PageRenderer m_renderer; // renders m_editor's document: declared after it

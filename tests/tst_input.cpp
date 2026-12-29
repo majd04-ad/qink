@@ -35,6 +35,7 @@
 #include "core/model/text.h"
 #include "dragevents.h"
 #include "lookcompare.h"
+#include "testaccess.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -797,15 +798,6 @@ private slots:
     void quickMenuChoosesTools();
     void quickMenuSwitchesPressure();
     void quickMenuChoosesColors();
-
-private:
-    // Whether a press's hold time is over: its timer fired, or the press stopped it. The tests wait
-    // for the timer rather than for a time of their own, as on macOS a test process, with no window
-    // on screen, has its timers fire late: CI saw them more than 100 ms behind.
-    static bool holdTimeOver(const QTimer &timer);
-    static bool holdTimeOver(const Widget *canvas);
-    static bool holdTimeOver(const ListGesture &gesture);
-    static bool holdTimeOver(PanelList *list);
 };
 
 namespace
@@ -816,30 +808,6 @@ const QStringList widthTexts = {"Very Fine", "Fine", "Medium", "Thick", "Very Th
 const QStringList patternTexts = {"solid line", "dash line", "dash dot line", "dot line"};
 const QStringList cursorTexts = {"Pencil Cursor", "Dot Cursor"};
 
-}
-
-bool TestInput::holdTimeOver(const QTimer &timer)
-{
-    return QTest::qWaitFor(
-        [&timer] {
-            return !timer.isActive();
-        },
-        10000);
-}
-
-bool TestInput::holdTimeOver(const Widget *canvas)
-{
-    return holdTimeOver(canvas->m_gestures.m_holdTimer);
-}
-
-bool TestInput::holdTimeOver(const ListGesture &gesture)
-{
-    return holdTimeOver(gesture.m_holdTimer);
-}
-
-bool TestInput::holdTimeOver(PanelList *list)
-{
-    return holdTimeOver(list->gesture());
 }
 
 void TestInput::initTestCase()
@@ -1117,7 +1085,7 @@ void TestInput::shapeLetGoOnAPageOutOfViewGoesOntoIt()
     const QInkDoc::PageLayout layout = w.canvas->pageLayout();
     w.scrollArea()->verticalScrollBar()->setValue(qRound(layout.toCanvas(QPointF(0.0, 0.0), 2).y()));
     QCoreApplication::processEvents();
-    QVERIFY(w.canvas->renderer().buffers().at(0).isNull());
+    QVERIFY(TestAccess::renderer(w.canvas).buffers().at(0).isNull());
     w.tablet(QEvent::TabletRelease, {200, 200}, 0.0);
     QCOMPARE(w.elements(0).size(), size_t(1));
 }
@@ -1275,12 +1243,13 @@ void TestInput::shapeOfNoSizeAddsNothing()
     // Both ends snap to the same point of the grid.
     w.canvas->toggleSnapToGrid();
     w.canvas->setCurrentTool(Tool::LINE);
-    const QPointF grid = w.canvas->pageLayout().toCanvas(w.canvas->pagePosToGrid({200, 200}), 0);
+    const QPointF grid = w.canvas->pageLayout().toCanvas(TestAccess::pagePosToGrid(w.canvas, {200, 200}), 0);
     w.tabletStroke({grid - QPointF(3, 3), grid + QPointF(3, 3)}, {1.0, 1.0});
     QCOMPARE(w.elements().size(), size_t(0));
     // A tap between two points of the grid, whose tremor goes from the one to the other.
     QPointF between = grid;
-    while (w.canvas->pagePosToGrid(w.canvas->pageLayout().toPage(between, 0)) == w.canvas->pagePosToGrid(w.canvas->pageLayout().toPage(grid, 0))) {
+    while (TestAccess::pagePosToGrid(w.canvas, w.canvas->pageLayout().toPage(between, 0))
+           == TestAccess::pagePosToGrid(w.canvas, w.canvas->pageLayout().toPage(grid, 0))) {
         between += QPointF(1, 0);
     }
     w.tabletStroke({between - QPointF(1, 0), between + QPointF(1, 0)}, {1.0, 1.0});
@@ -1378,14 +1347,14 @@ void TestInput::toolsWithAnOverlayGoDownWithoutAPause()
     if (zoomAfterPicking) {
         w.canvas->zoomTo(4.0);
     }
-    ToolOverlay &overlay = w.canvas->m_overlay;
+    ToolOverlay &overlay = TestAccess::overlay(w.canvas);
     // Its pixels' place in memory: another one's, or a copy's, are elsewhere while these are held.
     const auto pixels = [&overlay] {
         return overlay.pixmap().toImage().constBits();
     };
     const uchar *ready = pixels();
     QVERIFY(ready);
-    QCOMPARE(overlay.pixmap().size(), w.canvas->m_renderer.buffers().at(0).size());
+    QCOMPARE(overlay.pixmap().size(), TestAccess::renderer(w.canvas).buffers().at(0).size());
     const QPointF pos = w.canvas->pageLayout().toCanvas(QPointF(100.0, 100.0), 0);
     w.tablet(QEvent::TabletPress, pos);
     QCOMPARE(pixels(), ready);
@@ -1401,9 +1370,9 @@ void TestInput::overlayIsReadyWhileAToolThatUsesItIsChosen()
     // does not wait for it when it goes down. These tools share it, a pen-down keeps it, and it is
     // let go when another tool is chosen.
     Window w;
-    ToolOverlay &overlay = w.canvas->m_overlay;
+    ToolOverlay &overlay = TestAccess::overlay(w.canvas);
     const auto fitsPage = [&] {
-        const QPixmap &buffer = w.canvas->m_renderer.buffers().at(w.canvas->currentPage());
+        const QPixmap &buffer = TestAccess::renderer(w.canvas).buffers().at(w.canvas->currentPage());
         return !overlay.pixmap().isNull() && overlay.pixmap().size() == buffer.size() && overlay.pixmap().devicePixelRatio() == buffer.devicePixelRatio();
     };
     QVERIFY(overlay.pixmap().isNull());
@@ -1430,7 +1399,7 @@ void TestInput::overlayClearsOnlyThePartsDrawnOn()
     // long diagonal highlight would clear most of the page when the pen is lifted.
     Window w;
     w.canvas->setCurrentTool(Tool::HIGHLIGHTER);
-    ToolOverlay &overlay = w.canvas->m_overlay;
+    ToolOverlay &overlay = TestAccess::overlay(w.canvas);
     QPixmap &pixmap = overlay.pixmap();
     const qreal dpr = pixmap.devicePixelRatio();
     const auto colorAt = [&](QPointF pos) {
@@ -1478,7 +1447,7 @@ void TestInput::emptyOverlayTakesMemoryOnlyAsItIsDrawnOn()
     w.canvas->zoomTo(6.0); // 72 MB: glibc takes blocks of over 32 from the system, always
     const qint64 before = resident();
     QVERIFY(before > 0);
-    QPixmap made = w.canvas->m_renderer.emptyOverlay(0);
+    QPixmap made = TestAccess::renderer(w.canvas).emptyOverlay(0);
     const qint64 bytes = qint64(made.width()) * made.height() * 4;
     QVERIFY(bytes > 40'000'000);
     const qint64 taken = resident() - before;
@@ -2447,7 +2416,7 @@ void TestInput::holdAndLiftIsNoHold()
         } else if (how == u"zoomed") {
             w.canvas->zoomTo(2.0);
         } else if (how == u"the pen left") {
-            w.canvas->penLeft();
+            TestAccess::gestures(w.canvas).penLeft();
         }
         w.tablet(QEvent::TabletRelease, {300, 300}, 0.0);
     }
@@ -3819,7 +3788,7 @@ void TestInput::pressAndHoldLendsTheEraserWhereThePenIs()
     w.tablet(QEvent::TabletPress, pen, 0.5);
     QVERIFY(holdTimeOver(w.canvas));
     QCOMPARE(w.canvas->currentTool(), Tool::ERASER);
-    QCOMPARE(w.canvas->m_gestures.m_lastToolEvent.pos, pen);
+    QCOMPARE(TestAccess::lastToolPos(w.canvas), pen);
     w.tablet(QEvent::TabletRelease, pen, 0.0);
 }
 
@@ -3895,7 +3864,7 @@ void TestInput::otherToolsDoNotSnap()
     const QList<QPointF> path = alongTheTop(w, 6, 8);
     w.tablet(QEvent::TabletPress, path.at(0));
     w.tablet(QEvent::TabletMove, path.at(1));
-    QCOMPARE(w.canvas->m_gestures.m_lastToolEvent.pos, path.at(1));
+    QCOMPARE(TestAccess::lastToolPos(w.canvas), path.at(1));
     w.tablet(QEvent::TabletRelease, path.at(1), 0.0);
 }
 
@@ -5269,10 +5238,10 @@ void TestInput::statusBarFollowsTheCanvas()
     QCOMPARE(label("toolDetailStatus"), QStringLiteral("Medium · Pressure"));
     QVERIFY(colorShown());
     // A tool a pen button lends while it is held is not shown: the bar would flicker.
-    w.canvas->lendTool(Tool::ERASER);
+    TestAccess::gestures(w.canvas).lendTool(Tool::ERASER);
     QCOMPARE(label("toolStatus"), QStringLiteral("Pen"));
     QVERIFY(colorShown());
-    w.canvas->stopLendingTool();
+    TestAccess::gestures(w.canvas).stopLendingTool();
     QCOMPARE(label("toolStatus"), QStringLiteral("Pen"));
     w.action(QStringLiteral("Thick"))->trigger();
     QCOMPARE(label("toolDetailStatus"), QStringLiteral("Thick · Pressure"));
@@ -5374,7 +5343,7 @@ void TestInput::statusBarFitsANarrowWindow()
     w.action(QStringLiteral("dash dot line"))->trigger();
     w.action(QStringLiteral("Solid Fill"))->trigger();
     AppSettings().remove(QStringLiteral("shapeFill"));
-    w.canvas->setStatusText(QStringLiteral("selecting all intersecting strokes"));
+    TestAccess::setStatusText(w.canvas, QStringLiteral("selecting all intersecting strokes"));
     QCoreApplication::processEvents();
     QStatusBar *bar = w.window.statusBar();
     auto hint = bar->findChild<QLabel *>(QStringLiteral("hintStatus"));
@@ -5428,8 +5397,8 @@ void TestInput::statusBarKeepsUp()
     // A pen button lending a tool and giving it back changes nothing shown: the swatch is not
     // made again.
     const qint64 swatch = color->pixmap().cacheKey();
-    w.canvas->lendTool(Tool::ERASER);
-    w.canvas->stopLendingTool();
+    TestAccess::gestures(w.canvas).lendTool(Tool::ERASER);
+    TestAccess::gestures(w.canvas).stopLendingTool();
     QCOMPARE(color->pixmap().cacheKey(), swatch);
 
     // Each zoom step shows at once, before the pages are drawn sharp; also where the page fits in
@@ -5625,7 +5594,7 @@ void TestInput::shapesButtonShowsTheShapeUsedLast()
     QCOMPARE(w.canvas->currentTool(), Tool::ELLIPSE);
     QCOMPARE(w.checkedTool(), QStringLiteral("Ellipse"));
     // A shape a pen button lends is not chosen: the button keeps showing the one chosen.
-    w.canvas->lendTool(Tool::AXES);
+    TestAccess::gestures(w.canvas).lendTool(Tool::AXES);
     QCOMPARE(button->defaultAction(), ellipse);
 }
 

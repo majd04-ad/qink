@@ -30,8 +30,8 @@ classes use, the zoom, its state and the painting. The gesture classes tell what
 happened by signals, which the canvas passes on under the names it had.
 
 The canvas keeps its public functions, such as `currentTool()`, as short ones, so
-that the main window need not know of the three classes. `lendTool()` and
-`stopLendingTool()` are kept only for the tests that call them.
+that the main window need not know of the three classes. What only the tests need
+of it they reach through `TestAccess` (`tests/testaccess.h`), its friend.
 
 ## Consequences
 
