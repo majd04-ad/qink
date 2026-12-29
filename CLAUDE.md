@@ -47,7 +47,7 @@ What each file does is told by the comment at the top of its header. What the fi
 - `docs/QInkDoc.html` is made from `docs/QInkDoc.md` by `docs/make_doc.sh` and compiled into the app. `docs/line-based-file-format.md` is a draft that was never built. How a release is made: `docs/releasing.md`.
 - The AppStream metainfo names `docs/screenshots/notes-small.png` by its commit, and gets each new version in its releases.
 - An ADR that changes an older one is named in the older one's Status line.
-- Tests run on the `offscreen` platform through `ctest`; `tst_commands`, `tst_input` and `tst_drawing` run again at other display scales (`tst_commands_scaled125` and so on). `tests/*.h` holds the shared helpers (dialogs answered, writes that fail, no memory, drag events): look there before writing one.
+- Tests run on the `offscreen` platform through `ctest`; those of the canvas and the windows (`QINK_SCALED_TESTS` in `tests/CMakeLists.txt`) and `tst_drawing` run again at other display scales (`tst_pen_scaled125` and so on). Each `tst_*.cpp` is about one subject, told at its top. `tests/*.h` holds the shared helpers (windows and canvases to test with, dialogs answered, writes that fail, no memory, drag events): look there before writing one. What only tests need of a class's private parts goes through `tests/testaccess.h`.
 - `NOTICE.txt` says whose work QInk and its packages contain, under which licences; it goes with every copy.
 
 ---
