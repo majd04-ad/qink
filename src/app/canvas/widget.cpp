@@ -6,23 +6,16 @@
 #include "app/penpresets.h"
 #include "core/editing/commands.h"
 #include "core/logging.h"
-#include "core/model/image.h"
 
 #include <QAbstractScrollArea>
 #include <QApplication>
 #include <QCursor>
-#include <QFile>
-#include <QFileInfo>
-#include <QImage>
-#include <QImageReader>
-#include <QMimeData>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPixmap>
 #include <QScrollBar>
 #include <QTimer>
 #include <QTouchEvent>
-#include <QUrl>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -167,6 +160,8 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     connect(&m_clipboard, &CanvasClipboard::changed, this, &Widget::clipboardChanged);
     connect(&m_clipboard, &CanvasClipboard::pictureUnreadable, this, &Widget::pictureUnreadable);
     connect(&m_clipboard, &CanvasClipboard::pictureMadeSmaller, this, &Widget::pictureMadeSmaller);
+    connect(&m_drops, &PictureDrops::pictureUnreadable, this, &Widget::pictureUnreadable);
+    connect(&m_drops, &PictureDrops::pictureMadeSmaller, this, &Widget::pictureMadeSmaller);
     connect(PenProximity::watch(), &PenProximity::left, &m_gestures, &PenGestures::penLeft);
     m_elapsed.start();
     for (QScrollBar *bar : {m_horizontalBar, m_verticalBar}) {
@@ -1743,35 +1738,12 @@ void Widget::rotateSelection(qreal angle)
 
 void Widget::dragEnterEvent(QDragEnterEvent *event)
 {
-    qCDebug(lcUi) << "Drag entered with formats" << event->mimeData()->formats();
-    if (m_currentState == State::TEXTING) {
-        return; // as for a paste
-    }
-    if (event->mimeData()->hasImage()) {
-        event->acceptProposedAction();
-    }
-    if (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1) {
-        QString filename = event->mimeData()->urls().at(0).toLocalFile();
-        QFileInfo fileInfo(filename);
-        auto supportedImageFormats = QImageReader::supportedImageFormats();
-        auto suffix = fileInfo.suffix();
-        bool imageFormatSupported = false;
-        for (auto imageFormat : supportedImageFormats) {
-            if (suffix.compare(imageFormat, Qt::CaseInsensitive) == 0) {
-                imageFormatSupported = true;
-            }
-        }
-        if (imageFormatSupported) {
-            qCDebug(lcUi) << "Dragged file" << filename << "is a supported image";
-            event->acceptProposedAction();
-        }
-    }
+    m_drops.enter(event);
 }
 
 void Widget::dragMoveEvent(QDragMoveEvent *event)
 {
-    // Beside the pages nothing can be dropped.
-    event->setAccepted(canvasRect().contains(event->position().toPoint()));
+    m_drops.move(event);
 }
 
 void Widget::dragLeaveEvent(QDragLeaveEvent *event)
@@ -1779,90 +1751,7 @@ void Widget::dragLeaveEvent(QDragLeaveEvent *event)
     Q_UNUSED(event)
 }
 
-// The picture of a drop, lying at the page's origin: its one file, or the picture itself where there
-// is no file or it is none; std::nullopt if it cannot be read.
-static std::optional<QInkDoc::Image> droppedPicture(const QMimeData &data, std::optional<QSize> &madeSmallerFrom)
-{
-    constexpr qint64 LargestFile = qint64(512) << 20; // no picture of a size a document holds needs more
-    using Loaded = QInkDoc::Image::Loaded;
-    QInkDoc::Image image(QPointF(0, 0));
-    if (data.hasUrls() && data.urls().size() == 1) {
-        QFile file(data.urls().at(0).toLocalFile());
-        if (file.size() <= LargestFile && file.open(QIODevice::ReadOnly)) {
-            const QByteArray content = file.readAll();
-            const Loaded loaded = image.loadDropped(content); // a photo keeps its data, and is shown upright
-            if (loaded == Loaded::MadeSmaller) {
-                file.seek(0);
-                madeSmallerFrom = QImageReader(&file).size();
-            }
-            if (loaded != Loaded::No) {
-                return image;
-            }
-        }
-    }
-    const QImage pixels = data.hasImage() ? qvariant_cast<QImage>(data.imageData()) : QImage();
-    if (pixels.isNull()) {
-        return std::nullopt;
-    }
-    image.m_image = QInkDoc::Image::fitted(pixels);
-    if (!QInkDoc::Image::fits(pixels.size())) {
-        madeSmallerFrom = pixels.size();
-    }
-    return image;
-}
-
 void Widget::dropEvent(QDropEvent *event)
 {
-    qCDebug(lcUi) << "Drop with formats" << event->mimeData()->formats();
-    if (m_currentState == State::TEXTING) {
-        return;
-    }
-    if (event->mimeData()->hasImage() || (event->mimeData()->hasUrls() && event->mimeData()->urls().size() == 1)) {
-        // Read before anything changes: what is no picture leaves all as it is.
-        std::optional<QSize> madeSmallerFrom;
-        const std::optional<QInkDoc::Image> dropped = droppedPicture(*event->mimeData(), madeSmallerFrom);
-        if (!dropped) {
-            const QList<QUrl> urls = event->mimeData()->urls();
-            emit pictureUnreadable(urls.size() == 1 ? urls.first().fileName() : QString());
-            return;
-        }
-        m_gestures.end();
-        letGoSelection();
-
-        const QPoint mousePos = fromEvent(event->position()).toPoint();
-        auto pageNum = pageLayout().pageAt(mousePos.y());
-        const QPointF pagePos = pageLayout().toPage(mousePos, pageNum);
-
-        // add image as selection
-        QInkDoc::Selection tmpSelection;
-        tmpSelection.appendElement(dropped->clone());
-        tmpSelection.setPageNum(pageNum);
-
-        // At half its size, with its middle where it was dropped.
-        constexpr qreal Scale = 0.5;
-        const QSizeF size = dropped->boundingRect().size() * Scale; // upright, as it is shown
-        QPointF topLeft = pagePos - QPointF(size.width(), size.height()) / 2.0;
-        if (m_snapToGrid) {
-            topLeft = pagePosToGrid(topLeft);
-        }
-
-        tmpSelection.transform(QTransform::fromScale(Scale, Scale) * QTransform::fromTranslate(topLeft.x(), topLeft.y()), pageNum);
-        const QInkDoc::Page &page = m_editor.document().pages.at(pageNum);
-        const QPointF back = tmpSelection.offsetOntoPage(QSizeF(page.width(), page.height()));
-        tmpSelection.transform(QTransform::fromTranslate(back.x(), back.y()), pageNum);
-
-        tmpSelection.finalize();
-
-        m_editor.undoStack().beginMacro("Drop image");
-        PasteCommand *pasteCommand = new PasteCommand(&m_editor, tmpSelection);
-        m_editor.undoStack().push(pasteCommand);
-        m_editor.undoStack().endMacro();
-
-        updateCanvas();
-
-        event->acceptProposedAction();
-        if (madeSmallerFrom) {
-            emit pictureMadeSmaller(*madeSmallerFrom, dropped->m_image.size());
-        }
-    }
+    m_drops.drop(event, fromEvent(event->position()));
 }

@@ -24,6 +24,7 @@
 #include "app/canvas/pagerenderer.h"
 #include "app/canvas/pdfrenderqueue.h"
 #include "app/canvas/pengestures.h"
+#include "app/canvas/picturedrops.h"
 #include "app/canvas/ruler.h"
 #include "app/canvas/rulercontroller.h"
 #include "app/canvas/tools/canvastool.h"
@@ -495,6 +496,7 @@ private:
     PenGestures m_gestures{*this, m_tools, m_ruler, m_scroller, m_input}; // after all it works with
     TouchGestures m_touch{*this, m_tools, m_ruler, m_scroller, m_input, m_gestures};
     CanvasClipboard m_clipboard{*this, m_gestures};
+    PictureDrops m_drops{*this, m_gestures};
 };
 
 #endif // WIDGET_H

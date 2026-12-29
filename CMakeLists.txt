@@ -207,6 +207,8 @@ add_library(QInkApp STATIC
     src/app/canvas/pengestures.cpp
     src/app/canvas/pengestures.h
     src/app/canvas/pagerenderer.h
+    src/app/canvas/picturedrops.cpp
+    src/app/canvas/picturedrops.h
     src/app/canvas/tools/canvastool.h
     src/app/canvas/tools/canvastools.cpp
     src/app/canvas/tools/canvastools.h
