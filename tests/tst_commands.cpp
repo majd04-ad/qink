@@ -46,6 +46,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 #include <cmath>
 #include <tuple>
@@ -118,6 +119,11 @@ private Q_SLOTS:
     void droppedPhotoLiesUpright();
     void droppedPictureSnapsToTheGrid();
     void dropOfNoPictureChangesNothing();
+    void pictureBesideThePagesIsRefused();
+    void pasteMovesByTheGrid_data();
+    void pasteMovesByTheGrid();
+    void clipboardTellsWhatHappensInOrder_data();
+    void clipboardTellsWhatHappensInOrder();
     void tooLargePictureIsMadeSmallerAndSaysSo();
 };
 
@@ -1539,6 +1545,181 @@ void TestCommands::pageSettingsUnchangedAreNoUndoStep()
     QCOMPARE(editor.undoStack().count(), steps);
     settings(true); // the other page's are another size's
     QCOMPARE(editor.undoStack().count(), steps + 1);
+}
+
+// Over the desk beside a page a picture cannot be dropped, over the page it can.
+void TestCommands::pictureBesideThePagesIsRefused()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(0.5);
+    const QRect pages = canvas.widget->canvasRect();
+    QVERIFY(pages.left() > 10); // desk is in view
+    QImage picture(20, 20, QImage::Format_RGB32);
+    picture.fill(Qt::red);
+    QMimeData mimeData;
+    mimeData.setImageData(picture);
+    const auto enter = dragEnter(onWidget(*canvas.widget, QPointF(100, 100)), &mimeData);
+    QApplication::sendEvent(canvas.widget, enter.get());
+    QVERIFY(enter->isAccepted());
+    const auto taken = [&canvas, &mimeData](QPointF canvasPos) {
+        const auto move = dragEnter<QDragMoveEvent>(onWidget(*canvas.widget, canvasPos), &mimeData);
+        QApplication::sendEvent(canvas.widget, move.get());
+        return move->isAccepted();
+    };
+    QVERIFY(taken(QPointF(100, 100)));
+    QVERIFY(!taken(QPointF(-5, 100)));
+    QVERIFY(taken(QPointF(5, 100)));
+    QVERIFY(!taken(QPointF(pages.width() + 5, 100)));
+}
+
+void TestCommands::pasteMovesByTheGrid_data()
+{
+    QTest::addColumn<bool>("atAPlace");
+    QTest::newRow("in the middle of the view") << false;
+    QTest::newRow("at a place") << true;
+}
+
+// With snap to grid, what is pasted moves from where it was copied by whole grid cells, to the
+// nearest to where it lies without: strokes copied off the grid stay as far off it.
+void TestCommands::pasteMovesByTheGrid()
+{
+    QFETCH(bool, atAPlace);
+    const auto pasted = [atAPlace](bool snap) {
+        Canvas canvas{QString()};
+        canvas.widget->zoomTo(1.0);
+        if (snap) {
+            canvas.widget->toggleSnapToGrid();
+        }
+        const QInkDoc::Selection elements = savedStroke(Qt::red); // from 0, 0
+        if (atAPlace) {
+            canvas.widget->pasteSelectionAt(elements, QPointF(303, 208));
+        } else {
+            QGuiApplication::clipboard()->clear();
+            Widget::clipboard() = elements;
+            canvas.widget->paste();
+        }
+        canvas.widget->letGoSelection();
+        return canvas.page().elements().empty() ? QPointF() : canvas.stroke(0, 0)->points.first();
+    };
+    const QPointF free = pasted(false);
+    const QPointF snapped = pasted(true);
+    QVERIFY(!free.isNull());
+
+    constexpr qreal Grid = 5.0 * 72.0 / 25.4;
+    const QPointF nearest(std::round(free.x() / Grid) * Grid, std::round(free.y() / Grid) * Grid);
+    QVERIFY(QLineF(free, nearest).length() > 0.5); // or the test shows nothing
+    QVERIFY2(QLineF(snapped, nearest).length() < 0.01, qPrintable(QStringLiteral("%1, %2 grid cells").arg(snapped.x() / Grid).arg(snapped.y() / Grid)));
+}
+
+void TestCommands::clipboardTellsWhatHappensInOrder_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<QString>("told");
+    QTest::newRow("copy") << "copy" << "system 1 selected, clipboard 1 selected";
+    QTest::newRow("cut") << "cut" << "state idle 1, undo step 1, system 1, clipboard 1";
+    QTest::newRow("copy a page") << "copy page" << "state idle 0, undo step 0, state idle 0, system 0, clipboard 0";
+    QTest::newRow("paste") << "paste" << "state idle 1, state selected 1 selected, undo step 1 selected";
+    QTest::newRow("paste a page") << "paste page" << "state idle 0, undo step 0, state idle 0, undo step 0";
+    QTest::newRow("paste a text") << "paste text" << "state idle 0, state selected 0 selected, undo step 0 selected";
+    QTest::newRow("paste a large picture") << "paste picture"
+                                           << "state idle 0, state selected 0 selected, undo step 0 selected, smaller 70000x10 to 65500x9 0 selected";
+    QTest::newRow("paste at a place") << "paste at" << "state idle 0, state selected 0 selected, undo step 0 selected";
+    QTest::newRow("drop a large picture")
+        << "drop" << "state idle 0, undo step 0, state idle 0, state selected 0 selected, undo step 0 selected, smaller 70000x10 to 65500x9 0 selected";
+    QTest::newRow("drop no picture") << "drop nothing" << "unreadable holiday.png 0 selected";
+}
+
+// What the canvas, its undo stack and the clipboards tell, in order, and what others see as they are
+// told: how many elements this QInk's clipboard holds, and whether a selection is shown.
+void TestCommands::clipboardTellsWhatHappensInOrder()
+{
+    QFETCH(QString, action);
+    QFETCH(QString, told);
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.page().appendElement(strokeAt(10, 10));
+    canvas.page().appendElement(strokeAt(200, 200));
+    QImage large(70000, 10, QImage::Format_RGB32);
+    large.fill(Qt::red);
+    QTemporaryDir folder;
+    QMimeData dragged;
+
+    Widget::clipboard() = QInkDoc::Selection();
+    QClipboard *system = QGuiApplication::clipboard();
+    if (action == u"paste page") {
+        canvas.widget->copyPage(0);
+    } else if (action == u"paste") {
+        canvas.widget->copyElements(savedStroke(Qt::red));
+    } else if (action == u"paste text") {
+        system->setText(QStringLiteral("text"));
+    } else if (action == u"paste picture") {
+        system->setImage(large);
+    } else if (action == u"drop") {
+        dragged.setImageData(large);
+    } else if (action == u"drop nothing") {
+        QFile file(folder.filePath(QStringLiteral("holiday.png")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("not a picture");
+        dragged.setUrls({QUrl::fromLocalFile(file.fileName())});
+    }
+    canvas.select(QRectF(0, 0, 100, 100));
+    QCOMPARE(canvas.widget->currentState(), State::SELECTED);
+    // The enter of a drag comes before what is listened to; a drop goes to where the drag is.
+    const QPointF place(300, 300);
+    if (action.startsWith(u"drop")) {
+        const auto enter = dragEnter(onWidget(*canvas.widget, place), &dragged);
+        QApplication::sendEvent(canvas.widget, enter.get());
+        QVERIFY(enter->isAccepted());
+    }
+
+    QStringList seen;
+    const auto note = [&canvas, &seen](const QString &what) {
+        const auto held = Widget::clipboard().elements().size();
+        const bool shown = canvas.widget->editor().isSelectionShown();
+        seen << QStringLiteral("%1 %2%3").arg(what).arg(held).arg(shown ? QStringLiteral(" selected") : QString());
+    };
+    const QObject listening;
+    connect(canvas.widget, &Widget::clipboardChanged, &listening, [&note] {
+        note(QStringLiteral("clipboard"));
+    });
+    connect(system, &QClipboard::dataChanged, &listening, [&note] {
+        note(QStringLiteral("system"));
+    });
+    connect(canvas.widget, &Widget::stateChanged, &listening, [&note, &canvas] {
+        note(canvas.widget->currentState() == State::SELECTED ? QStringLiteral("state selected") : QStringLiteral("state idle"));
+    });
+    connect(&canvas.stack(), &QUndoStack::indexChanged, &listening, [&note] {
+        note(QStringLiteral("undo step"));
+    });
+    connect(canvas.widget, &Widget::pictureUnreadable, &listening, [&note](const QString &name) {
+        note(QStringLiteral("unreadable ") + name);
+    });
+    connect(canvas.widget, &Widget::pictureMadeSmaller, &listening, [&note](QSize from, QSize to) {
+        note(QStringLiteral("smaller %1x%2 to %3x%4").arg(from.width()).arg(from.height()).arg(to.width()).arg(to.height()));
+    });
+
+    if (action == u"copy") {
+        canvas.widget->copy();
+    } else if (action == u"cut") {
+        canvas.widget->cut();
+    } else if (action == u"copy page") {
+        canvas.widget->copyPage(0);
+    } else if (action == u"paste") {
+        canvas.widget->paste();
+    } else if (action == u"paste page") {
+        canvas.widget->pastePage(1);
+    } else if (action == u"paste text") {
+        canvas.widget->pasteText();
+    } else if (action == u"paste picture") {
+        canvas.widget->pasteImage();
+    } else if (action == u"paste at") {
+        canvas.widget->pasteSelectionAt(savedStroke(Qt::red), place);
+    } else {
+        QDropEvent drop(onWidget(*canvas.widget, place), Qt::CopyAction, &dragged, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas.widget, &drop);
+    }
+    QCOMPARE(seen.join(QStringLiteral(", ")), told);
+    system->clear();
 }
 
 QTEST_MAIN(TestCommands)
