@@ -54,7 +54,9 @@ private Q_SLOTS:
     void savedTabShowsItemsNewestFirst();
     void savedItemCopiedPastes();
     void savedItemDeletedAfterAsking();
+    void savedItemGoneMeanwhileIsNotAskedAbout();
     void saveToSidePanelKeepsAndShows();
+    void nothingSelectedIsNotKept();
     void sidePanelNeverFloats();
     void savedThumbnailsWaitWhileTheCanvasIsBusy();
     void savedItemDroppedWhileWritingTextLands();
@@ -514,6 +516,34 @@ void TestSidePanel::savedItemDeletedAfterAsking()
     answering = answer(QMessageBox::Yes);
     w.choose("Delete…");
     QCOMPARE(w.store.snippets().size(), 0);
+}
+
+// Deleted by another QInk, or another window, while its menu shows.
+void TestSidePanel::savedItemGoneMeanwhileIsNotAskedAbout()
+{
+    SavedWindow w;
+    const QString id = *w.store.add(savedStroke(Qt::red));
+    QTRY_VERIFY(!w.list->itemAt(w.list->itemRect(0).center()).isEmpty());
+    const auto answering = answerModals({}); // a question fails the test
+    w.openMenu(0);
+    w.store.remove(id);
+    w.choose("Delete…");
+    QCOMPARE(w.store.snippets().size(), 0);
+}
+
+void TestSidePanel::nothingSelectedIsNotKept()
+{
+    QTemporaryDir dir;
+    SnippetStore store(dir.path());
+    MainWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *panel = window.findChild<SidePanel *>();
+    panel->hide();
+    window.saveToSidePanel();
+    QCOMPARE(store.snippets().size(), 0);
+    QVERIFY(window.statusBar()->currentMessage().isEmpty()); // nothing failed
+    QVERIFY(!panel->isVisible());
 }
 
 void TestSidePanel::saveToSidePanelKeepsAndShows()

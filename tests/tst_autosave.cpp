@@ -545,6 +545,9 @@ void TestAutosave::failedWriteShowsOnce()
     QTRY_COMPARE(failed.size(), 1);
     QTRY_COMPARE(told, QStringList{QStringLiteral("noRecoveryCopy")});
     QVERIFY(sign->isVisible());
+    QCOMPARE(sign->text(), QStringLiteral("No recovery copy"));
+    QVERIFY(!sign->toolTip().isEmpty()); // why
+    QCOMPARE(sign->toolTip(), failed.first().first().toString());
     w.draw(200);
     QTRY_COMPARE(failed.size(), 2);
     QTest::qWait(50);

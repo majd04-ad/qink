@@ -80,6 +80,8 @@ private Q_SLOTS:
     void pageHeldAtTheEdgeKeepsScrolling();
     void penDragsASavedItemOntoThePage();
     void heldFingerDragsASavedItem();
+    void savedItemsPictureFollowsThePen();
+    void savedItemsPictureFitsTheWindow();
     void savedItemDroppedOutsideTheViewDoesNothing();
     void savedItemDroppedOnTheDeskLandsOnTheNearestPage();
     void selectionDraggedOntoSavedIsKept();
@@ -94,12 +96,15 @@ private Q_SLOTS:
     void selectionTouchingThePanelOnPagesMoves();
     void selectionDraggedOutWithTheDockClosedGoesBack();
     void selectionDroppedOnTheSavedTabIsKept();
+    void selectionDraggedOutAgainShowsItsPicture();
+    void selectionsPictureFitsTheWindow();
     void sweepingOverTheSavedTabDoesNotSwitch();
     void selectionDraggedOutGoesBackExactly();
     void dragOfASelectionIsShownThenDone_data();
     void dragOfASelectionIsShownThenDone();
     void selectionLetGoKeepsNoPicture();
     void pageMenuActsOnThatPage();
+    void pageGoneMeanwhileIsLeftAlone();
     void panelListIgnoresEraserAndFingersNearThePen();
     void shortcutDuringAGestureKeepsTheInk_data();
     void shortcutDuringAGestureKeepsTheInk();
@@ -963,6 +968,48 @@ void TestDragging::heldFingerDragsASavedItem()
     QVERIFY(!w.window.findChild<DragPicture *>()->isVisible());
 }
 
+void TestDragging::savedItemsPictureFollowsThePen()
+{
+    SavedDragWindow w;
+    const auto *picture = w.window.findChild<DragPicture *>();
+    sendTablet(w.list, QEvent::TabletPress, w.item());
+    for (const QPointF by : {QPointF(30, 0), QPointF(60, 40), QPointF(150, 90)}) {
+        sendTablet(w.list, QEvent::TabletMove, w.item() + by);
+        QVERIFY(picture->isVisible());
+        const QPointF middle(picture->mapToGlobal(picture->rect().center()));
+        QVERIFY(QLineF(middle, w.list->mapToGlobal(w.item() + by)).length() <= 2);
+    }
+    sendTablet(w.list, QEvent::TabletRelease, w.item());
+    QVERIFY(!picture->isVisible());
+}
+
+// Drawn as large as it lands, but no larger than the window.
+void TestDragging::savedItemsPictureFitsTheWindow()
+{
+    SavedDragWindow w;
+    const auto *picture = w.window.findChild<DragPicture *>();
+    sendTablet(w.list, QEvent::TabletPress, w.item());
+    sendTablet(w.list, QEvent::TabletMove, w.item() + QPointF(30, 0));
+    QVERIFY(qAbs(picture->width() - w.itemSize.width()) <= 1); // the zoom is 1
+    sendTablet(w.list, QEvent::TabletRelease, w.item());
+
+    Stroke stroke;
+    stroke.points = QPolygonF({QPointF(0, 0), QPointF(3000, 200)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    QInkDoc::Selection large;
+    large.appendElement(stroke.clone());
+    large.finalize();
+    const QString id = *w.store.add(large);
+    QTRY_COMPARE(w.list->itemAt(w.item()), id); // the newest is first
+    sendTablet(w.list, QEvent::TabletPress, w.item());
+    sendTablet(w.list, QEvent::TabletMove, w.item() + QPointF(30, 0));
+    QVERIFY(picture->isVisible());
+    QVERIFY(qAbs(picture->width() - w.window.width()) <= 1);
+    QVERIFY(picture->height() < w.window.height());
+    sendTablet(w.list, QEvent::TabletRelease, w.item());
+}
+
 void TestDragging::savedItemDroppedOutsideTheViewDoesNothing()
 {
     SavedDragWindow w;
@@ -1303,6 +1350,50 @@ void TestDragging::selectionDroppedOnTheSavedTabIsKept()
     w.tablet(QEvent::TabletRelease, overTab);
     QCOMPARE(w.store.snippets().size(), 1);
     QCOMPARE(w.canvas->editor().selection().boundingRect(), w.box);
+    // Let go is no rest: the tab does not show later.
+    QTest::qWait(MainWindow::TabSwitchMilliseconds * 3 / 2);
+    QCOMPARE(w.panel->tabs()->currentIndex(), 0);
+}
+
+void TestDragging::selectionDraggedOutAgainShowsItsPicture()
+{
+    KeepWindow w(1);
+    const auto *picture = w.window.findChild<DragPicture *>();
+    for (int kept = 1; kept <= 2; ++kept) {
+        w.grab();
+        w.tablet(QEvent::TabletMove, w.overList());
+        QVERIFY(picture->isVisible());
+        w.tablet(QEvent::TabletRelease, w.overList());
+        QVERIFY(!picture->isVisible());
+        QCOMPARE(w.store.snippets().size(), kept);
+    }
+}
+
+// Drawn as large as it is on the page, but no larger than the window.
+void TestDragging::selectionsPictureFitsTheWindow()
+{
+    KeepWindow w(1);
+    const auto *picture = w.window.findChild<DragPicture *>();
+    w.grab();
+    w.tablet(QEvent::TabletMove, w.overList());
+    QVERIFY(qAbs(picture->width() - w.box.width()) <= 2); // the zoom is 1
+    w.tablet(QEvent::TabletRelease, w.overList());
+
+    w.canvas->editor().releaseSelection();
+    w.canvas->zoomTo(3.0);
+    Stroke stroke;
+    stroke.points = QPolygonF({QPointF(10, 200), QPointF(580, 220)});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    QInkDoc::Selection wide;
+    wide.appendElement(stroke.clone());
+    wide.finalize();
+    w.canvas->editor().paste(wide, 0, QPointF());
+    w.grab();
+    w.tablet(QEvent::TabletMove, w.overList());
+    QVERIFY(picture->isVisible());
+    QVERIFY(qAbs(picture->width() - w.window.width()) <= 1);
+    w.tablet(QEvent::TabletRelease, w.overList());
 }
 
 // Moving on over the tab's name is no rest: it does not switch.
@@ -1420,6 +1511,19 @@ void TestDragging::pageMenuActsOnThatPage()
     }});
     w.choose("Page Settings…");
     QCOMPARE(shownSize, QSizeF(104, 60));
+}
+
+// Removed while its menu shows, as by a shortcut.
+void TestDragging::pageGoneMeanwhileIsLeftAlone()
+{
+    PagesWindow w(4);
+    sendMouse(w.list, QEvent::MouseButtonPress, w.centre(3), Qt::RightButton);
+    sendMouse(w.list, QEvent::MouseButtonRelease, w.centre(3), Qt::RightButton);
+    QTRY_VERIFY(w.menu());
+    const auto answering = answerModals({}); // a dialog fails the test
+    w.canvas->removePageAt(3);
+    w.choose("Page Settings…");
+    QCOMPARE(w.order(), QList<int>({0, 1, 2}));
 }
 
 void TestDragging::dragOfASelectionIsShownThenDone_data()

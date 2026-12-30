@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QHash>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPlainTextEdit>
@@ -121,6 +122,9 @@ private Q_SLOTS:
     void fillIsOneChoiceForEveryWindow();
     void editActionsFollowTheSelection();
     void statusBarFollowsTheCanvas();
+    void statusBarPartsAreInOrder();
+    void swatchShowsThePensColor();
+    void windowShownAnewShowsTheHint();
     void textBeingTypedIsUnsaved();
     void statusBarFitsANarrowWindow_data();
     void statusBarFitsANarrowWindow();
@@ -557,6 +561,47 @@ void TestToolbars::statusBarFollowsTheCanvas()
     w.canvas->zoomTo(2.0 * RealSize::zoomFor(w.window.screen()));
     QTRY_COMPARE(label("pageStatus"), page(1, 1));
     QVERIFY(label("pageStatus").endsWith(QStringLiteral(" · 200%")));
+}
+
+void TestToolbars::statusBarPartsAreInOrder()
+{
+    // Left to right: the hint; the tool, its colour and its details; the page; whether it is saved.
+    Window w;
+    w.window.resize(1000, 800);
+    TestAccess::setStatusText(w.canvas, QStringLiteral("hint"));
+    QStatusBar *bar = w.window.statusBar();
+    // Shown as if copies failed: the sign is hidden otherwise.
+    bar->findChild<QLabel *>(QStringLiteral("copyStatus"))->show();
+    QCoreApplication::processEvents();
+    bar->layout()->activate();
+    int right = -1;
+    for (const char *name : {"hintStatus", "toolStatus", "colorStatus", "toolDetailStatus", "pageStatus", "copyStatus", "savedStatus"}) {
+        const auto *part = bar->findChild<QLabel *>(QLatin1String(name));
+        QVERIFY2(part && part->isVisible() && part->x() > right, name);
+        right = part->geometry().right();
+    }
+}
+
+void TestToolbars::swatchShowsThePensColor()
+{
+    Window w;
+    const auto *swatch = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("colorStatus"));
+    for (const QColor color : {QColor(Qt::red), QColor(Qt::blue)}) {
+        w.window.setPenColor(color);
+        QCOMPARE(swatch->pixmap().toImage().pixelColor(8, 8), color);
+    }
+}
+
+void TestToolbars::windowShownAnewShowsTheHint()
+{
+    // Also a hint the canvas set while the window did not hear of it.
+    Window w;
+    {
+        const QSignalBlocker unheard(w.canvas);
+        TestAccess::setStatusText(w.canvas, QStringLiteral("hint"));
+    }
+    w.window.updateGUI();
+    QCOMPARE(w.window.statusBar()->findChild<QLabel *>(QStringLiteral("hintStatus"))->text(), QStringLiteral("hint"));
 }
 
 void TestToolbars::textBeingTypedIsUnsaved()

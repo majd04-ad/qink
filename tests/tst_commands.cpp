@@ -102,6 +102,7 @@ private Q_SLOTS:
     void pageSettingsKeepsASizeItRounds();
     void pageSettingsColoursTakeTheKeyboard();
     void pageSettingsApplyToAllPages();
+    void pageSettingsFinishTheText();
     void pageSettingsDialogOffersXournalsPapers();
     void pageSettingsLineColourFollowsThePageColour();
     void pageSettingsKeepCanvasInPlace();
@@ -784,6 +785,27 @@ void TestCommands::pageSettingsApplyToAllPages()
     QCOMPARE(document.pages.at(0).background(), QInkDoc::PageBackground());
     QCOMPARE(document.pages.at(1).background(), graph);
     QCOMPARE(document.pages.at(2).background(), QInkDoc::PageBackground());
+}
+
+// Text being written goes on the page before Page Settings asks, so that its undo step comes first.
+void TestCommands::pageSettingsFinishTheText()
+{
+    MainWindow window;
+    auto widget = window.findChild<Widget *>();
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    widget->setCurrentTool(Widget::Tool::TEXT);
+    QTest::mouseClick(widget, Qt::LeftButton, {}, onWidget(*widget, QPointF(120, 120)).toPoint());
+    QCOMPARE(widget->currentState(), Widget::State::TEXTING);
+    widget->findChild<QPlainTextEdit *>()->insertPlainText(QStringLiteral("Hello"));
+    Widget::State whileAsking = Widget::State::TEXTING;
+    const auto answering = answerModals({[&](QWidget *modal) {
+        whileAsking = widget->currentState();
+        closeModal(modal);
+    }});
+    window.pageSettings();
+    QVERIFY(whileAsking != Widget::State::TEXTING);
+    QCOMPARE(widget->editor().document().pages.at(0).elements().size(), size_t(1));
 }
 
 // Page Settings offers Xournal++'s papers, by its names, with the spacing and line colour of the
