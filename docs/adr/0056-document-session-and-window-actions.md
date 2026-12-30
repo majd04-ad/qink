@@ -1,6 +1,7 @@
 # 56. The document's file work and the actions out of the main window
 
-- Status: Accepted
+- Status: Accepted; the side panel and the status bar have left the window too, with
+  ADR 0059
 - Date: 2026-12-28
 
 ## Context
