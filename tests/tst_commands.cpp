@@ -40,8 +40,10 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPageSize>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSet>
 #include <QTemporaryDir>
@@ -124,6 +126,13 @@ private Q_SLOTS:
     void pasteMovesByTheGrid();
     void clipboardTellsWhatHappensInOrder_data();
     void clipboardTellsWhatHappensInOrder();
+    void systemClipboardGetsAPictureTwiceAsFine_data();
+    void systemClipboardGetsAPictureTwiceAsFine();
+    void nothingToCopyOrCutLeavesTheClipboards();
+    void pasteWaitsForTextEditing();
+    void pasteAtAPlaceFinishesTheText();
+    void pagePastesOnlyWithinTheDocument();
+    void pictureLandsWhereTheViewIsOnceTheSelectionIsLetGo();
     void tooLargePictureIsMadeSmallerAndSaysSo();
 };
 
@@ -1617,12 +1626,13 @@ void TestCommands::clipboardTellsWhatHappensInOrder_data()
     QTest::addColumn<QString>("told");
     QTest::newRow("copy") << "copy" << "system 1 selected, clipboard 1 selected";
     QTest::newRow("cut") << "cut" << "state idle 1, undo step 1, system 1, clipboard 1";
-    QTest::newRow("copy a page") << "copy page" << "state idle 0, undo step 0, state idle 0, system 0, clipboard 0";
+    QTest::newRow("copy a page") << "copy page" << "state idle 1, undo step 1, state idle 1, system 1, clipboard 0";
     QTest::newRow("paste") << "paste" << "state idle 1, state selected 1 selected, undo step 1 selected";
     QTest::newRow("paste a page") << "paste page" << "state idle 0, undo step 0, state idle 0, undo step 0";
     QTest::newRow("paste a text") << "paste text" << "state idle 0, state selected 0 selected, undo step 0 selected";
     QTest::newRow("paste a large picture") << "paste picture"
                                            << "state idle 0, state selected 0 selected, undo step 0 selected, smaller 70000x10 to 65500x9 0 selected";
+    QTest::newRow("paste no picture") << "paste nothing" << "unreadable  0 selected";
     QTest::newRow("paste at a place") << "paste at" << "state idle 0, state selected 0 selected, undo step 0 selected";
     QTest::newRow("drop a large picture")
         << "drop" << "state idle 0, undo step 0, state idle 0, state selected 0 selected, undo step 0 selected, smaller 70000x10 to 65500x9 0 selected";
@@ -1646,7 +1656,17 @@ void TestCommands::clipboardTellsWhatHappensInOrder()
 
     Widget::clipboard() = QInkDoc::Selection();
     QClipboard *system = QGuiApplication::clipboard();
-    if (action == u"paste page") {
+    const auto emptied = qScopeGuard([system] {
+        system->clear();
+        Widget::clipboard() = QInkDoc::Selection();
+    });
+    if (action == u"copy page") {
+        Widget::clipboard() = savedStroke(Qt::red); // which the page takes the place of
+    } else if (action == u"paste nothing") {
+        auto *data = new QMimeData;
+        data->setImageData(QImage());
+        system->setMimeData(data);
+    } else if (action == u"paste page") {
         canvas.widget->copyPage(0);
     } else if (action == u"paste") {
         canvas.widget->copyElements(savedStroke(Qt::red));
@@ -1710,16 +1730,154 @@ void TestCommands::clipboardTellsWhatHappensInOrder()
         canvas.widget->pastePage(1);
     } else if (action == u"paste text") {
         canvas.widget->pasteText();
-    } else if (action == u"paste picture") {
+    } else if (action == u"paste picture" || action == u"paste nothing") {
         canvas.widget->pasteImage();
     } else if (action == u"paste at") {
         canvas.widget->pasteSelectionAt(savedStroke(Qt::red), place);
     } else {
         QDropEvent drop(onWidget(*canvas.widget, place), Qt::CopyAction, &dragged, Qt::LeftButton, Qt::NoModifier);
+        drop.ignore();
         QApplication::sendEvent(canvas.widget, &drop);
+        QCOMPARE(drop.isAccepted(), action == u"drop");
     }
     QCOMPARE(seen.join(QStringLiteral(", ")), told);
-    system->clear();
+}
+
+void TestCommands::systemClipboardGetsAPictureTwiceAsFine_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::newRow("copy") << "copy";
+    QTest::newRow("cut") << "cut";
+    QTest::newRow("a saved drawing") << "elements";
+}
+
+// Other applications get a picture twice as fine as the selection is seen; one of a saved drawing,
+// which was never seen, as at 100 %.
+void TestCommands::systemClipboardGetsAPictureTwiceAsFine()
+{
+    QFETCH(QString, action);
+    const auto emptied = qScopeGuard([] {
+        QGuiApplication::clipboard()->clear();
+        Widget::clipboard() = QInkDoc::Selection();
+    });
+    Canvas canvas{QString()};
+    canvas.page().appendElement(strokeAt(10, 10));
+    canvas.widget->zoomTo(3.0);
+    canvas.select(QRectF(0, 0, 100, 100));
+    const QInkDoc::Selection selected = canvas.widget->editor().selection();
+    QVERIFY(!selected.buffer().isNull());
+    const QInkDoc::Selection saved = savedStroke(Qt::red);
+    if (action == u"copy") {
+        canvas.widget->copy();
+    } else if (action == u"cut") {
+        canvas.widget->cut();
+    } else {
+        canvas.widget->copyElements(saved);
+    }
+    const QImage expected = action == u"elements" ? saved.picture(2.0, Qt::white) : selected.picture(6.0, Qt::white);
+    QCOMPARE(QGuiApplication::clipboard()->image().size(), expected.size());
+    QVERIFY(Widget::clipboard().buffer().isNull()); // drawn again when pasted
+}
+
+void TestCommands::nothingToCopyOrCutLeavesTheClipboards()
+{
+    const auto emptied = qScopeGuard([] {
+        QGuiApplication::clipboard()->clear();
+        Widget::clipboard() = QInkDoc::Selection();
+    });
+    Canvas canvas{QString()};
+    Widget::clipboard() = savedStroke(Qt::red);
+    QGuiApplication::clipboard()->setText(QStringLiteral("other"));
+    canvas.widget->copy(); // nothing is selected
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("other"));
+    QCOMPARE(Widget::clipboard().elements().size(), size_t(1));
+
+    canvas.select(QRectF(0, 0, 100, 100)); // of an empty page
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+    canvas.widget->cut();
+    QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("other"));
+}
+
+// Paste does nothing to the page while a text is being written: there it is the text's.
+void TestCommands::pasteWaitsForTextEditing()
+{
+    const auto emptied = qScopeGuard([] {
+        Widget::clipboard() = QInkDoc::Selection();
+    });
+    Canvas canvas{QString()};
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    canvas.pen(QEvent::MouseButtonPress, {100, 100});
+    canvas.pen(QEvent::MouseButtonRelease, {100, 100});
+    QCOMPARE(canvas.widget->currentState(), State::TEXTING);
+    QGuiApplication::clipboard()->clear();
+    Widget::clipboard() = savedStroke(Qt::red);
+    const int steps = canvas.stack().count();
+    canvas.widget->paste();
+    QCOMPARE(canvas.widget->currentState(), State::TEXTING);
+    QCOMPARE(canvas.stack().count(), steps);
+}
+
+// A drawing from the Saved list dropped while a text is being written: the text is on its page first.
+void TestCommands::pasteAtAPlaceFinishesTheText()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.widget->setCurrentTool(Widget::Tool::TEXT);
+    canvas.pen(QEvent::MouseButtonPress, {100, 100});
+    canvas.pen(QEvent::MouseButtonRelease, {100, 100});
+    auto *edit = canvas.area.findChild<QPlainTextEdit *>();
+    QVERIFY(edit);
+    edit->insertPlainText(QStringLiteral("note"));
+    canvas.widget->pasteSelectionAt(savedStroke(Qt::red), QPointF(300, 300));
+    QCOMPARE(canvas.widget->currentState(), State::SELECTED);
+    QCOMPARE(canvas.page().elements().size(), size_t(1));
+    const auto *text = dynamic_cast<const QInkDoc::Text *>(canvas.page().elements().front().get());
+    QVERIFY(text);
+    QCOMPARE(text->m_text, QStringLiteral("note"));
+}
+
+void TestCommands::pagePastesOnlyWithinTheDocument()
+{
+    const auto emptied = qScopeGuard([] {
+        QGuiApplication::clipboard()->clear();
+    });
+    Canvas canvas{QString()};
+    canvas.widget->copyPage(0);
+    const int steps = canvas.stack().count();
+    canvas.widget->pastePage(2); // a document of one page
+    QCOMPARE(canvas.document().pages.size(), size_t(1));
+    QCOMPARE(canvas.stack().count(), steps);
+    canvas.widget->pastePage(1);
+    QCOMPARE(canvas.document().pages.size(), size_t(2));
+}
+
+// Letting go of the selection tells others, who may scroll the view: the picture lands under the
+// pointer all the same. Where that is, is rounded to a whole pixel of the canvas.
+void TestCommands::pictureLandsWhereTheViewIsOnceTheSelectionIsLetGo()
+{
+    const auto dropped = [](qreal beside, int scrolledBy) {
+        Canvas canvas{QString()};
+        canvas.widget->zoomTo(1.0);
+        canvas.page().appendElement(strokeAt(10, 10));
+        canvas.select(QRectF(0, 0, 100, 100));
+        QImage picture(80, 40, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QMimeData mimeData;
+        mimeData.setImageData(picture);
+        const QPointF place = onWidget(*canvas.widget, QPointF(300, 300)) + QPointF(beside, 0);
+        const auto enter = dragEnter(place, &mimeData);
+        QApplication::sendEvent(canvas.widget, enter.get());
+        const QObject listening;
+        connect(canvas.widget, &Widget::stateChanged, &listening, [&canvas, scrolledBy] {
+            canvas.area.verticalScrollBar()->setValue(scrolledBy);
+        });
+        QDropEvent drop(place, Qt::CopyAction, &mimeData, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas.widget, &drop);
+        return canvas.widget->editor().selection().boundingRect().center();
+    };
+    const QPointF still = dropped(0.0, 0);
+    QCOMPARE(dropped(0.0, 50) - still, QPointF(0, 50));
+    QCOMPARE(dropped(0.3, 0), still);
 }
 
 QTEST_MAIN(TestCommands)
