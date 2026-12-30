@@ -42,7 +42,6 @@
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/recoverydialog.h"
-#include "app/ui/statustext.h"
 #include "app/ui/windowactions.h"
 #include "core/editing/commands.h"
 #include "core/formats/pdfreader.h"
@@ -128,31 +127,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     loadMyGeometry();
     setCentralWidget(m_scrollArea);
 
-    m_statusStatus.setObjectName(QStringLiteral("hintStatus"));
-    m_toolStatus.setObjectName(QStringLiteral("toolStatus"));
-    m_colorStatus.setObjectName(QStringLiteral("colorStatus"));
-    m_toolDetailStatus.setObjectName(QStringLiteral("toolDetailStatus"));
-    m_pageStatus.setObjectName(QStringLiteral("pageStatus"));
-    m_savedStatus.setObjectName(QStringLiteral("savedStatus"));
-    m_savedStatus.reserveFor({tr("Saved"), tr("Unsaved"), tr("New")});
-    const auto gap = [] {
-        auto space = new QWidget();
-        space->setFixedWidth(10);
-        return space;
-    };
-    statusBar()->addPermanentWidget(&m_statusStatus);
-    statusBar()->addPermanentWidget(gap());
-    statusBar()->addPermanentWidget(&m_toolStatus);
-    statusBar()->addPermanentWidget(&m_colorStatus);
-    statusBar()->addPermanentWidget(&m_toolDetailStatus);
-    statusBar()->addPermanentWidget(gap());
-    statusBar()->addPermanentWidget(&m_pageStatus);
-    statusBar()->addPermanentWidget(gap());
-    m_copyStatus.setObjectName(QStringLiteral("copyStatus"));
-    m_copyStatus.setText(tr("No recovery copy"));
-    m_copyStatus.hide();
-    statusBar()->addPermanentWidget(&m_copyStatus);
-    statusBar()->addPermanentWidget(&m_savedStatus);
+    m_status.addTo(*statusBar());
 
     connectCanvas();
     // What another QInk copies can be pasted here too.
@@ -183,7 +158,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     });
     // A failed copy is told by a sign in the status bar for as long as copies fail.
     connect(m_session, &DocumentSession::copyFailed, this, [this](const QString &message) {
-        m_copyStatus.setToolTip(message);
+        m_status.setCopyFailure(message);
         updateSavedStatus();
     });
     connect(m_session, &DocumentSession::copyWritten, this, &MainWindow::updateSavedStatus);
@@ -199,7 +174,7 @@ void MainWindow::connectCanvas()
     connect(m_mainWidget, &Widget::penChanged, this, &MainWindow::updatePenActions);
     connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::updateEditActions);
     connect(m_mainWidget, &Widget::clipboardChanged, this, &MainWindow::updateEditActions);
-    connect(m_mainWidget, &Widget::statusTextChanged, &m_statusStatus, &QLabel::setText);
+    connect(m_mainWidget, &Widget::statusTextChanged, &m_status, &StatusDisplay::showHint);
     // Said once the drop is over: until then the program dragged from waits.
     connect(m_mainWidget, &Widget::pictureUnreadable, this, &MainWindow::showPictureUnreadable, Qt::QueuedConnection);
     connect(m_mainWidget, &Widget::pictureMadeSmaller, this, &MainWindow::showPictureMadeSmaller, Qt::QueuedConnection);
@@ -667,11 +642,7 @@ void MainWindow::updatePageStatus()
 
     const QInkDoc::Page &page = m_mainWidget->editor().document().pages.at(pageNum);
     m_pageList->setCurrentPage(pageNum);
-    m_pageStatus.setText(tr("Page %1 / %2 · %3 · %4%")
-                             .arg(pageNum + 1)
-                             .arg(Npages)
-                             .arg(StatusText::paperName(QSizeF(page.width(), page.height())))
-                             .arg(qRound(m_mainWidget->zoom() / m_realSizeZoom * 100)));
+    m_status.showPage(pageNum, Npages, page, m_mainWidget->zoom() / m_realSizeZoom);
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -750,7 +721,7 @@ void MainWindow::updateGUI()
     updateEditActions();
 
     m_actions->updateViewActions();
-    m_statusStatus.setText(m_mainWidget->statusText());
+    m_status.showHint(m_mainWidget->statusText());
 
     verticalScrolling();
     setTitle();
@@ -776,34 +747,24 @@ void MainWindow::updateEditActions()
 void MainWindow::updateToolStatus()
 {
     const Widget::Tool tool = m_mainWidget->chosenTool();
-    const PenStyle pen = m_mainWidget->penStyle();
     const QAction *action = toolAction(tool);
-    m_toolStatus.setText(action ? action->text() : QString());
-    if (pen.color != m_colorShown || m_colorStatus.pixmap().isNull()) {
-        QPixmap swatch(16, 16);
-        swatch.fill(pen.color);
-        m_colorStatus.setPixmap(swatch);
-        m_colorShown = pen.color;
-    }
-    m_colorStatus.setVisible(StatusText::usesColor(tool));
-    m_toolDetailStatus.setText(StatusText::toolDetails(tool, pen, m_mainWidget->pressureEnabled()));
+    m_status.showTool(action ? action->text() : QString(), tool, m_mainWidget->penStyle(), m_mainWidget->pressureEnabled());
 }
 
 void MainWindow::updateSavedStatus()
 {
     const bool unsaved = m_session->hasUnsavedWork();
     setWindowModified(unsaved);
-    m_copyStatus.setVisible(m_session->copiesFail() && unsaved);
     // Saved where it has a file; an untitled document with nothing to keep is new.
+    StatusDisplay::Saved saved = StatusDisplay::Saved::Saved;
     if (m_session->isSaving()) {
-        m_savedStatus.setText(tr("Saving…"));
+        saved = StatusDisplay::Saved::Saving;
     } else if (unsaved) {
-        m_savedStatus.setText(tr("Unsaved"));
+        saved = StatusDisplay::Saved::Unsaved;
     } else if (m_mainWidget->editor().document().docName().isEmpty()) {
-        m_savedStatus.setText(tr("New"));
-    } else {
-        m_savedStatus.setText(tr("Saved"));
+        saved = StatusDisplay::Saved::New;
     }
+    m_status.showSaved(saved, m_session->copiesFail() && unsaved);
 }
 
 void MainWindow::rotate()

@@ -5,7 +5,6 @@
 #define MAINWINDOW_H
 
 #include <QDialog>
-#include <QLabel>
 #include <QMainWindow>
 #include <QPointer>
 #include <QScrollArea>
@@ -19,7 +18,7 @@
 #include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
 #include "app/ui/documentsession.h"
-#include "app/ui/statuslabel.h"
+#include "app/ui/statusdisplay.h"
 #include "app/ui/windowactions.h"
 #include "core/formats/recovery.h"
 #include "core/formats/xopp.h"
@@ -211,17 +210,7 @@ private:
     void showPictureUnreadable(const QString &name);
     void showPictureMadeSmaller(QSize from, QSize to);
 
-    // The status bar, left to right: the canvas's hint; the tool, its colour and what changes how
-    // it draws; the page in view, its paper and the zoom; and whether the document is saved, before
-    // which a sign shows while its recovery copy fails.
-    QLabel m_statusStatus;
-    StatusLabel m_toolStatus;
-    QLabel m_colorStatus;
-    QColor m_colorShown; // in m_colorStatus: made again only when it changes
-    StatusLabel m_toolDetailStatus;
-    StatusLabel m_pageStatus{StatusLabel::Width::Widest};
-    QLabel m_copyStatus;
-    StatusLabel m_savedStatus;
+    StatusDisplay m_status;
     void updateToolStatus();
     // In the status bar and by the title's mark.
     void updateSavedStatus();

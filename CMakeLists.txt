@@ -283,6 +283,8 @@ add_library(QInkApp STATIC
     src/app/ui/plaintext.h
     src/app/ui/recoverydialog.cpp
     src/app/ui/recoverydialog.h
+    src/app/ui/statusdisplay.cpp
+    src/app/ui/statusdisplay.h
     src/app/ui/statuslabel.cpp
     src/app/ui/statuslabel.h
     src/app/canvas/realsize.cpp
