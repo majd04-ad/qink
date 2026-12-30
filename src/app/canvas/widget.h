@@ -495,7 +495,7 @@ private:
     CanvasTools m_tools{*this, this}; // after the overlay they draw on
     PenGestures m_gestures{*this, m_tools, m_ruler, m_scroller, m_input}; // after all it works with
     TouchGestures m_touch{*this, m_tools, m_ruler, m_scroller, m_input, m_gestures};
-    CanvasClipboard m_clipboard{*this, m_gestures};
+    CanvasClipboard m_clipboard{*this, m_gestures}; // these two end gestures: after them too
     PictureDrops m_drops{*this, m_gestures};
 };
 

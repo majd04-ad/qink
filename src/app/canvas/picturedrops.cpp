@@ -99,7 +99,7 @@ void PictureDrops::move(QDragMoveEvent *event)
     event->setAccepted(m_canvas.canvasRect().contains(event->position().toPoint()));
 }
 
-void PictureDrops::drop(QDropEvent *event, QPointF canvasPos)
+void PictureDrops::drop(QDropEvent *event)
 {
     qCDebug(lcUi) << "Drop with formats" << event->mimeData()->formats();
     if (m_canvas.currentState() == CanvasState::TEXTING) {
@@ -117,7 +117,7 @@ void PictureDrops::drop(QDropEvent *event, QPointF canvasPos)
         m_gestures.end();
         m_canvas.letGoSelection();
 
-        const QPoint mousePos = canvasPos.toPoint();
+        const QPoint mousePos = m_canvas.fromView(event->position()).toPoint(); // the canvas lies where the view does
         auto pageNum = m_canvas.pageLayout().pageAt(mousePos.y());
         const QPointF pagePos = m_canvas.pageLayout().toPage(mousePos, pageNum);
 

@@ -8,7 +8,6 @@
 #include "core/logging.h"
 
 #include <QAbstractScrollArea>
-#include <QApplication>
 #include <QCursor>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
@@ -1753,5 +1752,5 @@ void Widget::dragLeaveEvent(QDragLeaveEvent *event)
 
 void Widget::dropEvent(QDropEvent *event)
 {
-    m_drops.drop(event, fromEvent(event->position()));
+    m_drops.drop(event);
 }

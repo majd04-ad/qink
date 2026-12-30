@@ -6,7 +6,6 @@
 #define PICTUREDROPS_H
 
 #include <QObject>
-#include <QPointF>
 #include <QSize>
 #include <QString>
 
@@ -25,11 +24,12 @@ class PictureDrops : public QObject
 public:
     PictureDrops(Widget &canvas, PenGestures &gestures);
 
-    // The canvas's events of a drag. One is accepted if what is dragged can be dropped there.
+    // The canvas's events of a drag. It is accepted as it enters if what is dragged may be a picture,
     void enter(QDragEnterEvent *event);
+    // and as it moves where it is over the pages.
     void move(QDragMoveEvent *event);
-    // Adds the picture at a canvas position, as the selection.
-    void drop(QDropEvent *event, QPointF canvasPos);
+    // Adds the picture where it is dropped, as the selection.
+    void drop(QDropEvent *event);
 
 signals:
     // The picture dropped was not added, as it cannot be read (name: its file's, if any); or it was,

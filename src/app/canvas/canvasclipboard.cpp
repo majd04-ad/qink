@@ -10,7 +10,6 @@
 #include "core/formats/xmltext.h"
 #include "core/model/image.h"
 
-#include <QAbstractScrollArea>
 #include <QApplication>
 #include <QClipboard>
 #include <QImage>
@@ -123,7 +122,7 @@ void CanvasClipboard::pasteSelection(const QInkDoc::Selection &elements)
     m_gestures.end(); // a shortcut pressed while drawing: its end would hide what is pasted
     // Centered in the view, on the page in its middle.
     const size_t pageNum = m_canvas.currentPage();
-    const QWidget *view = m_canvas.scrollArea()->viewport();
+    const QWidget *view = m_canvas.parentWidget();
     const QPointF viewCenter = m_canvas.fromView(QPointF(view->width() / 2, view->height() / 2));
     QPointF offset = m_canvas.pageLayout().toPage(viewCenter, pageNum) - elements.boundingRect().center();
     if (m_canvas.snappingToGrid()) {
