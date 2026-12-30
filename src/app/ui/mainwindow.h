@@ -8,16 +8,12 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QScrollArea>
-#include <QTimer>
 #include <QToolButton>
 
 #include "app/canvas/widget.h"
-#include "app/panels/dragpicture.h"
-#include "app/panels/pagelist.h"
-#include "app/panels/savedlist.h"
-#include "app/panels/sidepanel.h"
 #include "app/panels/snippetstore.h"
 #include "app/ui/documentsession.h"
+#include "app/ui/panelcontroller.h"
 #include "app/ui/statusdisplay.h"
 #include "app/ui/windowactions.h"
 #include "core/formats/recovery.h"
@@ -32,9 +28,7 @@ class MainWindow : public QMainWindow
 public:
     using SaveWait = DocumentSession::SaveWait;
     // How long a dragged selection rests on the Saved tab before it shows, in milliseconds.
-    static constexpr int TabSwitchMilliseconds = 500;
-    // How long a message such as a failure to keep a drawing shows in the status bar.
-    static constexpr int StatusMessageMilliseconds = 5000;
+    static constexpr int TabSwitchMilliseconds = PanelController::TabSwitchMilliseconds;
 
     // Shows the drawings kept in store in its side panel.
     explicit MainWindow(SnippetStore &store = SnippetStore::shared(), QWidget *parent = nullptr);
@@ -153,23 +147,6 @@ private slots:
     void modified();
     void quickmenu(QPointF pos);
 
-    // Page Settings for that page.
-    void pageSettingsOf(size_t pageNum);
-    // The menu of a page in the side panel, at a position on the screen.
-    void showPageMenu(size_t pageNum, QPoint globalPos);
-    void showSavedMenu(const QString &id, QPoint globalPos);
-    // A saved drawing dragged from the Saved tab: its picture follows; let go over the view, it is
-    // pasted there.
-    void savedDragStarted(const QString &id, QPoint globalPos);
-    void savedDropped(const QString &id, QPoint globalPos);
-    // The selection dragged out of the view: its picture follows; resting on the Saved tab shows
-    // it; let go over the Saved list, it is kept.
-    void selectionDragMoved(QPoint globalPos, QRect seen);
-    void selectionDragEnded(QPoint globalPos, QRect seen);
-    void endSelectionDrag();
-    // Keeps the selection shown in the Saved tab; false, saying so, when it could not be written.
-    bool keepSelection();
-
     void updatePageActions();
 
     void saveMyState();
@@ -189,16 +166,7 @@ private:
     Widget *m_mainWidget;
     QPointer<QDialog> m_helpDialog; // the manual, while it is open
     QAbstractScrollArea *m_scrollArea;
-    SidePanel *m_sidePanel;
-    PageList *m_pageList;
-    SnippetStore &m_store;
-    SavedList *m_savedList;
-    QScrollArea *m_savedArea; // the Saved tab
-    DragPicture *m_dragPicture;
-    bool m_selectionDragged = false;
-    QTimer m_tabSwitchTimer; // runs while a dragged selection rests on the Saved tab
-    QPoint m_restPos; // where it rests, on the screen
-
+    PanelController *m_panel = nullptr;
     DocumentSession *m_session = nullptr;
     WindowActions *m_actions = nullptr;
     bool m_askedToQuit = false; // asked already whether it may close, which it may

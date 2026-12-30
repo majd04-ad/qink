@@ -11,15 +11,12 @@
 #include <QFileInfo>
 #include <QFontDialog>
 #include <QInputDialog>
-#include <QLineF>
 #include <QLocale>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QScreen>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QStatusBar>
-#include <QTabBar>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QVBoxLayout>
@@ -32,18 +29,17 @@
 #include "app/canvas/realsize.h"
 #include "app/canvas/widget.h"
 #include "app/input/tabletapplication.h"
-#include "app/panels/listgesture.h"
+#include "app/panels/sidepanel.h"
 #include "app/ui/autosave.h"
 #include "app/ui/documentsession.h"
 #include "app/ui/helpbrowser.h"
 #include "app/ui/mainwindow.h"
-#include "app/ui/pagesettingsdialog.h"
+#include "app/ui/panelcontroller.h"
 #include "app/ui/plaintext.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/recoverydialog.h"
 #include "app/ui/windowactions.h"
-#include "core/editing/commands.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/recovery.h"
 #include "core/logging.h"
@@ -85,7 +81,6 @@ protected:
 
 MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     : QMainWindow(parent)
-    , m_store(store)
 {
     m_scrollArea = new CanvasArea(this);
     m_mainWidget = new Widget(m_scrollArea);
@@ -93,34 +88,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     m_realSizeZoom = RealSize::zoomFor(screen());
     m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
 
-    // The side panel: hidden until opened, on the left unless the user moved it.
-    m_sidePanel = new SidePanel(this);
-    m_pageList = new PageList(m_mainWidget->editor());
-    m_sidePanel->addTab(m_pageList, tr("Pages"));
-    connect(m_pageList, &PageList::pageMenuRequested, this, &MainWindow::showPageMenu);
-    m_savedList = new SavedList(m_store);
-    m_savedArea = m_sidePanel->addTab(m_savedList, tr("Saved"));
-    connect(m_savedList, &SavedList::itemMenuRequested, this, &MainWindow::showSavedMenu);
-    // Both lists draw thumbnails only while the canvas is not busy.
-    for (PanelList *list : std::initializer_list<PanelList *>{m_pageList, m_savedList}) {
-        list->setCanvasBusy([this] {
-            return m_mainWidget->busy();
-        });
-    }
-    m_dragPicture = new DragPicture(this);
-    m_mainWidget->setDropArea(m_savedArea->viewport());
-    connect(m_savedList, &SavedList::itemDragStarted, this, &MainWindow::savedDragStarted);
-    connect(m_savedList, &SavedList::itemDragMoved, this, [this](QPoint globalPos) {
-        m_dragPicture->moveTo(mapFromGlobal(globalPos));
-    });
-    connect(m_savedList, &SavedList::itemDropped, this, &MainWindow::savedDropped);
-    connect(m_savedList, &SavedList::itemDragCancelled, m_dragPicture, &QWidget::hide);
-    m_tabSwitchTimer.setSingleShot(true);
-    m_tabSwitchTimer.setInterval(TabSwitchMilliseconds);
-    connect(&m_tabSwitchTimer, &QTimer::timeout, this, [this] {
-        m_sidePanel->tabs()->setCurrentWidget(m_savedArea);
-    });
-    addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
+    m_panel = new PanelController(*m_mainWidget, store, *this);
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
 
@@ -133,7 +101,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     // What another QInk copies can be pasted here too.
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &MainWindow::updateEditActions);
 
-    m_actions = new WindowActions(*this, *m_sidePanel);
+    m_actions = new WindowActions(*this, m_panel->sidePanel());
     connect(m_actions, &WindowActions::toolDetailsChanged, this, &MainWindow::updateToolStatus);
     m_actions->applyPenCursor(static_cast<Widget::Cursor>(AppSettings().value(QStringLiteral("cursorIcon")).toInt()));
     loadMyState(); // where the user left the toolbars
@@ -189,17 +157,7 @@ void MainWindow::connectCanvas()
         m_actions->showRulerShown(shown);
     });
 
-    connect(m_pageList, &PageList::pageClicked, m_mainWidget, &Widget::scrollDocumentToPageNum);
-    connect(m_pageList, &PageList::pageMoveRequested, m_mainWidget, &Widget::movePage);
-    // The lists of the side panel draw what waited for the canvas.
-    for (PanelList *list : std::initializer_list<PanelList *>{m_pageList, m_savedList}) {
-        for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::zoomSettled}) {
-            connect(m_mainWidget, signal, list, &PanelList::canvasSettled);
-        }
-    }
-    connect(m_mainWidget, &Widget::selectionDragMoved, this, &MainWindow::selectionDragMoved);
-    connect(m_mainWidget, &Widget::selectionDragEnded, this, &MainWindow::selectionDragEnded);
-    connect(m_mainWidget, &Widget::selectionDragCancelled, this, &MainWindow::endSelectionDrag);
+    m_panel->connectCanvas();
 
     connect(m_mainWidget, &Widget::zoomChanged, this, &MainWindow::updatePageStatus);
     connect(m_mainWidget, &Widget::unsavedTextChanged, this, &MainWindow::updateSavedStatus);
@@ -641,7 +599,7 @@ void MainWindow::updatePageStatus()
     size_t Npages = m_mainWidget->editor().document().pages.size();
 
     const QInkDoc::Page &page = m_mainWidget->editor().document().pages.at(pageNum);
-    m_pageList->setCurrentPage(pageNum);
+    m_panel->showCurrentPage(pageNum);
     m_status.showPage(pageNum, Npages, page, m_mainWidget->zoom() / m_realSizeZoom);
 }
 
@@ -903,218 +861,12 @@ bool MainWindow::snappingToGrid()
 
 void MainWindow::pageSettings()
 {
-    pageSettingsOf(m_mainWidget->currentPage());
-}
-
-void MainWindow::showPageMenu(size_t pageNum, QPoint globalPos)
-{
-    const size_t pageCount = m_mainWidget->editor().document().pages.size();
-    if (pageNum >= pageCount) {
-        return;
-    }
-    auto *menu = new QMenu(this);
-    menu->setObjectName(QStringLiteral("pageMenu"));
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    // Each acts on the page when chosen, unless the page is gone by then.
-    const auto add = [this, menu, pageNum](const QString &text, auto act) {
-        QAction *action = menu->addAction(text);
-        connect(action, &QAction::triggered, this, [this, pageNum, act] {
-            if (pageNum < m_mainWidget->editor().document().pages.size()) {
-                act(pageNum);
-            }
-        });
-        return action;
-    };
-    Widget *canvas = m_mainWidget;
-    add(tr("Add Page Before"), [canvas](size_t page) {
-        canvas->insertPageAt(page);
-    });
-    add(tr("Add Page After"), [canvas](size_t page) {
-        canvas->insertPageAt(page + 1);
-    });
-    add(tr("Duplicate"), [canvas](size_t page) {
-        canvas->duplicatePage(page);
-    });
-    add(tr("Delete"), [canvas](size_t page) {
-        canvas->removePageAt(page);
-    })->setEnabled(pageCount > 1);
-    menu->addSeparator();
-    add(tr("Copy Page"), [canvas](size_t page) {
-        canvas->copyPage(page);
-    });
-    const bool canPaste = Widget::clipboardHasPage();
-    add(tr("Paste Page Before"), [canvas](size_t page) {
-        canvas->pastePage(page);
-    })->setEnabled(canPaste);
-    add(tr("Paste Page After"), [canvas](size_t page) {
-        canvas->pastePage(page + 1);
-    })->setEnabled(canPaste);
-    menu->addSeparator();
-    add(tr("Page Settings…"), [this](size_t page) {
-        pageSettingsOf(page);
-    });
-    menu->popup(globalPos);
-}
-
-void MainWindow::showSavedMenu(const QString &id, QPoint globalPos)
-{
-    if (!m_store.find(id)) {
-        return;
-    }
-    auto *menu = new QMenu(this);
-    menu->setObjectName(QStringLiteral("savedMenu"));
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    // Each acts on the drawing when chosen, unless it is gone by then.
-    connect(menu->addAction(tr("Copy")), &QAction::triggered, this, [this, id] {
-        if (const Snippet *snippet = m_store.find(id)) {
-            m_mainWidget->copyElements(snippet->elements);
-        }
-    });
-    connect(menu->addAction(tr("Delete…")), &QAction::triggered, this, [this, id] {
-        if (!m_store.find(id)) {
-            return;
-        }
-        const auto answer = QMessageBox::question(this, tr("Delete Saved Drawing"), tr("Delete this saved drawing? This cannot be undone."));
-        if (answer == QMessageBox::Yes) {
-            m_store.remove(id);
-        }
-    });
-    menu->popup(globalPos);
-}
-
-void MainWindow::savedDragStarted(const QString &id, QPoint globalPos)
-{
-    const Snippet *snippet = m_store.find(id);
-    if (!snippet) {
-        return;
-    }
-    // As large as it lands on the page, but no larger than the window.
-    const QRectF box = SavedList::box(snippet->elements);
-    qreal zoom = m_mainWidget->zoom();
-    if (!box.isEmpty()) {
-        zoom = std::min({zoom, width() / box.width(), height() / box.height()});
-    }
-    m_dragPicture->showAt(SavedList::picture(snippet->elements, zoom, devicePixelRatioF()), mapFromGlobal(globalPos));
-}
-
-void MainWindow::savedDropped(const QString &id, QPoint globalPos)
-{
-    m_dragPicture->hide();
-    const Snippet *snippet = m_store.find(id);
-    QWidget *view = m_scrollArea->viewport();
-    if (snippet && view->rect().contains(view->mapFromGlobal(globalPos))) {
-        m_mainWidget->pasteSelectionAt(snippet->elements, m_mainWidget->fromGlobal(QPointF(globalPos)));
-    }
-}
-
-void MainWindow::selectionDragMoved(QPoint globalPos, QRect seen)
-{
-    // The picture stays where the selection is seen, its middle where the visible part's is.
-    const QRect inWindow = seen & QRect(mapToGlobal(QPoint()), size());
-    const QPoint pictureAt = mapFromGlobal(inWindow.isEmpty() ? globalPos : inWindow.center());
-    if (!m_selectionDragged) {
-        m_selectionDragged = true;
-        const QInkDoc::Selection &selection = m_mainWidget->editor().selection();
-        const QRectF box = SavedList::box(selection);
-        qreal zoom = m_mainWidget->zoom();
-        if (!box.isEmpty()) {
-            zoom = std::min({zoom, width() / box.width(), height() / box.height()});
-        }
-        m_dragPicture->showAt(SavedList::picture(selection, zoom, devicePixelRatioF()), pictureAt);
-    } else {
-        m_dragPicture->moveTo(pictureAt);
-    }
-    // Resting on the Saved tab shows it.
-    QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
-    const int savedTab = m_sidePanel->tabs()->indexOf(m_savedArea);
-    const bool overSavedTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == savedTab && tabBar->currentIndex() != savedTab;
-    // A rest: the time starts again when the pen moves on.
-    if (!overSavedTab) {
-        m_tabSwitchTimer.stop();
-    } else if (!m_tabSwitchTimer.isActive() || QLineF(m_restPos, globalPos).length() > ListGesture::SlopDistance) {
-        m_restPos = globalPos;
-        m_tabSwitchTimer.start();
-    }
-}
-
-void MainWindow::selectionDragEnded(QPoint globalPos, QRect seen)
-{
-    endSelectionDrag();
-    // Let go with the pen or the selection over the Saved list (as when it left the page), or the
-    // pen over the Saved tab's name.
-    QWidget *listView = m_savedArea->viewport();
-    QTabBar *tabBar = m_sidePanel->tabs()->tabBar();
-    const QRect listOnScreen(listView->mapToGlobal(QPoint()), listView->size());
-    const bool overList = m_savedList->isVisible() && (listOnScreen.contains(globalPos) || listOnScreen.intersects(seen));
-    const bool overTab = m_sidePanel->isVisible() && tabBar->tabAt(tabBar->mapFromGlobal(globalPos)) == m_sidePanel->tabs()->indexOf(m_savedArea);
-    if (overList || overTab) {
-        keepSelection();
-    }
-}
-
-void MainWindow::endSelectionDrag()
-{
-    m_selectionDragged = false;
-    m_tabSwitchTimer.stop();
-    m_dragPicture->hide();
-}
-
-bool MainWindow::keepSelection()
-{
-    if (!m_store.add(m_mainWidget->editor().selection())) {
-        statusBar()->showMessage(tr("Could not save the drawing"), StatusMessageMilliseconds);
-        return false;
-    }
-    return true;
+    m_panel->pageSettingsOf(m_mainWidget->currentPage());
 }
 
 void MainWindow::saveToSidePanel()
 {
-    if (m_mainWidget->currentState() != Widget::State::SELECTED || !keepSelection()) {
-        return;
-    }
-    m_sidePanel->show();
-    m_sidePanel->raise();
-    m_sidePanel->tabs()->setCurrentWidget(m_savedArea);
-}
-
-void MainWindow::pageSettingsOf(size_t pageNum)
-{
-    m_mainWidget->finishEditing();
-    qreal width = m_mainWidget->editor().document().pages[pageNum].width();
-    qreal height = m_mainWidget->editor().document().pages[pageNum].height();
-    const QInkDoc::Page &page = m_mainWidget->editor().document().pages[pageNum];
-    PageSettingsDialog pageDialog(QSizeF(width, height), page.backgroundColor(), page.background(), this);
-    pageDialog.setPdfPage(page.hasPdf());
-    pageDialog.setWindowModality(Qt::WindowModal);
-    if (pageDialog.exec() == QDialog::Accepted) {
-        if (pageDialog.currentPageSize.isValid()) {
-            qCDebug(lcUi) << "Page settings accepted: size" << pageDialog.currentPageSize << "background" << pageDialog.backgroundColor << "paper"
-                          << pageDialog.background().styleName() << pageDialog.background().configString() << "all pages" << pageDialog.applyToAllPages();
-            QInkDoc::Editor &editor = m_mainWidget->editor();
-            const auto changes = [&](size_t i) {
-                const QInkDoc::Page &other = editor.document().pages[i];
-                return (pageDialog.applyToAllPages() || i == pageNum) && !other.hasPdf() // which keeps the PDF's
-                    && !(QSizeF(other.width(), other.height()) == pageDialog.currentPageSize && other.backgroundColor() == pageDialog.backgroundColor
-                         && other.background() == pageDialog.background());
-            };
-            // All pages change in one undo step; none if OK changes nothing.
-            QList<size_t> changed;
-            for (size_t i = 0; i < editor.document().pages.size(); ++i) {
-                if (changes(i)) {
-                    changed.append(i);
-                }
-            }
-            if (!changed.isEmpty()) {
-                editor.undoStack().beginMacro(tr("Page Settings"));
-                for (const size_t i : changed) {
-                    editor.undoStack().push(
-                        new ChangePageSettingsCommand(&editor, i, pageDialog.currentPageSize, pageDialog.backgroundColor, pageDialog.background()));
-                }
-                editor.undoStack().endMacro();
-            }
-        }
-    }
+    m_panel->saveToSidePanel();
 }
 
 void MainWindow::saveMyState()
@@ -1122,7 +874,7 @@ void MainWindow::saveMyState()
     AppSettings settings;
     settings.beginGroup("MainWindow");
     settings.setValue("windowState", saveState());
-    settings.setValue("sidePanelTab", m_sidePanel->tabs()->currentIndex());
+    settings.setValue("sidePanelTab", m_panel->sidePanel().tabs()->currentIndex());
     settings.endGroup();
 }
 
@@ -1130,7 +882,7 @@ void MainWindow::loadMyState()
 {
     AppSettings settings;
     restoreState(settings.value("MainWindow/windowState").toByteArray());
-    m_sidePanel->tabs()->setCurrentIndex(settings.value("MainWindow/sidePanelTab", 0).toInt());
+    m_panel->sidePanel().tabs()->setCurrentIndex(settings.value("MainWindow/sidePanelTab", 0).toInt());
 }
 
 void MainWindow::saveMyGeometry()
