@@ -1,6 +1,6 @@
 # 57. Pointer input out of the canvas
 
-- Status: Accepted
+- Status: Accepted; copy, paste and drops have left the canvas too, with ADR 0058
 - Date: 2026-12-28
 
 ## Context
