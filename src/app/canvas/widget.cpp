@@ -25,14 +25,6 @@
 #include <optional>
 #include <utility>
 
-namespace
-{
-
-// What one step of zooming in or out, or one notch of the wheel, zooms by.
-constexpr qreal ZoomStep = 1.2;
-
-}
-
 Widget::Widget(QAbstractScrollArea *scrollArea)
     : m_renderer(m_editor.document())
     , m_scrollArea(scrollArea)
@@ -119,7 +111,7 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     });
     connect(&m_editor, &QInkDoc::Editor::selectionShown, this, [this](bool shown) {
         if (shown) {
-            m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+            m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         } else {
             m_editor.selection().dropBuffer(); // tens of megabytes, for nothing seen
         }
@@ -135,7 +127,6 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     m_pen.color = QInkDoc::black;
     m_pen.width = PenPresets::defaultWidth();
     m_pen.pattern = QInkDoc::solidLinePattern;
-    m_zoom = 1.0;
 
     m_snapToGrid = false;
     m_gridWidth = 14.1732;
@@ -144,16 +135,9 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
     connect(m_updateDirtyTimer, &QTimer::timeout, this, &Widget::updateAllDirtyBuffers);
     m_updateDirtyTimer->setInterval(15);
 
-    // Long enough for the next of a quick run of zoom steps, such as a held Ctrl and +, to come in.
-    m_zoomSettleTimer.setSingleShot(true);
-    m_zoomSettleTimer.setInterval(ZoomSettleMilliseconds);
-    connect(&m_zoomSettleTimer, &QTimer::timeout, this, [this] {
-        if (m_clock && now() - m_zoomStepAt < ZoomSettleMilliseconds) {
-            m_zoomSettleTimer.start(); // not yet by the tests' clock
-            return;
-        }
-        settleZoom();
-    });
+    connect(&m_zoom, &ViewZoom::changed, this, &Widget::zoomChanged);
+    connect(&m_zoom, &ViewZoom::settled, this, &Widget::drawSharp);
+    connect(&m_zoom, &ViewZoom::statusText, this, &Widget::setStatusText);
     connect(&m_gestures, &PenGestures::toolChanged, this, [this] {
         showCursor(m_cursorBeside);
         emit toolChanged();
@@ -261,7 +245,7 @@ void Widget::cloneFrom(const Widget &other)
     }
     m_renderer.copyBuffersFrom(other.m_renderer);
     m_editor.selection() = other.m_editor.selection();
-    m_zoom = other.m_zoom;
+    m_zoom.take(other.m_zoom.value());
     // At the zoom above. The state follows: SELECTED or IDLE, not what the other canvas is in the
     // middle of, such as writing text.
     m_editor.setSelectionShown(other.m_editor.isSelectionShown());
@@ -334,7 +318,7 @@ void Widget::requestPdfPages(size_t firstVisible, size_t lastVisible, size_t fir
 void Widget::pdfPictureReady(const QString &entryName, int pageIndex, QSize size)
 {
     // Not while zoom steps show stretched pages: they are drawn when it settles.
-    if (m_zoomSettleTimer.isActive()) {
+    if (m_zoom.isStepping()) {
         return;
     }
     Q_UNUSED(entryName)
@@ -346,7 +330,7 @@ void Widget::pdfPictureReady(const QString &entryName, int pageIndex, QSize size
 
 PageRenderer::Settings Widget::renderSettings() const
 {
-    return {m_zoom, devicePixelRatio()};
+    return {m_zoom.value(), devicePixelRatio()};
 }
 
 QString Widget::statusText() const
@@ -356,7 +340,7 @@ QString Widget::statusText() const
 
 qreal Widget::zoom() const
 {
-    return m_zoom;
+    return m_zoom.value();
 }
 
 void Widget::paintingOn(size_t pageNum)
@@ -369,7 +353,7 @@ void Widget::paintingOn(size_t pageNum)
 qreal Widget::paintZoom(size_t pageNum) const
 {
     const qreal zoom = m_renderer.bufferZoom(pageNum);
-    return zoom > 0.0 ? zoom : m_zoom;
+    return zoom > 0.0 ? zoom : m_zoom.value();
 }
 
 QInkDoc::Selection &Widget::clipboard()
@@ -414,7 +398,7 @@ QRect Widget::pageArea(size_t pageNum) const
 {
     const QInkDoc::PageLayout layout = pageLayout();
     const QInkDoc::Page &page = m_editor.document().pages.at(pageNum);
-    return QRectF(layout.pageLeft(pageNum), layout.pageTop(pageNum), page.pixelWidth(m_zoom, 1), page.pixelHeight(m_zoom, 1)).toAlignedRect();
+    return QRectF(layout.pageLeft(pageNum), layout.pageTop(pageNum), page.pixelWidth(m_zoom.value(), 1), page.pixelHeight(m_zoom.value(), 1)).toAlignedRect();
 }
 
 bool Widget::pageVisible(size_t buffNum) const
@@ -431,7 +415,7 @@ bool Widget::pageVisible(size_t buffNum) const
 
 void Widget::updateAllPageBuffers(bool force)
 {
-    if (m_zoomSettleTimer.isActive()) {
+    if (m_zoom.isStepping()) {
         return; // zoom steps show stretched pages: they are drawn once the zoom settles
     }
     if (force) {
@@ -452,9 +436,7 @@ void Widget::updateAllPageBuffers(bool force)
 void Widget::updateAllDirtyBuffers()
 {
     // Dirty regions are drawn into buffers of the canvas's zoom.
-    if (m_zoomSettleTimer.isActive()) {
-        settleZoom();
-    }
+    m_zoom.settleSteps();
     m_renderer.renderDirty(renderSettings());
     // Asked for again only if a page in view is not current: a region of another size not drawn,
     // or a page not yet drawn. Not at every eraser move or text tick otherwise.
@@ -510,7 +492,7 @@ void Widget::setPenColor(const QColor &color)
     m_pen.color = color;
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangeColorOfSelectionCommand(&m_editor, color));
-        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         updateCanvas();
     }
     emit penChanged();
@@ -526,7 +508,7 @@ void Widget::setPenWidth(qreal width)
     m_pen.width = width;
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangePenWidthOfSelectionCommand(&m_editor, width));
-        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         updateCanvas();
     }
     emit penChanged();
@@ -537,7 +519,7 @@ void Widget::setPenPattern(const QVector<qreal> &pattern)
     m_pen.pattern = pattern;
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangePatternOfSelectionCommand(&m_editor, pattern));
-        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         updateCanvas();
     }
     emit penChanged();
@@ -549,7 +531,7 @@ void Widget::setPenFont(const QFont &font)
     if (m_currentState == State::SELECTED) {
         m_editor.undoStack().push(new ChangeFontOfSelectionCommand(&m_editor, font));
         m_editor.selection().finalize();
-        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         updateCanvas();
     }
     emit penChanged();
@@ -626,6 +608,11 @@ void Widget::scrollGestureEnded()
 void Widget::setClockForTests(std::function<qint64()> clock)
 {
     m_clock = std::move(clock);
+}
+
+bool Widget::hasClockForTests() const
+{
+    return static_cast<bool>(m_clock);
 }
 
 qint64 Widget::now() const
@@ -759,7 +746,7 @@ void Widget::paintEvent(QPaintEvent *event)
     for (size_t i = 0; i < buffers.size(); ++i) {
         const QPixmap &buffer = buffers.at(i);
         const QInkDoc::Page &page = m_editor.document().pages.at(i);
-        const qreal pageHeight = page.pixelHeight(m_zoom, 1);
+        const qreal pageHeight = page.pixelHeight(m_zoom.value(), 1);
         // Only pages in the area repainted, or in the gaps beside them, where what a tool draws
         // at a page's edge may reach: a long document has thousands. The selection's page always,
         // as a selection may reach past it.
@@ -773,7 +760,7 @@ void Widget::paintEvent(QPaintEvent *event)
         painter.save();
         painter.translate(onDevicePixel(painter, QPointF(layout.pageLeft(i), pageTop)));
         const QRectF rectSource(0.0, 0.0, buffer.width(), buffer.height());
-        const QRectF rectTarget(0.0, 0.0, page.pixelWidth(m_zoom, dpr) / dpr, page.pixelHeight(m_zoom, dpr) / dpr);
+        const QRectF rectTarget(0.0, 0.0, page.pixelWidth(m_zoom.value(), dpr) / dpr, page.pixelHeight(m_zoom.value(), dpr) / dpr);
 
         if (buffer.width() == 0 || buffer.height() == 0) {
             // Not drawn yet, as a page coming into view during zoom steps: blank paper until it is.
@@ -797,7 +784,7 @@ void Widget::paintEvent(QPaintEvent *event)
         }
 
         if (selectionShown && i == m_editor.selection().pageNum()) {
-            m_editor.selection().paint(painter, m_zoom);
+            m_editor.selection().paint(painter, m_zoom.value());
         }
 
         painter.restore();
@@ -994,12 +981,13 @@ Widget::Desk Widget::deskIn(const QRegion &region) const
     size_t pageNum = layout.pageAt(onCanvas.top());
     for (qreal top = layout.pageTop(pageNum); pageNum < pages.size() && top <= onCanvas.bottom(); ++pageNum) {
         const QInkDoc::Page &page = pages[pageNum];
-        const QRectF pageRect = QRectF(layout.pageLeft(pageNum), top, page.pixelWidth(m_zoom), page.pixelHeight(m_zoom)).translated(canvasOrigin);
+        const QRectF pageRect =
+            QRectF(layout.pageLeft(pageNum), top, page.pixelWidth(m_zoom.value()), page.pixelHeight(m_zoom.value())).translated(canvasOrigin);
         desk.pages.push_back(pageRect);
         if (page.backgroundColor().alpha() == 255) {
             desk.bare -= pageRect.adjusted(Within, Within, -Within, -Within).toRect();
         }
-        top += page.pixelHeight(m_zoom) + QInkDoc::PageLayout::PageGap;
+        top += page.pixelHeight(m_zoom.value()) + QInkDoc::PageLayout::PageGap;
     }
     return desk;
 }
@@ -1051,7 +1039,7 @@ bool Widget::viewEvent(QEvent *event)
         }
         // A notch (120) is one zoom step; a touchpad's or a fine wheel's smaller turns are part of one.
         const qreal steps = wheel->angleDelta().y() / 120.0;
-        setZoom(m_zoom * std::pow(ZoomStep, steps), viewport->mapFromGlobal(wheel->globalPosition()), true);
+        m_zoom.byNotches(steps, viewport->mapFromGlobal(wheel->globalPosition()));
         event->accept();
         return true;
     }
@@ -1063,12 +1051,10 @@ bool Widget::viewEvent(QEvent *event)
         case Qt::BeginNativeGesture:
             break;
         case Qt::ZoomNativeGesture:
-            setZoom(m_zoom * (1.0 + gesture->value()), viewport->mapFromGlobal(gesture->globalPosition()), true);
+            m_zoom.around(m_zoom.value() * (1.0 + gesture->value()), viewport->mapFromGlobal(gesture->globalPosition()));
             break;
         case Qt::EndNativeGesture:
-            if (m_zoomSettleTimer.isActive()) {
-                settleZoom();
-            }
+            m_zoom.settleSteps();
             break;
         default:
             return false;
@@ -1126,7 +1112,7 @@ size_t Widget::currentPage() const
 
 QInkDoc::PageLayout Widget::pageLayout() const
 {
-    return QInkDoc::PageLayout(m_editor.document(), m_zoom);
+    return QInkDoc::PageLayout(m_editor.document(), m_zoom.value());
 }
 
 void Widget::newFile()
@@ -1144,8 +1130,8 @@ void Widget::newFile()
 void Widget::fitCanvas()
 {
     // Pages were added or grew: a canvas higher than positions reach would hide the last ones.
-    if (pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom && m_zoom > MinZoom) {
-        zoomTo(m_zoom); // as large as there is room for
+    if (pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom.value() && m_zoom.value() > MinZoom) {
+        zoomTo(m_zoom.value()); // as large as there is room for
     }
     layOut();
 }
@@ -1191,17 +1177,17 @@ QRect Widget::withShadows(const QRect &canvas)
 
 void Widget::zoomIn()
 {
-    setZoom(m_zoom * ZoomStep, middleOfView(), true);
+    m_zoom.in();
 }
 
 void Widget::zoomOut()
 {
-    setZoom(m_zoom / ZoomStep, middleOfView(), true);
+    m_zoom.out();
 }
 
 void Widget::zoomTo(qreal newZoom)
 {
-    setZoom(newZoom, middleOfView(), false);
+    m_zoom.to(newZoom);
 }
 
 QPointF Widget::middleOfView() const
@@ -1209,72 +1195,9 @@ QPointF Widget::middleOfView() const
     return QRectF(m_viewport->rect()).center();
 }
 
-void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
-{
-    stopGlide();
-    const qreal largest = std::max(MinZoom, pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide));
-    const bool tooLong = newZoom > largest && m_zoom > 0 && largest < m_maxZoom;
-    newZoom = std::clamp(newZoom, MinZoom, std::min(m_maxZoom, largest));
-    if (tooLong != m_zoomBounded) {
-        m_zoomBounded = tooLong;
-        setStatusText(tooLong ? tr("The document is too long to zoom in further") : QString());
-    }
-    if (newZoom == m_zoom) {
-        if (!preview && m_zoomSettleTimer.isActive()) {
-            settleZoom();
-        }
-        return;
-    }
-    // A tool at work goes on on the pictures it has (paintZoom()): the zoom is not previewed.
-    if (m_gestures.isUnderway()) {
-        m_gestures.aboutToZoom();
-        preview = false;
-    }
-
-    // The page position under the anchor, to put back under it. A new document has no zoom yet,
-    // and nothing in view to keep in place.
-    const bool anchored = m_zoom > 0;
-    size_t pageNum = 0;
-    QPointF pagePos;
-    if (anchored) {
-        const QPointF canvasAnchor = fromView(anchor);
-        const QInkDoc::PageLayout before = pageLayout();
-        pageNum = before.pageAt(canvasAnchor.y());
-        pagePos = before.toPage(canvasAnchor, pageNum);
-    }
-
-    // Started first, so that scrolling below does not draw the pages at every step.
-    if (preview) {
-        m_zoomStepAt = now();
-        m_zoomSettleTimer.start();
-    } else {
-        m_zoomSettleTimer.stop();
-    }
-    m_zoom = newZoom;
-    {
-        // The canvas resizes and the view scrolls: the ruler is placed once, after both, at the
-        // new zoom even when the canvas keeps its size.
-        const auto holdRuler = m_ruler.holdLayer();
-        layOut();
-        emit zoomChanged();
-
-        if (anchored) {
-            const QPointF moved = pageLayout().toCanvas(pagePos, pageNum);
-            scrollTo(moved, anchor);
-        }
-    }
-    m_ruler.placeLayer();
-
-    if (preview) {
-        updateCanvas();
-    } else {
-        settleZoom();
-    }
-}
-
 void Widget::zoomAround(qreal newZoom, QPointF viewPos)
 {
-    setZoom(newZoom, viewPos, true);
+    m_zoom.around(newZoom, viewPos);
 }
 
 void Widget::scrollTo(QPointF canvasPos, QPointF viewPos)
@@ -1285,9 +1208,7 @@ void Widget::scrollTo(QPointF canvasPos, QPointF viewPos)
 
 void Widget::settleZoomSteps()
 {
-    if (m_zoomSettleTimer.isActive()) {
-        settleZoom();
-    }
+    m_zoom.settleSteps();
 }
 
 void Widget::prepareForGesture()
@@ -1299,14 +1220,13 @@ void Widget::prepareForGesture()
     m_paintedPages.clear();
 }
 
-void Widget::settleZoom()
+void Widget::drawSharp()
 {
-    m_zoomSettleTimer.stop();
     // A selection shown is drawn again at the new zoom; until then it is stretched with the pages.
     // Its picture is large, so it is not made for each zoom step, nor for a selection let go.
     if (m_currentState == State::SELECTED || m_currentState == State::MOVING_SELECTION || m_currentState == State::RESIZING_SELECTION
         || m_currentState == State::ROTATING_SELECTION) {
-        m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+        m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
     }
     updateAllPageBuffers();
     readyOverlay(); // of the new zoom's size
@@ -1317,7 +1237,7 @@ void Widget::settleZoom()
 
 void Widget::setMaxZoom(qreal maxZoom)
 {
-    m_maxZoom = maxZoom;
+    m_zoom.setLargest(maxZoom);
 }
 
 void Widget::zoomFitWidth()
@@ -1424,7 +1344,7 @@ bool Widget::penGestureUnderway() const
 
 bool Widget::busy() const
 {
-    return penGestureUnderway() || m_input.touching() || m_zoomSettleTimer.isActive() || m_currentState == State::TEXTING;
+    return penGestureUnderway() || m_input.touching() || m_zoom.isStepping() || m_currentState == State::TEXTING;
 }
 
 void Widget::insertPageAt(size_t pageNum)
@@ -1524,7 +1444,7 @@ void Widget::setDocument(QInkDoc::Document newDocument)
     setRulerShown(false);
     m_editor.setDocument(std::move(newDocument));
     m_renderer.clear();
-    m_zoom = 0.0; // otherwise zoomTo() doesn't do anything if zoom == newZoom
+    m_zoom.forget();
     // The first page, shown first: which page is current is not known before there is a zoom.
     fitWidthOf(0);
     pageFirst();
@@ -1651,7 +1571,7 @@ void Widget::undo()
     if (m_editor.undoStack().canUndo()) {
         m_editor.undoStack().undo();
         if (m_editor.isSelectionShown()) {
-            m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+            m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         }
         updateAllDirtyBuffers();
     }
@@ -1666,7 +1586,7 @@ void Widget::redo()
     if (m_editor.undoStack().canRedo()) {
         m_editor.undoStack().redo();
         if (m_editor.isSelectionShown()) {
-            m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+            m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         }
         updateAllDirtyBuffers();
     }
@@ -1719,7 +1639,7 @@ void Widget::rotateSelection(qreal angle)
     m_editor.undoStack().push(transCommand);
     m_editor.selection().finalize();
     m_editor.keepSelectionOnPage();
-    m_editor.selection().updateBuffer(m_zoom, devicePixelRatio());
+    m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
     updateCanvas();
 }
 

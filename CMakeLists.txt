@@ -303,6 +303,8 @@ add_library(QInkApp STATIC
     src/app/canvas/touchgestures.h
     src/app/canvas/viewscroller.cpp
     src/app/canvas/viewscroller.h
+    src/app/canvas/viewzoom.cpp
+    src/app/canvas/viewzoom.h
     src/app/ui/realsizedialog.cpp
     src/app/ui/realsizedialog.h
     src/app/ui/statustext.cpp

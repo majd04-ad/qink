@@ -28,6 +28,7 @@
 #include "app/canvas/tools/canvastools.h"
 #include "app/canvas/touchgestures.h"
 #include "app/canvas/viewscroller.h"
+#include "app/canvas/viewzoom.h"
 #include "app/input/penbuttons.h"
 #include "app/input/pointerinput.h"
 #include "core/editing/editor.h"
@@ -56,8 +57,8 @@ public:
     using RulerPlace = RulerController::Place;
 
     // How far the canvas zooms out and in; setMaxZoom() may raise the largest.
-    static constexpr qreal MinZoom = 0.1;
-    static constexpr qreal MaxZoom = 10.0;
+    static constexpr qreal MinZoom = ViewZoom::Min;
+    static constexpr qreal MaxZoom = ViewZoom::Max;
 
     /*##############################################################################
     # PUBLIC FUNCTIONS
@@ -78,6 +79,7 @@ public:
     // scroll area's viewport. These alone convert between them, and with the screen's.
     QPointF toView(QPointF canvasPos) const;
     QPointF fromView(QPointF viewPos) const;
+    QPointF middleOfView() const; // a view position
     QPointF toGlobal(QPointF canvasPos) const;
     QPointF fromGlobal(QPointF globalPos) const;
     // Where the document's area lies in the view, most of it outside if the document is long.
@@ -177,6 +179,7 @@ public:
     // The clock the view's glides, the end of a zoom and a finger's tap keep to, in milliseconds: a
     // monotonic one, or the tests' own.
     void setClockForTests(std::function<qint64()> clock);
+    bool hasClockForTests() const;
     // Whether the view glides on after a flick.
     bool isGliding() const;
     // Stops a glide, or the move of a wheel notch, where it is.
@@ -359,10 +362,6 @@ private:
     // The canvas as large as its pages now are, at a smaller zoom if that is too large for a widget.
     void fitCanvas();
 
-    // Zooms so that the page position under anchor, a position in the scroll area's view, stays
-    // under it. A preview shows the pages already drawn, stretched, until settleZoom() draws them
-    // sharp; zooming while a gesture is under way draws them sharp at once.
-    void setZoom(qreal newZoom, QPointF anchor, bool preview);
     // Zooms or moves the view for touch, the wheel with Ctrl or a touchpad pinch, from the canvas or
     // its viewport. False for an event that is not the view's, such as the wheel without Ctrl.
     bool viewEvent(QEvent *event);
@@ -393,8 +392,8 @@ private:
     // The canvas with the shadows around it.
     static QRect withShadows(const QRect &canvas);
     qint64 now() const;
-    void settleZoom();
-    QPointF middleOfView() const;
+    // Zooming has stopped: the pages in view, a selection shown and the overlay at the zoom now.
+    void drawSharp();
 
     bool pageVisible(size_t buffNum) const;
     size_t firstVisiblePage() const;
@@ -465,18 +464,15 @@ private:
     ViewScroller m_scroller; // after the bars it scrolls
     QPointer<QWidget> m_dropArea; // where a selection dragged leaves the page
 
-    qreal m_zoom;
-    qreal m_maxZoom = MaxZoom;
-    bool m_zoomBounded = false; // the last zoom asked for was larger than a document this long can have
+    // Before the gestures it asks and tells: they, and all else below, read the zoom.
+    ViewZoom m_zoom{*this, m_gestures, m_ruler, [this] {
+                        return now();
+                    }};
 
     QString m_statusText;
 
     bool m_dirtyAsked = false; // renderDirtyPages has a drawing coming
     QTimer *m_updateDirtyTimer;
-    // Running while zoom steps show stretched pages: when it fires, they are drawn sharp.
-    QTimer m_zoomSettleTimer;
-    static constexpr int ZoomSettleMilliseconds = 150;
-    qint64 m_zoomStepAt = 0; // when the last zoom step came, by now()
 
     bool m_inputEnabled = true;
 
