@@ -15,6 +15,7 @@
 #include <vector>
 
 class MainWindow;
+class MenuButton;
 class QAction;
 class QMenu;
 class QToolBar;
@@ -52,6 +53,8 @@ public:
     // Those View > show Toolbar shows and hides, all at once; it is checked while any shows.
     std::array<QToolBar *, 4> toolBars() const;
     void updateToolbarAction();
+    // Once the window has the layout the user left: the button of the menus goes to its place.
+    void toolBarsRestored();
 
     // The buttons of several tools show the one chosen last.
     void toolChosen(Widget::Tool tool);
@@ -100,6 +103,7 @@ private:
     void createToolBars();
     void createToolsToolBar(QSize iconSize);
 
+    bool anyToolBarShown() const;
     void toggleToolBars();
     void toggleStatusBar();
 
@@ -193,6 +197,7 @@ private:
     QToolBar *m_editToolBar;
     QToolBar *m_viewToolBar;
     QToolBar *m_toolsToolBar;
+    MenuButton *m_menuButton;
 
     QToolButton *m_patternToolButton;
     QToolButton *m_eraserToolButton;

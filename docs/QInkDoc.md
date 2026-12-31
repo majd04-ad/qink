@@ -175,6 +175,8 @@ The status bar at the bottom shows, from left to right: a hint while you select 
 
 <b>View › Toolbar</b>, <b>Status Bar</b> and <b>Full Screen</b> give the page more room. If the toolbar is gone, <kbd>T</kbd> brings it back.
 
+Where the menus are not in the window, as in full screen or with a desktop that shows them elsewhere (Plasma's Global Menu, the menu bar of macOS), the <img src="../artwork/toolbar/application-menu.svg" width="20" alt="Menu"> button at the end of the top toolbar opens them.
+
 **Files**
 
 QInk saves your documents as `.qink` files. A `.qink` file is a ZIP archive: the pages, with their strokes and text, are in one part of it, and each picture and each PDF is a file of its own beside them, kept exactly as it came in (a very large picture is made smaller, see below) and stored once, however often you paste it or however many pages show it. QInk opens `.qink` files saved by older versions, and saves them in the new form. It opens MrWriter's `.moj` files too, but never writes them: the first Save asks for a name for the `.qink` file.

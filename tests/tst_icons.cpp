@@ -488,6 +488,7 @@ void TestIcons::helpShowsTheWindowsIcons()
     const QString html = QString::fromUtf8(file.readAll());
     QVERIFY2(!html.contains(QStringLiteral("data:image")), "the manual's pictures are embedded: run docs/make_doc.sh");
 
+    QAction menus(window.findChild<QToolButton *>(QStringLiteral("menuButton"))->icon(), QString()); // a button with no action of its own
     const std::pair<const char *, QAction *> tools[] = {
         {"draw-freehand", window.toolAction(Widget::Tool::PEN)},
         {"draw-highlight", window.toolAction(Widget::Tool::HIGHLIGHTER)},
@@ -510,6 +511,7 @@ void TestIcons::helpShowsTheWindowsIcons()
         {"transform-browse", window.toolAction(Widget::Tool::HAND)},
         {"draw-brush", window.findChild<QAction *>(QStringLiteral("pressureAction"))},
         {"sidebar-expand-left", window.findChild<QAction *>(QStringLiteral("sidePanelAction"))},
+        {"application-menu", &menus},
     };
     const QSize size(32, 32);
     for (const auto &[name, action] : tools) {

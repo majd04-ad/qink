@@ -11,6 +11,7 @@
 #include "app/ui/mainwindow.h"
 #include "app/ui/passwordprompt.h"
 #include "app/ui/quickmenu.h"
+#include "app/ui/windowactions.h"
 #include "apptests.h"
 #include "canvasview.h"
 #include "core/editing/commands.h"
@@ -618,7 +619,7 @@ void TestWindows::toolbarActionFollowsTheToolbars()
     QVERIFY(show->isChecked());
 
     // Hidden one by one, by the toolbars' own menu: checked while any shows.
-    const QList<QToolBar *> all = w.window.findChildren<QToolBar *>();
+    const std::array<QToolBar *, 4> all = w.window.windowActions().toolBars();
     for (QToolBar *toolBar : all) {
         QVERIFY(show->isChecked());
         toolBar->toggleViewAction()->trigger();

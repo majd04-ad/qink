@@ -106,6 +106,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     connect(m_actions, &WindowActions::toolDetailsChanged, this, &MainWindow::updateToolStatus);
     m_actions->applyPenCursor(static_cast<Widget::Cursor>(AppSettings().value(QStringLiteral("cursorIcon")).toInt()));
     loadMyState(); // where the user left the toolbars
+    m_actions->toolBarsRestored();
     // Each can also be hidden alone, by the toolbars' own menu.
     for (QToolBar *toolBar : m_actions->toolBars()) {
         connect(toolBar, &QToolBar::visibilityChanged, m_actions, &WindowActions::updateToolbarAction);

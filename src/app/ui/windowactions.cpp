@@ -11,6 +11,7 @@
 #include "app/ui/dropdownbutton.h"
 #include "app/ui/icons.h"
 #include "app/ui/mainwindow.h"
+#include "app/ui/menubutton.h"
 #include "core/formats/clipboardformat.h"
 
 #include <QAction>
@@ -858,6 +859,10 @@ void WindowActions::createToolBars()
     m_viewToolBar->addAction(m_fullscreenAct);
     m_viewToolBar->setIconSize(iconSize);
 
+    m_menuButton = new MenuButton(m_window);
+    m_menuButton->setIconSize(iconSize);
+    m_window.addToolBar(m_menuButton);
+
     m_window.addToolBarBreak();
 
     createToolsToolBar(iconSize);
@@ -945,10 +950,23 @@ std::array<QToolBar *, 4> WindowActions::toolBars() const
 
 void WindowActions::updateToolbarAction()
 {
+    const bool shown = anyToolBarShown();
+    m_toolbarAct->setChecked(shown);
+    m_menuButton->setAllowed(shown);
+}
+
+void WindowActions::toolBarsRestored()
+{
+    m_menuButton->goToTopRow(); // which leaves it hidden
+    m_menuButton->setAllowed(anyToolBarShown());
+}
+
+bool WindowActions::anyToolBarShown() const
+{
     const std::array<QToolBar *, 4> all = toolBars();
-    m_toolbarAct->setChecked(std::any_of(all.begin(), all.end(), [](const QToolBar *toolBar) {
+    return std::any_of(all.begin(), all.end(), [](const QToolBar *toolBar) {
         return !toolBar->isHidden();
-    }));
+    });
 }
 
 void WindowActions::toggleToolBars()

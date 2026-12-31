@@ -11,6 +11,7 @@
 #include "app/ui/mainwindow.h"
 #include "app/ui/quickmenu.h"
 #include "app/ui/statustext.h"
+#include "app/ui/windowactions.h"
 #include "apptests.h"
 #include "core/model/stroke.h"
 #include "inputwindow.h"
@@ -34,6 +35,8 @@
 #include <QToolButton>
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
 #include <tuple>
 #include <utility>
 
@@ -105,6 +108,12 @@ private Q_SLOTS:
     void penActionsSetThePen();
     void penActionsChangeTheSelection();
     void shortcutsWorkWithoutMenuBarAndToolBars();
+    void menuButtonShowsWhileTheMenuBarDoesNot();
+    void menuButtonOpensEveryMenu();
+    void menuButtonIsAtTheEndOfTheTopRow_data();
+    void menuButtonIsAtTheEndOfTheTopRow();
+    void menuButtonGoesWithTheToolbars();
+    void menuButtonIsNotInTheToolbarsMenu();
     void highlighterShortcutIsEight();
     void verticalToolBarsAreAsWideAsHorizontalOnesAreHigh();
     void dropDownButtonsOpenTheirListFromTheArrowOnly_data();
@@ -148,6 +157,7 @@ void TestToolbars::initTestCase()
 void TestToolbars::init()
 {
     settingsOfANewUser();
+    AppSettings().remove(QStringLiteral("MainWindow")); // the toolbars where a new window has them
 }
 
 namespace
@@ -291,7 +301,7 @@ void TestToolbars::verticalToolBarsAreAsWideAsHorizontalOnesAreHigh()
     // makes them a pixel wider than high, and its vertical toolbars a pixel wider too. Buttons with
     // a list do not make a toolbar thicker either way.
     Window w;
-    for (QToolBar *bar : w.window.findChildren<QToolBar *>()) {
+    for (QToolBar *bar : w.window.windowActions().toolBars()) {
         QCOMPARE(bar->orientation(), Qt::Horizontal);
         const int height = bar->height();
         const QSize plain = bar->widgetForAction(bar->actions().constFirst())->size();
@@ -385,6 +395,148 @@ void TestToolbars::dropDownButtonIsUnlitAfterItsListCloses()
     QVERIFY(QTest::qWaitForWindowActive(&w.window));
     QTest::qWait(250);
     QCOMPARE(part(button, button->rect()), unlit);
+}
+
+void TestToolbars::menuButtonShowsWhileTheMenuBarDoesNot()
+{
+    // The button is there when the menu bar is not in the window: hidden, as Qt hides it for a
+    // desktop that shows it elsewhere, or in full screen.
+    Window w;
+    auto button = w.window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    QVERIFY(button);
+    QVERIFY(w.window.menuBar()->isVisible());
+    QVERIFY(!button->isVisible());
+
+    w.window.menuBar()->hide();
+    QVERIFY(button->isVisible());
+    w.window.menuBar()->show();
+    QVERIFY(!button->isVisible());
+
+    QAction *fullscreen = w.window.windowActions().quickMenuActions().fullscreen;
+    fullscreen->trigger();
+    QVERIFY(button->isVisible());
+    fullscreen->trigger();
+    QVERIFY(!button->isVisible());
+
+    // A window hidden and shown again has its menu bar still, and one not shown yet will have it.
+    w.window.hide();
+    w.window.show();
+    QVERIFY(!button->isVisible());
+    const MainWindow notShown;
+    QVERIFY(notShown.findChild<QToolBar *>(QStringLiteral("menuToolBar"))->isHidden());
+
+    // Put at its place again, as when a layout was loaded, it shows as before.
+    w.window.menuBar()->hide();
+    w.window.windowActions().toolBarsRestored();
+    QVERIFY(button->isVisible());
+}
+
+void TestToolbars::menuButtonOpensEveryMenu()
+{
+    // The menus of the menu bar, in its order, and a click anywhere on the button opens them.
+    Window w;
+    w.window.menuBar()->hide();
+    auto button = w.window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    QVERIFY(button);
+    QVERIFY(button->menu());
+    QCOMPARE(button->menu()->actions(), w.window.menuBar()->actions());
+    QCOMPARE(button->menu()->actions().size(), 6);
+    QVERIFY(!button->icon().isNull());
+    QTRY_VERIFY(button->width() > 0 && w.window.rect().contains(button->mapTo(&w.window, button->rect().center())));
+    QVERIFY(clickOpensMenu(button, button->rect().center()));
+}
+
+void TestToolbars::menuButtonIsAtTheEndOfTheTopRow_data()
+{
+    QTest::addColumn<QString>("layout");
+    QTest::addColumn<int>("width");
+    for (const char *layout : {"new", "older", "kept", "one row", "tools first"}) {
+        QTest::addRow("%s, wide", layout) << QString::fromLatin1(layout) << 1900;
+        QTest::addRow("%s, narrow", layout) << QString::fromLatin1(layout) << 420;
+    }
+}
+
+void TestToolbars::menuButtonIsAtTheEndOfTheTopRow()
+{
+    // At the window's right edge, in the top row, and in sight in a narrow window too. So also with
+    // a layout kept from before: by a QInk that had no such button, by this one, and with the
+    // toolbars moved.
+    QFETCH(QString, layout);
+    QFETCH(int, width);
+    if (layout != QStringLiteral("new")) {
+        Window w;
+        auto tools = w.window.findChild<QToolBar *>(QStringLiteral("toolsToolBar"));
+        if (layout == QStringLiteral("older")) {
+            w.window.removeToolBar(w.window.findChild<QToolBar *>(QStringLiteral("menuToolBar")));
+        } else if (layout == QStringLiteral("one row")) {
+            w.window.removeToolBarBreak(tools);
+        } else if (layout == QStringLiteral("tools first")) {
+            auto file = w.window.findChild<QToolBar *>(QStringLiteral("fileToolBar"));
+            w.window.insertToolBar(file, tools);
+            w.window.insertToolBarBreak(file);
+        }
+        AppSettings().setValue(QStringLiteral("MainWindow/windowState"), w.window.saveState());
+    }
+    Window w;
+    w.window.resize(width, 600);
+    w.window.menuBar()->hide();
+    auto button = w.window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    auto first = w.window.findChild<QToolBar *>(layout == QStringLiteral("tools first") ? QStringLiteral("toolsToolBar") : QStringLiteral("fileToolBar"));
+    QVERIFY(button && first);
+    const auto place = [&w](const QWidget *widget) {
+        return QRect(widget->mapTo(&w.window, QPoint(0, 0)), widget->size());
+    };
+    QTRY_VERIFY2(place(button).right() > w.window.width() - 12 && place(button).right() < w.window.width(), qPrintable(QTest::toString(place(button))));
+    QVERIFY(button->visibleRegion().boundingRect() == button->rect());
+    QVERIFY2(std::abs(place(button).center().y() - place(first).center().y()) <= 2, qPrintable(QTest::toString(place(button))));
+    // As large as the other buttons, and nobody drags it away.
+    QCOMPARE(button->iconSize(), first->iconSize());
+    auto own = w.window.findChild<QToolBar *>(QStringLiteral("menuToolBar"));
+    QVERIFY(!own->isMovable());
+    own->setIconSize(QSize(40, 40));
+    QCOMPARE(button->iconSize(), QSize(40, 40));
+}
+
+void TestToolbars::menuButtonGoesWithTheToolbars()
+{
+    // Toolbar (T) hides the button with the toolbars, and brings it back; one toolbar hidden alone
+    // leaves it. A window that opens with the toolbars hidden has no button either.
+    Window w;
+    w.window.menuBar()->hide();
+    auto button = w.window.findChild<QToolButton *>(QStringLiteral("menuButton"));
+    QVERIFY(button);
+    QAction *toolbar = w.action(QStringLiteral("&Toolbar"));
+    QVERIFY(toolbar);
+    toolbar->trigger();
+    QVERIFY(!button->isVisible());
+    w.window.menuBar()->show();
+    w.window.menuBar()->hide();
+    QVERIFY(!button->isVisible());
+    AppSettings().setValue(QStringLiteral("MainWindow/windowState"), w.window.saveState());
+    toolbar->trigger();
+    QVERIFY(button->isVisible());
+    w.window.findChild<QToolBar *>(QStringLiteral("fileToolBar"))->hide();
+    QVERIFY(button->isVisible());
+
+    Window next;
+    next.window.menuBar()->hide();
+    QVERIFY(!next.window.findChild<QToolButton *>(QStringLiteral("menuButton"))->isVisible());
+}
+
+void TestToolbars::menuButtonIsNotInTheToolbarsMenu()
+{
+    // The menu that shows and hides single toolbars offers the four, not the button's.
+    Window w;
+    const std::unique_ptr<QMenu> menu(w.window.createPopupMenu());
+    QVERIFY(menu);
+    QStringList offered;
+    for (const QAction *action : menu->actions()) {
+        if (action->isVisible() && !action->isSeparator()) {
+            offered.append(action->text());
+        }
+    }
+    QVERIFY(offered.contains(QStringLiteral("File")));
+    QVERIFY(!offered.contains(QStringLiteral("Menu")));
 }
 
 void TestToolbars::highlighterShortcutIsEight()
