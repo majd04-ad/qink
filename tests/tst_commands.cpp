@@ -71,6 +71,10 @@ private Q_SLOTS:
     void pasteTakesElementsFromAnotherQInk();
     void pageFromAnotherQInkPastes();
     void pageActionsByNumberFinishEditingAndUndo();
+    void pageActionsGoByThePageInView_data();
+    void pageActionsGoByThePageInView();
+    void addingAPageAtTheEndFinishesEditing();
+    void theOnlyPageIsNotRemoved();
     void addElement();
     void insertElement();
     void removeElement();
@@ -1373,6 +1377,77 @@ void TestCommands::pageActionsByNumberFinishEditingAndUndo()
     canvas.widget->removePageAt(1);
     QCOMPARE(canvas.document().pages.size(), size_t(2));
     QCOMPARE(canvas.stack().undoText(), QStringLiteral("Remove Page"));
+}
+
+void TestCommands::pageActionsGoByThePageInView_data()
+{
+    using Action = void (Widget::*)();
+    QTest::addColumn<Action>("action");
+    QTest::addColumn<QList<qreal>>("widths"); // of the pages then; a new page takes that of the page before it
+    QTest::addColumn<int>("added"); // the new page
+    QTest::newRow("before") << &Widget::pageAddBefore << QList<qreal>{500, 500, 600, 700, 800} << 1;
+    QTest::newRow("after") << &Widget::pageAddAfter << QList<qreal>{500, 600, 600, 700, 800} << 2;
+    QTest::newRow("beginning") << &Widget::pageAddBeginning << QList<qreal>{500, 500, 600, 700, 800} << 0;
+    QTest::newRow("end") << &Widget::pageAddEnd << QList<qreal>{500, 600, 700, 800, 800} << 4;
+    QTest::newRow("remove") << &Widget::pageRemove << QList<qreal>{500, 700, 800} << -1;
+}
+
+void TestCommands::pageActionsGoByThePageInView()
+{
+    // With the second of four pages in view: where a page is added, and which one is removed. Each
+    // is one undo step.
+    using Action = void (Widget::*)();
+    QFETCH(Action, action);
+    QFETCH(QList<qreal>, widths);
+    QFETCH(int, added);
+    Canvas canvas{QString()};
+    for (size_t i = 1; i < 4; ++i) {
+        canvas.stack().push(new AddPageCommand(&canvas.widget->editor(), i));
+    }
+    for (size_t i = 0; i < 4; ++i) {
+        canvas.page(i).setWidth(500 + 100 * qreal(i));
+        canvas.page(i).appendElement(strokeAt(10, 10)); // tells it from the new page
+    }
+    canvas.widget->zoomTo(1.0);
+    canvas.area.verticalScrollBar()->setValue(qRound(canvas.widget->pageLayout().pageTop(1)));
+    QCOMPARE(canvas.widget->currentPage(), size_t(1));
+    const QByteArray before = snapshot(canvas.document());
+    const int steps = canvas.stack().index();
+
+    (canvas.widget->*action)();
+    QList<qreal> shown;
+    int empty = -1;
+    for (size_t i = 0; i < canvas.document().pages.size(); ++i) {
+        shown.append(canvas.document().pages.at(i).width());
+        if (canvas.document().pages.at(i).elements().empty()) {
+            empty = int(i);
+        }
+    }
+    QCOMPARE(shown, widths);
+    QCOMPARE(empty, added);
+    QCOMPARE(canvas.stack().index(), steps + 1);
+    canvas.stack().undo();
+    QCOMPARE(snapshot(canvas.document()), before);
+}
+
+void TestCommands::addingAPageAtTheEndFinishesEditing()
+{
+    Canvas canvas{QString()};
+    canvas.page().appendElement(strokeAt(100, 100));
+    canvas.select(QRectF(90, 90, 40, 40));
+    QVERIFY(canvas.widget->editor().isSelectionShown());
+    canvas.widget->pageAddEnd();
+    QVERIFY(!canvas.widget->editor().isSelectionShown());
+    QCOMPARE(canvas.document().pages.at(0).elements().size(), size_t(1));
+}
+
+void TestCommands::theOnlyPageIsNotRemoved()
+{
+    Canvas canvas{QString()};
+    const int steps = canvas.stack().count();
+    canvas.widget->pageRemove();
+    QCOMPARE(canvas.document().pages.size(), size_t(1));
+    QCOMPARE(canvas.stack().count(), steps);
 }
 
 void TestCommands::copiedPagePastesWhole()

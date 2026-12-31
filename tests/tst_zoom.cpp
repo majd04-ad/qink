@@ -60,6 +60,7 @@ private Q_SLOTS:
     void zoomIsKeptWhenTheWindowIsShownAgain();
     void scrollingReadsNoSettings();
     void realSizeIsReachedAboveTheZoomLimit();
+    void zoomGoesFromATenthToTenTimes();
     void realSizeIsOneHundredPercent();
     void zoomShownFollowsTheScreen();
     void calibrationDialogMeasuresTenCentimetres();
@@ -536,6 +537,18 @@ void TestZoom::realSizeIsReachedAboveTheZoomLimit()
     w.canvas->setMaxZoom(MAX_ZOOM);
     w.canvas->zoomTo(12.0);
     QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
+}
+
+void TestZoom::zoomGoesFromATenthToTenTimes()
+{
+    Window w;
+    w.canvas->setMaxZoom(MAX_ZOOM);
+    w.canvas->zoomTo(0.001);
+    QCOMPARE(w.canvas->zoom(), 0.1);
+    w.canvas->zoomOut();
+    QCOMPARE(w.canvas->zoom(), 0.1);
+    w.canvas->zoomTo(1000.0);
+    QCOMPARE(w.canvas->zoom(), 10.0);
 }
 
 QTEST_MAIN(TestZoom)
