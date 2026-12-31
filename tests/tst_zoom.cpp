@@ -104,7 +104,7 @@ void TestZoom::zoomStepsShowAtOnceAndSharpenOnce()
     QCOMPARE(w.canvas->zoom(), 1.2 * 1.2 * 1.2);
     QCOMPARE(settled.count(), 0);
     QTRY_COMPARE(settled.count(), 1);
-    QVERIFY(sinceFirst.elapsed() >= 140); // Qt's timers may fire a twentieth early
+    QVERIFY(sinceFirst.elapsed() >= 120); // 150, but timers may fire early: by a tick on Windows
     QTest::qWait(300);
     QCOMPARE(settled.count(), 1);
 }
@@ -720,6 +720,7 @@ void TestZoom::zoomUnderAStrokeIsNotPreviewed()
     QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
     w.canvas->zoomIn();
     QCOMPARE(sharp.count(), 1);
+    QCOMPARE(w.canvas->paintZoom(0), 1.0);
     w.tablet(QEvent::TabletRelease, {200, 100}, 0.0);
     QCOMPARE(w.canvas->paintZoom(0), w.canvas->zoom());
 }

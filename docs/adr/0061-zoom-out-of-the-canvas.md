@@ -26,7 +26,8 @@ short ones, and its signals.
 
 - Nothing the user sees changes. Tests hold what a zoom step does, in which
   order it is told, when the pages are drawn sharp, and how a page is fitted.
-- A zoom step, a pinch step, a pen move and scrolling take as long as before.
+- A zoom step, a pinch step, a pen move and scrolling take as long as before
+  (measured against the version before, in turn).
 - `ViewZoom` is declared before the gesture classes it asks, as they read the
   zoom. It only keeps references to them when it is made.
 - `middleOfView()` is public, and `hasClockForTests()` is new, as `ViewZoom`
