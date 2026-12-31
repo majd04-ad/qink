@@ -534,15 +534,15 @@ void TestZoom::realSizeIsReachedAboveTheZoomLimit()
     QCOMPARE(w.canvas->zoom(), 12.0);
     w.canvas->zoomIn();
     QCOMPARE(w.canvas->zoom(), 12.0);
-    w.canvas->setMaxZoom(MAX_ZOOM);
+    w.canvas->setMaxZoom(Widget::MaxZoom);
     w.canvas->zoomTo(12.0);
-    QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
+    QCOMPARE(w.canvas->zoom(), Widget::MaxZoom);
 }
 
 void TestZoom::zoomGoesFromATenthToTenTimes()
 {
     Window w;
-    w.canvas->setMaxZoom(MAX_ZOOM);
+    w.canvas->setMaxZoom(Widget::MaxZoom);
     w.canvas->zoomTo(0.001);
     QCOMPARE(w.canvas->zoom(), 0.1);
     w.canvas->zoomOut();

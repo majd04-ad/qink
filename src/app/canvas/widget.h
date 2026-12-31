@@ -4,9 +4,6 @@
 #ifndef WIDGET_H
 #define WIDGET_H
 
-#define MIN_ZOOM 0.1
-#define MAX_ZOOM 10.0
-
 #include <QAbstractScrollArea>
 #include <QElapsedTimer>
 #include <QPainter>
@@ -57,6 +54,10 @@ public:
         DOT
     };
     using RulerPlace = RulerController::Place;
+
+    // How far the canvas zooms out and in; setMaxZoom() may raise the largest.
+    static constexpr qreal MinZoom = 0.1;
+    static constexpr qreal MaxZoom = 10.0;
 
     /*##############################################################################
     # PUBLIC FUNCTIONS
@@ -200,7 +201,7 @@ public:
     void scrollTo(QPointF canvasPos, QPointF viewPos);
     void zoomFitWidth();
     void zoomFitHeight();
-    // The largest zoom: MAX_ZOOM, or real size where that lies above it (on a screen of very many
+    // The largest zoom: MaxZoom, or real size where that lies above it (on a screen of very many
     // pixels an inch).
     void setMaxZoom(qreal maxZoom);
 
@@ -465,7 +466,7 @@ private:
     QPointer<QWidget> m_dropArea; // where a selection dragged leaves the page
 
     qreal m_zoom;
-    qreal m_maxZoom = MAX_ZOOM;
+    qreal m_maxZoom = MaxZoom;
     bool m_zoomBounded = false; // the last zoom asked for was larger than a document this long can have
 
     QString m_statusText;

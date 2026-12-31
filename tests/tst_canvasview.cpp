@@ -338,7 +338,7 @@ void TestCanvasView::longDocumentZoomsNoFurtherThanItsLastPageShows()
     // A short document zooms as far as ever.
     canvas.widget->setDocument(QInkDoc::Document());
     canvas.widget->zoomTo(20.0);
-    QCOMPARE(canvas.widget->zoom(), MAX_ZOOM);
+    QCOMPARE(canvas.widget->zoom(), Widget::MaxZoom);
     QCOMPARE(canvas.widget->statusText(), QString());
 }
 

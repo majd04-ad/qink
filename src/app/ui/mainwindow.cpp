@@ -87,7 +87,7 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     m_mainWidget = new Widget(m_scrollArea);
     m_scrollArea->viewport()->installEventFilter(this);
     m_realSizeZoom = RealSize::zoomFor(screen());
-    m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
+    m_mainWidget->setMaxZoom(std::max(Widget::MaxZoom, m_realSizeZoom));
 
     m_panel = new PanelController(*m_mainWidget, store, *this);
 
@@ -389,7 +389,7 @@ void MainWindow::updateRealSize()
 {
     m_realSizeZoom = RealSize::zoomFor(screen());
     // Real size can always be reached, even above the usual largest zoom.
-    m_mainWidget->setMaxZoom(std::max(MAX_ZOOM, m_realSizeZoom));
+    m_mainWidget->setMaxZoom(std::max(Widget::MaxZoom, m_realSizeZoom));
     updatePageStatus();
 }
 

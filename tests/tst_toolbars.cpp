@@ -838,8 +838,8 @@ void TestToolbars::statusBarStaysPutAsNumbersChange()
     auto page = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("pageStatus"));
     auto saved = w.window.statusBar()->findChild<QLabel *>(QStringLiteral("savedStatus"));
     const qreal realSize = RealSize::zoomFor(w.window.screen());
-    w.canvas->zoomTo(MAX_ZOOM);
-    QTRY_VERIFY(page->text().endsWith(QStringLiteral(" %1%").arg(qRound(MAX_ZOOM / realSize * 100))));
+    w.canvas->zoomTo(Widget::MaxZoom);
+    QTRY_VERIFY(page->text().endsWith(QStringLiteral(" %1%").arg(qRound(Widget::MaxZoom / realSize * 100))));
     QCoreApplication::processEvents();
     const int wide = page->width();
     w.canvas->zoomTo(0.5 * realSize);

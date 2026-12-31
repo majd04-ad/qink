@@ -197,7 +197,7 @@ void TestTouch::pinchStopsAtTheZoomLimits()
     QPointingDevice *screen = QTest::createTouchDevice();
     const QPointF pagePos = pageAtInView(w, QPointF(400, 200)); // between the fingers
     pinch(w, screen, {398, 200}, {402, 200}, {200, 200}, {600, 200});
-    QCOMPARE(w.canvas->zoom(), MAX_ZOOM);
+    QCOMPARE(w.canvas->zoom(), Widget::MaxZoom);
     QVERIFY(QLineF(pageAtInView(w, QPointF(400, 200)), pagePos).length() < 1.0);
     lift(w, screen, {200, 200}, {600, 200});
 }

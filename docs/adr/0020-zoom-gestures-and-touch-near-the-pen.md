@@ -34,7 +34,7 @@ The gestures:
   for the next move, so a slow finger moves the view all the way.
 - **A third finger** stops the pinch while it is down. When it lifts, the two
   fingers left pinch again from where they are.
-- **Ctrl and the mouse wheel** zoom one step (`ZOOM_STEP`) per notch around
+- **Ctrl and the mouse wheel** zoom one step (`ZoomStep`) per notch around
   the pointer. Smaller turns, from a fine wheel or a touchpad, are part of a
   step. The zoom uses the wheel's values as the system sends them. With
   natural scrolling the system has already turned them round

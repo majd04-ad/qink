@@ -23,10 +23,16 @@
 #include <optional>
 #include <utility>
 
-#define ZOOM_STEP 1.2
-
 #include <QPainter>
 #include <QRectF>
+
+namespace
+{
+
+// What one step of zooming in or out, or one notch of the wheel, zooms by.
+constexpr qreal ZoomStep = 1.2;
+
+}
 
 Widget::Widget(QAbstractScrollArea *scrollArea)
     : m_renderer(m_editor.document())
@@ -1046,7 +1052,7 @@ bool Widget::viewEvent(QEvent *event)
         }
         // A notch (120) is one zoom step; a touchpad's or a fine wheel's smaller turns are part of one.
         const qreal steps = wheel->angleDelta().y() / 120.0;
-        setZoom(m_zoom * std::pow(ZOOM_STEP, steps), viewport->mapFromGlobal(wheel->globalPosition()), true);
+        setZoom(m_zoom * std::pow(ZoomStep, steps), viewport->mapFromGlobal(wheel->globalPosition()), true);
         event->accept();
         return true;
     }
@@ -1139,7 +1145,7 @@ void Widget::newFile()
 void Widget::fitCanvas()
 {
     // Pages were added or grew: a canvas higher than positions reach would hide the last ones.
-    if (pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom && m_zoom > MIN_ZOOM) {
+    if (pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom && m_zoom > MinZoom) {
         zoomTo(m_zoom); // as large as there is room for
     }
     layOut();
@@ -1186,12 +1192,12 @@ QRect Widget::withShadows(const QRect &canvas)
 
 void Widget::zoomIn()
 {
-    setZoom(m_zoom * ZOOM_STEP, middleOfView(), true);
+    setZoom(m_zoom * ZoomStep, middleOfView(), true);
 }
 
 void Widget::zoomOut()
 {
-    setZoom(m_zoom / ZOOM_STEP, middleOfView(), true);
+    setZoom(m_zoom / ZoomStep, middleOfView(), true);
 }
 
 void Widget::zoomTo(qreal newZoom)
@@ -1207,9 +1213,9 @@ QPointF Widget::middleOfView() const
 void Widget::setZoom(qreal newZoom, QPointF anchor, bool preview)
 {
     stopGlide();
-    const qreal largest = std::max(MIN_ZOOM, pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide));
+    const qreal largest = std::max(MinZoom, pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide));
     const bool tooLong = newZoom > largest && m_zoom > 0 && largest < m_maxZoom;
-    newZoom = std::clamp(newZoom, MIN_ZOOM, std::min(m_maxZoom, largest));
+    newZoom = std::clamp(newZoom, MinZoom, std::min(m_maxZoom, largest));
     if (tooLong != m_zoomBounded) {
         m_zoomBounded = tooLong;
         setStatusText(tooLong ? tr("The document is too long to zoom in further") : QString());
