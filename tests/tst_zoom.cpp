@@ -16,6 +16,7 @@
 
 #include <QApplication>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QNativeGestureEvent>
 #include <QPointingDevice>
@@ -49,6 +50,18 @@ private Q_SLOTS:
     void ctrlWheelBesideThePagesZooms();
     void touchpadPinchBesideThePagesZooms();
     void shownSelectionIsDrawnSharpWhenTheZoomSettles();
+    void zoomTellsWhatHappensInOrder();
+    void zoomStepsDrawNoPageBeforeTheySettle_data();
+    void zoomStepsDrawNoPageBeforeTheySettle();
+    void editDuringZoomStepsDrawsThePagesSharp();
+    void zoomSettlesSomeTimeAfterItsLastStep();
+    void zoomDrawnSharpEarlyIsNotDrawnAgain();
+    void zoomToTheZoomShownEndsTheSteps();
+    void zoomUnderAStrokeIsNotPreviewed();
+    void zoomKeepsALaterPageInPlace();
+    void zoomStopsAGlide();
+    void zoomFitsThePageInView();
+    void newDocumentIsDrawnAtTheZoomBefore();
     void screenDensityFallsBack_data();
     void screenDensityFallsBack();
     void calibrationIsKeptPerScreen();
@@ -83,12 +96,15 @@ void TestZoom::zoomStepsShowAtOnceAndSharpenOnce()
     // new zoom once, after the steps stop, not at every step.
     Window w;
     QSignalSpy settled(w.canvas, &Widget::zoomSettled);
+    QElapsedTimer sinceFirst;
+    sinceFirst.start();
     w.canvas->zoomIn();
     w.canvas->zoomIn();
     w.canvas->zoomIn();
     QCOMPARE(w.canvas->zoom(), 1.2 * 1.2 * 1.2);
     QCOMPARE(settled.count(), 0);
     QTRY_COMPARE(settled.count(), 1);
+    QVERIFY(sinceFirst.elapsed() >= 140); // Qt's timers may fire a twentieth early
     QTest::qWait(300);
     QCOMPARE(settled.count(), 1);
 }
@@ -549,6 +565,233 @@ void TestZoom::zoomGoesFromATenthToTenTimes()
     QCOMPARE(w.canvas->zoom(), 0.1);
     w.canvas->zoomTo(1000.0);
     QCOMPARE(w.canvas->zoom(), 10.0);
+}
+
+void TestZoom::zoomTellsWhatHappensInOrder()
+{
+    // A step tells of the zoom once the canvas is laid out for it and before the view scrolls; when
+    // the pages are drawn sharp, zoomSettled comes before settled.
+    Window w;
+    w.showPages(3);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    QStringList told;
+    const QObject listening;
+    connect(w.canvas, &Widget::zoomChanged, &listening, [&] {
+        QCOMPARE(w.canvas->canvasRect().size(), w.canvas->pageLayout().canvasSize());
+        told << QStringLiteral("zoom %1 at %2").arg(w.canvas->zoom()).arg(w.verticalScrollBar()->value());
+    });
+    connect(w.canvas, &Widget::zoomSettled, &listening, [&] {
+        told << QStringLiteral("sharp");
+    });
+    connect(w.canvas, &Widget::settled, &listening, [&] {
+        told << QStringLiteral("settled");
+    });
+
+    w.canvas->zoomIn();
+    QCOMPARE(told, QStringList({QStringLiteral("zoom 1.2 at 500")}));
+    QVERIFY(w.verticalScrollBar()->value() > 500);
+    w.now += 200;
+    QTRY_COMPARE(told.size(), 3);
+    QCOMPARE(told, QStringList({QStringLiteral("zoom 1.2 at 500"), QStringLiteral("sharp"), QStringLiteral("settled")}));
+
+    told.clear();
+    const int at = w.verticalScrollBar()->value();
+    w.canvas->zoomTo(2.0);
+    QCOMPARE(told, QStringList({QStringLiteral("zoom 2 at %1").arg(at), QStringLiteral("sharp"), QStringLiteral("settled")}));
+}
+
+void TestZoom::zoomStepsDrawNoPageBeforeTheySettle_data()
+{
+    QTest::addColumn<QString>("by");
+    QTest::newRow("zoom in") << "in";
+    QTest::newRow("zoom out") << "out";
+    QTest::newRow("wheel") << "wheel";
+}
+
+void TestZoom::zoomStepsDrawNoPageBeforeTheySettle()
+{
+    // Zoom steps stretch the pages' pictures, also as the view scrolls with them and after; the
+    // canvas is busy until the pages are drawn sharp.
+    QFETCH(QString, by);
+    Window w;
+    w.showPages(3);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(300);
+    QCOMPARE(w.canvas->paintZoom(0), 1.0);
+    QVERIFY(!w.canvas->busy());
+
+    if (by == QLatin1String("wheel")) {
+        wheel(w.canvas, QPointF(300, 400), 1, Qt::ControlModifier);
+    } else if (by == QLatin1String("in")) {
+        w.canvas->zoomIn();
+    } else {
+        w.canvas->zoomOut();
+    }
+    QVERIFY(w.canvas->zoom() != 1.0);
+    QVERIFY(w.verticalScrollBar()->value() != 300);
+    QCOMPARE(w.canvas->paintZoom(0), 1.0);
+    w.verticalScrollBar()->setValue(w.verticalScrollBar()->value() + 10);
+    QCOMPARE(w.canvas->paintZoom(0), 1.0);
+    QVERIFY(w.canvas->busy());
+
+    w.canvas->settleZoomSteps();
+    QCOMPARE(w.canvas->paintZoom(0), w.canvas->zoom());
+    QVERIFY(!w.canvas->busy());
+}
+
+void TestZoom::editDuringZoomStepsDrawsThePagesSharp()
+{
+    // An edit draws into pictures of the canvas's zoom, so it ends the steps first.
+    Window w;
+    w.useTestClock();
+    w.tabletStroke({{100, 200}, {200, 200}}, {1.0, 1.0});
+    QCoreApplication::processEvents();
+    QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
+    w.canvas->zoomIn();
+    w.canvas->undo();
+    QTRY_COMPARE(sharp.count(), 1);
+    QCOMPARE(w.canvas->paintZoom(0), w.canvas->zoom());
+}
+
+void TestZoom::zoomSettlesSomeTimeAfterItsLastStep()
+{
+    // 150 ms after the last step by the canvas's clock, and once.
+    Window w;
+    w.useTestClock();
+    QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
+    w.now = 1000;
+    w.canvas->zoomIn();
+    w.now += 100;
+    w.canvas->zoomIn();
+    w.now += 149;
+    QTest::qWait(400);
+    QCOMPARE(sharp.count(), 0);
+    w.now += 1;
+    QTRY_COMPARE(sharp.count(), 1);
+    w.now += 1000;
+    QTest::qWait(400);
+    QCOMPARE(sharp.count(), 1);
+}
+
+void TestZoom::zoomDrawnSharpEarlyIsNotDrawnAgain()
+{
+    Window w;
+    w.showPages(1);
+    QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
+    w.canvas->zoomIn();
+    w.canvas->settleZoomSteps();
+    QCOMPARE(sharp.count(), 1);
+    QTest::qWait(400);
+    QCOMPARE(sharp.count(), 1);
+}
+
+void TestZoom::zoomToTheZoomShownEndsTheSteps()
+{
+    // Zooming to the zoom the steps reached draws the pages sharp at once; without steps it does
+    // nothing, and a step that cannot go further leaves the steps as they are.
+    Window w;
+    w.useTestClock();
+    w.canvas->setMaxZoom(Widget::MaxZoom);
+    QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
+    w.canvas->zoomIn();
+    QCOMPARE(sharp.count(), 0);
+    w.canvas->zoomTo(w.canvas->zoom());
+    QCOMPARE(sharp.count(), 1);
+    w.canvas->zoomTo(w.canvas->zoom());
+    QCOMPARE(sharp.count(), 1);
+
+    w.canvas->zoomTo(9.9);
+    QCOMPARE(sharp.count(), 2);
+    w.canvas->zoomIn();
+    w.canvas->zoomIn();
+    QCOMPARE(w.canvas->zoom(), Widget::MaxZoom);
+    QCOMPARE(sharp.count(), 2);
+    QVERIFY(w.canvas->busy());
+}
+
+void TestZoom::zoomUnderAStrokeIsNotPreviewed()
+{
+    // The page drawn on gets its sharp picture when the pen lifts.
+    Window w;
+    w.useTestClock();
+    w.tablet(QEvent::TabletPress, {100, 100});
+    w.tablet(QEvent::TabletMove, {200, 100});
+    QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
+    w.canvas->zoomIn();
+    QCOMPARE(sharp.count(), 1);
+    w.tablet(QEvent::TabletRelease, {200, 100}, 0.0);
+    QCOMPARE(w.canvas->paintZoom(0), w.canvas->zoom());
+}
+
+void TestZoom::zoomKeepsALaterPageInPlace()
+{
+    // The gaps between pages do not grow with the zoom: what is kept in place is a place on the
+    // page there, not on the canvas.
+    Window w;
+    w.showPages(12);
+    w.verticalScrollBar()->setValue(w.verticalScrollBar()->maximum() - 600);
+    const QPointF middle = w.middleOfView();
+    w.canvas->zoomTo(2.0);
+    QVERIFY(QLineF(w.middleOfView(), middle).length() < 1.0);
+}
+
+void TestZoom::zoomStopsAGlide()
+{
+    Window w;
+    w.showPages(5);
+    w.useTestClock();
+    w.verticalScrollBar()->setValue(500);
+    w.flickUp(QTest::createTouchDevice());
+    QVERIFY(w.canvas->isGliding());
+    w.canvas->zoomIn();
+    QVERIFY(!w.canvas->isGliding());
+}
+
+void TestZoom::zoomFitsThePageInView()
+{
+    // To the width and the height of the page in view, not the first, with the pages' middle in
+    // the view's.
+    Window w;
+    QInkDoc::Document document;
+    document.pages.assign(3, QInkDoc::Page());
+    document.pages.edit(1).setWidth(400.0);
+    document.pages.edit(1).setHeight(300.0);
+    w.canvas->setDocument(document);
+    w.canvas->setMaxZoom(Widget::MaxZoom);
+    const QSize view = w.canvas->parentWidget()->size();
+    QScrollBar *sideways = w.scrollArea()->horizontalScrollBar();
+    const auto toSecondPage = [&] {
+        w.canvas->zoomTo(4.0); // wider than the view
+        w.canvas->scrollDocumentToPageNum(1);
+        QCOMPARE(w.canvas->currentPage(), size_t(1));
+        sideways->setValue(0);
+    };
+
+    toSecondPage();
+    w.canvas->zoomFitWidth();
+    QCOMPARE(w.canvas->zoom(), view.width() / 400.0);
+    QCOMPARE(sideways->value(), sideways->maximum() / 2);
+
+    toSecondPage();
+    const int height = w.canvas->parentWidget()->height();
+    w.canvas->zoomFitHeight();
+    QCOMPARE(w.canvas->zoom(), height / 300.0);
+    QVERIFY(sideways->maximum() > 0);
+    QCOMPARE(sideways->value(), sideways->maximum() / 2);
+}
+
+void TestZoom::newDocumentIsDrawnAtTheZoomBefore()
+{
+    // A document that fits the width at the zoom shown before it is drawn all the same.
+    Window w;
+    w.showPages(3);
+    w.canvas->zoomFitWidth();
+    const qreal fits = w.canvas->zoom();
+    QSignalSpy sharp(w.canvas, &Widget::zoomSettled);
+    w.canvas->setDocument(QInkDoc::Document());
+    QCOMPARE(w.canvas->zoom(), fits);
+    QCOMPARE(sharp.count(), 1);
 }
 
 QTEST_MAIN(TestZoom)
