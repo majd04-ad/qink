@@ -1429,14 +1429,14 @@ void Widget::pageRemove()
     }
 }
 
-bool Widget::gestureUnderway() const
+bool Widget::penGestureUnderway() const
 {
     return m_gestures.isUnderway();
 }
 
 bool Widget::busy() const
 {
-    return gestureUnderway() || m_input.touching() || m_zoomSettleTimer.isActive() || m_currentState == State::TEXTING;
+    return penGestureUnderway() || m_input.touching() || m_zoomSettleTimer.isActive() || m_currentState == State::TEXTING;
 }
 
 void Widget::insertPageAt(size_t pageNum)

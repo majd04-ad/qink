@@ -211,7 +211,7 @@ void TestSidePanel::thumbnailsDrawnOnlyInSightAndWhenIdle()
     const QPointF onPage(100, 100);
     QMouseEvent press(QEvent::MouseButtonPress, onWidget(*w.canvas, onPage), w.canvas->toGlobal(onPage), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(w.canvas, &press);
-    QVERIFY(w.canvas->gestureUnderway());
+    QVERIFY(w.canvas->penGestureUnderway());
     QInkDoc::Stroke stroke;
     stroke.points = QPolygonF({QPointF(300, 300), QPointF(400, 400)});
     stroke.pressures = {1.0, 1.0};

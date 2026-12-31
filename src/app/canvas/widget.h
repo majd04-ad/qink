@@ -166,7 +166,7 @@ public:
     State currentState();
     // Whether the pen, its eraser end or the mouse is down on the canvas, drawing, erasing or
     // moving something.
-    bool gestureUnderway() const;
+    bool penGestureUnderway() const;
     // Whether the canvas is busy: a gesture, fingers on it, a zoom settling, or text being
     // written. Work that can wait, such as thumbnails, waits for settled().
     bool busy() const;

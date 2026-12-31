@@ -2292,7 +2292,7 @@ void TestDrawing::penIsNotHeldByAThumbnail()
     QSignalSpy drawn(&thumbnails.list->drawQueue(), &PageDrawQueue::drawn);
     canvas.widget->setCurrentTool(Tool::PEN);
     canvas.mouse(QEvent::MouseButtonPress, canvas.middleOfView());
-    QVERIFY(canvas.widget->gestureUnderway());
+    QVERIFY(canvas.widget->penGestureUnderway());
     QTRY_COMPARE(thumbnails.list->drawQueue().unfinished(), 0); // the stopped draw reported, its page let go
     QCOMPARE(drawn.count(), 0); // stopped, not drawn to the end
     canvas.mouse(QEvent::MouseMove, canvas.middleOfView() + QPointF(30, 0));

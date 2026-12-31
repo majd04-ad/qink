@@ -590,9 +590,9 @@ void TestPenButtons::releaseUnderAnotherButtonEndsTheStroke()
     Window w;
     w.tablet(QEvent::TabletPress, {100, 200});
     w.tablet(QEvent::TabletMove, {200, 200});
-    QVERIFY(w.canvas->gestureUnderway());
+    QVERIFY(w.canvas->penGestureUnderway());
     w.tablet(QEvent::TabletRelease, {200, 200}, 0.0, QPointingDevice::PointerType::Pen, Qt::MiddleButton);
-    QVERIFY(!w.canvas->gestureUnderway());
+    QVERIFY(!w.canvas->penGestureUnderway());
     QCOMPARE(w.elements().size(), size_t(1));
 }
 
@@ -1265,7 +1265,7 @@ void TestPenButtons::gesturesTellWhatHappensInOrder()
     const auto note = [&w, &seen](const QString &what) {
         const Tool tool = w.canvas->currentTool();
         const QString name = tool == Tool::PEN ? QStringLiteral("pen") : tool == Tool::ERASER ? QStringLiteral("eraser") : QStringLiteral("line");
-        seen << what + QLatin1Char(' ') + name + (w.canvas->gestureUnderway() ? QStringLiteral(" down") : QStringLiteral(" up"));
+        seen << what + QLatin1Char(' ') + name + (w.canvas->penGestureUnderway() ? QStringLiteral(" down") : QStringLiteral(" up"));
     };
     const QObject listening; // gone before what it notes: a failed check ends the gesture after
     connect(w.canvas, &Widget::toolChanged, &listening, [&note] {
