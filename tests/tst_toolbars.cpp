@@ -580,6 +580,14 @@ void TestToolbars::statusBarPartsAreInOrder()
         QVERIFY2(part && part->isVisible() && part->x() > right, name);
         right = part->geometry().right();
     }
+    // The hint, the tool, the page and the rest stand further apart than the tool's own parts.
+    const auto between = [bar](const char *left, const char *next) {
+        return bar->findChild<QLabel *>(QLatin1String(next))->x() - bar->findChild<QLabel *>(QLatin1String(left))->geometry().right();
+    };
+    const int close = between("toolStatus", "colorStatus");
+    QVERIFY(between("hintStatus", "toolStatus") >= close + 10);
+    QVERIFY(between("toolDetailStatus", "pageStatus") >= close + 10);
+    QVERIFY(between("pageStatus", "copyStatus") >= close + 10);
 }
 
 void TestToolbars::swatchShowsThePensColor()

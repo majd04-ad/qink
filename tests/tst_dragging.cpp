@@ -833,6 +833,19 @@ void TestDragging::savedListMenuByButtonsNotByEraser()
 namespace
 {
 
+// A selection of one straight stroke.
+QInkDoc::Selection lineSelection(QPointF from, QPointF to)
+{
+    Stroke stroke;
+    stroke.points = QPolygonF({from, to});
+    stroke.pressures = {1.0, 1.0};
+    stroke.penWidth = 2;
+    QInkDoc::Selection selection;
+    selection.appendElement(stroke.clone());
+    selection.finalize();
+    return selection;
+}
+
 // A main window with two pages of 400 by 300 and one drawing kept, 50 by 40, its Saved tab open.
 struct SavedDragWindow {
     QTemporaryDir dir;
@@ -983,31 +996,29 @@ void TestDragging::savedItemsPictureFollowsThePen()
     QVERIFY(!picture->isVisible());
 }
 
-// Drawn as large as it lands, but no larger than the window.
+// Drawn as large as it lands, but no larger than the window, and as sharp as the screen.
 void TestDragging::savedItemsPictureFitsTheWindow()
 {
     SavedDragWindow w;
     const auto *picture = w.window.findChild<DragPicture *>();
-    sendTablet(w.list, QEvent::TabletPress, w.item());
-    sendTablet(w.list, QEvent::TabletMove, w.item() + QPointF(30, 0));
+    const auto drag = [&w] {
+        sendTablet(w.list, QEvent::TabletPress, w.item());
+        sendTablet(w.list, QEvent::TabletMove, w.item() + QPointF(30, 0));
+    };
+    drag();
     QVERIFY(qAbs(picture->width() - w.itemSize.width()) <= 1); // the zoom is 1
+    QCOMPARE(TestAccess::picture(picture).devicePixelRatio(), w.window.devicePixelRatioF());
     sendTablet(w.list, QEvent::TabletRelease, w.item());
 
-    Stroke stroke;
-    stroke.points = QPolygonF({QPointF(0, 0), QPointF(3000, 200)});
-    stroke.pressures = {1.0, 1.0};
-    stroke.penWidth = 2;
-    QInkDoc::Selection large;
-    large.appendElement(stroke.clone());
-    large.finalize();
-    const QString id = *w.store.add(large);
-    QTRY_COMPARE(w.list->itemAt(w.item()), id); // the newest is first
-    sendTablet(w.list, QEvent::TabletPress, w.item());
-    sendTablet(w.list, QEvent::TabletMove, w.item() + QPointF(30, 0));
-    QVERIFY(picture->isVisible());
-    QVERIFY(qAbs(picture->width() - w.window.width()) <= 1);
-    QVERIFY(picture->height() < w.window.height());
-    sendTablet(w.list, QEvent::TabletRelease, w.item());
+    for (const QPointF size : {QPointF(3000, 200), QPointF(200, 3000)}) {
+        const QString id = *w.store.add(lineSelection(QPointF(0, 0), size));
+        QTRY_COMPARE(w.list->itemAt(w.item()), id); // the newest is first
+        drag();
+        QVERIFY(picture->isVisible());
+        const bool wide = size.x() > size.y();
+        QVERIFY(qAbs(wide ? picture->width() - w.window.width() : picture->height() - w.window.height()) <= 1);
+        sendTablet(w.list, QEvent::TabletRelease, w.item());
+    }
 }
 
 void TestDragging::savedItemDroppedOutsideTheViewDoesNothing()
@@ -1369,7 +1380,7 @@ void TestDragging::selectionDraggedOutAgainShowsItsPicture()
     }
 }
 
-// Drawn as large as it is on the page, but no larger than the window.
+// Drawn as large as it is on the page, but no larger than the window, and as sharp as the screen.
 void TestDragging::selectionsPictureFitsTheWindow()
 {
     KeepWindow w(1);
@@ -1377,23 +1388,20 @@ void TestDragging::selectionsPictureFitsTheWindow()
     w.grab();
     w.tablet(QEvent::TabletMove, w.overList());
     QVERIFY(qAbs(picture->width() - w.box.width()) <= 2); // the zoom is 1
+    QCOMPARE(TestAccess::picture(picture).devicePixelRatio(), w.window.devicePixelRatioF());
     w.tablet(QEvent::TabletRelease, w.overList());
 
     w.canvas->editor().releaseSelection();
     w.canvas->zoomTo(3.0);
-    Stroke stroke;
-    stroke.points = QPolygonF({QPointF(10, 200), QPointF(580, 220)});
-    stroke.pressures = {1.0, 1.0};
-    stroke.penWidth = 2;
-    QInkDoc::Selection wide;
-    wide.appendElement(stroke.clone());
-    wide.finalize();
-    w.canvas->editor().paste(wide, 0, QPointF());
-    w.grab();
-    w.tablet(QEvent::TabletMove, w.overList());
-    QVERIFY(picture->isVisible());
-    QVERIFY(qAbs(picture->width() - w.window.width()) <= 1);
-    w.tablet(QEvent::TabletRelease, w.overList());
+    for (const bool wide : {true, false}) {
+        w.canvas->editor().paste(wide ? lineSelection(QPointF(10, 200), QPointF(580, 220)) : lineSelection(QPointF(290, 10), QPointF(310, 830)), 0, QPointF());
+        w.grab();
+        w.tablet(QEvent::TabletMove, w.overList());
+        QVERIFY(picture->isVisible());
+        QVERIFY(qAbs(wide ? picture->width() - w.window.width() : picture->height() - w.window.height()) <= 1);
+        w.tablet(QEvent::TabletRelease, w.overList());
+        w.canvas->editor().releaseSelection();
+    }
 }
 
 // Moving on over the tab's name is no rest: it does not switch.

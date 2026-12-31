@@ -16,6 +16,7 @@
 #include "core/model/document.h"
 #include "core/model/stroke.h"
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QElapsedTimer>
 #include <QMessageBox>

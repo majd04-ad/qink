@@ -4,11 +4,10 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QAbstractScrollArea>
 #include <QDialog>
 #include <QMainWindow>
 #include <QPointer>
-#include <QScrollArea>
-#include <QToolButton>
 
 #include "app/canvas/widget.h"
 #include "app/panels/snippetstore.h"

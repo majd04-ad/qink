@@ -9,6 +9,7 @@
 
 #include "app/canvas/pengestures.h"
 #include "app/canvas/widget.h"
+#include "app/panels/dragpicture.h"
 #include "app/panels/listgesture.h"
 #include "app/panels/panellist.h"
 
@@ -45,6 +46,11 @@ struct TestAccess {
     static void setStatusText(Widget *canvas, const QString &text)
     {
         canvas->setStatusText(text);
+    }
+
+    static const QPixmap &picture(const DragPicture *drag)
+    {
+        return drag->m_picture;
     }
 
     static const QTimer &holdTimer(const Widget *canvas)

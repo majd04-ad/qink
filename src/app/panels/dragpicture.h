@@ -23,6 +23,8 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private:
+    friend struct TestAccess; // the tests (tests/testaccess.h)
+
     QPixmap m_picture;
 };
 
