@@ -1,6 +1,7 @@
 # 20. Zoom gestures, and no touch while the pen is near
 
-- Status: Accepted
+- Status: Accepted; the zoom has left the canvas for `ViewZoom` with ADR 0061, where `setZoom()` is `set()` and
+  `settleZoom()` is `settle()`
 - Date: 2026-12-06
 
 ## Context

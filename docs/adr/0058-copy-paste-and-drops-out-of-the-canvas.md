@@ -1,6 +1,6 @@
 # 58. Copy, paste and drops out of the canvas
 
-- Status: Accepted
+- Status: Accepted; zoom has left the canvas too, with ADR 0061
 - Date: 2026-12-29
 
 ## Context
