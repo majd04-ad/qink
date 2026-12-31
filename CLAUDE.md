@@ -110,6 +110,7 @@ What each file does is told by the comment at the top of its header. What the fi
 3. **Mandatory Build & Test Gate:** Never complete a task with compiler errors, new warnings, or failing tests. After C++ or CMake changes, run `cmake --build build` and `ctest --test-dir build` before committing or reporting the work done.
 4. **File Format Stability:** Maintain strict backward compatibility with `.qink` (and the older `.moj`) documents, and keep importing `.xoj` and importing and exporting `.xopp` (`src/core/formats/xopp.cpp`). `docs/file-format.md` describes the `.qink` format whole. Any schema extension must increment an explicit version attribute (`DOC_VERSION`; `DOC_READ_VERSION` too if an older QInk must not open such a file) while preserving read compatibility with existing files, be written into `docs/file-format.md`, and keep a file of the new version in `tests/data/format/`; the files kept there never change.
 5. **Architecture Decision Records (`docs/adr/`):** Document major architectural choices (such as external rendering libraries, undo-stack changes, or storage extensions) as numbered Markdown records (`0001-title.md`) capturing context, decision, and trade-offs.
+6. **New Features in Their Own Class:** A new feature gets a class of its own; `Widget` and `MainWindow` only make it and pass calls and signals on. Every plan says in which class and file the feature lives.
 
 ---
 
