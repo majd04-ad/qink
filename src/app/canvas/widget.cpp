@@ -1129,10 +1129,7 @@ void Widget::newFile()
 
 void Widget::fitCanvas()
 {
-    // Pages were added or grew: a canvas higher than positions reach would hide the last ones.
-    if (pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom.value() && m_zoom.value() > MinZoom) {
-        zoomTo(m_zoom.value()); // as large as there is room for
-    }
+    m_zoom.keepWithinRoom();
     layOut();
 }
 
@@ -1247,18 +1244,13 @@ void Widget::zoomFitWidth()
 
 void Widget::fitWidthOf(size_t pageNum)
 {
-    zoomTo(parentWidget()->width() / m_editor.document().pages[pageNum].width());
+    m_zoom.fitWidth(pageNum);
     centreSideways();
 }
 
 void Widget::zoomFitHeight()
 {
-    size_t pageNum = currentPage();
-
-    QSize widgetSize = this->parentWidget()->size();
-    qreal newZoom = widgetSize.height() / m_editor.document().pages[pageNum].height();
-
-    zoomTo(newZoom);
+    m_zoom.fitHeight(currentPage());
     centreSideways();
 }
 

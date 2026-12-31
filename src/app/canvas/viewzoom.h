@@ -10,6 +10,7 @@
 #include <QString>
 #include <QTimer>
 
+#include <cstddef>
 #include <functional>
 
 class PenGestures;
@@ -59,6 +60,11 @@ public:
     void around(qreal zoom, QPointF viewPos);
     // Zooms around the middle of the view, and has the pages drawn sharp at once.
     void to(qreal zoom);
+    // Zooms, sharp at once, so that the page is as wide or as high as the view.
+    void fitWidth(size_t pageNum);
+    void fitHeight(size_t pageNum);
+    // Zooms out as far as a document that grew needs to fit the canvas.
+    void keepWithinRoom();
     // Has the pages drawn sharp now if zoom steps are still to be.
     void settleSteps();
 

@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <utility>
 
 namespace
@@ -76,6 +75,24 @@ void ViewZoom::around(qreal zoom, QPointF viewPos)
 void ViewZoom::to(qreal zoom)
 {
     set(zoom, m_canvas.middleOfView(), false);
+}
+
+void ViewZoom::fitWidth(size_t pageNum)
+{
+    to(m_canvas.parentWidget()->width() / m_canvas.editor().document().pages[pageNum].width());
+}
+
+void ViewZoom::fitHeight(size_t pageNum)
+{
+    to(m_canvas.parentWidget()->height() / m_canvas.editor().document().pages[pageNum].height());
+}
+
+void ViewZoom::keepWithinRoom()
+{
+    // Pages were added or grew: a canvas higher than positions reach would hide the last ones.
+    if (m_canvas.pageLayout().largestZoom(QInkDoc::CanvasPlace::MaxSide) < m_zoom && m_zoom > Min) {
+        to(m_zoom); // as large as there is room for
+    }
 }
 
 void ViewZoom::set(qreal newZoom, QPointF anchor, bool preview)
