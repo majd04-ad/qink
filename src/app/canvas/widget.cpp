@@ -1386,47 +1386,30 @@ void Widget::pageDown()
 
 void Widget::pageAddBefore()
 {
-    finishEditing();
-    size_t pageNum = currentPage();
-    AddPageCommand *addPageCommand = new AddPageCommand(&m_editor, pageNum);
-    m_editor.undoStack().push(addPageCommand);
-    updateCanvas();
+    finishEditing(); // before the page in view is looked up
+    insertPageAt(currentPage());
 }
 
 void Widget::pageAddAfter()
 {
     finishEditing();
-    size_t pageNum = currentPage() + 1;
-    AddPageCommand *addPageCommand = new AddPageCommand(&m_editor, pageNum);
-    m_editor.undoStack().push(addPageCommand);
-    updateCanvas();
+    insertPageAt(currentPage() + 1);
 }
 
 void Widget::pageAddBeginning()
 {
-    finishEditing();
-    AddPageCommand *addPageCommand = new AddPageCommand(&m_editor, 0);
-    m_editor.undoStack().push(addPageCommand);
-    updateCanvas();
+    insertPageAt(0);
 }
 
 void Widget::pageAddEnd()
 {
-    finishEditing();
-    AddPageCommand *addPageCommand = new AddPageCommand(&m_editor, m_editor.document().pages.size());
-    m_editor.undoStack().push(addPageCommand);
-    updateCanvas();
+    insertPageAt(m_editor.document().pages.size());
 }
 
 void Widget::pageRemove()
 {
     finishEditing();
-    if (m_editor.document().pages.size() > 1) {
-        size_t pageNum = currentPage();
-        RemovePageCommand *removePageCommand = new RemovePageCommand(&m_editor, pageNum);
-        m_editor.undoStack().push(removePageCommand);
-        updateCanvas();
-    }
+    removePageAt(currentPage());
 }
 
 bool Widget::penGestureUnderway() const
