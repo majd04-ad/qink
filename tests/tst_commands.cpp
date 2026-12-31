@@ -1383,7 +1383,7 @@ void TestCommands::pageActionsGoByThePageInView_data()
 {
     using Action = void (Widget::*)();
     QTest::addColumn<Action>("action");
-    QTest::addColumn<QList<qreal>>("widths"); // of the pages then; a new page takes that of the page before it
+    QTest::addColumn<QList<qreal>>("widths"); // of the pages then; a new page takes that of the page before it, or of the first
     QTest::addColumn<int>("added"); // the new page
     QTest::newRow("before") << &Widget::pageAddBefore << QList<qreal>{500, 500, 600, 700, 800} << 1;
     QTest::newRow("after") << &Widget::pageAddAfter << QList<qreal>{500, 600, 600, 700, 800} << 2;

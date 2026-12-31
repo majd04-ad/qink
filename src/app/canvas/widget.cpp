@@ -11,7 +11,9 @@
 #include <QCursor>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
+#include <QPainter>
 #include <QPixmap>
+#include <QRectF>
 #include <QScrollBar>
 #include <QTimer>
 #include <QTouchEvent>
@@ -22,9 +24,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-
-#include <QPainter>
-#include <QRectF>
 
 namespace
 {
