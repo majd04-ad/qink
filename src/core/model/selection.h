@@ -45,8 +45,8 @@ public:
     // The box in its own frame: the page turned back by boxAngle() about the page's origin. Its
     // sides are where the selection is stretched from, and its top has the rotate handle.
     QRectF boxRect() const;
-    // Turns the box to the angle all the elements share, or upright when they share none, as with
-    // strokes, which have no angle of their own. Done once, for a new selection.
+    // Turns the box to the angle all the elements share, or upright when they share none. Done
+    // once, for a new selection.
     void turnBoxToElements();
 
     void appendToSelectionPolygon(QPointF pagePos);

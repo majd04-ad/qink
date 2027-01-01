@@ -95,6 +95,7 @@ private Q_SLOTS:
     void eraserCutsAGapAsWideAsItsCursor_data();
     void eraserCutsAGapAsWideAsItsCursor();
     void eraserKeepsTheWidthOfWhatItLeaves();
+    void eraserKeepsTheTurnOfWhatItLeaves();
     void eraserTouchesTheInkOfAThickStroke();
     void quickEraserMissesNothingOnItsWay();
     void eraserDoesNotEraseTheWayAZoomMakes();
@@ -539,6 +540,23 @@ void TestCommands::eraserKeepsTheWidthOfWhatItLeaves()
         QCOMPARE(part->pressures.size(), 2);
         QCOMPARE((part->pressures.first() + part->pressures.last()) / 2.0, 0.6);
     }
+}
+
+void TestCommands::eraserKeepsTheTurnOfWhatItLeaves()
+{
+    Canvas canvas{QString()};
+    canvas.widget->zoomTo(1.0);
+    canvas.draw({{100, 100}, {300, 100}});
+    canvas.widget->selectAll();
+    canvas.widget->rotateSelection(-90);
+    canvas.widget->letGoSelection();
+    QCOMPARE(canvas.stroke(0, 0)->angle(), 90.0);
+
+    canvas.widget->setCurrentTool(Widget::Tool::ERASER);
+    canvas.draw({{200, 100}}); // its middle, which it was turned about
+    QCOMPARE(canvas.page().elements().size(), size_t(2));
+    QCOMPARE(canvas.stroke(0, 0)->angle(), 90.0);
+    QCOMPARE(canvas.stroke(0, 1)->angle(), 90.0);
 }
 
 void TestCommands::eraserTouchesTheInkOfAThickStroke()

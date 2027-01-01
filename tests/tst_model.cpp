@@ -1088,30 +1088,44 @@ void TestModel::selectionBoxTurnsWithIt()
 
 void TestModel::elementsKnowTheirAngle()
 {
-    // Text and pictures are turned by their matrix; a stroke has no direction of its own.
+    // Text and pictures are turned by their matrix; a stroke remembers how it was turned.
     QInkDoc::Text text;
-    QCOMPARE(text.angle(), std::optional<qreal>(0.0));
+    QCOMPARE(text.angle(), 0.0);
     text.transform(QTransform().rotate(30).scale(2, 1));
-    QVERIFY(text.angle().has_value());
-    QCOMPARE(*text.angle(), 30.0);
+    QCOMPARE(text.angle(), 30.0);
 
     QInkDoc::Image image(QPointF(10, 10));
     image.transform(QTransform().rotate(-45));
-    QVERIFY(image.angle().has_value());
-    QCOMPARE(*image.angle(), -45.0);
+    QCOMPARE(image.angle(), -45.0);
 
-    QVERIFY(!strokeAt(10, 10)->angle().has_value());
+    const auto stroke = strokeAt(10, 10);
+    QCOMPARE(stroke->angle(), 0.0);
+    stroke->transform(QTransform().translate(50, 50).rotate(30).translate(-50, -50));
+    QCOMPARE(stroke->angle(), 30.0);
+    // Moved, or stretched along its turned sides, it stays turned; each turn adds to the one before.
+    stroke->transform(QTransform::fromTranslate(7, -3));
+    QCOMPARE(stroke->angle(), 30.0);
+    stroke->transform(QTransform().rotate(30).scale(3, 0.5).rotate(-30));
+    QCOMPARE(stroke->angle(), 30.0);
+    stroke->transform(QTransform().rotate(170));
+    QCOMPARE(stroke->angle(), -160.0);
+    QCOMPARE(stroke->clone()->angle(), -160.0);
 }
 
 void TestModel::newSelectionBoxTakesTheElementsAngle()
 {
-    // A new selection's box is turned as all its elements are, so that a turned text selected
-    // again shows its turn; strokes, or elements turned differently, give an upright box.
+    // A new selection's box is turned as all its elements are, so that what was turned and is
+    // selected again shows its turn; elements turned differently give an upright box.
     const auto turnedText = [](qreal angle) {
         QInkDoc::Text text;
         text.m_text = QStringLiteral("turned");
         text.transform(QTransform().translate(100, 100).rotate(angle));
         return text.clone();
+    };
+    const auto turnedStroke = [](qreal angle) {
+        auto stroke = strokeAt(100, 100);
+        stroke->transform(QTransform().rotate(angle));
+        return stroke;
     };
     const auto boxAngle = [](std::vector<std::unique_ptr<QInkDoc::Element>> elements) {
         QInkDoc::Selection selection;
@@ -1133,6 +1147,10 @@ void TestModel::newSelectionBoxTakesTheElementsAngle()
     QCOMPARE(boxAngle(list(turnedText(30), turnedText(45))), 0.0);
     QCOMPARE(boxAngle(list(turnedText(30), strokeAt(10, 10))), 0.0);
     QCOMPARE(boxAngle(list(strokeAt(10, 10))), 0.0);
+    QCOMPARE(boxAngle(list(turnedStroke(30), turnedStroke(30))), 30.0);
+    QCOMPARE(boxAngle(list(turnedStroke(30), turnedText(30))), 30.0);
+    QCOMPARE(boxAngle(list(turnedStroke(30), turnedStroke(45))), 0.0);
+    QCOMPARE(boxAngle(list(turnedStroke(30), strokeAt(10, 10))), 0.0);
 
     // The turned box fits the text as tightly as an upright box fits upright text (whatever the
     // fonts make its size: without fonts, as on CI's Windows, it is small enough to be padded).

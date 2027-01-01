@@ -65,6 +65,10 @@ bool boxesMeet(const QRectF &a, const QRectF &b);
 
 QTransform reallyScaleTransform(QTransform transform, qreal factor);
 
+// The angle, in degrees as QTransform::rotate() takes them, that a direction at the given angle has
+// after the transform: from -180 to 180, or as it is where the transform only moves.
+qreal turnedAngle(qreal angle, const QTransform &transform);
+
 QString transformToString(const QTransform &transform);
 // The matrix of a file: nine numbers by rows. Nothing if they are fewer, one cannot be used, the
 // matrix is not of a plane (its third column not 0 0 1), or it leaves nothing to see.

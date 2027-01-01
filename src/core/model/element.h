@@ -10,7 +10,6 @@
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 #include <memory>
-#include <optional>
 
 namespace QInkDoc
 {
@@ -32,9 +31,9 @@ public:
     virtual QRectF boundingRect() const = 0;
     virtual void transform(QTransform _transform) = 0;
     virtual bool containedInPolygon(const QInk::Lasso &lasso) const = 0;
-    // The angle the element is turned by, in degrees as QTransform::rotate() takes them, if it has
-    // a direction of its own: text and pictures have one, a stroke has none.
-    virtual std::optional<qreal> angle() const = 0;
+    // The angle the element is turned by, in degrees as QTransform::rotate() takes them, from
+    // -180 to 180.
+    virtual qreal angle() const = 0;
 };
 
 }

@@ -20,7 +20,7 @@ public:
     std::unique_ptr<Element> clone() const override;
     bool containedInPolygon(const QInk::Lasso &lasso) const override;
     void transform(QTransform transform) override;
-    std::optional<qreal> angle() const override;
+    qreal angle() const override;
     QRectF boundingRect() const override;
 
     QString m_text;

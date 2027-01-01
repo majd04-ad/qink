@@ -9,7 +9,6 @@
 #include <atomic>
 #include <memory>
 #include <new>
-#include <optional>
 
 // An element there is no memory to write or draw, while fails is set: what an allocation that
 // fails does deep inside a save, an export or the drawing of a page, wherever they run.
@@ -45,9 +44,9 @@ public:
     {
         return false;
     }
-    std::optional<qreal> angle() const override
+    qreal angle() const override
     {
-        return std::nullopt;
+        return 0.0;
     }
 
 private:

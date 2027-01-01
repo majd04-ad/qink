@@ -473,11 +473,12 @@ void Stroke::transform(QTransform _transform)
 
     this->points = _transform.map(this->points);
     this->penWidth = this->penWidth * s;
+    m_angle = QInk::turnedAngle(m_angle, _transform);
 }
 
-std::optional<qreal> Stroke::angle() const
+qreal Stroke::angle() const
 {
-    return std::nullopt;
+    return m_angle;
 }
 
 QRectF Stroke::boundingRect() const

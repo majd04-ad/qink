@@ -35,7 +35,7 @@ public:
     std::unique_ptr<Element> clone() const override;
     bool containedInPolygon(const QInk::Lasso &lasso) const override;
     void transform(QTransform _transform) override;
-    std::optional<qreal> angle() const override;
+    qreal angle() const override;
     // A stroke that reaches less far than this, in points, becomes a dot: its first point.
     void finalize(qreal dotSize = 1.0);
 
@@ -55,6 +55,10 @@ public:
     int fill = -1;
 
 private:
+    // How the stroke was turned since it was drawn: its points are where the turns left them, so that
+    // nothing else tells.
+    qreal m_angle = 0.0;
+
     void paintFill(QPainter &painter, const QPolygonF &zoomed) const;
     void paintSegmentsWithEnds(QPainter &painter, QPen pen, qreal zoom) const;
     void paintSeeThroughFilled(QPainter &painter, qreal zoom) const;

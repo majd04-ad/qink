@@ -407,7 +407,7 @@ void Image::transform(QTransform transform)
     m_transform = m_transform * transform;
 }
 
-std::optional<qreal> Image::angle() const
+qreal Image::angle() const
 {
     // The direction its matrix turns the element's own x axis to.
     return qRadiansToDegrees(std::atan2(m_transform.m12(), m_transform.m11()));

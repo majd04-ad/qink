@@ -105,6 +105,7 @@ private slots:
     void selectAllSelectsThePage();
     void selectAllOnAnEmptyPageDoesNothing();
     void selectingTurnedTextTurnsTheBox();
+    void strokesTurnedTogetherKeepTheirTurn();
     void releaseSelectionPutsItOnItsPage();
     void pasteMovesACopyAndLetsGoOfTheSelection();
     void cutAndDeleteNeedASelection();
@@ -419,6 +420,36 @@ void TestEditor::selectingTurnedTextTurnsTheBox()
     editor.undoStack().push(new CreateSelectionCommand(&editor, 0, lasso(0, QRectF(150, 150, 150, 150))));
     QVERIFY(editor.isSelectionShown());
     QCOMPARE(editor.selection().boxAngle(), 30.0);
+}
+
+void TestEditor::strokesTurnedTogetherKeepTheirTurn()
+{
+    // Turned, let go of and selected again, all of them or one, their box is turned as they are.
+    TwoStrokes two;
+    QVERIFY(two.editor.selectAll(0));
+    const QTransform turn = QTransform().translate(200, 200).rotate(30).translate(-200, -200);
+    two.editor.undoStack().push(new TransformSelectionCommand(&two.editor, 0, turn));
+    two.editor.releaseSelection();
+    QVERIFY(two.editor.selectAll(0));
+    QCOMPARE(two.editor.selection().boxAngle(), 30.0);
+    two.editor.releaseSelection();
+    const QRectF first = two.elements().at(0)->boundingRect();
+    two.editor.undoStack().push(new CreateSelectionCommand(&two.editor, 0, lasso(0, first)));
+    QCOMPARE(two.editor.selection().elements().size(), size_t(1));
+    QCOMPARE(two.editor.selection().boxAngle(), 30.0);
+    two.editor.releaseSelection();
+
+    // With one never turned, the box is upright.
+    two.editor.undoStack().push(new AddElementCommand(&two.editor, 0, strokeAt(50, 50)));
+    QVERIFY(two.editor.selectAll(0));
+    QCOMPARE(two.editor.selection().boxAngle(), 0.0);
+
+    // The turn undone, they are as they were.
+    while (two.editor.undoStack().index() > 2) {
+        two.editor.undoStack().undo();
+    }
+    QVERIFY(two.editor.selectAll(0));
+    QCOMPARE(two.editor.selection().boxAngle(), 0.0);
 }
 
 void TestEditor::releaseSelectionPutsItOnItsPage()

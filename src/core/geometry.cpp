@@ -4,9 +4,11 @@
 #include "core/geometry.h"
 #include "core/formats/numbertext.h"
 #include <QLineF>
+#include <QtMath>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 /*
  * The coordinate system:
@@ -193,6 +195,17 @@ QTransform QInk::reallyScaleTransform(QTransform transform, qreal factor)
     QTransform scaledTransform;
     scaledTransform.setMatrix(m11, m12, m13, m21, m22, m23, m31, m32, m33);
     return scaledTransform;
+}
+
+qreal QInk::turnedAngle(qreal angle, const QTransform &transform)
+{
+    if (transform.type() <= QTransform::TxTranslate) {
+        return angle;
+    }
+    const qreal radians = qDegreesToRadians(angle);
+    const qreal x = std::cos(radians);
+    const qreal y = std::sin(radians);
+    return qRadiansToDegrees(std::atan2(transform.m12() * x + transform.m22() * y, transform.m11() * x + transform.m21() * y));
 }
 
 QString QInk::transformToString(const QTransform &transform)

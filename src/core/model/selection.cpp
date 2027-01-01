@@ -146,14 +146,13 @@ void Selection::turnBoxToElements()
     if (m_elements.empty()) {
         return;
     }
-    const std::optional<qreal> shared = m_elements.front()->angle();
+    const qreal shared = m_elements.front()->angle();
     for (const auto &element : m_elements) {
-        const std::optional<qreal> angle = element->angle();
-        if (!shared || !angle || std::abs(std::remainder(*angle - *shared, 360.0)) > SameAngle) {
+        if (std::abs(std::remainder(element->angle() - shared, 360.0)) > SameAngle) {
             return;
         }
     }
-    m_boxAngle = std::remainder(*shared, 360.0);
+    m_boxAngle = shared;
 }
 
 QTransform Selection::toBox() const

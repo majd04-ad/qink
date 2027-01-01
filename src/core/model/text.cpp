@@ -138,7 +138,7 @@ void Text::transform(QTransform transform)
     m_transform = m_transform * transform;
 }
 
-std::optional<qreal> Text::angle() const
+qreal Text::angle() const
 {
     // The direction its matrix turns the element's own x axis to.
     return qRadiansToDegrees(std::atan2(m_transform.m12(), m_transform.m11()));
