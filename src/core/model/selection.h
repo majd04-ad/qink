@@ -40,7 +40,8 @@ public:
     void setAngle(qreal angle);
 
     // The angle the selection's box is turned by, in degrees as QTransform::rotate() takes them:
-    // 0 for a new selection, and each turn of the selection turns its box with it.
+    // for a new selection the one its elements share (turnBoxToElements()), and each turn of the
+    // selection turns its box with it.
     qreal boxAngle() const;
     // The box in its own frame: the page turned back by boxAngle() about the page's origin. Its
     // sides are where the selection is stretched from, and its top has the rotate handle.

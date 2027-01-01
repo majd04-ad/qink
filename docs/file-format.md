@@ -181,7 +181,7 @@ The points, as `x y x y …`, are the element's text.
 | `dashes` | For `custom`: the lengths of dashes and gaps by turns, starting with a dash, in pen widths. An odd number of them goes round twice. |
 | `capStyle` | How the line ends: `butt` or `square`; round when left out. |
 | `fill` | How opaque the inside is, 0 to 255, in the stroke's colour and on top of that colour's own opacity; not filled when left out. |
-| `angle` | How far the stroke was turned since it was drawn, in degrees, clockwise; 0 when left out. It moves nothing, as the points lie where the turn left them: it is the angle of the box around the stroke when it is selected ([ADR 0062](adr/0062-strokes-remember-their-angle.md)). QInk writes it from -180 to 180. |
+| `angle` | How far the stroke was turned since it was drawn, in degrees, clockwise; 0 when left out, as it is within 0.01 of that. It moves nothing, as the points lie where the turn left them: it is the angle of the box around the stroke when it is selected ([ADR 0062](adr/0062-strokes-remember-their-angle.md)). QInk writes it from -180 to 180. |
 
 `dash` is `6 3`, `dashdot` is `6 3 0.5 3` and `dot` is `0.5 3`, in the same measure as `dashes`. At
 most 64 lengths, none negative and not all together shorter than 0.05: otherwise the line is solid.

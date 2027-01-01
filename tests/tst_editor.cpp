@@ -444,7 +444,14 @@ void TestEditor::strokesTurnedTogetherKeepTheirTurn()
     QVERIFY(two.editor.selectAll(0));
     QCOMPARE(two.editor.selection().boxAngle(), 0.0);
 
-    // The turn undone, they are as they were.
+    // Turned on with the others, it is still at another angle than they are.
+    two.editor.undoStack().push(new TransformSelectionCommand(&two.editor, 0, turn));
+    QCOMPARE(two.editor.selection().boxAngle(), 30.0);
+    two.editor.releaseSelection();
+    QVERIFY(two.editor.selectAll(0));
+    QCOMPARE(two.editor.selection().boxAngle(), 0.0);
+
+    // The turns undone, they are as they were.
     while (two.editor.undoStack().index() > 2) {
         two.editor.undoStack().undo();
     }

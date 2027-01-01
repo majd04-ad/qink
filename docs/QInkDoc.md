@@ -55,7 +55,7 @@ The toolbar has eleven colors: black, red, green, blue, gray, light blue, light 
 
 **Working with a selection**
 
-- Drag it to move it. Drag an edge or a corner of the box around it to make it larger or smaller, and the circle above the box to turn it. <b>Edit › Rotate…</b> turns it by the degrees you type. What you turned together keeps its turned box: select it again, also after saving and opening, and you can turn it back or stretch it along its own sides. With <b>View › Snap to Grid</b> on, it moves from one point of the grid to the next and turns in steps of 5°.
+- Drag it to move it. Drag an edge or a corner of the box around it to make it larger or smaller, and the circle above the box to turn it. <b>Edit › Rotate…</b> turns it by the degrees you type. What you wrote and turned together keeps its turned box: select it again, also after saving and opening, and you can turn it back or stretch it along its own sides. Things turned by different angles get an upright box. With <b>View › Snap to Grid</b> on, it moves from one point of the grid to the next and turns in steps of 5°.
 - <b>Edit › To the Back</b> puts it under everything else on its page, for example a picture under what you wrote on it.
 - <b>Delete</b>, <b>Cut</b> and <b>Copy</b> are in the Edit menu, on the toolbar and in the quick menu. <b>Paste</b> puts what you copied in the middle of the view, selected, so you can move it at once.
 

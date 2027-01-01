@@ -1110,6 +1110,15 @@ void TestModel::elementsKnowTheirAngle()
     stroke->transform(QTransform().rotate(170));
     QCOMPARE(stroke->angle(), -160.0);
     QCOMPARE(stroke->clone()->angle(), -160.0);
+
+    // Stretched askew, as in the box of others, both take the direction their own level line has then.
+    const auto askew = strokeAt(10, 10);
+    QInkDoc::Text askewText;
+    for (QInkDoc::Element *element : {static_cast<QInkDoc::Element *>(askew.get()), static_cast<QInkDoc::Element *>(&askewText)}) {
+        element->transform(QTransform().rotate(45));
+        element->transform(QTransform::fromScale(1, std::sqrt(3.0)));
+        QCOMPARE(element->angle(), 60.0);
+    }
 }
 
 void TestModel::newSelectionBoxTakesTheElementsAngle()
