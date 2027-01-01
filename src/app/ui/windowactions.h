@@ -9,6 +9,7 @@
 
 #include <QList>
 #include <QObject>
+#include <QUndoGroup>
 
 #include <array>
 #include <utility>
@@ -24,8 +25,8 @@ class SidePanel;
 
 // The actions of a window, its menus and its toolbars: makes them, and shows in them what the canvas
 // and the window are set to. What an action does is the canvas's, the session's or the window's to
-// do; the canvas is asked for when the action is chosen. Only the text and the enabled state of Undo
-// and Redo stay with the undo stack of the canvas the window had when they were made.
+// do; the canvas is asked for when the action is chosen. Undo and Redo show what
+// the undo stack of the canvas shown has to undo.
 class WindowActions : public QObject
 {
     Q_OBJECT
@@ -56,6 +57,9 @@ public:
     // Once the window has the layout the user left: the button of the menus goes to its place.
     void toolBarsRestored();
 
+    // The window shows another canvas: Undo and Redo are for it.
+    void canvasShown();
+
     // The buttons of several tools show the one chosen last.
     void toolChosen(Widget::Tool tool);
 
@@ -66,7 +70,7 @@ public:
     void updateEditActions();
     void updatePageRemoveAction();
     void updatePageDownAction();
-    // Whether the window is full-screen, has its status bar, and snaps to the grid.
+    // Whether the window is full-screen, has its status bar, snaps to the grid and shows the ruler.
     void updateViewActions();
     void showFullscreen(bool fullscreen);
     void showRulerShown(bool shown);
@@ -126,6 +130,7 @@ private:
     QAction *m_insertPdfAct;
     QAction *m_exportXournalppAct;
 
+    QUndoGroup m_undoGroup; // of the canvases shown so far
     QAction *m_undoAct;
     QAction *m_redoAct;
 

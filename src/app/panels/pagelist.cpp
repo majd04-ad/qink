@@ -17,7 +17,6 @@
 
 PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     : PanelList(parent)
-    , m_editor(editor)
 {
     QSizePolicy policy = sizePolicy();
     policy.setHeightForWidth(true);
@@ -31,51 +30,10 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
     connect(&m_pdfQueue, &PdfRenderQueue::ready, this, &PageList::pdfPictureReady);
     connect(&m_drawQueue, &PageDrawQueue::drawn, this, &PageList::thumbnailDrawn);
 
-    // Every change to the document is an undo step: drawn again. Pages come, go, move or change
-    // size with their own signals, or all at once with a new document (modifiedChanged): laid out
-    // again.
-    const auto changed = [this] {
-        // Another page where the one held was, as when a shortcut brings a page above it back: it
-        // would be moved instead.
-        const auto &pages = m_editor.document().pages;
-        if (m_dragged && (*m_dragged >= pages.size() || pages.at(*m_dragged).revision() != m_draggedRevision)) {
-            gesture().cancel();
-        }
-        ++m_generation;
-        layOut();
-        scheduleRefresh();
-    };
-    connect(&m_editor.undoStack(), &QUndoStack::indexChanged, this, &PageList::scheduleRefresh);
-    connect(&m_editor, &QInkDoc::Editor::modifiedChanged, this, changed);
-    connect(&m_editor, &QInkDoc::Editor::pageInserted, this, [this, changed](size_t pageNum) {
-        if (pageNum <= m_thumbnails.size()) {
-            m_thumbnails.insert(m_thumbnails.begin() + static_cast<long>(pageNum), Thumbnail());
-        }
-        changed();
-    });
-    connect(&m_editor, &QInkDoc::Editor::pageRemoved, this, [this, changed](size_t pageNum) {
-        if (pageNum < m_thumbnails.size()) {
-            m_thumbnails.erase(m_thumbnails.begin() + static_cast<long>(pageNum));
-        }
-        changed();
-    });
-    connect(&m_editor, &QInkDoc::Editor::pageMoved, this, [this, changed](size_t from, size_t to) {
-        if (from < m_thumbnails.size() && to < m_thumbnails.size()) {
-            const auto begin = m_thumbnails.begin();
-            if (from < to) {
-                std::rotate(begin + static_cast<long>(from), begin + static_cast<long>(from) + 1, begin + static_cast<long>(to) + 1);
-            } else {
-                std::rotate(begin + static_cast<long>(to), begin + static_cast<long>(from), begin + static_cast<long>(from) + 1);
-            }
-        }
-        changed();
-    });
-    connect(&m_editor, &QInkDoc::Editor::pageChanged, this, changed);
-
     connect(&gesture(), &ListGesture::dragStarted, this, [this](QPointF globalPos) {
         m_dragged = pageAt(mapFromGlobal(globalPos));
         if (m_dragged) {
-            m_draggedRevision = m_editor.document().pages.at(*m_dragged).revision();
+            m_draggedRevision = m_editor->document().pages.at(*m_dragged).revision();
         }
     });
     connect(&gesture(), &ListGesture::dragMoved, this, &PageList::dragTo);
@@ -91,7 +49,69 @@ PageList::PageList(QInkDoc::Editor &editor, QWidget *parent)
             Q_EMIT pageClicked(*pageNum);
         }
     });
+    setEditor(editor);
+}
+
+void PageList::setEditor(QInkDoc::Editor &editor)
+{
+    if (m_editor) {
+        gesture().cancel(); // a page of the other document held
+        disconnect(&m_editor->undoStack(), nullptr, this, nullptr);
+        disconnect(m_editor, nullptr, this, nullptr);
+    }
+    m_editor = &editor;
+    m_thumbnails.clear();
+    m_over.reset();
+    m_overStamp = SelectionStamp();
+    m_currentPage = 0;
+
+    // Every change to the document is an undo step: drawn again. Pages come, go, move or change
+    // size with their own signals, or all at once with a new document (modifiedChanged): laid out
+    // again.
+    const auto changed = [this] {
+        // Another page where the one held was, as when a shortcut brings a page above it back: it
+        // would be moved instead.
+        const auto &pages = m_editor->document().pages;
+        if (m_dragged && (*m_dragged >= pages.size() || pages.at(*m_dragged).revision() != m_draggedRevision)) {
+            gesture().cancel();
+        }
+        ++m_generation;
+        layOut();
+        scheduleRefresh();
+    };
+    connect(&m_editor->undoStack(), &QUndoStack::indexChanged, this, &PageList::scheduleRefresh);
+    connect(m_editor, &QInkDoc::Editor::modifiedChanged, this, changed);
+    connect(m_editor, &QInkDoc::Editor::pageInserted, this, [this, changed](size_t pageNum) {
+        if (pageNum <= m_thumbnails.size()) {
+            m_thumbnails.insert(m_thumbnails.begin() + static_cast<long>(pageNum), Thumbnail());
+        }
+        changed();
+    });
+    connect(m_editor, &QInkDoc::Editor::pageRemoved, this, [this, changed](size_t pageNum) {
+        if (pageNum < m_thumbnails.size()) {
+            m_thumbnails.erase(m_thumbnails.begin() + static_cast<long>(pageNum));
+        }
+        changed();
+    });
+    connect(m_editor, &QInkDoc::Editor::pageMoved, this, [this, changed](size_t from, size_t to) {
+        if (from < m_thumbnails.size() && to < m_thumbnails.size()) {
+            const auto begin = m_thumbnails.begin();
+            if (from < to) {
+                std::rotate(begin + static_cast<long>(from), begin + static_cast<long>(from) + 1, begin + static_cast<long>(to) + 1);
+            } else {
+                std::rotate(begin + static_cast<long>(to), begin + static_cast<long>(from), begin + static_cast<long>(from) + 1);
+            }
+        }
+        changed();
+    });
+    connect(m_editor, &QInkDoc::Editor::pageChanged, this, changed);
+
+    ++m_generation; // thumbnails of the other document still being drawn are let go
     layOut();
+    if (isVisible()) {
+        // At once, unlike after a change: nothing is being drawn on the pages.
+        QTimer::singleShot(0, this, &PageList::refresh);
+    }
 }
 
 void PageList::setCurrentPage(size_t pageNum)
@@ -134,12 +154,12 @@ std::optional<size_t> PageList::pageAt(QPointF pos) const
 
 bool PageList::isThumbnailCurrent(size_t pageNum) const
 {
-    if (pageNum >= m_thumbnails.size() || pageNum >= m_editor.document().pages.size()) {
+    if (pageNum >= m_thumbnails.size() || pageNum >= m_editor->document().pages.size()) {
         return false;
     }
     const Thumbnail &thumbnail = m_thumbnails.at(pageNum);
     return !thumbnail.pixmap.isNull() && !thumbnail.pdfPictureCame && thumbnail.selection == selectionStamp(pageNum)
-        && thumbnail.revision == m_editor.document().pages.at(pageNum).revision() && thumbnail.pixmap.size() == pixelSize(pageNum);
+        && thumbnail.revision == m_editor->document().pages.at(pageNum).revision() && thumbnail.pixmap.size() == pixelSize(pageNum);
 }
 
 bool PageList::hasThumbnail(size_t pageNum) const
@@ -173,7 +193,7 @@ QSizeF PageList::thumbnailSize(const QInkDoc::Page &page, qreal width)
 
 int PageList::heightForWidth(int width) const
 {
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     const qreal thumbnailWidth = std::max(1, width - 2 * Margin);
     const int labelHeight = fontMetrics().height() + 2;
     qreal y = Margin;
@@ -289,7 +309,7 @@ int PageList::labelHeight() const
 
 void PageList::layOut()
 {
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     m_thumbnails.resize(pages.size()); // a new document: thumbnails are told apart by revision
     m_rects.resize(pages.size());
     m_boxes.resize(pages.size());
@@ -309,13 +329,13 @@ void PageList::layOut()
 
 qreal PageList::thumbnailZoom(size_t pageNum) const
 {
-    return thumbnailRect(pageNum).width() / m_editor.document().pages.at(pageNum).width();
+    return thumbnailRect(pageNum).width() / m_editor->document().pages.at(pageNum).width();
 }
 
 QSize PageList::pixelSize(size_t pageNum) const
 {
     // As the queue draws it.
-    const QInkDoc::Page &page = m_editor.document().pages.at(pageNum);
+    const QInkDoc::Page &page = m_editor->document().pages.at(pageNum);
     const qreal zoom = thumbnailZoom(pageNum);
     return QSize(page.pixelWidth(zoom, devicePixelRatioF()), page.pixelHeight(zoom, devicePixelRatioF()));
 }
@@ -358,10 +378,10 @@ void PageList::canvasSettled()
 
 PageList::SelectionStamp PageList::selectionStamp(size_t pageNum) const
 {
-    if (!m_editor.isSelectionShown() || m_editor.selection().pageNum() != pageNum) {
+    if (!m_editor->isSelectionShown() || m_editor->selection().pageNum() != pageNum) {
         return SelectionStamp();
     }
-    return SelectionStamp{static_cast<int>(m_editor.undoStack().index()), m_editor.selection().boundingRect()};
+    return SelectionStamp{static_cast<int>(m_editor->undoStack().index()), m_editor->selection().boundingRect()};
 }
 
 void PageList::dropFarThumbnails()
@@ -385,7 +405,7 @@ void PageList::refresh()
         return;
     }
     dropFarThumbnails();
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     const QRect sight = visibleRect();
     m_askedSelection.resize(pages.size());
     std::vector<PageDrawRequest> wanted;
@@ -417,7 +437,7 @@ void PageList::refresh()
 void PageList::thumbnailDrawn(PageDrawResult &result)
 {
     const size_t i = result.request.pageNum;
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     if (result.request.generation != m_generation || i >= pages.size() || i >= m_thumbnails.size() || i >= m_rects.size() || i >= m_askedSelection.size()
         || result.request.page->revision() != pages.at(i).revision() || m_askedSelection.at(i) != selectionStamp(i) || result.image.size() != pixelSize(i)) {
         return; // the page changed since: asked for again
@@ -438,7 +458,7 @@ std::shared_ptr<const QInkDoc::Page> PageList::selectionOver(size_t pageNum)
 {
     const SelectionStamp stamp = selectionStamp(pageNum);
     if (stamp == SelectionStamp()) {
-        if (!m_editor.isSelectionShown()) {
+        if (!m_editor->isSelectionShown()) {
             m_over.reset(); // not kept once the selection is gone
             m_overStamp = SelectionStamp();
         }
@@ -446,7 +466,7 @@ std::shared_ptr<const QInkDoc::Page> PageList::selectionOver(size_t pageNum)
     }
     if (!m_over || stamp != m_overStamp) {
         // Its elements alone: the selection's own painting adds its frame.
-        m_over = std::make_shared<const QInkDoc::Page>(static_cast<const QInkDoc::Page &>(m_editor.selection()));
+        m_over = std::make_shared<const QInkDoc::Page>(static_cast<const QInkDoc::Page &>(m_editor->selection()));
         m_overStamp = stamp;
     }
     return m_over;
@@ -455,7 +475,7 @@ std::shared_ptr<const QInkDoc::Page> PageList::selectionOver(size_t pageNum)
 void PageList::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     const QRect region = event->rect();
     for (size_t i = 0; i < pages.size() && i < m_rects.size(); ++i) {
         const QRectF rect = m_rects.at(i);
@@ -552,7 +572,7 @@ PageDrawQueue &PageList::drawQueue()
 
 void PageList::requestPdfPages()
 {
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     const QRect sight = visibleRect();
     std::vector<PdfRenderQueue::Request> wanted;
     for (size_t i = 0; i < pages.size() && i < m_rects.size(); ++i) {
@@ -566,7 +586,7 @@ void PageList::requestPdfPages()
 
 void PageList::pdfPictureReady(const QString &entryName, int pageIndex, QSize size)
 {
-    const auto &pages = m_editor.document().pages;
+    const auto &pages = m_editor->document().pages;
     bool stale = false;
     for (size_t i = 0; i < pages.size() && i < m_thumbnails.size(); ++i) {
         const QInkDoc::Page &page = pages[i];

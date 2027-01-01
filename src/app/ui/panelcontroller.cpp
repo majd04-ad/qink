@@ -29,26 +29,31 @@
 
 PanelController::PanelController(Widget &canvas, SnippetStore &store, QMainWindow &window)
     : QObject(&window)
-    , m_canvas(canvas)
+    , m_canvas(&canvas)
     , m_store(store)
     , m_window(window)
 {
     // The side panel: hidden until opened, on the left unless the user moved it.
     m_sidePanel = new SidePanel(&m_window);
-    m_pageList = new PageList(m_canvas.editor());
+    m_pageList = new PageList(m_canvas->editor());
     m_sidePanel->addTab(m_pageList, tr("Pages"));
     connect(m_pageList, &PageList::pageMenuRequested, this, &PanelController::showPageMenu);
     m_savedList = new SavedList(m_store);
     m_savedArea = m_sidePanel->addTab(m_savedList, tr("Saved"));
+    connect(m_pageList, &PageList::pageClicked, this, [this](size_t pageNum) {
+        m_canvas->scrollDocumentToPageNum(pageNum);
+    });
+    connect(m_pageList, &PageList::pageMoveRequested, this, [this](size_t from, size_t to) {
+        m_canvas->movePage(from, to);
+    });
     connect(m_savedList, &SavedList::itemMenuRequested, this, &PanelController::showSavedMenu);
     // Both lists draw thumbnails only while the canvas is not busy.
     for (PanelList *list : std::initializer_list<PanelList *>{m_pageList, m_savedList}) {
-        list->setCanvasBusy([&canvas] {
-            return canvas.busy();
+        list->setCanvasBusy([this] {
+            return m_canvas->busy();
         });
     }
     m_dragPicture = new DragPicture(&m_window);
-    m_canvas.setDropArea(m_savedArea->viewport());
     connect(m_savedList, &SavedList::itemDragStarted, this, &PanelController::savedDragStarted);
     connect(m_savedList, &SavedList::itemDragMoved, this, [this](QPoint globalPos) {
         m_dragPicture->moveTo(m_window.mapFromGlobal(globalPos));
@@ -63,19 +68,25 @@ PanelController::PanelController(Widget &canvas, SnippetStore &store, QMainWindo
     m_window.addDockWidget(Qt::LeftDockWidgetArea, m_sidePanel);
 }
 
-void PanelController::connectCanvas()
+void PanelController::setCanvas(Widget &canvas)
 {
-    connect(m_pageList, &PageList::pageClicked, &m_canvas, &Widget::scrollDocumentToPageNum);
-    connect(m_pageList, &PageList::pageMoveRequested, &m_canvas, &Widget::movePage);
+    endSelectionDrag();
+    m_canvas = &canvas;
+    m_pageList->setEditor(canvas.editor());
+}
+
+void PanelController::connectCanvas(Widget &canvas)
+{
+    canvas.setDropArea(m_savedArea->viewport());
     // The lists of the side panel draw what waited for the canvas.
     for (PanelList *list : std::initializer_list<PanelList *>{m_pageList, m_savedList}) {
         for (auto signal : {&Widget::settled, &Widget::stateChanged, &Widget::zoomSettled}) {
-            connect(&m_canvas, signal, list, &PanelList::canvasSettled);
+            connect(&canvas, signal, list, &PanelList::canvasSettled);
         }
     }
-    connect(&m_canvas, &Widget::selectionDragMoved, this, &PanelController::selectionDragMoved);
-    connect(&m_canvas, &Widget::selectionDragEnded, this, &PanelController::selectionDragEnded);
-    connect(&m_canvas, &Widget::selectionDragCancelled, this, &PanelController::endSelectionDrag);
+    connect(&canvas, &Widget::selectionDragMoved, this, &PanelController::selectionDragMoved);
+    connect(&canvas, &Widget::selectionDragEnded, this, &PanelController::selectionDragEnded);
+    connect(&canvas, &Widget::selectionDragCancelled, this, &PanelController::endSelectionDrag);
 }
 
 SidePanel &PanelController::sidePanel() const
@@ -90,7 +101,7 @@ void PanelController::showCurrentPage(size_t pageNum)
 
 void PanelController::showPageMenu(size_t pageNum, QPoint globalPos)
 {
-    const size_t pageCount = m_canvas.editor().document().pages.size();
+    const size_t pageCount = m_canvas->editor().document().pages.size();
     if (pageNum >= pageCount) {
         return;
     }
@@ -101,13 +112,13 @@ void PanelController::showPageMenu(size_t pageNum, QPoint globalPos)
     const auto add = [this, menu, pageNum](const QString &text, auto act) {
         QAction *action = menu->addAction(text);
         connect(action, &QAction::triggered, this, [this, pageNum, act] {
-            if (pageNum < m_canvas.editor().document().pages.size()) {
+            if (pageNum < m_canvas->editor().document().pages.size()) {
                 act(pageNum);
             }
         });
         return action;
     };
-    Widget *canvas = &m_canvas;
+    Widget *canvas = m_canvas;
     add(tr("Add Page Before"), [canvas](size_t page) {
         canvas->insertPageAt(page);
     });
@@ -149,7 +160,7 @@ void PanelController::showSavedMenu(const QString &id, QPoint globalPos)
     // Each acts on the drawing when chosen, unless it is gone by then.
     connect(menu->addAction(tr("Copy")), &QAction::triggered, this, [this, id] {
         if (const Snippet *snippet = m_store.find(id)) {
-            m_canvas.copyElements(snippet->elements);
+            m_canvas->copyElements(snippet->elements);
         }
     });
     connect(menu->addAction(tr("Delete…")), &QAction::triggered, this, [this, id] {
@@ -172,7 +183,7 @@ void PanelController::savedDragStarted(const QString &id, QPoint globalPos)
     }
     // As large as it lands on the page, but no larger than the window.
     const QRectF box = SavedList::box(snippet->elements);
-    qreal zoom = m_canvas.zoom();
+    qreal zoom = m_canvas->zoom();
     if (!box.isEmpty()) {
         zoom = std::min({zoom, m_window.width() / box.width(), m_window.height() / box.height()});
     }
@@ -183,9 +194,9 @@ void PanelController::savedDropped(const QString &id, QPoint globalPos)
 {
     m_dragPicture->hide();
     const Snippet *snippet = m_store.find(id);
-    QWidget *view = m_canvas.scrollArea()->viewport();
+    QWidget *view = m_canvas->scrollArea()->viewport();
     if (snippet && view->rect().contains(view->mapFromGlobal(globalPos))) {
-        m_canvas.pasteSelectionAt(snippet->elements, m_canvas.fromGlobal(QPointF(globalPos)));
+        m_canvas->pasteSelectionAt(snippet->elements, m_canvas->fromGlobal(QPointF(globalPos)));
     }
 }
 
@@ -196,9 +207,9 @@ void PanelController::selectionDragMoved(QPoint globalPos, QRect seen)
     const QPoint pictureAt = m_window.mapFromGlobal(inWindow.isEmpty() ? globalPos : inWindow.center());
     if (!m_selectionDragged) {
         m_selectionDragged = true;
-        const QInkDoc::Selection &selection = m_canvas.editor().selection();
+        const QInkDoc::Selection &selection = m_canvas->editor().selection();
         const QRectF box = SavedList::box(selection);
-        qreal zoom = m_canvas.zoom();
+        qreal zoom = m_canvas->zoom();
         if (!box.isEmpty()) {
             zoom = std::min({zoom, m_window.width() / box.width(), m_window.height() / box.height()});
         }
@@ -243,7 +254,7 @@ void PanelController::endSelectionDrag()
 
 bool PanelController::keepSelection()
 {
-    if (!m_store.add(m_canvas.editor().selection())) {
+    if (!m_store.add(m_canvas->editor().selection())) {
         m_window.statusBar()->showMessage(tr("Could not save the drawing"), StatusMessageMilliseconds);
         return false;
     }
@@ -252,7 +263,7 @@ bool PanelController::keepSelection()
 
 void PanelController::saveToSidePanel()
 {
-    if (m_canvas.currentState() != Widget::State::SELECTED || !keepSelection()) {
+    if (m_canvas->currentState() != Widget::State::SELECTED || !keepSelection()) {
         return;
     }
     m_sidePanel->show();
@@ -262,10 +273,10 @@ void PanelController::saveToSidePanel()
 
 void PanelController::pageSettingsOf(size_t pageNum)
 {
-    m_canvas.finishEditing();
-    qreal width = m_canvas.editor().document().pages[pageNum].width();
-    qreal height = m_canvas.editor().document().pages[pageNum].height();
-    const QInkDoc::Page &page = m_canvas.editor().document().pages[pageNum];
+    m_canvas->finishEditing();
+    qreal width = m_canvas->editor().document().pages[pageNum].width();
+    qreal height = m_canvas->editor().document().pages[pageNum].height();
+    const QInkDoc::Page &page = m_canvas->editor().document().pages[pageNum];
     PageSettingsDialog pageDialog(QSizeF(width, height), page.backgroundColor(), page.background(), &m_window);
     pageDialog.setPdfPage(page.hasPdf());
     pageDialog.setWindowModality(Qt::WindowModal);
@@ -273,7 +284,7 @@ void PanelController::pageSettingsOf(size_t pageNum)
         if (pageDialog.currentPageSize.isValid()) {
             qCDebug(lcUi) << "Page settings accepted: size" << pageDialog.currentPageSize << "background" << pageDialog.backgroundColor << "paper"
                           << pageDialog.background().styleName() << pageDialog.background().configString() << "all pages" << pageDialog.applyToAllPages();
-            QInkDoc::Editor &editor = m_canvas.editor();
+            QInkDoc::Editor &editor = m_canvas->editor();
             const auto changes = [&](size_t i) {
                 const QInkDoc::Page &other = editor.document().pages[i];
                 return (pageDialog.applyToAllPages() || i == pageNum) && !other.hasPdf() // which keeps the PDF's

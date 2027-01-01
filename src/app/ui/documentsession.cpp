@@ -76,6 +76,7 @@ DocumentSession::DocumentSession(Widget &canvas, QWidget &window)
     // A failed copy is told in a message box the first time.
     connect(m_autosave, &Autosave::failed, this, [this](const QString &message) {
         m_copiesFail = true;
+        m_copyFailure = message;
         emit copyFailed(message);
         if (!m_copyFailureShown) {
             m_copyWarning = message;
@@ -121,6 +122,11 @@ Autosave &DocumentSession::autosave()
 bool DocumentSession::copiesFail() const
 {
     return m_copiesFail;
+}
+
+QString DocumentSession::copyFailure() const
+{
+    return m_copyFailure;
 }
 
 bool DocumentSession::isSaving() const

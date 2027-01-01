@@ -159,7 +159,7 @@ void MainWindow::connectCanvas()
         m_actions->showRulerShown(shown);
     });
 
-    m_panel->connectCanvas();
+    m_panel->connectCanvas(*m_mainWidget);
 
     connect(m_mainWidget, &Widget::zoomChanged, this, &MainWindow::updatePageStatus);
     connect(m_mainWidget, &Widget::unsavedTextChanged, this, &MainWindow::updateSavedStatus);

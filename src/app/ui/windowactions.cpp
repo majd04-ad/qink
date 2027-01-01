@@ -211,7 +211,9 @@ void WindowActions::createFileActions()
 
 void WindowActions::createEditActions()
 {
-    m_undoAct = canvas().editor().undoStack().createUndoAction(&m_window);
+    m_undoGroup.addStack(&canvas().editor().undoStack());
+    m_undoGroup.setActiveStack(&canvas().editor().undoStack());
+    m_undoAct = m_undoGroup.createUndoAction(&m_window);
     m_undoAct->setIcon(Icons::themed("edit-undo"));
     m_undoAct->setShortcut(QKeySequence::Undo);
     m_undoAct->setStatusTip(tr("Undo"));
@@ -221,7 +223,7 @@ void WindowActions::createEditActions()
     });
     m_window.addAction(m_undoAct); // add to make shortcut work if menubar is hidden
 
-    m_redoAct = canvas().editor().undoStack().createRedoAction(&m_window);
+    m_redoAct = m_undoGroup.createRedoAction(&m_window);
     m_redoAct->setIcon(Icons::themed("edit-redo"));
     m_redoAct->setShortcut(QKeySequence::Redo);
     m_redoAct->setStatusTip(tr("Redo"));
@@ -1003,6 +1005,15 @@ void WindowActions::toolChosen(Widget::Tool tool)
     }
 }
 
+void WindowActions::canvasShown()
+{
+    QUndoStack &stack = canvas().editor().undoStack();
+    if (!m_undoGroup.stacks().contains(&stack)) {
+        m_undoGroup.addStack(&stack);
+    }
+    m_undoGroup.setActiveStack(&stack);
+}
+
 void WindowActions::updateToolActions()
 {
     const Widget::Tool currentTool = canvas().currentTool();
@@ -1061,6 +1072,7 @@ void WindowActions::updateViewActions()
     m_fullscreenAct->setChecked(m_window.isFullScreen());
     m_statusbarAct->setChecked(m_window.statusBar()->isVisible());
     m_snapToGridAct->setChecked(canvas().snappingToGrid());
+    showRulerShown(canvas().rulerShown());
 }
 
 void WindowActions::showFullscreen(bool fullscreen)

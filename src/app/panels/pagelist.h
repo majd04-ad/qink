@@ -38,6 +38,8 @@ public:
     static constexpr int KeptViews = 3;
 
     PageList(QInkDoc::Editor &editor, QWidget *parent = nullptr);
+    // Shows another document from now on; the one before may go after this.
+    void setEditor(QInkDoc::Editor &editor);
 
     // The page in view, framed and kept in sight.
     void setCurrentPage(size_t pageNum);
@@ -133,7 +135,7 @@ private:
     // Whether a position on the screen is in the list's view.
     bool inView(QPointF globalPos) const;
 
-    QInkDoc::Editor &m_editor;
+    QInkDoc::Editor *m_editor = nullptr;
     PdfRenderQueue m_pdfQueue;
     // A PDF picture is drawn: the thumbnails of the pages showing it are drawn again.
     void pdfPictureReady(const QString &entryName, int pageIndex, QSize size);

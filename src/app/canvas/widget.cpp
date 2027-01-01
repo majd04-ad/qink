@@ -252,6 +252,46 @@ void Widget::cloneFrom(const Widget &other)
     layOut(); // the zoom is set already: nothing that zooms would
 }
 
+void Widget::takeSettings(const Widget &other)
+{
+    m_pen = other.m_pen;
+    setPenCursor(other.m_penCursorChoice);
+    setPressureEnabled(other.pressureEnabled());
+    for (const auto button : {PenButtons::Button::EraserEnd, PenButtons::Button::First, PenButtons::Button::Second, PenButtons::Button::PressAndHold}) {
+        setButtonAction(button, other.buttonAction(button));
+    }
+    m_snapToGrid = other.m_snapToGrid;
+    if (chosenTool() != other.chosenTool()) {
+        m_gestures.end();
+        m_tools.tool(chosenTool())->leave();
+        m_gestures.chooseTool(other.chosenTool());
+        showCursor(m_cursorBeside);
+        emit toolChanged();
+    }
+}
+
+void Widget::setResting(bool resting)
+{
+    if (std::exchange(m_resting, resting) == resting) {
+        return;
+    }
+    if (resting) {
+        m_zoom.settleSteps(); // no timer is left to draw the pages
+        m_renderer.clear();
+        m_overlay.drop();
+        m_editor.selection().dropBuffer();
+        m_pdfQueue.request({});
+        m_pdfQueue.keepOnly({});
+    } else {
+        if (m_editor.isSelectionShown()) {
+            m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
+        }
+        updateAllPageBuffers();
+        readyOverlay();
+        updateCanvas();
+    }
+}
+
 const std::vector<QPixmap> &Widget::pageBuffers() const
 {
     return m_renderer.buffers();
@@ -415,6 +455,9 @@ bool Widget::pageVisible(size_t buffNum) const
 
 void Widget::updateAllPageBuffers(bool force)
 {
+    if (m_resting) {
+        return; // drawn once it is shown again
+    }
     if (m_zoom.isStepping()) {
         return; // zoom steps show stretched pages: they are drawn once the zoom settles
     }

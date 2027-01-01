@@ -100,6 +100,14 @@ public:
     // zoom, page buffers and state. For a cloned window.
     void cloneFrom(const Widget &other);
 
+    // Takes over how the user set up another canvas to draw and write: the tool and the pen, its
+    // cursor, buttons and pressure, and snapping to the grid. They are the window's, whichever of its
+    // documents shows. What is selected here stays as it is.
+    void takeSettings(const Widget &other);
+    // While it rests, out of sight behind another document, it keeps no pictures of its pages, its
+    // selection or its PDFs. They are drawn again once it no longer does.
+    void setResting(bool resting);
+
     // The rendered pages, one per page of the document.
     const std::vector<QPixmap> &pageBuffers() const;
     // Draws the PDF pages in view on a thread of its own.
@@ -471,6 +479,7 @@ private:
 
     QString m_statusText;
 
+    bool m_resting = false; // setResting()
     bool m_dirtyAsked = false; // renderDirtyPages has a drawing coming
     QTimer *m_updateDirtyTimer;
 

@@ -35,9 +35,12 @@ public:
     // Adds the panel to window, which owns this and it. It shows the drawings kept in store.
     PanelController(Widget &canvas, SnippetStore &store, QMainWindow &window);
 
-    // Connects the canvas's signals to the panel, and the panel's to the canvas. Apart from the
+    // Connects a canvas's signals to the panel, once for each canvas of the window. Apart from the
     // constructor, so that the window can connect its own first: they are told in that order.
-    void connectCanvas();
+    void connectCanvas(Widget &canvas);
+    // The panel is for this canvas from now on, as the window shows it. The one before may go after
+    // this.
+    void setCanvas(Widget &canvas);
 
     SidePanel &sidePanel() const;
     void showCurrentPage(size_t pageNum);
@@ -62,7 +65,7 @@ private:
     // Keeps the selection shown in the Saved tab; false, saying so, when it could not be written.
     bool keepSelection();
 
-    Widget &m_canvas;
+    Widget *m_canvas; // the one shown
     SnippetStore &m_store;
     QMainWindow &m_window;
 

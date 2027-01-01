@@ -44,8 +44,9 @@ public:
 
     // What keeps a copy of the unsaved work.
     Autosave &autosave();
-    // The last copy failed.
+    // The last copy failed, and why.
     bool copiesFail() const;
+    QString copyFailure() const;
 
     // Changes since the last save, text being typed among them.
     bool hasUnsavedWork() const;
@@ -180,6 +181,7 @@ private:
     QWidget &m_window;
     // The copy of unsaved work.
     Autosave *m_autosave;
+    QString m_copyFailure;
     bool m_copiesFail = false; // the last copy failed: the status bar says so while work is unsaved
     bool m_copyFailureShown = false; // told in a message box, once a window
     QString m_copyWarning; // to be told once the pen is up and nothing else is asked
