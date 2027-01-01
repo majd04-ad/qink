@@ -614,7 +614,7 @@ void TestCanvasView::clonedWindowShowsTheSamePlace()
     if (zoom > 0.0) {
         w.widget->zoomTo(zoom);
     }
-    auto *area = qobject_cast<QAbstractScrollArea *>(w.window.centralWidget());
+    auto *area = w.window.canvas().scrollArea();
     QVERIFY(area);
     area->verticalScrollBar()->setValue(area->verticalScrollBar()->maximum() / 3);
     area->horizontalScrollBar()->setValue(area->horizontalScrollBar()->maximum() / 2);
@@ -625,7 +625,7 @@ void TestCanvasView::clonedWindowShowsTheSamePlace()
     const std::unique_ptr<MainWindow> clone(clones.first());
     QVERIFY(QTest::qWaitForWindowExposed(clone.get()));
     QCOMPARE(clone->size(), w.window.size());
-    auto *itsArea = qobject_cast<QAbstractScrollArea *>(clone->centralWidget());
+    auto *itsArea = clone->canvas().scrollArea();
     auto *itsCanvas = clone->findChild<Widget *>();
     QCOMPARE(itsCanvas->zoom(), w.widget->zoom());
     QCOMPARE(itsArea->verticalScrollBar()->maximum(), area->verticalScrollBar()->maximum());

@@ -1,7 +1,7 @@
 # 56. The document's file work and the actions out of the main window
 
 - Status: Accepted; the side panel and the status bar have left the window too, with
-  ADR 0059
+  ADR 0059; Undo and Redo follow the tab shown since ADR 0063
 - Date: 2026-12-28
 
 ## Context

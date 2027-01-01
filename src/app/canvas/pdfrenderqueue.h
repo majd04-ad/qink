@@ -59,6 +59,10 @@ public:
     // The PDFs the document shows, by entry name: the pictures and readers of any other are let go.
     void keepOnly(const std::set<QString> &entryNames);
 
+    // Lets go of all pictures and readers, and of what is drawn for earlier requests, until pages are
+    // requested again.
+    void rest();
+
     // While hold() is true, pictures drawn are held back, not kept or told, so that nothing drawn
     // meanwhile shows them; releaseHeld() takes them.
     void setHold(std::function<bool()> hold);
@@ -96,6 +100,7 @@ private:
     std::map<Key, Picture> m_pictures;
     std::set<Key> m_failed;
     std::set<Key> m_wanted;
+    bool m_resting = false; // rest()
     mutable quint64 m_uses = 0;
     qint64 m_bytes = 0;
     qint64 m_budget = DefaultBudget;

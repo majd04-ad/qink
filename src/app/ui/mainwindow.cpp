@@ -33,6 +33,7 @@
 #include "app/panels/sidepanel.h"
 #include "app/ui/autosave.h"
 #include "app/ui/documentsession.h"
+#include "app/ui/documenttabs.h"
 #include "app/ui/helpbrowser.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/panelcontroller.h"
@@ -46,59 +47,38 @@
 #include "core/logging.h"
 #include "version.h"
 
-namespace
-{
-
-// The view of the canvas. A window never shown before opens as large as this asks for: as its page,
-// up to the size QScrollArea asks for at most.
-class CanvasArea : public QAbstractScrollArea
-{
-public:
-    using QAbstractScrollArea::QAbstractScrollArea;
-
-    QSize sizeHint() const override
-    {
-        const int letter = fontMetrics().height();
-        const int frame = 2 * frameWidth();
-        const auto *canvas = viewport()->findChild<Widget *>(Qt::FindDirectChildrenOnly);
-        const QSize page = canvas ? canvas->canvasRect().size() : QSize();
-        return (page + QSize(frame, frame)).boundedTo(QSize(36 * letter, 24 * letter));
-    }
-
-protected:
-    // Left goes left. In a window that reads from the right, Qt turns the keys around with the
-    // scroll bar, but the canvas's goes from left to right in every window.
-    void keyPressEvent(QKeyEvent *event) override
-    {
-        if (isRightToLeft() && (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
-            horizontalScrollBar()->triggerAction(event->key() == Qt::Key_Left ? QAbstractSlider::SliderSingleStepSub : QAbstractSlider::SliderSingleStepAdd);
-            return;
-        }
-        QAbstractScrollArea::keyPressEvent(event);
-    }
-};
-
-}
-
 MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     : QMainWindow(parent)
 {
-    m_scrollArea = new CanvasArea(this);
-    m_mainWidget = new Widget(m_scrollArea);
-    m_scrollArea->viewport()->installEventFilter(this);
     m_realSizeZoom = RealSize::zoomFor(screen());
-    m_mainWidget->setMaxZoom(std::max(Widget::MaxZoom, m_realSizeZoom));
-
-    m_panel = new PanelController(*m_mainWidget, store, *this);
+    m_tabs = new DocumentTabs(*this);
+    connect(m_tabs, &DocumentTabs::canvasMade, this, [this, &store](Widget *canvas) {
+        canvas->setMaxZoom(std::max(Widget::MaxZoom, m_realSizeZoom));
+        if (!m_panel) {
+            m_panel = new PanelController(*canvas, store, *this);
+        }
+        connectCanvas(*canvas);
+    });
+    connect(m_tabs, &DocumentTabs::sessionMade, this, [this](DocumentSession *session) {
+        connectSession(*session);
+    });
+    m_tabs->start();
+    m_tabs->setShownElsewhere([this](const QString &fileName) {
+        MainWindow *other = windowShowing(fileName);
+        if (!other || other == this) {
+            return false;
+        }
+        other->showFile(fileName);
+        return true;
+    });
 
     // Touch is the viewport's, around the canvas (Widget's constructor): it zooms and moves the view.
 
     loadMyGeometry();
-    setCentralWidget(m_scrollArea);
+    setCentralWidget(m_tabs);
 
     m_status.addTo(*statusBar());
 
-    connectCanvas();
     // What another QInk copies can be pasted here too.
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &MainWindow::updateEditActions);
 
@@ -112,64 +92,77 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
         connect(toolBar, &QToolBar::visibilityChanged, m_actions, &WindowActions::updateToolbarAction);
     }
 
-    // Made after the connections above, so that on a change of the canvas the window shows it first.
-    // Until then nothing may ask for the saved status, which is the session's.
-    m_session = new DocumentSession(*m_mainWidget, *this);
-    connect(m_session, &DocumentSession::nameChanged, this, &MainWindow::setTitle);
-    connect(m_session, &DocumentSession::modified, this, &MainWindow::modified);
-    connect(m_session, &DocumentSession::documentReplaced, this, &MainWindow::updateGUI);
-    m_session->setShownElsewhere([this](const QString &fileName) {
-        MainWindow *other = windowShowing(fileName);
-        if (!other || other == this) {
-            return false;
-        }
-        other->bringToFront();
-        return true;
-    });
-    // A failed copy is told by a sign in the status bar for as long as copies fail.
-    connect(m_session, &DocumentSession::copyFailed, this, [this](const QString &message) {
-        m_status.setCopyFailure(message);
-        updateSavedStatus();
-    });
-    connect(m_session, &DocumentSession::copyWritten, this, &MainWindow::updateSavedStatus);
-    m_session->documentShown();
-
+    connect(m_tabs, &DocumentTabs::countChanged, m_actions, &WindowActions::updateTabActions);
+    m_actions->updateTabActions(m_tabs->count());
+    connect(m_tabs, &DocumentTabs::shownChanged, this, &MainWindow::showDocument);
     updateGUI();
 }
 
-void MainWindow::connectCanvas()
+void MainWindow::showDocument()
 {
-    // Each change of the canvas updates what shows it.
-    connect(m_mainWidget, &Widget::toolChanged, this, &MainWindow::updateToolActions);
-    connect(m_mainWidget, &Widget::penChanged, this, &MainWindow::updatePenActions);
-    connect(m_mainWidget, &Widget::stateChanged, this, &MainWindow::updateEditActions);
-    connect(m_mainWidget, &Widget::clipboardChanged, this, &MainWindow::updateEditActions);
-    connect(m_mainWidget, &Widget::statusTextChanged, &m_status, &StatusDisplay::showHint);
+    m_panel->setCanvas(canvas());
+    m_actions->canvasShown();
+    m_status.setCopyFailure(session().copyFailure());
+    updateGUI();
+}
+
+void MainWindow::connectCanvas(Widget &canvas)
+{
+    // Each change of the canvas updates what shows it, while it is the one shown.
+    const auto whileShown = [this, &canvas](auto slot) {
+        return [this, &canvas, slot] {
+            if (m_actions && &canvas == &this->canvas()) {
+                (this->*slot)();
+            }
+        };
+    };
+    connect(&canvas, &Widget::toolChanged, this, whileShown(&MainWindow::updateToolActions));
+    connect(&canvas, &Widget::penChanged, this, whileShown(&MainWindow::updatePenActions));
+    connect(&canvas, &Widget::stateChanged, this, whileShown(&MainWindow::updateEditActions));
+    connect(&canvas, &Widget::clipboardChanged, this, whileShown(&MainWindow::updateEditActions));
+    connect(&canvas, &Widget::statusTextChanged, this, whileShown(&MainWindow::updateHint));
     // Said once the drop is over: until then the program dragged from waits.
-    connect(m_mainWidget, &Widget::pictureUnreadable, this, &MainWindow::showPictureUnreadable, Qt::QueuedConnection);
-    connect(m_mainWidget, &Widget::pictureMadeSmaller, this, &MainWindow::showPictureMadeSmaller, Qt::QueuedConnection);
+    connect(&canvas, &Widget::pictureUnreadable, this, &MainWindow::showPictureUnreadable, Qt::QueuedConnection);
+    connect(&canvas, &Widget::pictureMadeSmaller, this, &MainWindow::showPictureMadeSmaller, Qt::QueuedConnection);
     // Page adds and removals, and their undo and redo, all go through the undo stack.
-    connect(&m_mainWidget->editor().undoStack(), &QUndoStack::indexChanged, this, &MainWindow::updatePageActions);
+    connect(&canvas.editor().undoStack(), &QUndoStack::indexChanged, this, whileShown(&MainWindow::updatePageActions));
 
-    connect(&m_mainWidget->editor(), &QInkDoc::Editor::modifiedChanged, this, &MainWindow::modified);
+    connect(&canvas.editor(), &QInkDoc::Editor::modifiedChanged, this, whileShown(&MainWindow::modified));
 
-    connect(m_mainWidget, &Widget::quickmenu, this, &MainWindow::quickmenu);
+    connect(&canvas, &Widget::quickmenu, this, &MainWindow::quickmenu);
     // The ruler is put away with a document, as well as by its action.
-    connect(m_mainWidget, &Widget::rulerShownChanged, this, [this](bool shown) {
-        m_actions->showRulerShown(shown);
-    });
+    connect(&canvas, &Widget::rulerShownChanged, this, whileShown(&MainWindow::updateRulerAction));
 
-    m_panel->connectCanvas(*m_mainWidget);
+    m_panel->connectCanvas(canvas);
 
-    connect(m_mainWidget, &Widget::zoomChanged, this, &MainWindow::updatePageStatus);
-    connect(m_mainWidget, &Widget::unsavedTextChanged, this, &MainWindow::updateSavedStatus);
-    connect(m_scrollArea->verticalScrollBar(), &QAbstractSlider::valueChanged, this, &MainWindow::verticalScrolling);
+    connect(&canvas, &Widget::zoomChanged, this, whileShown(&MainWindow::updatePageStatus));
+    connect(&canvas, &Widget::unsavedTextChanged, this, whileShown(&MainWindow::updateSavedStatus));
+    // The view's resizes: another page can come to its middle without a scroll.
+    connect(&canvas, &Widget::viewResized, this, whileShown(&MainWindow::updatePageStatus));
+    connect(canvas.scrollArea()->verticalScrollBar(), &QAbstractSlider::valueChanged, this, whileShown(&MainWindow::verticalScrolling));
+}
+
+void MainWindow::connectSession(DocumentSession &session)
+{
+    const auto whileShown = [this, &session](auto slot) {
+        return [this, &session, slot] {
+            if (m_actions && &session == &this->session()) {
+                (this->*slot)();
+            }
+        };
+    };
+    connect(&session, &DocumentSession::nameChanged, this, whileShown(&MainWindow::setTitle));
+    connect(&session, &DocumentSession::modified, this, whileShown(&MainWindow::modified));
+    connect(&session, &DocumentSession::documentReplaced, this, whileShown(&MainWindow::updateGUI));
+    // A failed copy is told by a sign in the status bar for as long as copies fail.
+    connect(&session, &DocumentSession::copyFailed, this, whileShown(&MainWindow::updateCopyFailure));
+    connect(&session, &DocumentSession::copyWritten, this, whileShown(&MainWindow::updateSavedStatus));
 }
 
 MainWindow::~MainWindow()
 {
-    // Hidden as it goes, the canvas would end a gesture and tell a window that is half gone.
-    m_mainWidget->finishEditing();
+    // Hidden as they go, the canvases would end a gesture and tell a window that is half gone.
+    m_tabs->finishEditing();
 }
 
 QList<MainWindow *> MainWindow::all()
@@ -185,12 +178,12 @@ QList<MainWindow *> MainWindow::all()
 
 Widget &MainWindow::canvas() const
 {
-    return *m_mainWidget;
+    return m_tabs->canvas();
 }
 
-DocumentSession &MainWindow::session()
+DocumentSession &MainWindow::session() const
 {
-    return *m_session;
+    return m_tabs->session();
 }
 
 WindowActions &MainWindow::windowActions()
@@ -200,14 +193,14 @@ WindowActions &MainWindow::windowActions()
 
 Autosave &MainWindow::autosave()
 {
-    return m_session->autosave();
+    return session().autosave();
 }
 
 void MainWindow::changeEvent(QEvent *event)
 {
     // Away from the window: whatever was changed is kept now.
-    if (m_session && event->type() == QEvent::ActivationChange && !isActiveWindow()) {
-        m_session->autosave().windowLeft();
+    if (m_tabs && event->type() == QEvent::ActivationChange && !isActiveWindow()) {
+        m_tabs->windowLeft();
     }
     QMainWindow::changeEvent(event);
 }
@@ -215,10 +208,10 @@ void MainWindow::changeEvent(QEvent *event)
 void MainWindow::setTitle()
 {
     QString docName;
-    if (m_mainWidget->editor().document().docName().isEmpty()) {
+    if (canvas().editor().document().docName().isEmpty()) {
         docName = tr("untitled");
     } else {
-        docName = m_mainWidget->editor().document().docName();
+        docName = canvas().editor().document().docName();
     }
     QString title = PRODUCT_NAME;
     title.append(" - ");
@@ -232,37 +225,57 @@ void MainWindow::setTitle()
 
 void MainWindow::newFile()
 {
-    m_session->newFile();
+    m_tabs->newFile();
 }
 
 void MainWindow::openFile()
 {
-    m_session->openFile();
+    m_tabs->openFile();
+}
+
+void MainWindow::importXournal()
+{
+    m_tabs->importXournal();
+}
+
+void MainWindow::closeTab()
+{
+    m_tabs->closeTab(m_tabs->currentIndex());
+}
+
+void MainWindow::nextTab()
+{
+    m_tabs->stepTab(1);
+}
+
+void MainWindow::previousTab()
+{
+    m_tabs->stepTab(-1);
 }
 
 bool MainWindow::loadFile(const QString &fileName)
 {
-    return m_session->loadFile(fileName);
+    return session().loadFile(fileName);
 }
 
 bool MainWindow::insertPdf(const QString &fileName)
 {
-    return m_session->insertPdf(fileName);
+    return session().insertPdf(fileName);
 }
 
 bool MainWindow::restore(const QInkDoc::Recovery::Leftover &leftover)
 {
-    return m_session->restore(leftover);
+    return session().restore(leftover);
 }
 
 bool MainWindow::wasCancelled() const
 {
-    return m_session->wasCancelled();
+    return session().wasCancelled();
 }
 
 void MainWindow::setPasswordPrompt(QInkDoc::Pdf::PasswordPrompt prompt)
 {
-    m_session->setPasswordPrompt(std::move(prompt));
+    session().setPasswordPrompt(std::move(prompt));
 }
 
 QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
@@ -272,53 +285,53 @@ QString MainWindow::xoppLossMessage(const QInkDoc::XoppLosses &losses)
 
 QString MainWindow::exportFileName() const
 {
-    return m_session->exportFileName();
+    return session().exportFileName();
 }
 
 bool MainWindow::exportPdfTo(const QString &fileName)
 {
-    return m_session->exportPdfTo(fileName);
+    return session().exportPdfTo(fileName);
 }
 
 bool MainWindow::exportXournalppTo(const QString &fileName)
 {
-    return m_session->exportXournalppTo(fileName);
+    return session().exportXournalppTo(fileName);
 }
 
 bool MainWindow::saveAs(const QString &fileName, SaveWait wait)
 {
-    return m_session->saveAs(fileName, wait);
+    return session().saveAs(fileName, wait);
 }
 
 void MainWindow::waitForSaves()
 {
-    m_session->waitForSaves();
+    session().waitForSaves();
 }
 
 bool MainWindow::saveFileAs(SaveWait wait)
 {
-    return m_session->saveFileAs(wait);
+    return session().saveFileAs(wait);
 }
 
 bool MainWindow::saveFile(SaveWait wait)
 {
-    return m_session->saveFile(wait);
+    return session().saveFile(wait);
 }
 
 MainWindow *MainWindow::windowShowing(const QString &fileName)
 {
-    const QFileInfo file(fileName);
-    for (QWidget *widget : QApplication::topLevelWidgets()) {
-        auto *window = qobject_cast<MainWindow *>(widget);
-        if (!window || !window->isVisible()) {
-            continue;
-        }
-        const QString shown = window->m_mainWidget->editor().document().fileName();
-        if (!shown.isEmpty() && QFileInfo(shown) == file) { // the same file, also through a link
+    for (MainWindow *window : all()) {
+        if (window->isVisible() && window->m_tabs->hasFile(fileName)) {
             return window;
         }
     }
     return nullptr;
+}
+
+void MainWindow::showFile(const QString &fileName)
+{
+    m_tabs->showFile(fileName);
+    bringToFront();
 }
 
 void MainWindow::bringToFront()
@@ -337,7 +350,7 @@ void MainWindow::openFromSystem(const QString &fileName)
         return;
     }
     if (MainWindow *shown = windowShowing(fileName)) {
-        shown->bringToFront();
+        shown->showFile(fileName);
         return;
     }
     auto window = std::make_unique<MainWindow>();
@@ -350,7 +363,7 @@ void MainWindow::openFromSystem(const QString &fileName)
         }
         window.release(); // deleted once closed
     } else if (!window->wasCancelled()) {
-        window->m_session->tellOpenFailed(fileName);
+        window->session().tellOpenFailed(fileName);
     }
 }
 
@@ -361,19 +374,19 @@ void MainWindow::openFiles(MainWindow *first, const QStringList &fileNames)
         if (app && app->windows().empty()) {
             return; // closed while a file was read: QInk ends
         }
-        if (!first->isVisible() || !first->m_session->isFresh()) {
+        if (!first->isVisible() || !first->session().isFresh()) {
             openFromSystem(fileName);
         } else if (first->loadFile(fileName)) {
             first->updateGUI();
         } else if (!first->wasCancelled()) {
-            first->m_session->tellOpenFailed(fileName);
+            first->session().tellOpenFailed(fileName);
         }
     }
 }
 
 void MainWindow::zoomRealSize()
 {
-    m_mainWidget->zoomTo(m_realSizeZoom);
+    canvas().zoomTo(m_realSizeZoom);
 }
 
 void MainWindow::followScreen(QScreen *screen)
@@ -389,7 +402,9 @@ void MainWindow::updateRealSize()
 {
     m_realSizeZoom = RealSize::zoomFor(screen());
     // Real size can always be reached, even above the usual largest zoom.
-    m_mainWidget->setMaxZoom(std::max(Widget::MaxZoom, m_realSizeZoom));
+    for (Widget *canvas : m_tabs->canvases()) {
+        canvas->setMaxZoom(std::max(Widget::MaxZoom, m_realSizeZoom));
+    }
     updatePageStatus();
 }
 
@@ -408,42 +423,42 @@ void MainWindow::calibrateRealSize()
 
 void MainWindow::undo()
 {
-    m_mainWidget->undo();
+    canvas().undo();
 }
 
 void MainWindow::redo()
 {
-    m_mainWidget->redo();
+    canvas().redo();
 }
 
 void MainWindow::copy()
 {
-    m_mainWidget->copy();
+    canvas().copy();
 }
 
 void MainWindow::cut()
 {
-    m_mainWidget->cut();
+    canvas().cut();
 }
 
 void MainWindow::paste()
 {
-    m_mainWidget->paste();
+    canvas().paste();
 }
 
 void MainWindow::deleteSlot()
 {
-    m_mainWidget->deleteSlot();
+    canvas().deleteSlot();
 }
 
 void MainWindow::letGoSelection()
 {
-    m_mainWidget->letGoSelection();
+    canvas().letGoSelection();
 }
 
 void MainWindow::setTool(Widget::Tool tool)
 {
-    m_mainWidget->setCurrentTool(tool);
+    canvas().setCurrentTool(tool);
     m_actions->toolChosen(tool);
     updateToolActions(); // the eraser button, also where the canvas did not change its tool
 }
@@ -461,9 +476,10 @@ MainWindow::QuickMenuActions MainWindow::quickMenuActions() const
 void MainWindow::font()
 {
     bool ok;
-    QFont font = QFontDialog::getFont(&ok, m_mainWidget->penStyle().font, this);
-    if (ok) {
-        m_mainWidget->setPenFont(font);
+    const QPointer<Widget> shown = &canvas();
+    QFont font = QFontDialog::getFont(&ok, canvas().penStyle().font, this);
+    if (ok && shown == &canvas()) {
+        canvas().setPenFont(font);
     }
 }
 
@@ -481,7 +497,7 @@ void MainWindow::updatePageActions()
 
 void MainWindow::quickmenu(QPointF pos)
 {
-    m_mainWidget->disableInput();
+    canvas().disableInput();
     // A popup of this window (an xdg_popup on Wayland), with its Pen button under the pen. Its
     // position is given relative to the canvas, which Wayland compositors can place exactly,
     // unlike the global cursor position.
@@ -493,7 +509,7 @@ void MainWindow::quickmenu(QPointF pos)
     quickMenu->ensurePolished();
     quickMenu->layout()->activate();
     // Its contents, not its frame (popups have none, but a platform could add one).
-    const QPoint pen = m_mainWidget->toGlobal(pos.toPoint()).toPoint();
+    const QPoint pen = canvas().toGlobal(pos.toPoint()).toPoint();
     QRect menu(pen - quickMenu->anchor(), quickMenu->size());
     // Whole on the screen: a Wayland compositor sees to that itself, and only it knows where the
     // window is; elsewhere a popup shows where it is put.
@@ -509,12 +525,12 @@ void MainWindow::quickmenu(QPointF pos)
 
 void MainWindow::quickmenuClose()
 {
-    m_mainWidget->enableInput();
+    canvas().enableInput();
 }
 
 void MainWindow::setPenColor(const QColor &color)
 {
-    m_mainWidget->setPenColor(color);
+    canvas().setPenColor(color);
 }
 
 void MainWindow::help()
@@ -589,28 +605,20 @@ void MainWindow::snapToGrid()
 void MainWindow::verticalScrolling()
 {
     updatePageStatus();
-    m_mainWidget->updateAllPageBuffers();
+    canvas().updateAllPageBuffers();
 }
 
 void MainWindow::updatePageStatus()
 {
-    size_t pageNum = m_mainWidget->currentPage();
+    size_t pageNum = canvas().currentPage();
 
     m_actions->updatePageDownAction();
 
-    size_t Npages = m_mainWidget->editor().document().pages.size();
+    size_t Npages = canvas().editor().document().pages.size();
 
-    const QInkDoc::Page &page = m_mainWidget->editor().document().pages.at(pageNum);
+    const QInkDoc::Page &page = canvas().editor().document().pages.at(pageNum);
     m_panel->showCurrentPage(pageNum);
-    m_status.showPage(pageNum, Npages, page, m_mainWidget->zoom() / m_realSizeZoom);
-}
-
-bool MainWindow::eventFilter(QObject *watched, QEvent *event)
-{
-    if (watched == m_scrollArea->viewport() && event->type() == QEvent::Resize) {
-        updatePageStatus();
-    }
-    return QMainWindow::eventFilter(watched, event);
+    m_status.showPage(pageNum, Npages, page, canvas().zoom() / m_realSizeZoom);
 }
 
 void MainWindow::showEvent(QShowEvent *event)
@@ -620,7 +628,7 @@ void MainWindow::showEvent(QShowEvent *event)
     // A new window fits the page's width; shown again, as after being minimized, it keeps its zoom.
     if (!m_shownBefore) {
         m_shownBefore = true;
-        m_mainWidget->zoomFitWidth();
+        canvas().zoomFitWidth();
     }
     // On another screen the page keeps its size there; the zoom shown is of that screen's real size.
     connect(windowHandle(), &QWindow::screenChanged, this, &MainWindow::followScreen, Qt::UniqueConnection);
@@ -630,16 +638,15 @@ void MainWindow::showEvent(QShowEvent *event)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    if (m_session->isReading()) {
+    if (DocumentSession *reading = m_tabs->reading()) {
         // Closed once the file is no longer being read: the reading cannot be left behind.
-        m_session->closeOnceRead();
+        reading->closeOnceRead();
         event->ignore();
         return;
     }
-    m_mainWidget->finishEditing();
-    if (std::exchange(m_askedToQuit, false) || m_session->maybeSave()) {
-        m_session->discardIfAsked();
-        m_session->autosave().stop();
+    m_tabs->finishEditing();
+    if (std::exchange(m_askedToQuit, false) || m_tabs->maybeSaveAll()) {
+        m_tabs->letGoAll();
         event->accept();
         saveMyGeometry();
         saveMyState();
@@ -656,21 +663,21 @@ void MainWindow::closeEvent(QCloseEvent *event)
 bool MainWindow::askToQuit()
 {
     m_askedToQuit = false;
-    if (m_session->isReading()) {
+    if (m_tabs->reading()) {
         return close(); // which stops the opening, and closes the window once it has
     }
-    m_mainWidget->finishEditing();
-    if (m_mainWidget->editor().isModified()) {
+    m_tabs->finishEditing();
+    if (m_tabs->isModified()) {
         bringToFront(); // it is this one that asks
     }
-    m_askedToQuit = m_session->maybeSave();
+    m_askedToQuit = m_tabs->maybeSaveAll();
     return m_askedToQuit;
 }
 
 void MainWindow::stayOpen()
 {
     m_askedToQuit = false;
-    m_session->forgetDiscard();
+    m_tabs->forgetDiscards();
 }
 
 void MainWindow::updateGUI()
@@ -681,7 +688,7 @@ void MainWindow::updateGUI()
     updateEditActions();
 
     m_actions->updateViewActions();
-    m_status.showHint(m_mainWidget->statusText());
+    updateHint();
 
     verticalScrolling();
     setTitle();
@@ -704,38 +711,55 @@ void MainWindow::updateEditActions()
     m_actions->updateEditActions();
 }
 
+void MainWindow::updateHint()
+{
+    m_status.showHint(canvas().statusText());
+}
+
+void MainWindow::updateRulerAction()
+{
+    m_actions->showRulerShown(canvas().rulerShown());
+}
+
+void MainWindow::updateCopyFailure()
+{
+    m_status.setCopyFailure(session().copyFailure());
+    updateSavedStatus();
+}
+
 void MainWindow::updateToolStatus()
 {
-    const Widget::Tool tool = m_mainWidget->chosenTool();
+    const Widget::Tool tool = canvas().chosenTool();
     const QAction *action = toolAction(tool);
-    m_status.showTool(action ? action->text() : QString(), tool, m_mainWidget->penStyle(), m_mainWidget->pressureEnabled());
+    m_status.showTool(action ? action->text() : QString(), tool, canvas().penStyle(), canvas().pressureEnabled());
 }
 
 void MainWindow::updateSavedStatus()
 {
-    const bool unsaved = m_session->hasUnsavedWork();
+    const bool unsaved = session().hasUnsavedWork();
     setWindowModified(unsaved);
     // Saved where it has a file; an untitled document with nothing to keep is new.
     StatusDisplay::Saved saved = StatusDisplay::Saved::Saved;
-    if (m_session->isSaving()) {
+    if (session().isSaving()) {
         saved = StatusDisplay::Saved::Saving;
     } else if (unsaved) {
         saved = StatusDisplay::Saved::Unsaved;
-    } else if (m_mainWidget->editor().document().docName().isEmpty()) {
+    } else if (canvas().editor().document().docName().isEmpty()) {
         saved = StatusDisplay::Saved::New;
     }
-    m_status.showSaved(saved, m_session->copiesFail() && unsaved);
+    m_status.showSaved(saved, session().copiesFail() && unsaved);
 }
 
 void MainWindow::rotate()
 {
-    if (m_mainWidget->currentState() != Widget::State::SELECTED) {
+    if (canvas().currentState() != Widget::State::SELECTED) {
         return;
     }
     bool ok = false;
+    const QPointer<Widget> shown = &canvas();
     const qreal angle = QInputDialog::getDouble(this, tr("Rotate"), tr("Degrees:"), 0, -2147483647, 2147483647, 10, &ok);
-    if (ok) {
-        m_mainWidget->rotateSelection(angle);
+    if (ok && shown == &canvas()) {
+        canvas().rotateSelection(angle);
     }
 }
 
@@ -751,18 +775,18 @@ void MainWindow::newWindow()
 void MainWindow::cloneWindow()
 {
     MainWindow *window = new MainWindow();
-    window->m_mainWidget->cloneFrom(*m_mainWidget);
+    window->canvas().cloneFrom(canvas());
 
     window->show();
 
-    window->m_mainWidget->zoomTo(m_mainWidget->zoom()); // a window shown first fits the page's width
-    window->m_scrollArea->verticalScrollBar()->setValue(m_scrollArea->verticalScrollBar()->value());
-    window->m_scrollArea->horizontalScrollBar()->setValue(m_scrollArea->horizontalScrollBar()->value());
+    window->canvas().zoomTo(canvas().zoom()); // a window shown first fits the page's width
+    window->canvas().scrollArea()->verticalScrollBar()->setValue(canvas().scrollArea()->verticalScrollBar()->value());
+    window->canvas().scrollArea()->horizontalScrollBar()->setValue(canvas().scrollArea()->horizontalScrollBar()->value());
 
-    window->m_mainWidget->update();
+    window->canvas().update();
     window->updateGUI();
     window->modified(); // a copy with content is unsaved
-    window->m_session->documentShown();
+    window->session().documentShown();
 
     if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
         app->addWindow(window);
@@ -791,14 +815,14 @@ void MainWindow::offerRecovery(MainWindow *first)
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    bool firstFree = first->m_session->isFresh();
+    bool firstFree = first->session().isFresh();
     QStringList unreadable;
     for (const QInkDoc::Recovery::Leftover &leftover : dialog.toRestore()) {
         if (!QFile::exists(leftover.copyPath)) {
             continue; // an older QInk, which claims nothing, restored it meanwhile
         }
         if (firstFree) {
-            first->m_session->forgetCancel();
+            first->session().forgetCancel();
             if (first->restore(leftover)) {
                 firstFree = false;
                 first->updateGUI();
@@ -848,22 +872,22 @@ void MainWindow::showPictureMadeSmaller(QSize from, QSize to)
 
 Widget::Tool MainWindow::currentTool()
 {
-    return m_mainWidget->currentTool();
+    return canvas().currentTool();
 }
 
 QColor MainWindow::currentColor()
 {
-    return m_mainWidget->penStyle().color;
+    return canvas().penStyle().color;
 }
 
 bool MainWindow::snappingToGrid()
 {
-    return m_mainWidget->snappingToGrid();
+    return canvas().snappingToGrid();
 }
 
 void MainWindow::pageSettings()
 {
-    m_panel->pageSettingsOf(m_mainWidget->currentPage());
+    m_panel->pageSettingsOf(canvas().currentPage());
 }
 
 void MainWindow::saveToSidePanel()

@@ -1,6 +1,7 @@
 # 33. Save writes the file in the background
 
-- Status: Accepted; exports are written on a thread too since ADR 0041
+- Status: Accepted; exports are written on a thread too since ADR 0041;
+  New, Open and import no longer wait for a save, as they open a tab (ADR 0063)
 - Date: 2026-12-08
 
 ## Context

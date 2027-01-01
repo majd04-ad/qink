@@ -19,6 +19,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QScrollArea>
 #include <QStatusBar>
 #include <QTabBar>
@@ -108,11 +109,12 @@ void PanelController::showPageMenu(size_t pageNum, QPoint globalPos)
     auto *menu = new QMenu(&m_window);
     menu->setObjectName(QStringLiteral("pageMenu"));
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    // Each acts on the page when chosen, unless the page is gone by then.
-    const auto add = [this, menu, pageNum](const QString &text, auto act) {
+    // Each acts on the page when chosen, unless the page is gone by then, or another tab shown.
+    const QPointer<Widget> menuCanvas = m_canvas;
+    const auto add = [this, menu, menuCanvas, pageNum](const QString &text, auto act) {
         QAction *action = menu->addAction(text);
-        connect(action, &QAction::triggered, this, [this, pageNum, act] {
-            if (pageNum < m_canvas->editor().document().pages.size()) {
+        connect(action, &QAction::triggered, this, [this, menuCanvas, pageNum, act] {
+            if (menuCanvas == m_canvas && pageNum < m_canvas->editor().document().pages.size()) {
                 act(pageNum);
             }
         });
@@ -273,18 +275,20 @@ void PanelController::saveToSidePanel()
 
 void PanelController::pageSettingsOf(size_t pageNum)
 {
-    m_canvas->finishEditing();
-    qreal width = m_canvas->editor().document().pages[pageNum].width();
-    qreal height = m_canvas->editor().document().pages[pageNum].height();
-    const QInkDoc::Page &page = m_canvas->editor().document().pages[pageNum];
+    // Another tab may be shown while the dialog is open.
+    const QPointer<Widget> canvas = m_canvas;
+    canvas->finishEditing();
+    qreal width = canvas->editor().document().pages[pageNum].width();
+    qreal height = canvas->editor().document().pages[pageNum].height();
+    const QInkDoc::Page &page = canvas->editor().document().pages[pageNum];
     PageSettingsDialog pageDialog(QSizeF(width, height), page.backgroundColor(), page.background(), &m_window);
     pageDialog.setPdfPage(page.hasPdf());
     pageDialog.setWindowModality(Qt::WindowModal);
-    if (pageDialog.exec() == QDialog::Accepted) {
+    if (pageDialog.exec() == QDialog::Accepted && canvas) {
         if (pageDialog.currentPageSize.isValid()) {
             qCDebug(lcUi) << "Page settings accepted: size" << pageDialog.currentPageSize << "background" << pageDialog.backgroundColor << "paper"
                           << pageDialog.background().styleName() << pageDialog.background().configString() << "all pages" << pageDialog.applyToAllPages();
-            QInkDoc::Editor &editor = m_canvas->editor();
+            QInkDoc::Editor &editor = canvas->editor();
             const auto changes = [&](size_t i) {
                 const QInkDoc::Page &other = editor.document().pages[i];
                 return (pageDialog.applyToAllPages() || i == pageNum) && !other.hasPdf() // which keeps the PDF's

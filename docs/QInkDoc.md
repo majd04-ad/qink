@@ -167,11 +167,17 @@ What you copy or cut pastes into any QInk window as strokes, text and pictures y
 
 The status bar at the bottom shows, from left to right: a hint while you select (which strokes the lasso takes, or the angle you turn a selection by); the tool you chose, its color, and what changes how it draws (the pen width, the line pattern unless it is solid, the pressure for the pen, the fill for a shape with an inside, the font and size for text); the page in view out of all pages, its paper (A4, Letter and the other sizes of the page settings, or its size in millimetres) and the zoom; and whether the document is saved: <b>New</b> (nothing to save yet), <b>Saved</b>, <b>Unsaved</b> or <b>Saving…</b>. It only shows: nothing in it can be clicked. A tool a pen button lends while you hold it is not shown. <kbd>S</kbd> shows and hides it.
 
+**Tabs**
+
+A window can hold several documents, each in a tab. <b>File › New File</b> and <b>File › Open File…</b> open theirs beside the one you are in; only a new document you have put nothing in makes room for the next. With one document open there is no tab bar. Click a tab to show its document, drag it to move it, and close it with its button or <b>File › Close Tab</b>, which closes the window with the last one. A star after the name means unsaved work, and QInk asks before such a tab closes.
+
+A new tab opens at the zoom of the one you were in, so that your pen draws lines of the same width on the screen; from then on, each document keeps its own page, zoom, selection and undo steps. Your pen, color and the other tools are the same in every tab. You can copy in one tab and paste in another.
+
 **Windows**
 
 <b>File › New Window</b> opens an empty window, and <b>File › Clone Window</b> one with a copy of this window's document, at the same place. The copy has no file yet: Save asks where. The windows do not follow each other: what you write in one is not in the other.
 
-<b>Exit</b> closes every window. If any has unsaved work, QInk asks about each first, and closes nothing until all have an answer: <b>Cancel</b> at any of them leaves every window open.
+<b>Exit</b> closes every window. If any document in them has unsaved work, QInk asks about each first, and closes nothing until all have an answer: <b>Cancel</b> at any of them leaves every window and tab open. Closing a window asks about its tabs in the same way.
 
 <b>View › Toolbar</b>, <b>Status Bar</b> and <b>Full Screen</b> give the page more room. If the toolbar is gone, <kbd>T</kbd> brings it back.
 
@@ -185,15 +191,15 @@ A picture may have up to 67 million pixels, such as 8,192 × 8,192. A larger one
 
 A page may be up to 5 m (200 inches) long and wide. If a file has something in it that cannot be used, such as a longer page or a point whose place is no number, QInk puts it right or leaves it out, and tells you; <b>Save</b> then asks for a new name, so that the file stays as it is. A PDF with a longer page is not opened.
 
-<b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a QInk window brings that window to the front.
+<b>Save</b> writes the file you named or opened, and no other. If you leave out `.qink` in the name, QInk adds it. If the file has changed since you opened or saved it, because another window, program or computer saved it, QInk asks first: <b>Overwrite</b> replaces it with your document, <b>Save As…</b> keeps both, and <b>Cancel</b> leaves everything as it is. Opening a file that is already open in a tab shows that tab, in whichever window it is; if it is the one you are in, QInk asks about your changes and reads the file again.
 
 Every later version of QInk opens the files this version saves. The other way round, QInk 0.5 to 1.0 open them with a warning and do not save over them, QInk 0.4 opens them with a warning and shows their text in its default font, and QInk 0.3 and older cannot open them.
 
 A file saved by a newer version of QInk opens if this version can show it, and QInk tells you that parts of it may be missing. Such a file is not saved over, as the parts this version does not know would be lost: <b>Save</b> asks for another name.
 
-Saving never holds you up: you can keep writing while QInk writes the file, and the status bar says <b>Saving…</b> until it is written. What you write meanwhile is not in it, so the document stays unsaved. If the file cannot be written, QInk says so, the file stays as it was, and the document keeps its changes, and its copy (below). Closing a window, or opening or starting another document, waits for a save under way first.
+Saving never holds you up: you can keep writing while QInk writes the file, and the status bar says <b>Saving…</b> until it is written. What you write meanwhile is not in it, so the document stays unsaved. If the file cannot be written, QInk says so, the file stays as it was, and the document keeps its changes, and its copy (below). Closing a document waits for a save under way first.
 
-Opening never holds the window up either: a file that takes a while to open, such as a large PDF or a document of many pages, shows how far it has come, and <b>Cancel</b> stops opening it and leaves the window as it was (if stopping takes a moment, QInk says "Stopping…"). While a file opens, the windows wait for it, and closing one stops opening the file, then closes the window.
+Opening never holds the window up either: a file that takes a while to open, such as a large PDF or a document of many pages, shows how far it has come, and <b>Cancel</b> stops opening it and leaves what is open as it was (if stopping takes a moment, QInk says "Stopping…"). While a file opens, the windows wait for it, and closing one stops opening the file, then closes the window.
 
 Choose several files in your file manager and open them with QInk, or type `qink lecture.qink notes.pdf` in a terminal: each gets a window of its own. A file that cannot be opened is named, with the reason. `qink --help` and `qink --version` say how to start QInk and which version you have; so does <b>Help › About</b>.
 
@@ -221,7 +227,7 @@ A Xournal++ document drawn on a PDF opens with its PDF if the PDF is where the d
 
 While a document has changes you have not saved, QInk keeps a copy of it a few seconds after you stop writing, and at least every 45 seconds while you keep going. Your own file changes only when you save. If QInk closes without saving, because it crashed, was killed or the computer lost power, QInk lists the documents at its next start: **Restore** opens each in a window, unsaved, and **Later** keeps them for next time. Opening a file that has such a copy offers the copy first. A restored document keeps its file if the file is as it was; if the file changed since, Save asks where to save, so that the newer file is not overwritten. Saving removes the copy. If QInk cannot write copies, because the disk is full for example, it tells you, and the status bar says <b>No recovery copy</b> for as long as that lasts: save often until it is gone.
 
-The copies are in QInk's data folder, in `recovery`: `~/.local/share/QInk/recovery` on Linux, `~/Library/Application Support/QInk/recovery` on macOS, `%APPDATA%\QInk\recovery` on Windows. When you close a document with **Discard**, or discard a copy QInk offers, the copy moves to `recovery/discarded` and is deleted a week later: if you discarded something by mistake, open it from there. It opens as a document not saved yet, and Save asks where to keep it. Discard closes the window at once, so the copy may lack what you wrote in the last seconds before it. A copy of a document that shows PDFs keeps them in a folder beside it, with the copy's name and `.pdfs` in place of `.qink`, each PDF written once rather than with every copy; the folder goes wherever its copy goes.
+The copies are in QInk's data folder, in `recovery`: `~/.local/share/QInk/recovery` on Linux, `~/Library/Application Support/QInk/recovery` on macOS, `%APPDATA%\QInk\recovery` on Windows. When you close a document with **Discard**, or discard a copy QInk offers, the copy moves to `recovery/discarded` and is deleted a week later: if you discarded something by mistake, open it from there. It opens as a document not saved yet, and Save asks where to keep it. Discard closes the document at once, so the copy may lack what you wrote in the last seconds before it. A copy of a document that shows PDFs keeps them in a folder beside it, with the copy's name and `.pdfs` in place of `.qink`, each PDF written once rather than with every copy; the folder goes wherever its copy goes.
 
 **Where QInk keeps things**
 
@@ -294,7 +300,10 @@ Hold <kbd>Shift</kbd> while erasing to swap the two erasers: the Eraser then rem
 | Export PDF | <kbd>Ctrl</kbd>+<kbd>E</kbd> |
 | New Window | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> |
 | Clone Window | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> |
-| Close Window | <kbd>Ctrl</kbd>+<kbd>W</kbd> |
+| Close Tab | <kbd>Ctrl</kbd>+<kbd>W</kbd> |
+| Close Window | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd> |
+| Next Tab | <kbd>Ctrl</kbd>+<kbd>Tab</kbd>, or <kbd>Ctrl</kbd>+<kbd>}</kbd> on macOS |
+| Previous Tab | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd>, or <kbd>Ctrl</kbd>+<kbd>{</kbd> on macOS |
 | Exit | <kbd>Ctrl</kbd>+<kbd>Q</kbd> (not on Windows) |
 
 **Edit**

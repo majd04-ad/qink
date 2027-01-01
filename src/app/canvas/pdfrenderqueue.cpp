@@ -66,6 +66,7 @@ bool PdfRenderQueue::hasPicture(const QInkDoc::PdfRef &source, int pageIndex, QS
 
 void PdfRenderQueue::request(const std::vector<Request> &wanted)
 {
+    m_resting = false;
     m_wanted.clear();
     std::deque<Request> queue;
     for (const Request &request : wanted) {
@@ -94,6 +95,13 @@ void PdfRenderQueue::request(const std::vector<Request> &wanted)
     }
     m_wake.notify_all();
     dropOverBudget();
+}
+
+void PdfRenderQueue::rest()
+{
+    request({});
+    keepOnly({});
+    m_resting = true;
 }
 
 void PdfRenderQueue::keepOnly(const std::set<QString> &entryNames)
@@ -284,6 +292,9 @@ void PdfRenderQueue::deliver(const Key &key, const QImage &image)
 
 void PdfRenderQueue::take(const Key &key, const QImage &image)
 {
+    if (m_resting) {
+        return;
+    }
     if (image.isNull()) {
         m_failed.insert(key); // not asked for again at this size
         return;

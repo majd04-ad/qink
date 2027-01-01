@@ -978,7 +978,7 @@ void TestToolbars::windowHoldsEveryShortcut()
     }
     QCOMPARE(notHeld, QStringList());
     // Every key the system has for it, as Ctrl+W beside Ctrl+F4 on Windows.
-    QAction *close = w.action(QStringLiteral("Close Window"));
+    QAction *close = w.action(QStringLiteral("Close Tab"));
     QCOMPARE(close->shortcuts(), QKeySequence::keyBindings(QKeySequence::Close));
 }
 
@@ -1024,7 +1024,8 @@ void TestToolbars::manualListsEveryShortcut()
         const QList<QKeySequence> shortcuts = action->shortcuts();
         // One the manual gives is enough: some systems have more for the same.
         const bool there = std::any_of(shortcuts.cbegin(), shortcuts.cend(), [&](const QKeySequence &shortcut) {
-            return names.value(shortcut.toString()).compare(name, Qt::CaseInsensitive) == 0;
+            // Shift+Tab has a name of its own in Qt.
+            return names.value(shortcut.toString().replace(QStringLiteral("Backtab"), QStringLiteral("Tab"))).compare(name, Qt::CaseInsensitive) == 0;
         });
         if (there) {
             listed.append(name.toLower());

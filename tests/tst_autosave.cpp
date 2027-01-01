@@ -121,7 +121,7 @@ private Q_SLOTS:
     void unreadableCopyAtStartIsTold();
     void leftoverRemovedWhenRestoredDocumentIsSavedAtOnce();
     void noWriteWhileErasing();
-    void discardThenCancelKeepsTheCopy();
+    void discardThenNotOpenedKeepsTheCopy();
     void closingTheOfferKeepsTheCopy();
     void mojFileIsOfferedItsCopy();
     void writerStopsWhenTheWindowCloses();
@@ -129,7 +129,7 @@ private Q_SLOTS:
     void leavingInMidStrokeWritesACopy();
     void hidingWritesTheStrokeUnderWay();
     void windowDeletedInMidStroke();
-    void discardOnNewMovesTheCopy();
+    void discardOnOpeningAgainMovesTheCopy();
     void cloneWindowWritesACopy();
     void closeDoesNotWaitForACopy();
     void offerLaterKeepsLeftovers();
@@ -365,8 +365,8 @@ void TestAutosave::cancelInTheSaveQuestionKeepsEverything_data()
 {
     QTest::addColumn<QByteArray>("action");
     QTest::newRow("closing") << QByteArray("close");
-    QTest::newRow("new") << QByteArray("newFile");
-    QTest::newRow("open") << QByteArray("openFile");
+    QTest::newRow("closing the tab") << QByteArray("closeTab");
+    QTest::newRow("opening its file again") << QByteArray("openFile");
 }
 
 // Cancel in "Do you want to save your changes?" leaves the window, its document and its copy of the
@@ -375,14 +375,22 @@ void TestAutosave::cancelInTheSaveQuestionKeepsEverything()
 {
     QFETCH(QByteArray, action);
     const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(QInkDoc::Document().saveQInk(fileName));
     Window w(60000, 60000);
+    QVERIFY(w.window.loadFile(fileName));
     w.draw(100);
     bool asked = false;
-    const auto answering = answerModals({[&](QWidget *modal) {
+    QList<std::function<void(QWidget *)>> answers = {[&](QWidget *modal) {
         asked = true;
         QTRY_VERIFY(w.window.autosave().isProtected());
         clickButton(QMessageBox::Cancel)(modal);
-    }});
+    }};
+    if (action == "openFile") {
+        answers.prepend(chooseFile(fileName));
+    }
+    const auto answering = answerModals(answers);
     QVERIFY(QMetaObject::invokeMethod(&w.window, action.constData()));
     QVERIFY(asked);
     QVERIFY(w.window.isVisible());
@@ -493,16 +501,17 @@ void TestAutosave::restoringOverAnotherRestoredCopyKeepsBoth()
     QTemporaryDir dir;
     const QString fileName = dir.filePath(QStringLiteral("kept.qink"));
     QVERIFY(documentWith(1).saveQInk(fileName));
-    const QInkDoc::Recovery::Leftover left = leftover(folder, QStringLiteral("kept"), fileName, 4);
     Window w(60000, 60000);
+    QVERIFY(w.window.loadFile(fileName));
     w.draw(100);
     w.window.autosave().writeNow();
     w.window.autosave().finish();
-    const auto answering = answerModals({clickButton(QMessageBox::Discard), chooseFile(fileName), clickButton(QMessageBox::Yes)});
+    const QInkDoc::Recovery::Leftover left = leftover(folder, QStringLiteral("kept"), fileName, 4);
+    const auto answering = answerModals({chooseFile(fileName), clickButton(QMessageBox::Discard), clickButton(QMessageBox::Yes)});
     openFile(w.window);
     w.window.autosave().finish();
     QCOMPARE(w.widget->editor().document().pages.at(0).elements().size(), size_t(4));
-    QCOMPARE(elementsInCopy(folder + QStringLiteral("/discarded")), size_t(1)); // what was drawn
+    QCOMPARE(elementsInCopy(folder + QStringLiteral("/discarded")), size_t(2)); // with what was drawn
     QTRY_VERIFY(!QFile::exists(left.copyPath)); // the window's own copy has it
     QCOMPARE(elementsInCopy(folder), size_t(4));
 }
@@ -986,18 +995,23 @@ void TestAutosave::noWriteWhileErasing()
     QTRY_COMPARE(recoveryCopies(folder).size(), 1);
 }
 
-// Discard, then the file dialog cancelled: the document stays, and so does its copy.
-void TestAutosave::discardThenCancelKeepsTheCopy()
+// Discard, then the file cannot be opened again: the document stays, and so does its copy.
+void TestAutosave::discardThenNotOpenedKeepsTheCopy()
 {
     const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(QInkDoc::Document().saveQInk(fileName));
     Window w(60000, 60000);
+    QVERIFY(w.window.loadFile(fileName));
     w.draw(100);
-    const auto answering = answerModals({clickButton(QMessageBox::Discard), [](QWidget *modal) {
-                                             if (auto dialog = qobject_cast<QDialog *>(modal)) {
-                                                 dialog->reject();
-                                             }
-                                         }});
-    QVERIFY(QMetaObject::invokeMethod(&w.window, "openFile"));
+    {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("this is no document");
+    }
+    const auto answering = answerModals({chooseFile(fileName), clickButton(QMessageBox::Discard), clickButton(QMessageBox::Ok)});
+    openFile(w.window);
     QVERIFY(w.widget->editor().isModified());
     w.window.autosave().writeNow();
     QCOMPARE(w.elementsInCopy(folder), size_t(1));
@@ -1129,16 +1143,20 @@ void TestAutosave::windowDeletedInMidStroke()
     QCOMPARE(pushed.count(), 1);
 }
 
-void TestAutosave::discardOnNewMovesTheCopy()
+void TestAutosave::discardOnOpeningAgainMovesTheCopy()
 {
     const QString folder = emptyRecoveryFolder();
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("notes.qink"));
+    QVERIFY(QInkDoc::Document().saveQInk(fileName));
     Window w(60000, 60000);
+    QVERIFY(w.window.loadFile(fileName));
     w.draw(100);
-    const auto answering = answerModals({[&w](QWidget *modal) {
-        QTRY_VERIFY(w.window.autosave().isProtected()); // the copy is written, as in the test above
-        clickButton(QMessageBox::Discard)(modal);
-    }});
-    QVERIFY(QMetaObject::invokeMethod(&w.window, "newFile"));
+    const auto answering = answerModals({chooseFile(fileName), [&w](QWidget *modal) {
+                                             QTRY_VERIFY(w.window.autosave().isProtected()); // the copy is written, as in the test above
+                                             clickButton(QMessageBox::Discard)(modal);
+                                         }});
+    openFile(w.window);
     QVERIFY(w.widget->editor().document().pages.at(0).elements().empty());
     w.window.autosave().finish();
     QVERIFY(recoveryCopies(folder).isEmpty());

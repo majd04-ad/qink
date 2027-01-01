@@ -110,7 +110,7 @@ Widget::Widget(QAbstractScrollArea *scrollArea)
         updateCanvas();
     });
     connect(&m_editor, &QInkDoc::Editor::selectionShown, this, [this](bool shown) {
-        if (shown) {
+        if (shown && !m_resting) {
             m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
         } else {
             m_editor.selection().dropBuffer(); // tens of megabytes, for nothing seen
@@ -276,12 +276,19 @@ void Widget::setResting(bool resting)
         return;
     }
     if (resting) {
-        m_zoom.settleSteps(); // no timer is left to draw the pages
+        stopGlide();
+        m_gestures.penLeft();
+        m_gestures.end();
+        m_tools.tool(m_gestures.chosenTool())->leave();
+        if (m_currentState == State::TEXTING) {
+            m_tools.text().finish();
+        }
+        enableInput(); // a quick menu open over it closes over another canvas
+        m_zoom.settleSteps();
         m_renderer.clear();
         m_overlay.drop();
         m_editor.selection().dropBuffer();
-        m_pdfQueue.request({});
-        m_pdfQueue.keepOnly({});
+        m_pdfQueue.rest();
     } else {
         if (m_editor.isSelectionShown()) {
             m_editor.selection().updateBuffer(m_zoom.value(), devicePixelRatio());
@@ -999,6 +1006,7 @@ bool Widget::eventFilter(QObject *watched, QEvent *event)
     }
     if (watched == m_viewport && event->type() == QEvent::Resize) {
         placeInView();
+        emit viewResized();
     }
     if (watched == m_viewport && viewEvent(event)) {
         return true;
@@ -1479,9 +1487,19 @@ void Widget::setDocument(QInkDoc::Document newDocument)
     setRulerShown(false);
     m_editor.setDocument(std::move(newDocument));
     m_renderer.clear();
+    showStart();
+}
+
+void Widget::showStart(std::optional<qreal> zoom)
+{
     m_zoom.forget();
-    // The first page, shown first: which page is current is not known before there is a zoom.
-    fitWidthOf(0);
+    if (zoom) {
+        m_zoom.to(*zoom);
+        centreSideways();
+    } else {
+        // The first page, shown first: which page is current is not known before there is a zoom.
+        fitWidthOf(0);
+    }
     pageFirst();
 }
 

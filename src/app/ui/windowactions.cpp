@@ -142,8 +142,14 @@ void WindowActions::createFileActions()
     connect(m_cloneWindowAct, &QAction::triggered, &m_window, &MainWindow::cloneWindow);
     m_window.addAction(m_cloneWindowAct);
 
+    m_closeTabAct = new QAction(tr("Close Tab"), &m_window);
+    m_closeTabAct->setShortcuts(QKeySequence::Close);
+    m_closeTabAct->setStatusTip(tr("Close the document shown, and the window with the last one"));
+    connect(m_closeTabAct, &QAction::triggered, &m_window, &MainWindow::closeTab);
+    m_window.addAction(m_closeTabAct);
+
     m_closeWindowAct = new QAction(tr("Close Window"), &m_window);
-    m_closeWindowAct->setShortcuts(QKeySequence::Close);
+    m_closeWindowAct->setShortcut(QKeySequence(Qt::Modifier::CTRL | Qt::Modifier::SHIFT | Qt::Key_W));
     m_closeWindowAct->setStatusTip(tr("Close Window"));
     connect(m_closeWindowAct, &QAction::triggered, &m_window, &MainWindow::close);
     m_window.addAction(m_closeWindowAct);
@@ -187,7 +193,7 @@ void WindowActions::createFileActions()
     m_importXournalAct = new QAction(tr("Import Xournal++ or Xournal File…"), &m_window);
     m_importXournalAct->setStatusTip(tr("Import a Xournal++ (.xopp) or Xournal (.xoj) file"));
     connect(m_importXournalAct, &QAction::triggered, this, [this] {
-        m_window.session().importXournal();
+        m_window.importXournal();
     });
 
     m_insertPdfAct = new QAction(tr("Insert PDF…"), &m_window);
@@ -609,6 +615,18 @@ void WindowActions::createViewActions(SidePanel &sidePanel)
     connect(m_statusbarAct, &QAction::triggered, this, &WindowActions::toggleStatusBar);
     m_window.addAction(m_statusbarAct); // add to make shortcut work if menubar is hidden
 
+    m_nextTabAct = new QAction(tr("Next Tab"), &m_window);
+    m_nextTabAct->setShortcuts(QKeySequence::NextChild);
+    m_nextTabAct->setStatusTip(tr("Show the next document open in this window"));
+    connect(m_nextTabAct, &QAction::triggered, &m_window, &MainWindow::nextTab);
+    m_window.addAction(m_nextTabAct);
+
+    m_previousTabAct = new QAction(tr("Previous Tab"), &m_window);
+    m_previousTabAct->setShortcuts(QKeySequence::PreviousChild);
+    m_previousTabAct->setStatusTip(tr("Show the document before this one"));
+    connect(m_previousTabAct, &QAction::triggered, &m_window, &MainWindow::previousTab);
+    m_window.addAction(m_previousTabAct);
+
     m_fullscreenAct = new QAction(Icons::themed("view-fullscreen"), tr("&Full Screen"), &m_window);
     m_fullscreenAct->setShortcut(QKeySequence(Qt::Key_F));
     m_fullscreenAct->setCheckable(true);
@@ -691,6 +709,7 @@ void WindowActions::createMenus()
     m_fileMenu = m_window.menuBar()->addMenu(tr("&File"));
     m_fileMenu->addAction(m_newWindowAct);
     m_fileMenu->addAction(m_cloneWindowAct);
+    m_fileMenu->addAction(m_closeTabAct);
     m_fileMenu->addAction(m_closeWindowAct);
     m_fileMenu->addSeparator();
     m_fileMenu->addAction(m_newFileAct);
@@ -744,6 +763,9 @@ void WindowActions::createMenus()
     m_viewMenu->addAction(m_toolbarAct);
     m_viewMenu->addAction(m_statusbarAct);
     m_viewMenu->addAction(m_fullscreenAct);
+    m_viewMenu->addSeparator();
+    m_viewMenu->addAction(m_nextTabAct);
+    m_viewMenu->addAction(m_previousTabAct);
     m_viewMenu->addSeparator();
     m_viewMenu->addAction(m_snapToGridAct);
     m_viewMenu->addAction(m_rulerAct);
@@ -1003,6 +1025,12 @@ void WindowActions::toolChosen(Widget::Tool tool)
         m_chosenShape = tool;
         m_shapeToolButton->setDefaultAction(toolAction(tool));
     }
+}
+
+void WindowActions::updateTabActions(int tabs)
+{
+    m_nextTabAct->setEnabled(tabs > 1);
+    m_previousTabAct->setEnabled(tabs > 1);
 }
 
 void WindowActions::canvasShown()

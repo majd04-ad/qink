@@ -21,7 +21,7 @@
 namespace QInkDoc::Recovery
 {
 
-// Writes one window's recovery copy, and the files it saves, on a thread of its own, so that turning
+// Writes one open document's recovery copy, and the files it saves, on a thread of its own, so that turning
 // a document into a file never holds up the pen. Jobs run in the order they are asked for, so a
 // copy removed after a save goes only once the file is written. Copies' snapshots wait in one slot:
 // a newer one replaces the one waiting, so only the newest is written and at most two documents

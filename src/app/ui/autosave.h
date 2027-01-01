@@ -17,7 +17,7 @@
 
 class Widget;
 
-// Keeps a recovery copy of a window's document while it has unsaved changes (ADR 0032): a few
+// Keeps a recovery copy of one open document while it has unsaved changes (ADR 0032): a few
 // seconds after the last change, and during long work at least every so often, always between
 // strokes. The canvas gives a snapshot; a Recovery::Writer writes it on its own thread. Saving
 // removes the copy, as does undoing back to what was saved; Discard keeps it in discarded/.
@@ -51,12 +51,12 @@ public:
     // Writes a copy now if changes are not in one, unless a stroke or drag is under way (then
     // when it ends).
     void writeNow();
-    // The window was left or hidden: writes a copy as writeNow() does, but at once, even with a
+    // The window was left or hidden, or another tab is shown: writes a copy as writeNow() does, but at once, even with a
     // stroke or drag under way. Its end may never come, and no one is drawing here.
     void windowLeft();
     // Returns once every copy asked for is written; copies due later are still written then.
     void finish();
-    // Writes what was asked, then no more copies: the window closed.
+    // Writes what was asked, then no more copies: the document is closed.
     void stop();
 
     // Saves the document as fileName on the writer's thread; the canvas must have no text or
@@ -72,6 +72,11 @@ public:
     // saved; true saves it. Asked once a document: its later saves are written without asking,
     // until it is back within the limit. Unset: saved without asking.
     void setTooLargeQuestion(std::function<bool(const QString &fileName, const QInkDoc::SizeLimit::Size &size)> question);
+    // Whether the pen is down where the question would show: it waits for askHeldTooLarge() then.
+    // Unset: on the canvas.
+    void setPenBusy(std::function<bool()> penBusy);
+    // Asks about the save held while the pen was down, if any.
+    void askHeldTooLarge();
     // Waits for the saves asked for and finishes them now; not for copies. While it waits the
     // windows are painted and take no input, and a save that takes a while shows its progress.
     void finishSaves();
@@ -121,12 +126,11 @@ private:
                     bool outOfMemory = false);
     // A save stopped as too large to open here: asked about, then saved again or not.
     void tooLarge(const QString &fileName, const Saving &saving, const QInkDoc::SizeLimit::Size &size);
-    // Asks about the save held while a gesture was under way, if any.
-    void askHeldTooLarge();
     void saveAgainConfirmed(const QString &fileName);
     bool hasUnsavedChanges() const;
 
     Widget &m_canvas;
+    std::function<bool()> m_penBusy;
     std::unique_ptr<QInkDoc::Recovery::Writer> m_writer;
     QTimer m_idle;
     QElapsedTimer m_unprotectedSince; // valid while changes are in no copy asked for

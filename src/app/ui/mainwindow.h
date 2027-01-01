@@ -4,7 +4,6 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
-#include <QAbstractScrollArea>
 #include <QDialog>
 #include <QMainWindow>
 #include <QPointer>
@@ -19,6 +18,7 @@
 #include "core/formats/xopp.h"
 
 class Autosave;
+class DocumentTabs;
 
 class MainWindow : public QMainWindow
 {
@@ -36,9 +36,9 @@ public:
     // QInk's windows, shown or not.
     static QList<MainWindow *> all();
 
+    // Of the document shown, one of those open in the window's tabs (DocumentTabs).
     Widget &canvas() const;
-    // The file work of the document on the canvas.
-    DocumentSession &session();
+    DocumentSession &session() const;
     WindowActions &windowActions();
 
     // What keeps a copy of the window's unsaved work.
@@ -58,8 +58,10 @@ public:
     // Opens the files QInk is started with: one in first, while it shows a new, empty document, the
     // others in windows of their own. Those that cannot be opened are told, each by its name.
     static void openFiles(MainWindow *first, const QStringList &fileNames);
-    // The window showing the document of this file, if one of this QInk's does.
+    // The window with the document of this file in one of its tabs, if one of this QInk's has it.
     static MainWindow *windowShowing(const QString &fileName);
+    // Comes to the front with that tab.
+    void showFile(const QString &fileName);
     void bringToFront();
     // Offers the leftovers at the start of QInk, after deleting what was discarded a week ago: the
     // first restored goes into first if it shows a new, empty document, the others into windows of
@@ -88,8 +90,6 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
-    // The view's resizes: another page can come to its middle without a scroll.
-    bool eventFilter(QObject *watched, QEvent *event) override;
 
 public slots:
     // Shows the window's document, canvas and settings anew, as for a new window or document.
@@ -123,6 +123,10 @@ public slots:
     void cloneWindow();
     void newFile();
     void openFile();
+    void importXournal();
+    void closeTab();
+    void nextTab();
+    void previousTab();
     void exit();
     void rotate();
     void saveToSidePanel();
@@ -159,20 +163,24 @@ private slots:
     void updateToolActions();
     void updatePenActions();
     void updateEditActions();
+    void updateHint();
+    void updateRulerAction();
+    void updateCopyFailure();
+    // Another document is the one shown: the window follows it.
+    void showDocument();
 
 private:
     // widgets
-    Widget *m_mainWidget;
+    DocumentTabs *m_tabs = nullptr;
     QPointer<QDialog> m_helpDialog; // the manual, while it is open
-    QAbstractScrollArea *m_scrollArea;
     PanelController *m_panel = nullptr;
-    DocumentSession *m_session = nullptr;
     WindowActions *m_actions = nullptr;
     bool m_askedToQuit = false; // asked already whether it may close, which it may
 
-    // Connects the canvas's signals to what shows it in the window. The session, the list of pages
-    // and the undo and redo actions follow the canvas they are made for by themselves.
-    void connectCanvas();
+    // Connect a document's signals to what shows it in the window, which changes only while that
+    // document is the one shown.
+    void connectCanvas(Widget &canvas);
+    void connectSession(DocumentSession &session);
 
     void showPictureUnreadable(const QString &name);
     void showPictureMadeSmaller(QSize from, QSize to);

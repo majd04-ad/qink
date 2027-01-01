@@ -60,6 +60,7 @@ void PageList::setEditor(QInkDoc::Editor &editor)
         disconnect(m_editor, nullptr, this, nullptr);
     }
     m_editor = &editor;
+    m_pdfQueue.rest(); // until pages of this one are in view
     m_thumbnails.clear();
     m_over.reset();
     m_overStamp = SelectionStamp();

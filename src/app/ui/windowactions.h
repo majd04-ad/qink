@@ -57,6 +57,9 @@ public:
     // Once the window has the layout the user left: the button of the menus goes to its place.
     void toolBarsRestored();
 
+    // Next Tab and Previous Tab are there with more than one; with one their keys are free for the
+    // side panel's own tabs.
+    void updateTabActions(int tabs);
     // The window shows another canvas: Undo and Redo are for it.
     void canvasShown();
 
@@ -118,6 +121,7 @@ private:
 
     QAction *m_newWindowAct;
     QAction *m_cloneWindowAct;
+    QAction *m_closeTabAct;
     QAction *m_closeWindowAct;
     QAction *m_newFileAct;
     QAction *m_openFileAct;
@@ -172,6 +176,8 @@ private:
 
     QAction *m_toolbarAct;
     QAction *m_statusbarAct;
+    QAction *m_nextTabAct;
+    QAction *m_previousTabAct;
     QAction *m_fullscreenAct;
     QAction *m_maximizeAct;
 

@@ -32,7 +32,7 @@ class DocumentSession : public QObject
 
 public:
     // Whether a save returns once the file is written, or at once, the file written on the
-    // window's writer thread (ADR 0033).
+    // document's writer thread (ADR 0033).
     enum class SaveWait {
         No,
         Yes
@@ -50,6 +50,10 @@ public:
 
     // Changes since the last save, text being typed among them.
     bool hasUnsavedWork() const;
+    // Whether the pen is down in the window, maybe on another canvas than the session's: nothing is
+    // told or asked then, but at the next tellHeld().
+    void setPenBusy(std::function<bool()> penBusy);
+    void tellHeld();
     // Whether it is a new document without anything in it.
     bool isFresh() const;
     bool isSaving() const;
@@ -77,14 +81,16 @@ public:
     // was before it was read.
     void documentShown(const QString &file = QString(), const std::optional<QInkDoc::Recovery::FileState> &state = std::nullopt);
 
-    // Ask whether to save the document first; then a new, empty one takes its place, or one from a
-    // file, which they ask for.
+    // A new, empty document takes its place, which has nothing unsaved.
     void newFile();
-    void openFile();
-    void importXournal();
-    // What openFile() asks of a file chosen: true if another window shows it, which then comes to
-    // the front, and nothing is opened.
-    void setShownElsewhere(std::function<bool(const QString &fileName)> shownElsewhere);
+    // Ask for a file to open, or to import; empty if none was chosen.
+    QString chooseFile();
+    QString chooseXournal();
+    // Opens the file as loadFile() does, and says so if it cannot.
+    void open(const QString &fileName);
+    // The same for the file the document is from: asks first whether to save it.
+    void reopen(const QString &fileName);
+    void importXournal(const QString &fileName);
     // Opens a QInk document (.qink, or .moj from before the rename), or imports a Xournal (.xoj) or
     // Xournal++ (.xopp) document, chosen by the file's extension. False if the file could not be
     // read or has another extension.
@@ -143,6 +149,8 @@ signals:
     void copyFailed(const QString &message);
 
 private:
+    // The folder file dialogs start in: the document's, or the home folder.
+    QString folderToAsk() const;
     // Asks where to save, proposing the document's own name if it has one. What is given always
     // ends in .qink: Save writes no other file.
     QString askForFileName();
@@ -178,12 +186,13 @@ private:
     void warnAboutUnreadablePictures(const std::vector<size_t> &pages, bool damaged);
 
     Widget &m_canvas;
+    std::function<bool()> m_penBusy;
     QWidget &m_window;
     // The copy of unsaved work.
     Autosave *m_autosave;
     QString m_copyFailure;
     bool m_copiesFail = false; // the last copy failed: the status bar says so while work is unsaved
-    bool m_copyFailureShown = false; // told in a message box, once a window
+    bool m_copyFailureShown = false; // told in a message box, once a document
     QString m_copyWarning; // to be told once the pen is up and nothing else is asked
     bool m_discardAsked = false; // Discard was chosen for the document about to go
     std::optional<QInkDoc::Recovery::Leftover> m_restored; // the leftover shown, until removed
@@ -201,7 +210,6 @@ private:
     // While a file is read: closing the window cancels it, and closes the window after.
     BackgroundOpen *m_opening = nullptr;
     bool m_closeWhenRead = false;
-    std::function<bool(const QString &fileName)> m_shownElsewhere;
     static int s_reading; // files being read, in any window
 };
 

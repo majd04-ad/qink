@@ -266,6 +266,8 @@ add_library(QInkApp STATIC
     src/app/ui/backgroundopen.h
     src/app/ui/colorbutton.cpp
     src/app/ui/colorbutton.h
+    src/app/ui/documenttabs.cpp
+    src/app/ui/documenttabs.h
     src/app/ui/dropdownbutton.cpp
     src/app/ui/dropdownbutton.h
     src/app/ui/helpbrowser.cpp

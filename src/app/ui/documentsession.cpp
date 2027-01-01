@@ -106,10 +106,22 @@ DocumentSession::DocumentSession(Widget &canvas, QWidget &window)
         box.setObjectName(QStringLiteral("saveVeryLargeDocument"));
         return box.exec() == QMessageBox::Save;
     });
-    connect(&m_canvas, &Widget::gestureFinished, this, &DocumentSession::showSaveWarnings);
-    connect(&m_canvas, &Widget::stateChanged, this, &DocumentSession::showSaveWarnings);
-    connect(&m_canvas, &Widget::gestureFinished, this, &DocumentSession::showCopyWarning);
-    connect(&m_canvas, &Widget::stateChanged, this, &DocumentSession::showCopyWarning);
+    setPenBusy([this] {
+        return m_canvas.gestureUnderWay();
+    });
+}
+
+void DocumentSession::setPenBusy(std::function<bool()> penBusy)
+{
+    m_penBusy = std::move(penBusy);
+    m_autosave->setPenBusy(m_penBusy);
+}
+
+void DocumentSession::tellHeld()
+{
+    showSaveWarnings();
+    showCopyWarning();
+    m_autosave->askHeldTooLarge();
 }
 
 DocumentSession::~DocumentSession() = default;
@@ -235,7 +247,7 @@ void DocumentSession::saveFinished(const QString &fileName,
 void DocumentSession::showSaveWarnings()
 {
     // Not while the pen is down: the box would take the rest of the stroke.
-    if (m_saveWarnings.isEmpty() || m_canvas.gestureUnderWay()) {
+    if (m_saveWarnings.isEmpty() || m_penBusy()) {
         return;
     }
     // Open, not run: the window goes on while it shows.
@@ -248,7 +260,7 @@ void DocumentSession::showSaveWarnings()
 void DocumentSession::showCopyWarning()
 {
     // Not while the pen is down, and not over a question being answered: at the next chance then.
-    if (m_copyWarning.isEmpty() || m_canvas.gestureUnderWay() || QApplication::activeModalWidget()) {
+    if (m_copyWarning.isEmpty() || m_penBusy() || QApplication::activeModalWidget()) {
         return;
     }
     m_copyFailureShown = true;
@@ -382,57 +394,45 @@ void DocumentSession::documentShown(const QString &file, const std::optional<QIn
 
 void DocumentSession::newFile()
 {
-    m_canvas.finishEditing(); // so that maybeSave() knows of the text being written
+    m_canvas.newFile();
+    documentShown();
+    emit documentReplaced();
+}
+
+QString DocumentSession::folderToAsk() const
+{
+    const QString path = m_canvas.editor().document().path();
+    return path.isEmpty() ? QDir::homePath() : path;
+}
+
+QString DocumentSession::chooseFile()
+{
+    return QFileDialog::getOpenFileName(&m_window,
+                                        tr("Open"),
+                                        folderToAsk(),
+                                        tr("QInk Files and PDFs (*.qink *.moj *.pdf);;QInk Files (*.qink *.moj);;PDF Files (*.pdf)"));
+}
+
+QString DocumentSession::chooseXournal()
+{
+    return QFileDialog::getOpenFileName(&m_window, tr("Import Xournal++ or Xournal File"), folderToAsk(), tr("Xournal++ and Xournal Files (*.xopp *.xoj)"));
+}
+
+void DocumentSession::open(const QString &fileName)
+{
+    if (!loadFile(fileName) && !wasCancelled()) {
+        tellOpenFailed(fileName);
+    }
+}
+
+void DocumentSession::reopen(const QString &fileName)
+{
+    // A Discard is done only once the document read takes this one's place.
     const auto noDiscardLeft = qScopeGuard([this]() {
         forgetDiscard();
     });
     if (maybeSave()) {
-        discardIfAsked();
-        m_canvas.newFile();
-        documentShown();
-        emit documentReplaced();
-    } else {
-        // ignore
-    }
-}
-
-void DocumentSession::setShownElsewhere(std::function<bool(const QString &fileName)> shownElsewhere)
-{
-    m_shownElsewhere = std::move(shownElsewhere);
-}
-
-void DocumentSession::openFile()
-{
-    m_canvas.finishEditing();
-    // A Discard is done only once another document takes this one's place.
-    const auto noDiscardLeft = qScopeGuard([this]() {
-        forgetDiscard();
-    });
-    if (!maybeSave()) {
-        return;
-    }
-
-    QString dir;
-
-    if (m_canvas.editor().document().path().isEmpty()) {
-        dir = QDir::homePath();
-    } else {
-        dir = m_canvas.editor().document().path();
-    }
-
-    QString fileName =
-        QFileDialog::getOpenFileName(&m_window, tr("Open"), dir, tr("QInk Files and PDFs (*.qink *.moj *.pdf);;QInk Files (*.qink *.moj);;PDF Files (*.pdf)"));
-
-    if (fileName.isNull()) {
-        return;
-    }
-
-    if (m_shownElsewhere && m_shownElsewhere(fileName)) {
-        return;
-    }
-
-    if (!loadFile(fileName) && !wasCancelled()) {
-        tellOpenFailed(fileName);
+        open(fileName);
     }
 }
 
@@ -572,6 +572,7 @@ void DocumentSession::showDocument(QInkDoc::Document document,
     const bool repaired = document.wasRepaired();
     m_canvas.setDocument(std::move(document));
     documentShown(file, state);
+    emit documentReplaced();
     emit nameChanged();
     emit modified();
     if (fromNewerVersion) {
@@ -653,23 +654,8 @@ void DocumentSession::warnAboutUnreadablePictures(const std::vector<size_t> &pag
                                        : tr("What the file holds of them stays in it when you save.")));
 }
 
-void DocumentSession::importXournal()
+void DocumentSession::importXournal(const QString &fileName)
 {
-    m_canvas.finishEditing();
-    const auto noDiscardLeft = qScopeGuard([this]() {
-        forgetDiscard();
-    });
-    if (!maybeSave()) {
-        return;
-    }
-
-    const QString dir = m_canvas.editor().document().path().isEmpty() ? QDir::homePath() : m_canvas.editor().document().path();
-    const QString fileName =
-        QFileDialog::getOpenFileName(&m_window, tr("Import Xournal++ or Xournal File"), dir, tr("Xournal++ and Xournal Files (*.xopp *.xoj)"));
-    if (fileName.isNull()) {
-        return;
-    }
-
     QInkDoc::Document openDocument;
     QInkDoc::XoppLosses losses;
     const bool xopp = QFileInfo(fileName).suffix().compare(u"xopp", Qt::CaseInsensitive) == 0;
@@ -687,8 +673,7 @@ void DocumentSession::importXournal()
 void DocumentSession::insertPdfFile()
 {
     m_canvas.finishEditing();
-    const QString dir = m_canvas.editor().document().path().isEmpty() ? QDir::homePath() : m_canvas.editor().document().path();
-    const QString fileName = QFileDialog::getOpenFileName(&m_window, tr("Insert PDF"), dir, tr("PDF Files (*.pdf)"));
+    const QString fileName = QFileDialog::getOpenFileName(&m_window, tr("Insert PDF"), folderToAsk(), tr("PDF Files (*.pdf)"));
     if (fileName.isNull()) {
         return;
     }

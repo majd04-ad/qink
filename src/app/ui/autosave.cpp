@@ -184,12 +184,17 @@ void Autosave::tooLarge(const QString &fileName, const Saving &saving, const QIn
     askHeldTooLarge();
 }
 
+void Autosave::setPenBusy(std::function<bool()> penBusy)
+{
+    m_penBusy = std::move(penBusy);
+}
+
 void Autosave::askHeldTooLarge()
 {
     // Not while the pen is down: the question would take the rest of the stroke. Asked when it
     // lifts, or at once while the window waits for its saves (it takes no input then). Never a
     // second question over the first: a save done meanwhile waits for its answer.
-    if (!m_heldTooLarge || m_askingTooLarge || (!m_finishingSaves && m_canvas.gestureUnderWay())) {
+    if (!m_heldTooLarge || m_askingTooLarge || (!m_finishingSaves && (m_penBusy ? m_penBusy() : m_canvas.gestureUnderWay()))) {
         return;
     }
     const HeldTooLarge asking = *std::exchange(m_heldTooLarge, std::nullopt);

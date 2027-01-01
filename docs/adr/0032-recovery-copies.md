@@ -1,6 +1,7 @@
 # 32. Unsaved work is kept in recovery copies
 
-- Status: Accepted
+- Status: Accepted; each document open in a tab has a copy and a writer thread of its
+  own since ADR 0063
 - Date: 2026-12-08
 
 ## Context

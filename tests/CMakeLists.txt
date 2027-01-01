@@ -100,12 +100,12 @@ target_sources(tst_icons PRIVATE cursors.qrc)
 set(QINK_SCALED_TESTS
   tst_pen tst_penbuttons tst_touch tst_glide tst_rulerinput tst_zoom
   tst_shapetools tst_text tst_commands tst_canvasview tst_toolbars tst_dragging
-  tst_sidepanel tst_windows tst_saving tst_autosave tst_pdfpages)
+  tst_sidepanel tst_windows tst_tabs tst_saving tst_autosave tst_pdfpages)
 foreach(name ${QINK_SCALED_TESTS})
   qink_add_test(${name} QInkApp)
   target_sources(${name} PRIVATE cursors.qrc)
 endforeach()
-foreach(name tst_windows tst_saving tst_pdfpages)
+foreach(name tst_windows tst_tabs tst_saving tst_pdfpages)
   target_link_libraries(${name} PRIVATE qink_pdffixtures)
 endforeach()
 

@@ -104,8 +104,11 @@ public:
     // cursor, buttons and pressure, and snapping to the grid. They are the window's, whichever of its
     // documents shows. What is selected here stays as it is.
     void takeSettings(const Widget &other);
+    // Shows the first page from its top, as a document opens: at a zoom, or fitted to the width.
+    void showStart(std::optional<qreal> zoom = std::nullopt);
     // While it rests, out of sight behind another document, it keeps no pictures of its pages, its
-    // selection or its PDFs. They are drawn again once it no longer does.
+    // selection or its PDFs. They are drawn again once it no longer does. What is being drawn or
+    // written ends first; what is selected stays so.
     void setResting(bool resting);
 
     // The rendered pages, one per page of the document.
@@ -309,6 +312,8 @@ signals:
     void stateChanged();
     // The pages in view are drawn sharp at the zoom, once zooming has stopped.
     void zoomSettled();
+    // The view has another size, and the canvas is laid out in it.
+    void viewResized();
     // Every zoom step, settled or not.
     void zoomChanged();
     // Something was copied or cut into the clipboard, which all windows share.
@@ -336,7 +341,8 @@ signals:
     // The canvas may no longer be busy: a gesture ended, the fingers lifted, the zoom settled or
     // the state changed.
     void settled();
-    // The canvas is out of sight, its window closed or minimized: any gesture has ended.
+    // The canvas is out of sight, its window closed or minimized or another tab shown: any gesture
+    // has ended.
     void hidden();
 
     /*******************************************************************************
