@@ -90,6 +90,7 @@ std::optional<Selection> elements(QByteArrayView xml)
     }
     Selection selection;
     selection.appendElements(document.pages.front().elements());
+    selection.turnBoxToElements();
     selection.finalize();
     return selection;
 }

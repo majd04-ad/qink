@@ -160,6 +160,7 @@ void SnippetStore::reload()
         }
         Snippet snippet{id, QInkDoc::Selection()};
         snippet.elements.appendElements(document.pages.front().elements());
+        snippet.elements.turnBoxToElements();
         snippet.elements.finalize();
         read.append(snippet);
     }

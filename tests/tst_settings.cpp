@@ -44,6 +44,7 @@ class TestSettings : public QObject
 private Q_SLOTS:
     void initTestCase();
     void snippetsKeptNewestFirst();
+    void snippetKeepsItsTurn();
     void snippetRemoved();
     void snippetsKeptAtOnceStayInOrder();
     void snippetKeptAfterAClockSetBackIsNewest();
@@ -318,6 +319,23 @@ void TestSettings::snippetsKeptNewestFirst()
     QCOMPARE(colorOf(again.snippets().at(1)), QColor(Qt::red));
     // Kept as drawn, moved to the top left.
     QVERIFY(again.snippets().at(0).elements.elements().front()->boundingRect().topLeft().manhattanLength() < 0.01);
+}
+
+// Also in the QInk started next, which reads it from its file.
+void TestSettings::snippetKeepsItsTurn()
+{
+    QTemporaryDir dir;
+    QInkDoc::Selection turned = strokeSelection(100, 100);
+    turned.transform(QTransform().rotate(30), 0);
+    turned.finalize();
+    SnippetStore store(dir.path());
+    QVERIFY(store.add(turned));
+    SnippetStore again(dir.path());
+    QCOMPARE(again.snippets().size(), 1);
+    for (const SnippetStore *from : {&store, &again}) {
+        const qreal angle = from->snippets().front().elements.boxAngle();
+        QVERIFY2(std::abs(angle - 30.0) < 0.01, qPrintable(QString::number(angle)));
+    }
 }
 
 void TestSettings::snippetRemoved()

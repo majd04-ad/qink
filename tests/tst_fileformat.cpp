@@ -227,6 +227,7 @@ private Q_SLOTS:
     void clipboardPageRoundTrip();
     void clipboardPagePictureIsCapped();
     void clipboardElementsRoundTrip();
+    void clipboardElementsKeepTheirTurn();
     void loadSampleDocuments_data();
     void loadSampleDocuments();
     void qinkRoundTripPreservesSampleDocuments_data();
@@ -2266,6 +2267,22 @@ void TestFileFormat::clipboardPageRoundTrip()
     const std::optional<QInkDoc::Page> newerPage = QInkDoc::Clipboard::page(newer);
     QVERIFY(newerPage);
     QCOMPARE(newerPage->width(), 300.0);
+}
+
+// Turned together, they come from another QInk in the box they were copied in.
+void TestFileFormat::clipboardElementsKeepTheirTurn()
+{
+    const QInkDoc::Page page = fullPage();
+    QInkDoc::Selection selection;
+    selection.appendElements(page.elements());
+    selection.transform(QTransform().rotate(30), 0);
+    selection.finalize();
+    const std::optional<QInkDoc::Selection> read = QInkDoc::Clipboard::elements(QInkDoc::Clipboard::elementsXml(selection));
+    QVERIFY(read);
+    QVERIFY2(std::abs(read->boxAngle() - 30.0) < 0.01, qPrintable(QString::number(read->boxAngle())));
+    const QSizeF copied = selection.boxRect().size();
+    const QSizeF came = read->boxRect().size();
+    QVERIFY(std::abs(came.width() - copied.width()) < 0.01 && std::abs(came.height() - copied.height()) < 0.01);
 }
 
 void TestFileFormat::clipboardElementsRoundTrip()
