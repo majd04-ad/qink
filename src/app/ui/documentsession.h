@@ -42,6 +42,9 @@ public:
     DocumentSession(Widget &canvas, QWidget &window);
     ~DocumentSession() override;
 
+    // The canvas went to another window, which owns the session from now on. Not while it reads a file.
+    void setWindow(QWidget &window);
+
     // What keeps a copy of the unsaved work.
     Autosave &autosave();
     // The last copy failed, and why.
@@ -187,7 +190,7 @@ private:
 
     Widget &m_canvas;
     std::function<bool()> m_penBusy;
-    QWidget &m_window;
+    QWidget *m_window;
     // The copy of unsaved work.
     Autosave *m_autosave;
     QString m_copyFailure;

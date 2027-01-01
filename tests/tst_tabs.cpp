@@ -12,7 +12,10 @@
 #include "app/ui/documenttabs.h"
 #include "app/ui/mainwindow.h"
 #include "app/ui/pagesettingsdialog.h"
+#include "app/ui/panelcontroller.h"
+#include "app/ui/tabmover.h"
 #include "apptests.h"
+#include "dragevents.h"
 #include "filedialogs.h"
 #include "pdffiles.h"
 #include "savingwindow.h"
@@ -20,6 +23,9 @@
 #include <QAbstractScrollArea>
 #include <QAction>
 #include <QCheckBox>
+#include <QDrag>
+#include <QMenu>
+#include <QMenuBar>
 #include <QPointer>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -28,6 +34,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextDocument>
+
+#include <algorithm>
+#include <memory>
 
 class TestTabs : public QObject
 {
@@ -71,6 +80,18 @@ private slots:
     void cancelledReadingLeavesNoTab();
     void closingTheWindowStopsTheReadingOfANewTab();
     void tabKeysAreFreeWithOneDocument();
+    void aTabMovesWithAllItHas();
+    void aNewDocumentMakesRoomForATabMovedIn();
+    void theLastTabMovedClosesItsWindow();
+    void theWindowLeftNoLongerFollowsTheTab();
+    void aSaveUnderWayMovesWithItsTab();
+    void aTabDraggedToAnotherWindowGoesThere();
+    void aTabDroppedOutsideGetsAWindow();
+    void aTabDroppedOnItsOwnWindowStays();
+    void aTabOfAnotherProgramIsNotTaken();
+    void noTabMovesWhileAFileIsRead();
+    void theMenusMoveTabs();
+    void aWindowGoneWhileItsTabIsDragged();
 };
 
 namespace
@@ -1015,6 +1036,355 @@ void TestTabs::tabKeysAreFreeWithOneDocument()
     w.tabs->closeTab(1);
     QVERIFY(!next->isEnabled());
     w.window.undo();
+}
+
+namespace
+{
+
+// Pulls the tab off the bar with the mouse; over does what the drag does until it ends.
+void pullTab(TabWindow &w, int index, const std::function<Qt::DropAction(QDrag &drag)> &over)
+{
+    w.window.findChild<TabMover *>()->setDragRunner(over);
+    const QPoint from = w.bar->tabRect(index).center();
+    QTest::mousePress(w.bar, Qt::LeftButton, Qt::NoModifier, from);
+    for (const QPoint pos : {from + QPoint(0, 15), from + QPoint(0, 200)}) {
+        QMouseEvent move(QEvent::MouseMove, pos, w.bar->mapToGlobal(pos), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(w.bar, &move);
+    }
+}
+
+// Drops what is dragged on a widget, as Qt brings it there.
+Qt::DropAction dropOn(QWidget *widget, QPoint pos, const QMimeData *data)
+{
+    const auto enter = dragEnter(pos, data);
+    enter->ignore();
+    QApplication::sendEvent(widget, enter.get());
+    if (!enter->isAccepted()) {
+        return Qt::IgnoreAction;
+    }
+    QDropEvent drop(pos, Qt::MoveAction, data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(widget, &drop);
+    return drop.isAccepted() ? drop.dropAction() : Qt::IgnoreAction;
+}
+
+// The window opened since, deleted with this.
+std::unique_ptr<MainWindow> newWindowBeside(const QList<MainWindow *> &before)
+{
+    for (MainWindow *window : MainWindow::all()) {
+        if (!before.contains(window)) {
+            return std::unique_ptr<MainWindow>(window);
+        }
+    }
+    return nullptr;
+}
+
+void closeDiscarding(MainWindow &window)
+{
+    for (Widget *canvas : window.tabs().canvases()) {
+        canvas->finishEditing(); // a selection let go is a step
+        canvas->editor().undoStack().setClean();
+    }
+    window.close();
+}
+
+}
+
+void TestTabs::aTabMovesWithAllItHas()
+{
+    TabWindow a;
+    TabWindow b;
+    b.drawHere(50);
+    a.drawHere(100);
+    a.window.newFile();
+    a.drawHere(100);
+    a.drawHere(200);
+    Widget *moved = a.canvas();
+    moved->pageAddEnd();
+    moved->zoomTo(2.5);
+    moved->scrollArea()->verticalScrollBar()->setValue(140);
+    moved->selectAll();
+    const auto selected = moved->editor().selection().elements().size();
+    QVERIFY(selected > 0);
+    const int steps = moved->editor().undoStack().count();
+    b.window.setTool(Widget::Tool::HIGHLIGHTER);
+
+    QVERIFY(a.tabs->moveTab(1, *b.tabs, 1));
+    QCOMPARE(a.tabs->count(), 1);
+    QCOMPARE(b.tabs->count(), 2);
+    QCOMPARE(b.canvas(), moved);
+    QCOMPARE(moved->window(), &b.window);
+    QCOMPARE(moved->zoom(), 2.5);
+    QCOMPARE(moved->scrollArea()->verticalScrollBar()->value(), 140);
+    QCOMPARE(moved->editor().selection().elements().size(), selected);
+    QCOMPARE(moved->editor().undoStack().count(), steps);
+    QVERIFY(moved->pageRenderer().current(0, {moved->zoom(), moved->devicePixelRatioF()}));
+    QCOMPARE(moved->currentTool(), Widget::Tool::HIGHLIGHTER); // the window's
+    // Undo is the new window's, and leaves the others alone.
+    moved->letGoSelection();
+    b.window.undo();
+    QCOMPARE(moved->editor().undoStack().index(), moved->editor().undoStack().count() - 1);
+    QCOMPARE(a.elements(), size_t(1));
+    // And back.
+    QVERIFY(b.tabs->moveTab(1, *a.tabs, 0));
+    QCOMPARE(a.canvas(), moved);
+    QCOMPARE(a.tabs->currentIndex(), 0);
+    closeDiscarding(a.window);
+    closeDiscarding(b.window);
+}
+
+void TestTabs::aNewDocumentMakesRoomForATabMovedIn()
+{
+    TabWindow a;
+    TabWindow b;
+    a.drawHere(100);
+    a.window.newFile();
+    Widget *moved = a.tabs->canvases().at(0);
+    QVERIFY(a.tabs->moveTab(0, *b.tabs, 1));
+    QCOMPARE(b.tabs->count(), 1);
+    QCOMPARE(b.canvas(), moved);
+    QVERIFY(!b.bar->isVisible());
+    closeDiscarding(b.window);
+}
+
+void TestTabs::theLastTabMovedClosesItsWindow()
+{
+    TabWindow a;
+    TabWindow b;
+    a.drawHere(100);
+    b.drawHere(100);
+    Widget *moved = a.canvas();
+    QVERIFY(a.tabs->moveTab(0, *b.tabs, 0)); // nothing is asked
+    QVERIFY(!a.window.isVisible());
+    QCOMPARE(b.canvas(), moved);
+    QCOMPARE(b.elements(), size_t(1));
+    QVERIFY(moved->editor().isModified());
+    b.window.autosave().finish();
+    closeDiscarding(b.window);
+}
+
+// The window a tab left can go, and hears nothing of it while it stays.
+void TestTabs::theWindowLeftNoLongerFollowsTheTab()
+{
+    TabWindow b;
+    b.drawHere(100);
+    QPointer<Widget> moved;
+    {
+        TabWindow a;
+        a.drawHere(100);
+        a.window.newFile();
+        moved = a.tabs->canvases().at(0);
+        QVERIFY(a.tabs->moveTab(0, *b.tabs, 1));
+        for (QObject *receiver :
+             std::initializer_list<QObject *>{&a.window, a.tabs, a.window.findChild<PanelController *>(), a.window.findChild<PageList *>()}) {
+            QVERIFY(receiver);
+            QVERIFY(!QObject::disconnect(moved, nullptr, receiver, nullptr));
+            QVERIFY(!QObject::disconnect(&b.window.session(), nullptr, receiver, nullptr));
+            QVERIFY(!QObject::disconnect(&moved->editor(), nullptr, receiver, nullptr));
+            QVERIFY(!QObject::disconnect(&moved->editor().undoStack(), nullptr, receiver, nullptr));
+        }
+    }
+    QVERIFY(moved);
+    b.drawHere(200);
+    QCOMPARE(b.canvas(), moved.data());
+    QCOMPARE(b.elements(), size_t(2));
+    QVERIFY(b.bar->tabText(1).endsWith(QLatin1Char('*')));
+    closeDiscarding(b.window);
+}
+
+void TestTabs::aSaveUnderWayMovesWithItsTab()
+{
+    QTemporaryDir dir;
+    const QString fileName = dir.filePath(QStringLiteral("moved.qink"));
+    TabWindow b;
+    b.drawHere(100);
+    {
+        TabWindow a;
+        a.drawHere(100);
+        Blocker blocker;
+        blocker.block(a.window.autosave().writer());
+        QVERIFY(a.window.saveAs(fileName));
+        QVERIFY(a.tabs->moveTab(0, *b.tabs, 1));
+        QVERIFY(b.window.session().isSaving());
+        blocker.release.release();
+    }
+    b.window.waitForSaves();
+    QCOMPARE(elementsInFile(fileName), size_t(1));
+    QCOMPARE(b.bar->tabText(1), QStringLiteral("moved"));
+    QVERIFY(!b.canvas()->editor().isModified());
+    closeDiscarding(b.window);
+}
+
+void TestTabs::aTabDraggedToAnotherWindowGoesThere()
+{
+    TabWindow a;
+    TabWindow b;
+    a.drawHere(100);
+    a.window.newFile();
+    a.drawHere(100);
+    b.drawHere(100);
+    b.window.newFile();
+    b.drawHere(100);
+    Widget *moved = a.tabs->canvases().at(0);
+    pullTab(a, 0, [&](QDrag &drag) {
+        return dropOn(b.canvas(), {50, 50}, drag.mimeData()); // anywhere on the window
+    });
+    QCOMPARE(a.tabs->count(), 1);
+    QCOMPARE(b.tabs->indexOf(moved), 2);
+    QCOMPARE(b.canvas(), moved);
+    // On the bar, between its tabs.
+    a.window.newFile();
+    a.drawHere(100);
+    Widget *second = a.canvas();
+    pullTab(a, 1, [&](QDrag &drag) {
+        return dropOn(b.bar, b.bar->tabRect(1).center() - QPoint(5, 0), drag.mimeData());
+    });
+    QCOMPARE(b.tabs->indexOf(second), 1);
+    QCOMPARE(b.tabs->count(), 4);
+    closeDiscarding(a.window);
+    closeDiscarding(b.window);
+}
+
+void TestTabs::aTabDroppedOutsideGetsAWindow()
+{
+    TabWindow a;
+    a.drawHere(100);
+    a.window.newFile();
+    a.drawHere(100);
+    Widget *moved = a.canvas();
+    const auto before = MainWindow::all();
+    pullTab(a, 1, [](QDrag &) {
+        return Qt::IgnoreAction;
+    });
+    const auto window = newWindowBeside(before);
+    QVERIFY(window);
+    QVERIFY(window->isVisible());
+    QCOMPARE(window->tabs().count(), 1);
+    QCOMPARE(&window->canvas(), moved);
+    QCOMPARE(a.tabs->count(), 1);
+    closeDiscarding(*window);
+    closeDiscarding(a.window);
+}
+
+void TestTabs::aTabDroppedOnItsOwnWindowStays()
+{
+    TabWindow a;
+    a.drawHere(100);
+    a.window.newFile();
+    a.drawHere(100);
+    Widget *first = a.tabs->canvases().at(0);
+    const auto before = MainWindow::all();
+    pullTab(a, 0, [&](QDrag &drag) {
+        return dropOn(a.canvas(), {50, 50}, drag.mimeData());
+    });
+    QCOMPARE(a.tabs->indexOf(first), 0);
+    pullTab(a, 0, [&](QDrag &drag) {
+        return dropOn(a.bar, a.bar->tabRect(1).center(), drag.mimeData());
+    });
+    QCOMPARE(a.tabs->indexOf(first), 1);
+    QCOMPARE(a.canvas(), first);
+    QCOMPARE(MainWindow::all().size(), before.size());
+    closeDiscarding(a.window);
+}
+
+void TestTabs::aTabOfAnotherProgramIsNotTaken()
+{
+    TabWindow a;
+    QMimeData data;
+    data.setData(QStringLiteral("application/x-qink-tab"), QByteArray());
+    QCOMPARE(dropOn(a.canvas(), {50, 50}, &data), Qt::IgnoreAction);
+    QCOMPARE(a.tabs->count(), 1);
+}
+
+void TestTabs::noTabMovesWhileAFileIsRead()
+{
+    QTemporaryDir dir;
+    const QString pdf = pdfFile(dir, QStringLiteral("locked.pdf"), {QSizeF(200, 300)}, "secret");
+    TabWindow a;
+    TabWindow b;
+    b.drawHere(100);
+    bool asked = false;
+    a.window.setPasswordPrompt([&](const QString &, bool) -> std::optional<QByteArray> {
+        asked = true;
+        [&] {
+            QVERIFY(!a.tabs->moveTab(0, *b.tabs, 0));
+            QVERIFY(!b.tabs->moveTab(0, *a.tabs, 0));
+        }();
+        return QByteArray("secret");
+    });
+    QVERIFY(a.window.loadFile(pdf));
+    QVERIFY(asked);
+    QCOMPARE(a.tabs->count(), 1);
+    QCOMPARE(b.tabs->count(), 1);
+    closeDiscarding(b.window);
+    const auto answering = answerNextMessageBox(QMessageBox::Discard);
+    a.window.close();
+}
+
+void TestTabs::theMenusMoveTabs()
+{
+    TabWindow a;
+    a.drawHere(100);
+    QAction *toNew = a.window.findChild<TabMover *>()->newWindowAction();
+    QVERIFY(std::ranges::any_of(a.window.menuBar()->actions(), [toNew](const QAction *menu) {
+        return menu->menu()->actions().contains(toNew);
+    }));
+    QMenu *windows = a.window.findChild<TabMover *>()->windowsMenu();
+    QVERIFY(!toNew->isEnabled()); // it has one of its own
+    emit windows->aboutToShow();
+    QCOMPARE(windows->actions().size(), 1);
+    QVERIFY(!windows->actions().at(0)->isEnabled());
+    a.window.newFile();
+    a.drawHere(100);
+    Widget *moved = a.canvas();
+    QVERIFY(toNew->isEnabled());
+    const auto before = MainWindow::all();
+    toNew->trigger();
+    const auto window = newWindowBeside(before);
+    QVERIFY(window);
+    QCOMPARE(&window->canvas(), moved);
+    // The tab's own menu is for that tab, shown or not.
+    a.window.newFile();
+    Widget *first = a.tabs->canvases().at(0);
+    QTest::mouseClick(a.window.windowHandle(), Qt::RightButton, Qt::NoModifier, a.bar->mapTo(&a.window, a.bar->tabRect(0).center()));
+    auto *menu = a.window.findChild<QMenu *>(QStringLiteral("tabMenu"));
+    QVERIFY(menu);
+    QAction *target = menu->actions().at(1)->menu()->actions().at(0);
+    QCOMPARE(target->text(), QStringLiteral("untitled*"));
+    target->trigger();
+    menu->close();
+    QCOMPARE(&window->canvas(), first);
+    QCOMPARE(window->tabs().count(), 2);
+    QCOMPARE(a.tabs->count(), 1);
+    closeDiscarding(*window);
+    closeDiscarding(a.window);
+}
+
+void TestTabs::aWindowGoneWhileItsTabIsDragged()
+{
+    TabWindow b;
+    b.drawHere(100);
+    auto a = std::make_unique<TabWindow>();
+    a->drawHere(100);
+    a->window.newFile();
+    a->drawHere(100);
+    const QPointer<QTabBar> bar = a->bar;
+    a->window.findChild<TabMover *>()->setDragRunner([&](QDrag &) {
+        closeDiscarding(a->window);
+        delete a->window.findChild<TabMover *>(); // as the window is deleted
+        QMimeData data;
+        data.setData(QStringLiteral("application/x-qink-tab"), QByteArray());
+        [&] {
+            QCOMPARE(dropOn(b.canvas(), {50, 50}, &data), Qt::IgnoreAction);
+        }();
+        return Qt::IgnoreAction;
+    });
+    const QPoint from = bar->tabRect(1).center();
+    QTest::mousePress(bar, Qt::LeftButton, Qt::NoModifier, from);
+    const QPoint pos = from + QPoint(0, 200);
+    QMouseEvent move(QEvent::MouseMove, pos, bar->mapToGlobal(pos), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(bar, &move);
+    QCOMPARE(b.tabs->count(), 1);
+    closeDiscarding(b.window);
 }
 
 QTEST_MAIN(TestTabs)

@@ -1,6 +1,6 @@
 # 63. Documents in tabs
 
-- Status: Accepted
+- Status: Accepted; tabs move between windows since ADR 0064
 - Date: 2027-01-01
 
 ## Context
@@ -57,4 +57,4 @@ panel and the actions show one canvas.
 - Each canvas has its own threads for drawing, which wait while it rests.
 - What a document out of sight has to tell, such as a save that failed, waits
   for the pen in the tab shown.
-- Tabs cannot be dragged to another window.
+- Tabs could not be moved to another window; since ADR 0064 they can.

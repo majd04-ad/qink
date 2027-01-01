@@ -87,10 +87,15 @@ DocumentTabs::~DocumentTabs()
 {
     // Their canvases are hidden as they go, and tell of it.
     for (const Tab &tab : m_tabs) {
-        disconnect(tab.canvas, nullptr, this, nullptr);
-        disconnect(tab.session, nullptr, this, nullptr);
-        disconnect(&tab.canvas->editor(), nullptr, this, nullptr);
+        disconnectTab(tab);
     }
+}
+
+void DocumentTabs::disconnectTab(const Tab &tab)
+{
+    disconnect(tab.canvas, nullptr, this, nullptr);
+    disconnect(tab.session, nullptr, this, nullptr);
+    disconnect(&tab.canvas->editor(), nullptr, this, nullptr);
 }
 
 void DocumentTabs::start()
@@ -122,6 +127,24 @@ std::vector<Widget *> DocumentTabs::canvases() const
     return canvases;
 }
 
+QTabBar &DocumentTabs::bar() const
+{
+    return *m_bar;
+}
+
+int DocumentTabs::indexOf(const Widget *canvas) const
+{
+    const auto found = std::find_if(m_tabs.begin(), m_tabs.end(), [canvas](const Tab &tab) {
+        return tab.canvas == canvas;
+    });
+    return found == m_tabs.end() ? -1 : static_cast<int>(found - m_tabs.begin());
+}
+
+QString DocumentTabs::shownName() const
+{
+    return m_bar->tabText(currentIndex());
+}
+
 int DocumentTabs::count() const
 {
     return static_cast<int>(m_tabs.size());
@@ -151,6 +174,13 @@ DocumentTabs::Tab DocumentTabs::makeTab()
     emit canvasMade(tab.canvas);
     tab.session = new DocumentSession(*tab.canvas, m_window);
     emit sessionMade(tab.session);
+    connectTab(tab);
+    tab.session->documentShown();
+    return tab;
+}
+
+void DocumentTabs::connectTab(const Tab &tab)
+{
     const auto update = [this, session = tab.session] {
         updateTitle(session);
     };
@@ -163,8 +193,6 @@ DocumentTabs::Tab DocumentTabs::makeTab()
     });
     connect(tab.canvas, &Widget::gestureFinished, this, &DocumentTabs::tellHeld);
     connect(tab.canvas, &Widget::stateChanged, this, &DocumentTabs::tellHeld);
-    tab.session->documentShown();
-    return tab;
 }
 
 void DocumentTabs::dropTab(const Tab &tab)
@@ -231,22 +259,68 @@ void DocumentTabs::closeTab(int index)
     tab.session->discardIfAsked();
     tab.session->autosave().stop();
     // The one shown before it was asked about, or the one that takes its place on the bar.
-    const auto wasShown = std::find_if(m_tabs.begin(), m_tabs.end(), [&before](const Tab &other) {
-        return other.canvas == before.canvas;
-    });
     if (before.canvas != tab.canvas) {
-        showTab(static_cast<int>(wasShown - m_tabs.begin()));
+        showTab(indexOf(before.canvas));
     } else {
         showTab(index + 1 < count() ? index + 1 : index - 1);
     }
+    removeTab(index);
+    dropTab(tab);
+}
+
+void DocumentTabs::removeTab(int index)
+{
+    QAbstractScrollArea *area = m_tabs.at(static_cast<size_t>(index)).area;
     m_tabs.erase(m_tabs.begin() + index);
     {
         const QSignalBlocker noChange(m_bar);
         m_bar->removeTab(index);
     }
     emit countChanged(count());
-    m_stack->removeWidget(tab.area);
-    dropTab(tab);
+    m_stack->removeWidget(area);
+}
+
+bool DocumentTabs::moveTab(int index, DocumentTabs &to, int toIndex)
+{
+    if (&to == this) {
+        m_bar->moveTab(index, std::min(toIndex, count() - 1));
+        return true;
+    }
+    if (reading() || to.reading()) {
+        return false;
+    }
+    const Tab tab = m_tabs.at(static_cast<size_t>(index));
+    // Out of sight first: what is being drawn or written in it ends, and its selection stays.
+    const bool last = count() == 1;
+    if (last) {
+        insertTab(1, makeTab()); // a window always shows a document, also as it closes
+    } else if (tab.canvas == m_shown.canvas) {
+        showTab(index + 1 < count() ? index + 1 : index - 1);
+    }
+    removeTab(index);
+    emit canvasLeft(tab.canvas);
+    emit sessionLeft(tab.session);
+    disconnectTab(tab);
+    to.takeTab(tab, toIndex);
+    if (last) {
+        m_window.close(); // nothing in it to ask about
+    }
+    return true;
+}
+
+void DocumentTabs::takeTab(const Tab &tab, int index)
+{
+    const Tab before = m_shown;
+    tab.session->setWindow(m_window);
+    emit canvasMade(tab.canvas);
+    emit sessionMade(tab.session);
+    connectTab(tab);
+    insertTab(std::clamp(index, 0, count()), tab);
+    if (before.session->isFresh()) { // asked once it is out of sight: what was being drawn is in it
+        before.session->autosave().stop();
+        removeTab(indexOf(before.canvas));
+        dropTab(before);
+    }
 }
 
 void DocumentTabs::newFile()

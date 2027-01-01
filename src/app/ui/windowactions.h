@@ -60,6 +60,8 @@ public:
     // Next Tab and Previous Tab are there with more than one; with one their keys are free for the
     // side panel's own tabs.
     void updateTabActions(int tabs);
+    // Puts those that move the tab to another window (TabMover) after Close Tab.
+    void addTabMoves(QAction *toNewWindow, QAction *toWindow);
     // The window shows another canvas: Undo and Redo are for it.
     void canvasShown();
 

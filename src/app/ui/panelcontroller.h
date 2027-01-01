@@ -38,6 +38,8 @@ public:
     // Connects a canvas's signals to the panel, once for each canvas of the window. Apart from the
     // constructor, so that the window can connect its own first: they are told in that order.
     void connectCanvas(Widget &canvas);
+    // As it goes to another window.
+    void disconnectCanvas(Widget &canvas);
     // The panel is for this canvas from now on, as the window shows it. The one before may go after
     // this.
     void setCanvas(Widget &canvas);

@@ -90,6 +90,14 @@ void PanelController::connectCanvas(Widget &canvas)
     connect(&canvas, &Widget::selectionDragCancelled, this, &PanelController::endSelectionDrag);
 }
 
+void PanelController::disconnectCanvas(Widget &canvas)
+{
+    canvas.setDropArea(nullptr);
+    for (QObject *receiver : std::initializer_list<QObject *>{m_pageList, m_savedList, this}) {
+        disconnect(&canvas, nullptr, receiver, nullptr);
+    }
+}
+
 SidePanel &PanelController::sidePanel() const
 {
     return *m_sidePanel;

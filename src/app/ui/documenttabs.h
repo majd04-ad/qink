@@ -43,13 +43,24 @@ public:
     // All of them, in the order of their tabs.
     std::vector<Widget *> canvases() const;
 
+    QTabBar &bar() const;
     int count() const;
     int currentIndex() const;
     void showTab(int index);
+    // -1 if none has it.
+    int indexOf(const Widget *canvas) const;
+    // The name of the document shown, as its tab has it.
+    QString shownName() const;
     // The tab after the one shown, or before it with -1; after the last comes the first.
     void stepTab(int step);
     // Asks whether to save its document if that has changes. The last one closes the window.
     void closeTab(int index);
+
+    // Gives the tab to another window, at this index there, with all it has: undo steps, zoom, place,
+    // selection, and a save or copy under way. A new document without anything in it that is shown
+    // there makes room. The last one closes the window it leaves. Within the same window the tab
+    // only changes its place. False: it stays, as a file is being read in one of them.
+    bool moveTab(int index, DocumentTabs &to, int toIndex);
 
     // A new, empty document, or one from a file, which they ask for. It comes in a tab of its own
     // beside the one shown, unless that is a new document without anything in it, which it
@@ -81,10 +92,13 @@ public:
     void windowLeft();
 
 signals:
-    // A document's canvas is made, and then its session: here the window connects to them, in this
+    // A document's canvas is made, or comes from another window, and then its session: here the window connects to them, in this
     // order, so that it shows a change of the canvas before the session tells anything about it.
     void canvasMade(Widget *canvas);
     void sessionMade(DocumentSession *session);
+    // They went to another window: here this one disconnects from them.
+    void canvasLeft(Widget *canvas);
+    void sessionLeft(DocumentSession *session);
     void countChanged(int count);
     // Another document is the one shown. It is laid out only after this.
     void shownChanged();
@@ -97,9 +111,16 @@ private:
     };
 
     Tab makeTab();
+    // Connects a tab to what it is here: its name on the bar, and the pen that others wait for.
+    void connectTab(const Tab &tab);
+    void disconnectTab(const Tab &tab);
     // Deletes its widgets and session, once nothing runs in them any more.
     static void dropTab(const Tab &tab);
     void insertTab(int index, const Tab &tab);
+    // Off the bar and the stack; it is not the one shown.
+    void removeTab(int index);
+    // One from another window.
+    void takeTab(const Tab &tab, int index);
     // Shows the document of this tab, which the bar has as its current one already.
     void show(int index);
     // Opens a document by work, in the tab shown if that is free, or in a new one, which comes to

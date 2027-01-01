@@ -1033,6 +1033,11 @@ void WindowActions::updateTabActions(int tabs)
     m_previousTabAct->setEnabled(tabs > 1);
 }
 
+void WindowActions::addTabMoves(QAction *toNewWindow, QAction *toWindow)
+{
+    m_fileMenu->insertActions(m_closeWindowAct, {toNewWindow, toWindow});
+}
+
 void WindowActions::canvasShown()
 {
     QUndoStack &stack = canvas().editor().undoStack();

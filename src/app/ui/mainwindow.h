@@ -19,6 +19,7 @@
 
 class Autosave;
 class DocumentTabs;
+class TabMover;
 
 class MainWindow : public QMainWindow
 {
@@ -40,6 +41,7 @@ public:
     Widget &canvas() const;
     DocumentSession &session() const;
     WindowActions &windowActions();
+    DocumentTabs &tabs() const;
 
     // What keeps a copy of the window's unsaved work.
     Autosave &autosave();
@@ -119,7 +121,7 @@ public slots:
     bool exportXournalppTo(const QString &fileName);
 
     // What else its actions do (WindowActions).
-    void newWindow();
+    MainWindow *newWindow();
     void cloneWindow();
     void newFile();
     void openFile();
@@ -181,6 +183,8 @@ private:
     // document is the one shown.
     void connectCanvas(Widget &canvas);
     void connectSession(DocumentSession &session);
+    // As it goes to another window.
+    void disconnectCanvas(Widget &canvas);
 
     void showPictureUnreadable(const QString &name);
     void showPictureMadeSmaller(QSize from, QSize to);

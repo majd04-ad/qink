@@ -41,6 +41,7 @@
 #include "app/ui/quickmenu.h"
 #include "app/ui/realsizedialog.h"
 #include "app/ui/recoverydialog.h"
+#include "app/ui/tabmover.h"
 #include "app/ui/windowactions.h"
 #include "core/formats/pdfreader.h"
 #include "core/formats/recovery.h"
@@ -61,6 +62,12 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
     });
     connect(m_tabs, &DocumentTabs::sessionMade, this, [this](DocumentSession *session) {
         connectSession(*session);
+    });
+    connect(m_tabs, &DocumentTabs::canvasLeft, this, [this](Widget *canvas) {
+        disconnectCanvas(*canvas);
+    });
+    connect(m_tabs, &DocumentTabs::sessionLeft, this, [this](DocumentSession *session) {
+        disconnect(session, nullptr, this, nullptr);
     });
     m_tabs->start();
     m_tabs->setShownElsewhere([this](const QString &fileName) {
@@ -94,6 +101,8 @@ MainWindow::MainWindow(SnippetStore &store, QWidget *parent)
 
     connect(m_tabs, &DocumentTabs::countChanged, m_actions, &WindowActions::updateTabActions);
     m_actions->updateTabActions(m_tabs->count());
+    auto *mover = new TabMover(*m_tabs, *this);
+    m_actions->addTabMoves(mover->newWindowAction(), mover->windowsMenu()->menuAction());
     connect(m_tabs, &DocumentTabs::shownChanged, this, &MainWindow::showDocument);
     updateGUI();
 }
@@ -142,6 +151,15 @@ void MainWindow::connectCanvas(Widget &canvas)
     connect(canvas.scrollArea()->verticalScrollBar(), &QAbstractSlider::valueChanged, this, whileShown(&MainWindow::verticalScrolling));
 }
 
+void MainWindow::disconnectCanvas(Widget &canvas)
+{
+    for (QObject *sender :
+         std::initializer_list<QObject *>{&canvas, &canvas.editor(), &canvas.editor().undoStack(), canvas.scrollArea()->verticalScrollBar()}) {
+        disconnect(sender, nullptr, this, nullptr);
+    }
+    m_panel->disconnectCanvas(canvas);
+}
+
 void MainWindow::connectSession(DocumentSession &session)
 {
     const auto whileShown = [this, &session](auto slot) {
@@ -184,6 +202,11 @@ Widget &MainWindow::canvas() const
 DocumentSession &MainWindow::session() const
 {
     return m_tabs->session();
+}
+
+DocumentTabs &MainWindow::tabs() const
+{
+    return *m_tabs;
 }
 
 WindowActions &MainWindow::windowActions()
@@ -763,13 +786,14 @@ void MainWindow::rotate()
     }
 }
 
-void MainWindow::newWindow()
+MainWindow *MainWindow::newWindow()
 {
     MainWindow *window = new MainWindow();
     if (auto app = dynamic_cast<TabletApplication *>(qApp)) {
         app->addWindow(window);
     }
     window->show();
+    return window;
 }
 
 void MainWindow::cloneWindow()
