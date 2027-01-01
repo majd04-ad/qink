@@ -1,6 +1,6 @@
 # The `.qink` file format
 
-This describes document version 8 whole: what QInk writes, and what a program that reads `.qink`
+This describes document version 9 whole: what QInk writes, and what a program that reads `.qink`
 files has to know. The history of the versions is at the end, the reasons in the decision records
 named here ([adr/](adr/)). The code and this page are to say the same: a change to one is a change
 to the other, and raises `DOC_VERSION` in `src/version.h` when files written before or after read
@@ -11,7 +11,7 @@ An example, `document.xml` of a page with one stroke, one text and one picture:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<QInk version="0.5.0" docversion="8" readversion="8">
+<QInk version="1.1.0" docversion="9" readversion="8">
     <page width="595.276" height="841.89">
         <background color="#ffffffff" style="lined" config="r1=18"/>
         <layer>
@@ -139,6 +139,7 @@ leaves out what it belongs to:
 | A point | is left out, with its pressure; so is a coordinate without its other one. |
 | A pressure | is 1. Missing ones are 1 too, and those past the last point are left out. |
 | A pen's width | is 1.41. |
+| A stroke's angle | is 0. |
 | A matrix | is that of the page's top left corner, without turn or scale. |
 | A font's size | is the application's usual one. |
 
@@ -180,6 +181,7 @@ The points, as `x y x y …`, are the element's text.
 | `dashes` | For `custom`: the lengths of dashes and gaps by turns, starting with a dash, in pen widths. An odd number of them goes round twice. |
 | `capStyle` | How the line ends: `butt` or `square`; round when left out. |
 | `fill` | How opaque the inside is, 0 to 255, in the stroke's colour and on top of that colour's own opacity; not filled when left out. |
+| `angle` | How far the stroke was turned since it was drawn, in degrees, clockwise; 0 when left out. It moves nothing, as the points lie where the turn left them: it is the angle of the box around the stroke when it is selected ([ADR 0062](adr/0062-strokes-remember-their-angle.md)). QInk writes it from -180 to 180. |
 
 `dash` is `6 3`, `dashdot` is `6 3 0.5 3` and `dot` is `0.5 3`, in the same measure as `dashes`. At
 most 64 lengths, none negative and not all together shorter than 0.05: otherwise the line is solid.
@@ -246,6 +248,7 @@ QInk reads all of them, and will go on doing so. It writes the last.
 | 6 | | The archive; before, the XML was gzipped, with its pictures in it. |
 | 7 | | `pdf` and `pdfpage`. |
 | 8 | | The font's own attributes; `custom` with `dashes`; `readversion`; elements are read by their place. |
+| 9 | | `angle` on a `stroke`. QInk 0.5 to 1.0 open the files without it. |
 
 Files before version 8 also have:
 

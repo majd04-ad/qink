@@ -380,6 +380,9 @@ void Stroke::toXml(QXmlStreamWriter &writer) const
     if (fill >= 0) {
         writer.writeAttribute(QStringLiteral("fill"), QString::number(fill));
     }
+    if (std::abs(m_angle) > QInk::SameAngle) {
+        writer.writeAttribute(QStringLiteral("angle"), QString::number(m_angle));
+    }
     numbers.resize(this->points.size() * 2 * (QInkDoc::NumberText::MaxLength + 1));
     at = numbers.data();
     for (qsizetype k = 0; k < this->points.size(); ++k) {
@@ -419,6 +422,8 @@ bool Stroke::fromXml(QXmlStreamReader &reader)
     fill = fillRead && fillValue >= 0 ? std::min(fillValue, 255) : -1;
     const std::optional<qreal> width = StrokePoints::usableWidth(NumberText::read(attributes.value(QLatin1String("width"))));
     this->penWidth = width.value_or(StrokePoints::UsualWidth);
+    const std::optional<double> angle = attributes.hasAttribute(QLatin1String("angle")) ? NumberText::read(attributes.value(QLatin1String("angle"))) : 0.0;
+    m_angle = std::remainder(angle.value_or(0.0), 360.0);
 
     const QStringView pressureText = attributes.value(QLatin1String("pressures"));
     this->pressures.clear();
@@ -430,7 +435,7 @@ bool Stroke::fromXml(QXmlStreamReader &reader)
     const StrokePoints::Points read = StrokePoints::readPoints(text);
     this->points = read.points;
     const bool pressuresSound = StrokePoints::fitPressures(this->pressures, read);
-    return width && read.sound && pressuresSound;
+    return width && angle && read.sound && pressuresSound;
 }
 
 std::unique_ptr<Element> Stroke::clone() const

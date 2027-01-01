@@ -44,7 +44,8 @@
 //    in dashes; the root has readversion, the lowest version a reader must know to open the file;
 //    title and the background's type, which meant nothing, are gone. Read as a tree: what a reader
 //    does not know is passed over with all it holds. docs/file-format.md describes it whole.
-#define DOC_VERSION 8
+// 9: a stroke may have angle, how far it was turned since it was drawn; not turned when left out.
+#define DOC_VERSION 9
 // Written as readversion: the lowest DOC_VERSION that reads what this version writes without losing
 // what matters. Raise it only for content an older QInk must not open without; it says so then.
 #define DOC_READ_VERSION 8

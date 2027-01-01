@@ -140,15 +140,13 @@ QRectF Selection::boxRect() const
 
 void Selection::turnBoxToElements()
 {
-    // Angles closer than this are the same: a turn saved to a file and read back may differ a little.
-    constexpr qreal SameAngle = 0.01;
     m_boxAngle = 0.0;
     if (m_elements.empty()) {
         return;
     }
     const qreal shared = m_elements.front()->angle();
     for (const auto &element : m_elements) {
-        if (std::abs(std::remainder(element->angle() - shared, 360.0)) > SameAngle) {
+        if (std::abs(std::remainder(element->angle() - shared, 360.0)) > QInk::SameAngle) {
             return;
         }
     }

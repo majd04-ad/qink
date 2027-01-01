@@ -513,9 +513,10 @@ void TestFileFormat::qinkDocumentVersion_data()
     QTest::newRow("QInk, docversion 5, papers") << qink << QStringLiteral(" docversion=\"5\"") << false;
     QTest::newRow("QInk, docversion 6, container") << qink << QStringLiteral(" docversion=\"6\"") << false;
     QTest::newRow("QInk, docversion 7, PDF pages") << qink << QStringLiteral(" docversion=\"7\"") << false;
-    QTest::newRow("QInk, docversion 8, now") << qink << QStringLiteral(" docversion=\"8\"") << false;
-    QTest::newRow("QInk, docversion 9, newer") << qink << QStringLiteral(" docversion=\"9\"") << true;
-    QTest::newRow("MrWriter, docversion 9, newer") << mrWriter << QStringLiteral(" docversion=\"9\"") << true;
+    QTest::newRow("QInk, docversion 8, fonts") << qink << QStringLiteral(" docversion=\"8\"") << false;
+    QTest::newRow("QInk, docversion 9, now") << qink << QStringLiteral(" docversion=\"9\"") << false;
+    QTest::newRow("QInk, docversion 10, newer") << qink << QStringLiteral(" docversion=\"10\"") << true;
+    QTest::newRow("MrWriter, docversion 10, newer") << mrWriter << QStringLiteral(" docversion=\"10\"") << true;
 }
 
 void TestFileFormat::qinkDocumentVersion()
@@ -619,7 +620,7 @@ void TestFileFormat::qinkSaveWritesDocumentVersion()
 
     const QByteArray xml = savedXml(saved);
     QVERIFY(xml.contains("<QInk version="));
-    QVERIFY(xml.contains("docversion=\"8\" readversion=\"8\""));
+    QVERIFY(xml.contains("docversion=\"9\" readversion=\"8\""));
     QVERIFY(xml.contains("</QInk>"));
     QVERIFY(!xml.contains("MrWriter"));
     Document reloaded;
@@ -3049,7 +3050,7 @@ void TestFileFormat::qinkSavesAContainer()
     QVERIFY(QInkDoc::Container::isZip(file.readAll()));
     std::map<QString, QByteArray> entries = savedEntries(saved);
     QCOMPARE(entries[QStringLiteral("mimetype")], QByteArray("application/x-qink"));
-    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"8\""));
+    QVERIFY(entries[QStringLiteral("document.xml")].contains("docversion=\"9\""));
     QCOMPARE(entries.size(), size_t(2));
 }
 
@@ -3510,7 +3511,7 @@ void TestFileFormat::pdfPagesRoundTrip()
     QCOMPARE(QSizeF(reloaded.pages[1].width(), reloaded.pages[1].height()), QSizeF(400, 100));
     QCOMPARE(reloaded.pages[0].pdf()->data, data);
     QCOMPARE(reloaded.pages[0].pdf().get(), reloaded.pages[2].pdf().get()); // read once, shared
-    QVERIFY(savedXml(fileName).contains("docversion=\"8\""));
+    QVERIFY(savedXml(fileName).contains("docversion=\"9\""));
 }
 
 void TestFileFormat::severalPdfsRoundTrip()

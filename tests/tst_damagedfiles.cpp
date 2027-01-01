@@ -198,6 +198,8 @@ void TestDamagedFiles::strokesArePutRight_data()
     QTest::newRow("width inf") << stroke("inf", "0.5 1 0.25", "1 2 3 4 5 6") << 1.41 << three << QVector<qreal>{0.5, 1, 0.25} << true;
     QTest::newRow("width below 0") << stroke("-1", "0.5 1 0.25", "1 2 3 4 5 6") << 1.41 << three << QVector<qreal>{0.5, 1, 0.25} << true;
     QTest::newRow("wider than a page") << stroke("20000", "0.5 1 0.25", "1 2 3 4 5 6") << 1.41 << three << QVector<qreal>{0.5, 1, 0.25} << true;
+    QTest::newRow("angle of no use") << stroke("2", "0.5 1 0.25", "1 2 3 4 5 6").replace("width=", "angle=\"inf\" width=") << 2.0 << three
+                                     << QVector<qreal>{0.5, 1, 0.25} << true;
     QTest::newRow("nothing but nan") << stroke("1", "1 1", "nan nan nan nan") << 0.0 << QPolygonF() << QVector<qreal>() << true;
     QTest::newRow("no points") << stroke("1", "", "") << 0.0 << QPolygonF() << QVector<qreal>() << false;
 }

@@ -65,6 +65,10 @@ bool boxesMeet(const QRectF &a, const QRectF &b);
 
 QTransform reallyScaleTransform(QTransform transform, qreal factor);
 
+// How far apart, in degrees, two angles may be and count as the same: less than what shows, and more
+// than what turns, and the digits of a file, leave behind.
+inline constexpr qreal SameAngle = 0.01;
+
 // The angle, in degrees as QTransform::rotate() takes them, that a direction at the given angle has
 // after the transform: from -180 to 180, or as it is where the transform only moves.
 qreal turnedAngle(qreal angle, const QTransform &transform);

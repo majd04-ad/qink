@@ -74,12 +74,13 @@ QStringList described(const Document &document)
                 for (const QPointF &point : stroke->points) {
                     points << point.x() << point.y();
                 }
-                lines << QStringLiteral("stroke %1 pattern %2 width %3 pressures %4 cap %5 fill %6: %7")
+                lines << QStringLiteral("stroke %1 pattern %2 width %3 pressures %4 cap %5 fill %6 turned %7: %8")
                              .arg(stroke->color.name(QColor::HexArgb), numbers(stroke->pattern))
                              .arg(stroke->penWidth)
                              .arg(numbers(stroke->pressures))
                              .arg(static_cast<int>(stroke->capStyle))
                              .arg(stroke->fill)
+                             .arg(stroke->angle())
                              .arg(numbers(points));
             } else if (const auto *text = dynamic_cast<const QInkDoc::Text *>(element.get())) {
                 const QFont &font = text->m_font;
@@ -157,6 +158,9 @@ private slots:
     void fontIsWrittenInAttributes();
     void customDashesAreKept_data();
     void customDashesAreKept();
+    void angleOfAStrokeIsKept_data();
+    void angleOfAStrokeIsKept();
+    void strokeNeverTurnedHasNoAngle();
     void unknownEntriesAreLeftOut();
     void entriesPackedOtherwiseAreNotRead();
     void mimetypeMayEndInALineBreak();
@@ -173,7 +177,7 @@ void TestQInkFormat::keptFilesOpenAsTheyWere_data()
     QTest::addColumn<QString>("file");
     QTest::addColumn<QStringList>("expected");
 
-    const QString line = QStringLiteral("stroke %1 pattern %2 width 1.41 pressures 0.5 1 0.75 cap %3 fill %4: 20.25 %5 60.5 %6 100 %5");
+    const QString line = QStringLiteral("stroke %1 pattern %2 width 1.41 pressures 0.5 1 0.75 cap %3 fill %4 turned 0: 20.25 %5 60.5 %6 100 %5");
     const auto drawn = [&line](const char *color, const char *pattern, Qt::PenCapStyle cap, int fill, int y) {
         return line.arg(QString::fromLatin1(color), QString::fromLatin1(pattern)).arg(static_cast<int>(cap)).arg(fill).arg(y).arg(y + 3);
     };
@@ -204,9 +208,12 @@ void TestQInkFormat::keptFilesOpenAsTheyWere_data()
                             drawn("#ff3333cc", "0.5 3", Qt::RoundCap, -1, 65)};
     const QString pdfPage = QStringLiteral("page 200 x 100 #ffffffff plain [] pdf 0");
     QTest::newRow("docversion 7") << QStringLiteral("docversion-7.qink") << first + QStringList{text(0, false, ""), picture, plainPage, pdfPage};
-    QTest::newRow("docversion 8") << QStringLiteral("docversion-8.qink")
-                                  << first
-            + QStringList{drawn("#ff3333cc", "3 1.5 0.25 1.5", Qt::RoundCap, -1, 80), text(75, true, "Condensed Bold Italic"), picture, plainPage, pdfPage};
+    const QStringList second{drawn("#ff3333cc", "3 1.5 0.25 1.5", Qt::RoundCap, -1, 80), text(75, true, "Condensed Bold Italic"), picture, plainPage, pdfPage};
+    QTest::newRow("docversion 8") << QStringLiteral("docversion-8.qink") << first + second;
+    // Its dotted stroke is turned.
+    QStringList turned = first;
+    turned.last().replace(QStringLiteral("turned 0"), QStringLiteral("turned -37.5"));
+    QTest::newRow("docversion 9") << QStringLiteral("docversion-9.qink") << turned + second;
 }
 
 void TestQInkFormat::keptFilesOpenAsTheyWere()
@@ -550,6 +557,55 @@ void TestQInkFormat::customDashesAreKept()
     const std::optional<Document> later = read(Root, {}, stroke("style=\"wavy\""), false);
     QVERIFY(later);
     QCOMPARE(dynamic_cast<const Stroke *>(later->pages.at(1).elements().at(1).get())->pattern, QInkDoc::solidLinePattern);
+}
+
+void TestQInkFormat::angleOfAStrokeIsKept_data()
+{
+    QTest::addColumn<QByteArray>("attribute");
+    QTest::addColumn<qreal>("angle");
+    QTest::newRow("turned") << QByteArray("angle=\"30\"") << 30.0;
+    QTest::newRow("turned the other way") << QByteArray("angle=\"-37.5\"") << -37.5;
+    QTest::newRow("upside down") << QByteArray("angle=\"180\"") << 180.0;
+    QTest::newRow("more than half round") << QByteArray("angle=\"270\"") << -90.0;
+    QTest::newRow("many times round") << QByteArray("angle=\"-3630\"") << -30.0;
+    QTest::newRow("not turned") << QByteArray() << 0.0;
+    QTest::newRow("no number") << QByteArray("angle=\"left\"") << 0.0;
+}
+
+// The stroke's points lie as they were turned: the angle moves none of them.
+void TestQInkFormat::angleOfAStrokeIsKept()
+{
+    QFETCH(QByteArray, attribute);
+    QFETCH(qreal, angle);
+    const auto second = [](const Document &document) {
+        return dynamic_cast<const Stroke *>(document.pages.at(1).elements().at(1).get());
+    };
+    const std::optional<Document> document = read(Root, {}, stroke("style=\"solid\" " + attribute), false);
+    QVERIFY(document);
+    QCOMPARE(second(*document)->angle(), angle);
+    QCOMPARE(second(*document)->points, QPolygonF({QPointF(1, 2), QPointF(3, 4)}));
+    QCOMPARE(document->wasRepaired(), attribute.contains("left"));
+    Document again;
+    QVERIFY(again.fromQInkXml(document->toQInkXml()));
+    QCOMPARE(second(again)->angle(), angle);
+    QVERIFY(!again.wasRepaired());
+}
+
+// Also one turned and turned back, whose angle is not quite 0.
+void TestQInkFormat::strokeNeverTurnedHasNoAngle()
+{
+    std::optional<Document> document = read(Root, {}, {}, false);
+    QVERIFY(document);
+    QVERIFY(!document->toQInkXml().contains("angle="));
+    Stroke turnedBack = *dynamic_cast<const Stroke *>(document->pages.at(0).elements().at(0).get());
+    for (const qreal angle : {33.3, 71.1, -104.4}) {
+        turnedBack.transform(QTransform().rotate(angle));
+    }
+    document->pages.edit(0).appendElement(turnedBack.clone());
+    QVERIFY(!document->toQInkXml().contains("angle="));
+    turnedBack.transform(QTransform().rotate(1));
+    document->pages.edit(0).appendElement(turnedBack.clone());
+    QVERIFY(document->toQInkXml().contains(" angle=\"1\""));
 }
 
 // Entries a later version keeps beside the pages are neither counted nor read; the document says so.
