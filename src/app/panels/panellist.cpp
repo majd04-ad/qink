@@ -145,10 +145,11 @@ void PanelList::tabletEvent(QTabletEvent *event)
 namespace
 {
 
-// A real mouse: not the pen or a finger, which can make mouse events too.
+// A mouse or a touchpad: not the pen or a finger, which can make mouse events too. Not asked for by
+// its own type: on Wayland, Qt gives a mouse's events a touchpad as their device.
 bool fromMouse(const QMouseEvent *event)
 {
-    return event->pointingDevice()->type() == QInputDevice::DeviceType::Mouse && !PenProximity::isNear();
+    return event->pointingDevice()->type() != QInputDevice::DeviceType::TouchScreen && !PenProximity::isNear();
 }
 
 }

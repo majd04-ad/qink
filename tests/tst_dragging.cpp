@@ -59,6 +59,8 @@ private Q_SLOTS:
     void listGestureFingerHoldWithoutMoveIsMenu();
     void listGestureCancelDoesNothing();
     void panelListReadsPenMouseAndFinger();
+    void panelListReadsAMouseCalledATouchpad();
+    void panelListIgnoresAFingersMouseEvents();
     void penDragsAPageToANewPlace();
     void pageHeldWhileThePagesChangeIsLetGo();
     void mouseDragsAPage();
@@ -299,11 +301,15 @@ void sendTablet(QWidget *widget,
     QApplication::sendEvent(widget, &event);
 }
 
-void sendMouse(QWidget *widget, QEvent::Type type, QPointF pos, Qt::MouseButton button = Qt::LeftButton)
+void sendMouse(QWidget *widget,
+               QEvent::Type type,
+               QPointF pos,
+               Qt::MouseButton button = Qt::LeftButton,
+               const QPointingDevice *device = QPointingDevice::primaryPointingDevice())
 {
     const Qt::MouseButton changed = type == QEvent::MouseMove ? Qt::NoButton : button;
     const Qt::MouseButtons buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::MouseButtons(button);
-    QMouseEvent event(type, pos, widget->mapToGlobal(pos), changed, buttons, Qt::NoModifier);
+    QMouseEvent event(type, pos, widget->mapToGlobal(pos), changed, buttons, Qt::NoModifier, device);
     QApplication::sendEvent(widget, &event);
 }
 
@@ -339,6 +345,44 @@ void TestDragging::panelListReadsPenMouseAndFinger()
     sendTablet(&list, QEvent::TabletPress, {90, 90}, QPointingDevice::PointerType::Pen, Qt::RightButton);
     sendTablet(&list, QEvent::TabletRelease, {90, 90}, QPointingDevice::PointerType::Pen, Qt::RightButton);
     QCOMPARE(list.events, QStringList({"tapped 50,50", "dragStarted 60,60", "dropped 60,100", "tapped 70,70", "menuAt 80,80", "menuAt 90,90"}));
+}
+
+// On Wayland, Qt gives the events of every mouse a touchpad as their device, where the compositor
+// knows touchpad gestures.
+void TestDragging::panelListReadsAMouseCalledATouchpad()
+{
+    TestList list;
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const QPointingDevice touchpad(QStringLiteral("touchpad"),
+                                   0,
+                                   QInputDevice::DeviceType::TouchPad,
+                                   QPointingDevice::PointerType::Finger,
+                                   QInputDevice::Capability::Position,
+                                   10,
+                                   0);
+
+    sendMouse(&list, QEvent::MouseButtonPress, {50, 50}, Qt::LeftButton, &touchpad);
+    sendMouse(&list, QEvent::MouseButtonRelease, {50, 50}, Qt::LeftButton, &touchpad);
+    sendMouse(&list, QEvent::MouseButtonPress, {60, 60}, Qt::LeftButton, &touchpad);
+    sendMouse(&list, QEvent::MouseMove, {60, 100}, Qt::LeftButton, &touchpad);
+    sendMouse(&list, QEvent::MouseButtonRelease, {60, 100}, Qt::LeftButton, &touchpad);
+    sendMouse(&list, QEvent::MouseButtonPress, {80, 80}, Qt::RightButton, &touchpad);
+    sendMouse(&list, QEvent::MouseButtonRelease, {80, 80}, Qt::RightButton, &touchpad);
+    QCOMPARE(list.events, QStringList({"tapped 50,50", "dragStarted 60,60", "dropped 60,100", "menuAt 80,80"}));
+}
+
+void TestDragging::panelListIgnoresAFingersMouseEvents()
+{
+    TestList list;
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    const QPointingDevice *screen = QTest::createTouchDevice();
+
+    sendMouse(&list, QEvent::MouseButtonPress, {60, 60}, Qt::LeftButton, screen);
+    sendMouse(&list, QEvent::MouseMove, {60, 100}, Qt::LeftButton, screen);
+    sendMouse(&list, QEvent::MouseButtonRelease, {60, 100}, Qt::LeftButton, screen);
+    QCOMPARE(list.events, QStringList());
 }
 
 void TestDragging::panelListIgnoresEraserAndFingersNearThePen()
